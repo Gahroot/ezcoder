@@ -54,27 +54,35 @@ jobs:
       # every OS and proved nothing.
       - name: Install ripgrep (grep parity test)
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           case "$RUNNER_OS" in
             Linux) sudo apt-get install -y --no-install-recommends ripgrep ;;
             macOS) HOMEBREW_NO_AUTO_UPDATE=1 brew install ripgrep ;;
             Windows)
-              # The Chocolatey community feed intermittently 504s, and choco
-              # can exit 0 after installing nothing ("installed 0/0"), so
-              # retry until `rg` actually exists; fail if every attempt fails.
-              for attempt in 1 2 3 4; do
+              # The Chocolatey community feed intermittently 504s (or is
+              # unreachable for a while), and choco can exit 0 after installing
+              # nothing ("installed 0/0"). Try it twice, then fall back to the
+              # official ripgrep release on GitHub; fail if that fails too.
+              for attempt in 1 2; do
                 choco install ripgrep -y --no-progress || true
                 if command -v rg >/dev/null 2>&1; then
                   break
                 fi
-                if [ "$attempt" -eq 4 ]; then
-                  echo "choco install ripgrep failed after $attempt attempts" >&2
-                  exit 1
-                fi
-                delay=$((attempt * 30))
-                echo "choco install ripgrep failed (attempt $attempt); retrying in ${delay}s" >&2
-                sleep "$delay"
+                echo "choco install ripgrep failed (attempt $attempt)" >&2
+                [ "$attempt" -eq 1 ] && sleep 30
               done
+              if ! command -v rg >/dev/null 2>&1; then
+                echo "falling back to the BurntSushi/ripgrep GitHub release" >&2
+                dir="$RUNNER_TEMP/ripgrep"
+                gh release download --repo BurntSushi/ripgrep \
+                  --pattern '*-x86_64-pc-windows-msvc.zip' --dir "$dir" --clobber
+                unzip -q -o "$dir"/*.zip -d "$dir"
+                bin="$(dirname "$(find "$dir" -name rg.exe | head -1)")"
+                echo "$(cygpath -w "$bin")" >> "$GITHUB_PATH"
+                export PATH="$bin:$PATH"
+              fi
               ;;
           esac
           rg --version
@@ -134,6 +142,8 @@ jobs:
       # never skip these tests when a tool is absent.
       - name: Ensure FFmpeg and ffprobe for Motion media tests
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
             case "$RUNNER_OS" in
@@ -143,20 +153,28 @@ jobs:
                 ;;
               macOS) HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg ;;
               Windows)
-                # The Chocolatey community feed intermittently 504s; retry
-                # with backoff, and still fail the step if every attempt fails.
-                for attempt in 1 2 3 4; do
+                # The Chocolatey community feed intermittently 504s (or is
+                # unreachable for a while). Try it twice, then fall back to the
+                # BtbN FFmpeg 8.x GitHub build; fail if that fails too.
+                ok=0
+                for attempt in 1 2; do
                   if choco install ffmpeg --version=8.0.1 -y --no-progress; then
+                    ok=1
                     break
                   fi
-                  if [ "$attempt" -eq 4 ]; then
-                    echo "choco install ffmpeg failed after $attempt attempts" >&2
-                    exit 1
-                  fi
-                  delay=$((attempt * 30))
-                  echo "choco install ffmpeg failed (attempt $attempt); retrying in ${delay}s" >&2
-                  sleep "$delay"
+                  echo "choco install ffmpeg failed (attempt $attempt)" >&2
+                  [ "$attempt" -eq 1 ] && sleep 30
                 done
+                if [ "$ok" -eq 0 ]; then
+                  echo "falling back to the BtbN/FFmpeg-Builds GitHub release" >&2
+                  dir="$RUNNER_TEMP/ffmpeg"
+                  gh release download latest --repo BtbN/FFmpeg-Builds \
+                    --pattern 'ffmpeg-n8.*-latest-win64-gpl-8.*.zip' --dir "$dir" --clobber
+                  unzip -q -o "$dir"/*.zip -d "$dir"
+                  bin="$(dirname "$(find "$dir" -name ffmpeg.exe | head -1)")"
+                  echo "$(cygpath -w "$bin")" >> "$GITHUB_PATH"
+                  export PATH="$bin:$PATH"
+                fi
                 ;;
               *) echo "Unsupported media-test runner: $RUNNER_OS" >&2; exit 1 ;;
             esac
