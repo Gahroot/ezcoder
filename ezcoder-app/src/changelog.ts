@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.99.2",
+    date: "2026-11-28",
+    items: [
+      "When one of your other computers says no, you now hear exactly why. Fleet commands show the machine's own answer instead of a vague `server error`, and if a machine can't update itself because it needs admin rights, I spell out the one command that fixes it for good.",
+    ],
+  },
+  {
     version: "0.99.1",
     date: "2026-11-28",
     items: [
