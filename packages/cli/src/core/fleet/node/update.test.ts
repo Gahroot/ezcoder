@@ -76,6 +76,30 @@ describe("node update", () => {
     );
   });
 
+  it("explains the fix when npm's global folder needs root (seen on a real WSL2 node)", async () => {
+    const exec = (async (_cmd: string, args: string[]): Promise<ExecResult> => {
+      if (args[0] === "view") return { code: 0, stdout: "5.39.1", stderr: "" };
+      if (args[0] === "prefix") return { code: 0, stdout: "/usr\n", stderr: "" };
+      return {
+        code: 243,
+        stdout: "",
+        stderr:
+          "npm error code EACCES\nnpm error The operation was rejected by your operating system.",
+      };
+    }) as NodeExec;
+    const err = await installUpdate({
+      request: { version: "5.39.1" },
+      activeWork: () => 0,
+      exec,
+      currentVersion: "5.39.0",
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UpdateError);
+    const msg = (err as UpdateError).message;
+    expect(msg).toContain("npm's global folder (/usr) needs admin rights");
+    expect(msg).toContain("sudo npm install -g @prestyj/cli@5.39.1");
+    expect(msg).toContain("npm config set prefix ~/.npm-global");
+  });
+
   it("knows when it runs under systemd or launchd", () => {
     expect(runningUnderService({ INVOCATION_ID: "x" })).toBe(true);
     expect(runningUnderService({ XPC_SERVICE_NAME: "dev.ezcoder.node" })).toBe(true);

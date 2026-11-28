@@ -178,3 +178,15 @@ function extractPath(message: string): string | undefined {
   const match = message.match(/['"]([^'"]+)['"]/);
   return match?.[1];
 }
+
+/**
+ * Errors from the fleet-style commands (fleet, node, goals, validate, cloud).
+ * Their messages already say what went wrong and how to fix it; the model
+ * provider rewrites above (5xx -> "provider server error", 401 -> "ezcoder
+ * login") would hide a machine's real answer, so the message is kept as is.
+ */
+export function formatCommandError(err: unknown): string {
+  if (err instanceof Error && err.name === "AbortError") return chalk.red("Interrupted.");
+  const message = err instanceof Error ? err.message : String(err);
+  return chalk.red(message.trim() || "Failed.");
+}

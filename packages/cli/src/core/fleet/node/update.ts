@@ -77,9 +77,16 @@ export async function installUpdate(o: UpdateOptions): Promise<UpdateResponse> {
   o.log?.(`update: installing ${CLI_PACKAGE}@${to} (was ${from})`);
   const r = await exec(npm, ["install", "-g", `${CLI_PACKAGE}@${to}`], { timeoutMs: 600_000 });
   if (r.code !== 0) {
+    const output = `${r.stderr}\n${r.stdout}`;
+    if (isPermissionFailure(output)) {
+      const prefix = (
+        await exec(npm, ["prefix", "-g"], { timeoutMs: 30_000 }).catch(() => undefined)
+      )?.stdout.trim();
+      throw new UpdateError(500, permissionMessage(to, prefix));
+    }
     throw new UpdateError(
       500,
-      `npm install -g ${CLI_PACKAGE}@${to} failed: ${(r.stderr || r.stdout).trim().slice(-500)}`,
+      `npm install -g ${CLI_PACKAGE}@${to} failed: ${output.trim().slice(-500)}`,
     );
   }
   const restarting = (o.underService ?? runningUnderService)();
@@ -95,4 +102,22 @@ export function scheduleRestart(o: Pick<UpdateOptions, "restart" | "log">, delay
       process.exit(0);
     });
   setTimeout(restart, delayMs);
+}
+
+/** npm couldn't write its global folder (owned by root: Node from apt, or an earlier sudo install). */
+export function isPermissionFailure(output: string): boolean {
+  return /\bEACCES\b|\bEPERM\b|rejected by your operating system|do not have the permissions/i.test(
+    output,
+  );
+}
+
+export function permissionMessage(version: string, prefix?: string): string {
+  return (
+    `this node can't update itself: npm's global folder${prefix ? ` (${prefix})` : ""} needs admin rights, ` +
+    `so \`npm install -g\` fails without sudo. On the node, either run ` +
+    `\`sudo npm install -g ${CLI_PACKAGE}@${version}\` and restart \`ezcoder node serve\` once, ` +
+    `or (recommended, so remote updates work from then on) move npm to a folder you own: ` +
+    `\`npm config set prefix ~/.npm-global\`, add \`~/.npm-global/bin\` to PATH, then ` +
+    `\`npm install -g ${CLI_PACKAGE}@${version}\`, and run \`ezcoder node install\` again so the service uses it`
+  );
 }

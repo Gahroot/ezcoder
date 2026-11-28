@@ -66,7 +66,7 @@ import { renderSessionSelector } from "./ui/sessions.js";
 import type { CompletedItem } from "./ui/app-items.js";
 import type { AgentTool } from "@prestyj/agent";
 import { segmentDisplayText, stripDoneMarkers } from "./utils/plan-steps.js";
-import { formatUserError } from "./utils/error-handler.js";
+import { formatCommandError, formatUserError } from "./utils/error-handler.js";
 import type { Message, Provider, ThinkingLevel } from "@prestyj/ai";
 import type { ThemeName } from "./ui/theme/theme.js";
 import { AuthStorage, readStoredBaseUrlSync } from "./core/auth-storage.js";
@@ -232,7 +232,11 @@ function printHelp(): void {
 }
 
 function createCliSubcommandHandlers(): Record<CliSubcommandName, () => void> {
-  const runWithStandardErrorHandling = (operation: () => Promise<void>, logStack = false): void => {
+  const runWithStandardErrorHandling = (
+    operation: () => Promise<void>,
+    logStack = false,
+    format: (err: unknown) => string = formatUserError,
+  ): void => {
     operation().catch((err) => {
       log(
         "ERROR",
@@ -240,7 +244,7 @@ function createCliSubcommandHandlers(): Record<CliSubcommandName, () => void> {
         err instanceof Error ? (logStack ? (err.stack ?? err.message) : err.message) : String(err),
       );
       closeLogger();
-      process.stderr.write(formatUserError(err) + "\n");
+      process.stderr.write(format(err) + "\n");
       process.exit(1);
     });
   };
@@ -262,11 +266,11 @@ function createCliSubcommandHandlers(): Record<CliSubcommandName, () => void> {
     },
     "agent-home-login": () => runWithStandardErrorHandling(runAgentHomeLogin),
     "agent-home": () => runWithStandardErrorHandling(runAgentHome),
-    validate: () => runWithStandardErrorHandling(() => runValidate()),
-    node: () => runWithStandardErrorHandling(() => runNode()),
-    fleet: () => runWithStandardErrorHandling(() => runFleet()),
-    goals: () => runWithStandardErrorHandling(() => runGoals()),
-    cloud: () => runWithStandardErrorHandling(() => runCloud()),
+    validate: () => runWithStandardErrorHandling(() => runValidate(), false, formatCommandError),
+    node: () => runWithStandardErrorHandling(() => runNode(), false, formatCommandError),
+    fleet: () => runWithStandardErrorHandling(() => runFleet(), false, formatCommandError),
+    goals: () => runWithStandardErrorHandling(() => runGoals(), false, formatCommandError),
+    cloud: () => runWithStandardErrorHandling(() => runCloud(), false, formatCommandError),
   };
 }
 
