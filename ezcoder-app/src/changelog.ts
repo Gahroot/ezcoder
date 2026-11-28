@@ -17,6 +17,14 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.99.1",
+    date: "2026-11-28",
+    items: [
+      "Helper agents on your other computers really get going now. I tested Fleet on a real Windows PC and fixed the snag that stopped agents and Goal workers from starting there. Before an agent sets off, I also check that the machine is signed in to the right AI provider and tell you exactly how to fix it if it isn't.",
+      "Fleet is easier to find your way around. `ezcoder fleet --help` and the other machine commands now show their own options, `fleet nodes` lists which AI logins each machine has, and test runs on other machines build your project first so they don't fail before they start.",
+    ],
+  },
+  {
     version: "0.99.0",
     date: "2026-11-28",
     items: [
