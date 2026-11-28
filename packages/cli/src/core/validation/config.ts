@@ -112,7 +112,7 @@ export function detectStages(cwd: string): { stages: StageConfig[]; notes: strin
   }
 
   const pkg = readJson(path.join(cwd, "package.json")) as
-    { scripts?: Record<string, string> } | undefined;
+    { scripts?: Record<string, string>; workspaces?: unknown } | undefined;
   if (pkg) {
     const scripts = pkg.scripts ?? {};
     const pm = exists(cwd, "pnpm-lock.yaml")
@@ -146,8 +146,19 @@ export function detectStages(cwd: string): { stages: StageConfig[]; notes: strin
               : exists(cwd, "package-lock.json")
                 ? "npm ci"
                 : "npm install";
-      stages.push(remote("test", `${install} && ${runScript("test")}`, { image: "node:22" }));
-      notes.push(`test: ${pm} test in node:22 on a worker.`);
+      // Workspace packages usually import each other's built output, so a fresh
+      // clone must build before it can test (unless the test script does it).
+      const workspace = exists(cwd, "pnpm-workspace.yaml") || pkg.workspaces !== undefined;
+      const buildsItself = /\bbuild\b/.test(test) || /\bbuild\b/.test(scripts.pretest ?? "");
+      const build = workspace && scripts.build && !buildsItself ? ` && ${runScript("build")}` : "";
+      stages.push(
+        remote("test", `${install}${build} && ${runScript("test")}`, { image: "node:22" }),
+      );
+      notes.push(
+        build
+          ? `test: ${pm} build, then ${pm} test in node:22 on a worker (workspace packages need their build).`
+          : `test: ${pm} test in node:22 on a worker.`,
+      );
     }
   }
 

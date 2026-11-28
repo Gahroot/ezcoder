@@ -2052,7 +2052,7 @@ export function describeNode(n: NodeSummary): string {
     `${n.node.name} (${i.platform}, ${i.arch}, v${i.version}): online; slots ${i.slotsUsed}/${i.slots}, ` +
     `${i.cpus} cpu, ${i.memoryFreeGb}/${i.memoryGb} GB free, load ${i.load.toFixed(2)}${gpus}` +
     `${i.docker ? "" : "; no docker"}${labels.length ? `; labels ${labels.join(",")}` : ""}` +
-    `${i.modelAuth ? "; model login ok" : "; no model login"}${n.active ? `; ${n.active} of our jobs` : ""}` +
+    `${i.modelAuth ? (i.modelProviders?.length ? `; model login: ${i.modelProviders.join(", ")}` : "; model login ok") : "; no model login"}${n.active ? `; ${n.active} of our jobs` : ""}` +
     `${n.updateNotice ? `\n  notice: ${n.updateNotice}` : ""}`
   );
 }

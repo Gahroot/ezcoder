@@ -523,7 +523,7 @@ export class SubAgentManager {
     const agentId = this.createId();
     const machine = overrides?.machine?.trim() || undefined;
     const child = machine
-      ? this.spawnRemoteWorker(agentId, childCwd, { machine })
+      ? this.spawnRemoteWorker(agentId, childCwd, { machine, provider: selection.provider })
       : this.spawnWorkerProcess(childCwd);
     const record: WorkerRecord = {
       agent_id: agentId,
@@ -878,10 +878,15 @@ export class SubAgentManager {
   private spawnRemoteWorker(
     agentId: string,
     cwd: string,
-    target: { machine: string; resume?: { node: string; remoteAgentId: string } },
+    target: {
+      machine: string;
+      provider?: string;
+      resume?: { node: string; remoteAgentId: string };
+    },
   ): RemoteWorkerHandle {
     const spawnOptions: RemoteWorkerSpawn = {
       machine: target.machine,
+      ...(target.provider && { modelProvider: target.provider }),
       cwd,
       localAgentId: agentId,
       stateRoot: this.options.remoteStateDir ?? path.join(this.sessionRootDir, "remote"),

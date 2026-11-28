@@ -40,6 +40,15 @@ const SUBCOMMANDS_THAT_KEEP_ARGV: ReadonlySet<CliSubcommandName> = new Set([
   "agent-home-login",
 ]);
 
+/** Subcommands that print their own usage for a `help` action. */
+const SUBCOMMANDS_WITH_OWN_HELP: ReadonlySet<CliSubcommandName> = new Set([
+  "validate",
+  "node",
+  "fleet",
+  "cloud",
+  "goals",
+]);
+
 function isCliSubcommandName(value: string | undefined): value is CliSubcommandName {
   return (
     value === "pixel" ||
@@ -69,19 +78,33 @@ function stripSubcommandArg(argv: string[]): void {
  * Routes the early CLI command layer before parseArgs handles normal flags.
  *
  * This intentionally preserves the legacy startup contract:
- * - any -h/--help anywhere prints top-level help and exits before subcommands;
+ * - -h/--help prints top-level help and exits before subcommands, except for the
+ *   fleet-style commands (validate, node, fleet, cloud, goals), which show their own usage;
  * - selected subcommands remove their command token before their mode parser runs;
  * - `continue` is not a standalone handler, it only toggles the later TUI resume path.
  */
 export function routeCliCommandInput(options: CliCommandRoutingOptions): CliCommandRouteResult {
   const { argv, printHelp, exit, handlers } = options;
 
+  const subcommand = argv[2];
+
+  // Commands with their own usage page answer `--help` themselves
+  // (`ezcoder fleet run --help` shows the fleet commands, not the chat flags).
+  if (
+    isCliSubcommandName(subcommand) &&
+    SUBCOMMANDS_WITH_OWN_HELP.has(subcommand) &&
+    (argv.includes("--help") || argv.includes("-h"))
+  ) {
+    // Same shape the handler gets for `ezcoder <command> help` (command token stripped).
+    argv.splice(2, argv.length - 2, "help");
+    handlers[subcommand]();
+    return { kind: "handled", subcommand };
+  }
+
   if (argv.includes("--help") || argv.includes("-h")) {
     printHelp();
     exit(0);
   }
-
-  const subcommand = argv[2];
 
   if (isCliSubcommandName(subcommand)) {
     if (!SUBCOMMANDS_THAT_KEEP_ARGV.has(subcommand)) {

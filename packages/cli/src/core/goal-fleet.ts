@@ -25,6 +25,7 @@ import {
 } from "./fleet/protocol.js";
 import {
   agentNodeProblem,
+  nodeFetch,
   nodeHeaders,
   nodeUrl,
   probeNode,
@@ -80,7 +81,7 @@ export async function nodeRequest<T>(
 ): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(nodeUrl(node, route), {
+    res = await nodeFetch(node)(nodeUrl(node, route), {
       method,
       headers: {
         ...nodeHeaders(node),
@@ -343,7 +344,7 @@ export async function runFleetJob(
       `/v1/jobs/${encodeURIComponent(request.id)}`,
     );
   }
-  const log = await fetch(
+  const log = await nodeFetch(node)(
     nodeUrl(node, `/v1/jobs/${encodeURIComponent(request.id)}/log?tail=400`),
     { headers: nodeHeaders(node), signal: AbortSignal.timeout(60_000) },
   )

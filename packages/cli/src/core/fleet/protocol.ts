@@ -66,6 +66,8 @@ export interface NodeInfo extends HelloResponse {
   slotsUsed: number;
   /** Has its own model credentials (ezcoder login done or shared). */
   modelAuth: boolean;
+  /** Providers the node is signed in to (added in 5.40; absent on older nodes). */
+  modelProviders?: string[];
   jobs: JobStatus[];
   services: ServiceStatus[];
   agents: AgentWorkspaceStatus[];

@@ -422,6 +422,7 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
       slots: config.slots,
       slotsUsed: slots.used,
       modelAuth: providers.length > 0,
+      modelProviders: providers,
       jobs: jobs.list(),
       services: services.snapshot(),
       agents: modules.flatMap((m) => m.agents?.() ?? []),

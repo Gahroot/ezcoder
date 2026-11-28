@@ -27,7 +27,9 @@ import {
 } from "./protocol.js";
 import {
   acquireAgentNode,
+  nodeFetch,
   nodeHeaders,
+  nodeTlsAgent,
   nodeUrl,
   readFleetNodes,
   type FleetNodeEntry,
@@ -48,6 +50,8 @@ export interface RemoteAgentInfo {
 export interface RemoteWorkerSpawn {
   /** "auto" or a paired node name. */
   machine: string;
+  /** Provider the child runs on; machines not signed in to it aren't picked. */
+  modelProvider?: string;
   /** Local folder the child works in; its edits come back here. */
   cwd: string;
   localAgentId: string;
@@ -582,6 +586,7 @@ export class RemoteWorkerProcess extends EventEmitter {
       if (this.killed) throw new Error("Killed before the remote agent started");
       const { node, release } = await acquireAgentNode(spawnOptions.machine, {
         file: spawnOptions.nodesFile,
+        ...(spawnOptions.modelProvider && { provider: spawnOptions.modelProvider }),
         pollMs: spawnOptions.queuePollMs,
         queueTimeoutMs: spawnOptions.queueTimeoutMs,
         cancelled: () => this.killed,
@@ -611,7 +616,7 @@ export class RemoteWorkerProcess extends EventEmitter {
     const node = this.node!;
     let res: Response;
     try {
-      res = await fetch(nodeUrl(node, route), {
+      res = await nodeFetch(node)(nodeUrl(node, route), {
         method,
         headers: {
           ...nodeHeaders(node),
@@ -651,7 +656,12 @@ export class RemoteWorkerProcess extends EventEmitter {
       `/v1/agents/${encodeURIComponent(this.remoteAgentId!)}/attach`,
     ).replace(/^http/, "ws");
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url, { headers: nodeHeaders(node), maxPayload: 64 * 1024 * 1024 });
+      const agent = nodeTlsAgent(node);
+      const ws = new WebSocket(url, {
+        headers: nodeHeaders(node),
+        maxPayload: 64 * 1024 * 1024,
+        ...(agent && { agent }),
+      });
       let resumed = false;
       let settled = false;
       ws.on("error", (error) => {

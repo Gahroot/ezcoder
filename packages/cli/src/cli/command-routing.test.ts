@@ -36,6 +36,24 @@ describe("routeCliCommandInput", () => {
     expect(printHelp).toHaveBeenCalledOnce();
   });
 
+  it("lets fleet-style commands show their own usage for --help", () => {
+    for (const sub of ["fleet", "node", "goals", "validate", "cloud"] as const) {
+      const argv = ["node", "ezcoder", sub, "run", "--help"];
+      const calls: string[] = [];
+      const printHelp = vi.fn();
+      const exit = vi.fn((code: number) => {
+        throw new Error(`exit:${code}`);
+      });
+      expect(routeCliCommandInput({ argv, printHelp, exit, handlers: handlers(calls) })).toEqual({
+        kind: "handled",
+        subcommand: sub,
+      });
+      expect(calls).toEqual([sub]);
+      expect(argv).toEqual(["node", "ezcoder", "help"]);
+      expect(printHelp).not.toHaveBeenCalled();
+    }
+  });
+
   it("dispatches subcommands and strips command tokens only for modes that parse their own flags", () => {
     const calls: string[] = [];
     const sessionsArgv = ["node", "ezcoder", "sessions", "--foo"];

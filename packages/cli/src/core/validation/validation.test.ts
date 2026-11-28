@@ -121,6 +121,26 @@ describe("config", () => {
     expect(stages[1]!.command).toContain("pnpm install --frozen-lockfile && pnpm test");
   });
 
+  it("builds a workspace before testing it on a fresh clone", () => {
+    write("pnpm-lock.yaml", "");
+    write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    write("package.json", JSON.stringify({ scripts: { build: "tsc -b", test: "vitest run" } }));
+    const test = detectStages(tmp).stages.find((s) => s.name === "test")!;
+    expect(test.command).toContain("pnpm install --frozen-lockfile && pnpm build && pnpm test");
+  });
+
+  it("doesn't add a build when the test script already builds", () => {
+    write(
+      "package.json",
+      JSON.stringify({
+        workspaces: ["a"],
+        scripts: { build: "tsc", pretest: "npm run build", test: "jest" },
+      }),
+    );
+    const test = detectStages(tmp).stages.find((s) => s.name === "test")!;
+    expect(test.command).toBe("npm install && npm run test");
+  });
+
   it("prefers a compose test file with a tests service", () => {
     write("docker-compose.test.yml", "services:\n  tests:\n    build: .\n");
     write("package.json", JSON.stringify({ scripts: { test: "jest" } }));

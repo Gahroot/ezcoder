@@ -5,7 +5,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getAppPaths } from "@prestyj/core";
-import type { NodeInfo } from "./protocol.js";
+import { controllerVersion, pinnedFetch, PinnedTlsAgent } from "./client.js";
+import { FLEET_PROTOCOL, PROTOCOL_HEADER, VERSION_HEADER, type NodeInfo } from "./protocol.js";
 
 export interface FleetNodeEntry {
   name: string;
@@ -13,6 +14,8 @@ export interface FleetNodeEntry {
   url: string;
   token: string;
   labels?: string[];
+  /** Pinned SHA-256 of an https node's TLS certificate (X10). */
+  fingerprint?: string;
 }
 
 export function fleetNodesFile(): string {
@@ -29,17 +32,49 @@ export async function readFleetNodes(file = fleetNodesFile()): Promise<FleetNode
   }
   const nodes = (parsed as { nodes?: unknown })?.nodes;
   if (!Array.isArray(nodes)) return [];
-  return nodes.filter(
-    (node): node is FleetNodeEntry =>
-      !!node &&
-      typeof node.name === "string" &&
-      typeof node.url === "string" &&
-      typeof node.token === "string",
-  );
+  return nodes
+    .filter(
+      (node): node is FleetNodeEntry =>
+        !!node &&
+        typeof node.name === "string" &&
+        typeof node.url === "string" &&
+        typeof node.token === "string",
+    )
+    .map((node) => ({
+      ...node,
+      ...(typeof node.fingerprint === "string" ? { fingerprint: node.fingerprint } : {}),
+    }));
 }
 
+/**
+ * Auth plus the S3 protocol/version headers. Protocol-2 nodes refuse requests
+ * without them (426), so every direct call to a node must send these.
+ */
 export function nodeHeaders(node: FleetNodeEntry): Record<string, string> {
-  return { authorization: `Bearer ${node.token}` };
+  return {
+    authorization: `Bearer ${node.token}`,
+    [PROTOCOL_HEADER]: String(FLEET_PROTOCOL),
+    [VERSION_HEADER]: controllerVersion(),
+  };
+}
+
+const pinnedAgents = new Map<string, PinnedTlsAgent>();
+
+/** TLS agent that pins the node's certificate (https nodes paired with a fingerprint). */
+export function nodeTlsAgent(node: FleetNodeEntry): PinnedTlsAgent | undefined {
+  if (!node.fingerprint || !/^https:/i.test(node.url)) return undefined;
+  let agent = pinnedAgents.get(node.fingerprint);
+  if (!agent) {
+    agent = new PinnedTlsAgent(node.fingerprint);
+    pinnedAgents.set(node.fingerprint, agent);
+  }
+  return agent;
+}
+
+/** fetch for this node: global fetch, or a pinned one for TLS nodes (self-signed certs). */
+export function nodeFetch(node: FleetNodeEntry): typeof fetch {
+  const agent = nodeTlsAgent(node);
+  return agent ? pinnedFetch(agent) : fetch;
 }
 
 export function nodeUrl(node: FleetNodeEntry, route: string): string {
@@ -52,7 +87,7 @@ export async function probeNode(
   timeoutMs = 4_000,
 ): Promise<NodeInfo | undefined> {
   try {
-    const res = await fetch(nodeUrl(node, "/v1/info"), {
+    const res = await nodeFetch(node)(nodeUrl(node, "/v1/info"), {
       headers: nodeHeaders(node),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -100,11 +135,30 @@ export function freeAgentSlots(probed: ProbedNode): number {
   return info.slots - info.slotsUsed - pendingAgentStarts(probed.node.name);
 }
 
+/**
+ * The node can't run an agent on `provider` (it reports its logins and that
+ * provider isn't one of them). Older nodes don't report them: undefined.
+ */
+export function missingProviderProblem(
+  probed: ProbedNode,
+  provider: string | undefined,
+): string | undefined {
+  const have = probed.info?.modelProviders;
+  if (!provider || !have || have.includes(provider)) return undefined;
+  return (
+    `not signed in to ${provider} there (it has ${have.join(", ") || "no logins"}): ` +
+    `run \`ezcoder login\` on ${probed.node.name} and choose ${provider}, ` +
+    `or give the agent a model from a provider it has`
+  );
+}
+
 /** Why a probed node can't take an agent now, or undefined when it can. */
-export function agentNodeProblem(probed: ProbedNode): string | undefined {
+export function agentNodeProblem(probed: ProbedNode, provider?: string): string | undefined {
   const { info } = probed;
   if (!info) return "unreachable";
   if (!info.modelAuth) return "no model credentials (run `ezcoder login` there, or share-auth)";
+  const missing = missingProviderProblem(probed, provider);
+  if (missing) return missing;
   if (freeAgentSlots(probed) <= 0) {
     const pending = pendingAgentStarts(probed.node.name);
     return `full (${info.slotsUsed}/${info.slots} slots${pending ? `, ${pending} starting` : ""})`;
@@ -113,14 +167,22 @@ export function agentNodeProblem(probed: ProbedNode): string | undefined {
 }
 
 /** The node would take an agent once a slot frees (its only problem is being full). */
-export function agentNodeOnlyFull(probed: ProbedNode): boolean {
-  return !!probed.info && probed.info.modelAuth && freeAgentSlots(probed) <= 0;
+export function agentNodeOnlyFull(probed: ProbedNode, provider?: string): boolean {
+  return (
+    !!probed.info &&
+    probed.info.modelAuth &&
+    !missingProviderProblem(probed, provider) &&
+    freeAgentSlots(probed) <= 0
+  );
 }
 
 /** `auto`: a node with model credentials and a free slot; most free slots first, then least loaded. */
-export function pickAutoNode(probed: readonly ProbedNode[]): ProbedNode | undefined {
+export function pickAutoNode(
+  probed: readonly ProbedNode[],
+  provider?: string,
+): ProbedNode | undefined {
   return probed
-    .filter((candidate) => agentNodeProblem(candidate) === undefined)
+    .filter((candidate) => agentNodeProblem(candidate, provider) === undefined)
     .sort(
       (a, b) =>
         freeAgentSlots(b) - freeAgentSlots(a) ||
@@ -131,6 +193,8 @@ export function pickAutoNode(probed: readonly ProbedNode[]): ProbedNode | undefi
 
 export interface SelectAgentNodeOptions {
   file?: string;
+  /** Provider the agent will use; nodes not signed in to it are skipped/refused. */
+  provider?: string;
   probe?: (node: FleetNodeEntry) => Promise<NodeInfo | undefined>;
 }
 
@@ -174,21 +238,23 @@ async function tryReserveAgentNode(
     }
     const probed = { node, info: await probe(node) };
     // Decide and reserve with no await in between, so concurrent starts see it.
-    const problem = agentNodeProblem(probed);
+    const problem = agentNodeProblem(probed, options.provider);
     if (problem) {
       return {
-        waitable: agentNodeOnlyFull(probed),
+        waitable: agentNodeOnlyFull(probed, options.provider),
         error: `Machine "${machine}" can't run an agent now: ${problem}`,
       };
     }
     return { node, release: reserveAgentStart(node.name) };
   }
   const probed = await Promise.all(nodes.map(async (node) => ({ node, info: await probe(node) })));
-  const picked = pickAutoNode(probed);
+  const picked = pickAutoNode(probed, options.provider);
   if (!picked) {
-    const reasons = probed.map((p) => `${p.node.name}: ${agentNodeProblem(p)}`).join("; ");
+    const reasons = probed
+      .map((p) => `${p.node.name}: ${agentNodeProblem(p, options.provider)}`)
+      .join("; ");
     return {
-      waitable: probed.some(agentNodeOnlyFull),
+      waitable: probed.some((p) => agentNodeOnlyFull(p, options.provider)),
       error: `No paired machine can run an agent now (${reasons}).`,
     };
   }
