@@ -1,5 +1,12 @@
 # @prestyj/voice
 
+## 4.6.43
+
+### Patch Changes
+
+- @prestyj/ai@5.40.0
+- @prestyj/agent@5.40.0
+
 ## 4.6.42
 
 ### Patch Changes
