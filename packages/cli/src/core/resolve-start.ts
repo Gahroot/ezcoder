@@ -23,9 +23,8 @@ export interface ProviderAuthLookup {
 
 /**
  * True when `model` can actually authenticate. Provider-level auth isn't enough
- * for models pinned to specific credentials (`authStorageKeys`): Xiaomi's
- * `mimo-v2.6-pro-ultraspeed` needs API Credits even when the Token Plan is
- * connected, and OAuth-only Kimi models need the Kimi sign-in, not the API key.
+ * for models pinned to specific credentials (`authStorageKeys`): OAuth-only
+ * Kimi models need the Kimi sign-in, not the API key.
  */
 async function modelHasAuth(auth: ProviderAuthLookup, model: ModelInfo): Promise<boolean> {
   if (!model.authStorageKeys) return true;

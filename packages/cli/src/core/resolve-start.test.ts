@@ -89,9 +89,9 @@ describe("resolveStartOrFallback", () => {
     expect(res.provider).toBe("gemini");
   });
 
-  it("drops a saved model whose credential is missing (Xiaomi Token Plan + Ultra Speed)", async () => {
-    // Ultra Speed needs API Credits; only the Token Plan is connected. Booting
-    // with it locked the project with "Not logged in to xiaomi".
+  it("keeps Ultra Speed with only the Token Plan connected", async () => {
+    // Regression: Token Plan Pro/Max serve Ultra Speed, but it used to be
+    // dropped to the default model because only API Credits counted.
     const res = await resolveStartOrFallback(
       authKeys(["xiaomi", "openai"], ["xiaomi", "openai"]),
       ALL,
@@ -100,7 +100,7 @@ describe("resolveStartOrFallback", () => {
     );
     expect(res.loggedIn).toBe(true);
     expect(res.provider).toBe("xiaomi");
-    expect(res.model).toBe(getDefaultModel("xiaomi").id);
+    expect(res.model).toBe("mimo-v2.6-pro-ultraspeed");
   });
 
   it("keeps Ultra Speed when API Credits are connected", async () => {

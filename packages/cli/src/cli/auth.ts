@@ -124,16 +124,11 @@ export async function runLogin(): Promise<void> {
     }
 
     // Xiaomi splits API-key auth across two distinct endpoints: the Token Plan
-    // (default, current behavior) and API Credits (required for models like
-    // mimo-v2.6-pro-ultraspeed that aren't served over the Token Plan).
+    // (default) and pay-per-token API Credits.
     let xiaomiCredits = false;
     if (provider === "xiaomi") {
       const choice = (
-        await rl.question(
-          chalk.hex("#60a5fa")(
-            "Use (1) Token Plan [default] or (2) API Credits (required for UltraSpeed)? ",
-          ),
-        )
+        await rl.question(chalk.hex("#60a5fa")("Use (1) Token Plan [default] or (2) API Credits? "))
       ).trim();
       xiaomiCredits = choice === "2";
     }

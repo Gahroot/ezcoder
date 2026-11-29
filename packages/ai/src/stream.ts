@@ -77,25 +77,15 @@ providerRegistry.register("xiaomi", {
   stream: (options) => {
     // Two distinct Xiaomi access products live under different hosts:
     //   - Token Plan subscription:  token-plan-sgp.xiaomimimo.com/v1
-    //     (the default; serves mimo-v2.6-pro / mimo-v2.6-flash)
-    //   - Standard MiMo platform:   api.xiaomimimo.com/v1
-    //     (serves UltraSpeed, gated on a platform API key)
-    // UltraSpeed is ONLY on the platform host. A user logged in for Token
-    // Plan carries a stored token-plan baseUrl that would misroute it (the
-    // host replies "Not supported model"), so when UltraSpeed is the target
-    // we ignore that token-plan default and use the platform host — while
-    // still honoring an explicit non-token-plan override, so a wrong host
-    // guess remains correctable via config. Matched by suffix so each new
-    // MiMo generation's UltraSpeed SKU routes correctly without a code change.
+    //     (the default; serves Pro and Flash, plus UltraSpeed on Pro/Max plans)
+    //   - Standard MiMo platform:   api.xiaomimimo.com/v1 (API Credits)
+    // Each credential carries its own host (AuthStorage pins one on host-less
+    // Xiaomi entries), so that host is always honored. Only a caller passing no
+    // host gets the platform default for UltraSpeed, matched by suffix.
     const TOKEN_PLAN_URL = "https://token-plan-sgp.xiaomimimo.com/v1";
     const PLATFORM_URL = "https://api.xiaomimimo.com/v1";
-    let baseUrl: string;
-    if (options.model.endsWith("-ultraspeed")) {
-      baseUrl =
-        options.baseUrl && options.baseUrl !== TOKEN_PLAN_URL ? options.baseUrl : PLATFORM_URL;
-    } else {
-      baseUrl = options.baseUrl ?? TOKEN_PLAN_URL;
-    }
+    const baseUrl =
+      options.baseUrl ?? (options.model.endsWith("-ultraspeed") ? PLATFORM_URL : TOKEN_PLAN_URL);
     return streamOpenAI({ ...options, baseUrl, webSearch: false });
   },
 });

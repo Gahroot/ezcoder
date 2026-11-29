@@ -493,6 +493,33 @@ describe("AuthStorage — Xiaomi dual credential (Token Plan vs. API Credits)", 
     ).toBe("tp-key");
   });
 
+  it("pins each Xiaomi credential saved without a baseUrl to its own host", async () => {
+    // Regression: a legacy host-less Token Plan entry sent UltraSpeed to the
+    // API Credits host (the transport's host-less default), which rejects it.
+    const storage = await makeStorage();
+    await storage.setCredentials("xiaomi", {
+      accessToken: "tp-key",
+      refreshToken: "",
+      expiresAt: Date.now() + 1_000_000,
+    });
+    await storage.setCredentials(XIAOMI_CREDITS_KEY, {
+      accessToken: "credits-key",
+      refreshToken: "",
+      expiresAt: Date.now() + 1_000_000,
+    });
+    const tokenPlan = await storage.resolveCredentials("xiaomi", {
+      storageKeys: ["xiaomi", XIAOMI_CREDITS_KEY],
+    });
+    expect(tokenPlan.baseUrl).toBe("https://token-plan-sgp.xiaomimimo.com/v1");
+    expect((await storage.resolveCredentials("xiaomi")).baseUrl).toBe(
+      "https://token-plan-sgp.xiaomimimo.com/v1",
+    );
+    const credits = await storage.resolveCredentials("xiaomi", {
+      storageKeys: [XIAOMI_CREDITS_KEY],
+    });
+    expect(credits.baseUrl).toBe("https://api.xiaomimimo.com/v1");
+  });
+
   it("resolveCredentials throws NotLoggedInError when none of the requested storageKeys are configured", async () => {
     const storage = await makeStorage();
     await expect(

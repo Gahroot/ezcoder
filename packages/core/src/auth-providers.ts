@@ -202,7 +202,7 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
       },
       {
         key: XIAOMI_CREDITS_KEY,
-        label: "API Credits (required for UltraSpeed)",
+        label: "API Credits",
         baseUrl: "https://api.xiaomimimo.com/v1",
       },
     ],

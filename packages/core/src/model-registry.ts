@@ -73,8 +73,8 @@ export interface ModelInfo {
    *   - `mimo-v2.6-pro` / `mimo-v2.6-flash`: `["xiaomi", XIAOMI_CREDITS_KEY]` —
    *     prefer the Token Plan, fall back to API Credits (API Credits serves
    *     every MiMo model, so a Credits-only user still reaches these).
-   *   - `mimo-v2.6-pro-ultraspeed`: `[XIAOMI_CREDITS_KEY]` only — not served
-   *     over the Token Plan endpoint, so there's no fallback to it.
+   *   - `mimo-v2.6-pro-ultraspeed`: same order — Token Plan Pro/Max serve it
+   *     (limited-time, since 2026-11-19), and API Credits serve it on any plan.
    *   - every Gemini model: `[GEMINI_API_KEY, "gemini"]` — an AI Studio API key
    *     first (the user chose to pay per token, and Code Assist OAuth now
    *     refuses personal accounts), then the Code Assist OAuth login.
@@ -125,11 +125,11 @@ const CLAUDE_FABLE_FAST_BILLING: ModelBilling = {
   standardModel: "claude-fable-5-2",
 };
 
-/** MiMo UltraSpeed: API Credits only, billed per token, never the Token Plan. */
+/** MiMo UltraSpeed: Token Plan Pro/Max for a limited time, else per-token API Credits. */
 const XIAOMI_ULTRASPEED_BILLING: ModelBilling = {
-  label: "bills API Credits",
+  label: "may bill API Credits",
   detail:
-    "UltraSpeed runs only on your Xiaomi API Credits, billed per token at a higher rate than MiMo-V2.6-Pro, never on the Token Plan.",
+    "UltraSpeed is included in Token Plan Pro and Max for a limited time; otherwise it bills your Xiaomi API Credits per token at a higher rate than MiMo-V2.6-Pro.",
   paid: true,
   standardModel: "mimo-v2.6-pro",
 };
@@ -858,14 +858,12 @@ export const MODELS: ModelInfo[] = [
     authStorageKeys: ["xiaomi", XIAOMI_CREDITS_KEY],
   },
   // UltraSpeed: Pro-grade quality at much lower latency, premium-priced for
-  // the throughput gain. API-only — not served over the Token Plan endpoint,
-  // so credentials resolve from the distinct API Credits key only (see the
-  // authStorageKeys doc). The Token Plan host rejects it with "Not supported
-  // model" — the known-model/wrong-host reply — where an invented id gets
-  // "Unsupported model", which is how this id was confirmed without a
-  // Credits key. Attachments can't be probed directly for the same reason, so
-  // this entry tracks the rest of the V2.6 series ("full modality across the
-  // series") and mirrors Pro's verified image+video surface.
+  // the throughput gain. Xiaomi's platform changelog V2.2.3 (2026-11-19) adds it
+  // to Token Plan Pro and Max for a limited time, so it prefers the Token Plan
+  // like Pro and falls back to API Credits (Lite plans still need Credits).
+  // Billing stays `paid` because the Credits path, and the plan once the
+  // promotion ends, spend real money. Attachments mirror Pro's verified
+  // image+video surface ("full modality across the series").
 
   {
     id: "mimo-v2.6-pro-ultraspeed",
@@ -879,7 +877,7 @@ export const MODELS: ModelInfo[] = [
     maxVideoBytes: 36 * 1024 * 1024,
     costTier: "high",
     maxThinkingLevel: "high",
-    authStorageKeys: [XIAOMI_CREDITS_KEY],
+    authStorageKeys: ["xiaomi", XIAOMI_CREDITS_KEY],
     billing: XIAOMI_ULTRASPEED_BILLING,
   },
   // ── DeepSeek ───────────────────────────────────────────
@@ -1224,7 +1222,7 @@ export function withoutPaidTier(modelId: string): string {
  * provider id (one credential per provider). Models with `authStorageKeys`
  * set (currently only Xiaomi) can prefer one endpoint and fall back to
  * another — e.g. `mimo-v2.6-pro` prefers the Token Plan but falls back to API
- * Credits, while the API-only `mimo-v2.6-pro-ultraspeed` has no fallback.
+ * Credits.
  */
 export function getAuthStorageKeys(provider: Provider, modelId: string): string[] {
   const model = getAllModels().find((m) => m.id === modelId && m.provider === provider);

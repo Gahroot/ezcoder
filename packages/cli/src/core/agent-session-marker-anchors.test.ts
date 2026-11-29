@@ -107,8 +107,8 @@ afterEach(async () => {
 
 describe("AgentSession resume without the session model's credential", () => {
   it("still opens the conversation when the model's login is missing", async () => {
-    // Regression: picking Xiaomi Ultra Speed (API Credits only) with just the
-    // Token Plan connected made the old session unopenable — resume threw
+    // Regression: resuming a Xiaomi Ultra Speed session with no Xiaomi
+    // login made the old session unopenable — resume threw
     // "Not logged in to xiaomi" before the user could switch models.
     const { AgentSession } = await import("./agent-session.js");
     const session = new AgentSession({

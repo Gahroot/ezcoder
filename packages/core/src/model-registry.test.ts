@@ -125,7 +125,7 @@ describe("model registry invariants", () => {
   });
 
   it("treats MiMo UltraSpeed as real money and strips it back to MiMo-V2.6-Pro", () => {
-    // UltraSpeed only runs on pay-per-token API Credits, never the Token Plan.
+    // The Token Plan only covers it on Pro/Max for a limited time; Credits pay per token.
     expect(isPaidModel("mimo-v2.6-pro-ultraspeed")).toBe(true);
     expect(withoutPaidTier("mimo-v2.6-pro-ultraspeed")).toBe("mimo-v2.6-pro");
     expect(isPaidModel("mimo-v2.6-pro")).toBe(false);
@@ -603,9 +603,13 @@ describe("model registry context windows", () => {
     expect(getAuthStorageKey("xiaomi", "mimo-v2.6-pro")).toBe("xiaomi");
   });
 
-  it("mimo-v2.6-pro-ultraspeed is API-Credits only, with no Token Plan fallback", () => {
-    expect(getAuthStorageKeys("xiaomi", "mimo-v2.6-pro-ultraspeed")).toEqual([XIAOMI_CREDITS_KEY]);
-    expect(getAuthStorageKey("xiaomi", "mimo-v2.6-pro-ultraspeed")).toBe(XIAOMI_CREDITS_KEY);
+  it("mimo-v2.6-pro-ultraspeed prefers the Token Plan and falls back to API Credits", () => {
+    // Token Plan Pro/Max serve UltraSpeed since 2026-11-19 (platform changelog V2.2.3).
+    expect(getAuthStorageKeys("xiaomi", "mimo-v2.6-pro-ultraspeed")).toEqual([
+      "xiaomi",
+      XIAOMI_CREDITS_KEY,
+    ]);
+    expect(getAuthStorageKey("xiaomi", "mimo-v2.6-pro-ultraspeed")).toBe("xiaomi");
   });
 
   it("registers a Code Assist-supported Gemini default", () => {

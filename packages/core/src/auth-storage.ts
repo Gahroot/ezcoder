@@ -18,7 +18,7 @@ import {
 } from "./claude-code/runtime.js";
 import { LOCAL_NO_API_KEY } from "@prestyj/ai";
 import { detectMiniMaxBaseUrl } from "./minimax-region.js";
-import { detectXiaomiTokenPlanBaseUrl } from "./xiaomi-region.js";
+import { XIAOMI_TOKEN_PLAN_BASE_URLS, detectXiaomiTokenPlanBaseUrl } from "./xiaomi-region.js";
 
 type AuthData = Record<string, OAuthCredentials>;
 
@@ -114,12 +114,26 @@ export function providerStorageKeys(provider: string): string[] {
 /**
  * Storage key for the Xiaomi API Credits credential (`https://api.xiaomimimo.com/v1`).
  * Kept distinct from the `xiaomi` Token Plan entry (`token-plan-sgp.xiaomimimo.com`)
- * so a user can configure BOTH — `mimo-v2.6-pro-ultraspeed` is API Credits-only,
- * while `mimo-v2.6-pro`/`mimo-v2.6-flash` prefer the Token Plan but fall back to API
- * Credits when only that's configured. Which key(s) a model tries, and in what
+ * so a user can configure BOTH — every MiMo model (`mimo-v2.6-pro`, `-flash`, and
+ * `-pro-ultraspeed`, which Token Plan Pro/Max serve) prefers the Token Plan and
+ * falls back to API Credits when only that's configured. Which key(s) a model tries, and in what
  * order, is decided per-model via `getAuthStorageKeys()` in model-registry.ts.
  */
 export const XIAOMI_CREDITS_KEY = "xiaomi-credits";
+
+const XIAOMI_CREDITS_BASE_URL = "https://api.xiaomimimo.com/v1";
+
+/**
+ * Pin a host on a Xiaomi credential saved without one (older logins). The
+ * transport can't tell which key a host-less credential came from, and it
+ * defaults UltraSpeed to the API Credits host, where a Token Plan key fails.
+ */
+function withXiaomiHost(key: string, creds: OAuthCredentials): OAuthCredentials {
+  if (creds.baseUrl) return creds;
+  if (key === "xiaomi") return { ...creds, baseUrl: XIAOMI_TOKEN_PLAN_BASE_URLS[0] };
+  if (key === XIAOMI_CREDITS_KEY) return { ...creds, baseUrl: XIAOMI_CREDITS_BASE_URL };
+  return creds;
+}
 
 /**
  * Storage key for a Gemini API key (Google AI Studio, billed per token), served
@@ -709,7 +723,7 @@ export class AuthStorage {
             ...(opts.rejectedToken !== undefined ? { rejectedToken: opts.rejectedToken } : {}),
           });
         }
-        return creds;
+        return withXiaomiHost(key, creds);
       }
       throw new NotLoggedInError(provider);
     }
@@ -786,7 +800,7 @@ export class AuthStorage {
     // set — they refresh below.
     if (STATIC_API_KEY_PROVIDERS.has(provider)) {
       if (provider === "minimax" && !creds.baseUrl) return await this.withMiniMaxRegion(creds);
-      return creds;
+      return withXiaomiHost(provider, creds);
     }
 
     // Return if not expired (with a safety skew) and not force-refreshing

@@ -275,7 +275,7 @@ pub(crate) const AUTH_PROVIDERS: &[ProviderMeta] = &[
             },
             ApiKeyVariant {
                 key: "xiaomi-credits",
-                label: "API Credits (required for UltraSpeed)",
+                label: "API Credits",
                 base_url: Some("https://api.xiaomimimo.com/v1"),
             },
         ],

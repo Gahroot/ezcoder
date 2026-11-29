@@ -101,16 +101,17 @@ describe("xiaomi host routing", () => {
     expect(routedBaseUrl("mimo-v2.6-flash")).toBe(TOKEN_PLAN);
   });
 
-  it("sends any UltraSpeed model to the platform host, which alone serves it", () => {
+  it("defaults a host-less UltraSpeed credential to the platform host", () => {
     expect(routedBaseUrl("mimo-v2.6-pro-ultraspeed")).toBe(PLATFORM);
     // Suffix-matched, so a future generation's SKU routes without a code change.
     expect(routedBaseUrl("mimo-v2.7-pro-ultraspeed")).toBe(PLATFORM);
   });
 
-  it("overrides a stored Token Plan baseUrl for UltraSpeed rather than misrouting it", () => {
-    // A Token Plan login persists that host on the credential. Sending
-    // UltraSpeed there earns "Not supported model", so the default is ignored.
-    expect(routedBaseUrl("mimo-v2.6-pro-ultraspeed", TOKEN_PLAN)).toBe(PLATFORM);
+  it("keeps UltraSpeed on the Token Plan host for a Token Plan login", () => {
+    // Regression: Token Plan Pro/Max now serve UltraSpeed, but the old routing
+    // forced it to the platform host, where a Token Plan key is rejected.
+    expect(routedBaseUrl("mimo-v2.6-pro-ultraspeed", TOKEN_PLAN)).toBe(TOKEN_PLAN);
+    expect(routedBaseUrl("mimo-v2.6-pro-ultraspeed", PLATFORM)).toBe(PLATFORM);
   });
 
   it("still honors an explicit non-Token-Plan override so a bad host stays fixable", () => {
