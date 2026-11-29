@@ -17,6 +17,15 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.100.0",
+    date: "2026-11-29",
+    items: [
+      "Your machines now share the work on their own. A machine that's short of memory or already flat out stops taking new jobs until it calms down, and your own computer gets the same protection, so it stays responsive.",
+      "I learn how long each kind of job takes, so the longest work starts first and the whole batch finishes sooner. When this computer is already running 8 helpers, the next one starts on a free machine instead of failing.",
+      "New `ezcoder fleet report` shows what ran where, how long work waited, what a machine dropping out cost you, and plain advice on whether another machine would help.",
+    ],
+  },
+  {
     version: "0.99.3",
     date: "2026-11-29",
     items: [
