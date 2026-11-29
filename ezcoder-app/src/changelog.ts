@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.99.3",
+    date: "2026-11-29",
+    items: [
+      "Your Xiaomi Token Plan now unlocks `MiMo-V2.6-Pro-UltraSpeed`. Xiaomi added it to the `Pro` and `Max` plans for a limited time, so I use your plan key first and only reach for API Credits if that's all you have. Older logins work too: I send every key to the right place automatically.",
+    ],
+  },
+  {
     version: "0.99.2",
     date: "2026-11-28",
     items: [
