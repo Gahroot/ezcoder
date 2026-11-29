@@ -9,6 +9,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { withFileLock } from "@prestyj/core";
+import { longestFirst, ProfileStore, runSeconds, stageProfileKey } from "../fleet/profiles.js";
 import { fits, loadBackends } from "./backends.js";
 import { CLOUD_LIMIT_SUMMARY } from "./cloud-backend.js";
 import { BILLING_SUMMARY } from "./github-actions-backend.js";
@@ -153,6 +154,8 @@ export class ValidationService {
   private timer: NodeJS.Timeout | undefined;
   private ticking: Promise<void> | undefined;
   private keepAlive = false;
+  /** Learned run time and memory per stage (<dir>/profiles.json). */
+  readonly profiles: ProfileStore;
   /** Backend problems found while loading the registry. */
   problems: string[] = [];
   /** Start the poll loop when work is queued; short-lived commands turn this off. */
@@ -161,6 +164,7 @@ export class ValidationService {
   constructor(opts: ValidationServiceOptions = {}) {
     this.dir = opts.dir ?? defaultValidationDir();
     this.store = new JobStore(this.dir);
+    this.profiles = new ProfileStore(this.dir);
     this.exec = opts.exec ?? defaultExec;
     this.pollMs = opts.pollMs ?? 20_000;
     this.offlineWarnMs = (opts.offlineWarnMinutes ?? 10) * 60_000;
@@ -635,6 +639,15 @@ export class ValidationService {
           if (r.state === "running") patch.startedAt = nowIso();
           if (isTerminal(r.state)) {
             patch.finishedAt = nowIso();
+            if (r.peakMemoryGb) patch.peakMemoryGb = r.peakMemoryGb;
+            const seconds = runSeconds(j.startedAt ?? j.dispatchedAt, patch.finishedAt);
+            if ((r.state === "passed" || r.state === "failed") && seconds !== undefined) {
+              this.profiles.record(stageProfileKey(j.repo ?? j.project, j.stage), {
+                seconds,
+                ...(r.peakMemoryGb && { memoryGb: r.peakMemoryGb }),
+                ...(j.machine && { node: j.machine }),
+              });
+            }
             if (j.run === "local" && !j.dirty && (await this.movedSince(j))) patch.dirty = true;
             if (r.state === "failed" && b.runs === "remote") {
               patch.summary = await this.failureSummary(b, j, r.summary);
@@ -683,7 +696,7 @@ export class ValidationService {
       }
     }
 
-    // Dispatch queued jobs into free slots, oldest first.
+    // Dispatch queued jobs into free slots (longest expected first, else oldest first).
     jobs = await this.store.read();
     // Cloud overflow is extra capacity: it doesn't count against the cap, and
     // once the cap is reached a job may still go to the cloud.
@@ -695,7 +708,12 @@ export class ValidationService {
     const targets: Target[] = queued.length ? await this.availableTargets() : [];
     const cloudTargets = targets.filter((t) => t.backend.kind === "cloud");
     const cap = this.capacityOf(targets);
-    for (const j of queued) {
+    // Longest expected stage first (learned run times): the whole run finishes sooner.
+    const ordered = longestFirst(
+      queued,
+      (x) => this.profiles.expected(stageProfileKey(x.repo ?? x.project, x.stage))?.seconds,
+    );
+    for (const j of ordered) {
       const atCap = inFlight >= cap;
       if (atCap && !cloudTargets.length) break;
       const t = atCap ? chooseTarget(j, cloudTargets, jobs) : chooseTarget(j, targets, jobs);

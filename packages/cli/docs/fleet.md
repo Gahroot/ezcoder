@@ -44,9 +44,11 @@ once and says why.
 
 ## Capacity
 
-Each node has a number of **slots**, and they are the only limit on it. One pool
+Each node has a number of **slots**: the most work it takes at once. One pool
 of slots is shared by every kind of work sent there: fleet jobs, validation
-stages, helper agents and Goal workers. Services don't take slots.
+stages, helper agents and Goal workers. Services don't take slots. Under real
+memory or CPU pressure a node takes less than its slots (see
+[Automatic compute](#automatic-compute)).
 
 - The default is `max(1, min(cpus / 2, memoryGb / 2))`, so a 16-core 32 GB box
   gets 8.
@@ -67,6 +69,44 @@ stages, helper agents and Goal workers. Services don't take slots.
 Jobs that fit a cloud sandbox (Linux, up to 4 CPUs / 16 GB, no secrets, GPU or
 artifacts) overflow to Claude Code cloud when no node has room. See
 [cloud.md](cloud.md).
+
+## Automatic compute
+
+You never have to say where work runs. Agents ask for "run the tests" or "start
+a worker" and the schedulers pick the machine; nothing about machines goes into
+the agent's prompt or tools.
+
+- **Self-tuning slots.** A node takes no new job, agent or Goal worker while its
+  free memory is under a reserve (8% of memory, 1 to 4 GB) or its CPUs are
+  overloaded (load above 1.5 per core). Running work is never touched. The new
+  work stays queued and starts once the pressure eases, so light jobs run side
+  by side up to the slot count and heavy ones (a test runner that fills every
+  core) run fewer at a time. The node's own user always wins over fleet work.
+  `ezcoder fleet nodes` shows "taking no new work right now: …" with the reason.
+  Tune it on the node: `ezcoder node config --auto-slots off`,
+  `--reserve-memory-gb N`, `--max-load N`.
+- **This computer is protected too.** Local validation stages hold back while
+  this computer is short of memory or overloaded (one always runs, so pinned
+  local work never waits forever). `"protectLocal": false` in
+  `~/.ezcoder/validation/backends.json` turns that off.
+- **Learning.** Every finished job and fleet-placed stage records how long it
+  ran and, on 5.40+ nodes, the most memory it used
+  (`~/.ezcoder/fleet/profiles.json`, `~/.ezcoder/validation/profiles.json`).
+  When slots are short, the longest known work starts first, so a batch
+  finishes sooner. Work that used a lot of memory goes first to a node with
+  that much free. `ezcoder fleet status` shows "(usually ~3 min)" for queued
+  and running jobs.
+- **Agent overflow.** When this computer already runs its 8 helper agents, the
+  next one starts on a paired node that is signed in to the same provider and
+  has a free slot, if the code is pushed. Otherwise you get the usual limit
+  error. Its edits come back here as with any remote agent.
+- **Recovery.** Work on a machine that stops answering for 3 minutes moves to
+  another machine (deploys and custom jobs without `"retry": true` excepted).
+- **Report.** `ezcoder fleet report [--since 7d] [--json]` shows what ran
+  where, how busy each machine was, how long work waited for a slot, what
+  machine failures cost, the longest kinds of work, and advice drawn only from
+  those numbers (for example "another machine would cut the wait" when work
+  waited while every machine was at least 70% busy).
 
 ## Pairing
 

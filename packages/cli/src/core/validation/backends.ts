@@ -22,6 +22,11 @@ export interface BackendsFile {
   maxConcurrent?: number;
   /** Concurrent local stages. */
   localMaxConcurrent?: number;
+  /**
+   * Hold back extra local stages while this computer is short of memory or
+   * its CPUs are overloaded (one always runs). Default on; false turns it off.
+   */
+  protectLocal?: boolean;
   backends?: Array<GitHubActionsBackendConfig | NodeBackendConfig>;
   /**
    * Use every paired fleet node (~/.ezcoder/fleet/nodes.json) as a pool
@@ -92,7 +97,11 @@ export function loadBackends(
   const file = readBackendsFile(dir);
   const problems: string[] = [];
   const backends: ValidationBackend[] = [
-    new LocalBackend(path.join(dir, "logs"), file.localMaxConcurrent ?? DEFAULT_LOCAL_SLOTS),
+    new LocalBackend(
+      path.join(dir, "logs"),
+      file.localMaxConcurrent ?? DEFAULT_LOCAL_SLOTS,
+      file.protectLocal === false ? () => undefined : undefined,
+    ),
   ];
   for (const cfg of file.backends ?? []) {
     if (cfg.kind === "github-actions" && cfg.id && cfg.repo && cfg.workflow) {

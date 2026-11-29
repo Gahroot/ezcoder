@@ -26,6 +26,7 @@ import { DEFAULT_CACHE_CAP_GB, DEFAULT_GC_DAYS, startGcSweeper } from "../core/f
 import { detectPlatform } from "../core/fleet/node/info.js";
 import { isTerminalJob } from "../core/fleet/node/jobs.js";
 import { localNodeFetch } from "../core/fleet/node/local-client.js";
+import { DEFAULT_MAX_LOAD, defaultReserveMemoryGb } from "../core/fleet/node/pressure.js";
 import { startNodeServer } from "../core/fleet/node/server.js";
 import { loadTlsFiles } from "../core/fleet/node/tls.js";
 import { formatUninstall, loginServiceFile, uninstallNode } from "../core/fleet/node/uninstall.js";
@@ -56,6 +57,8 @@ const HELP = `ezcoder node — run this machine as an EZCODER fleet node
   pair [--code]                                           print the pairing string (or a short code + QR)
   rotate-token                                            new token, new pairing string; the old one stops working
   config [--slots N] [--gc-days N] [--cache-cap-gb N]     show or change settings (a running node picks them up)
+         [--auto-slots on|off] [--reserve-memory-gb N]     self-tuning: take no new work under memory/CPU pressure
+         [--max-load N]                                    (default on; keeps 8% memory, load limit 1.5/core)
   secret set NAME | list | rm NAME                         deploy secrets (value read from stdin)
   install                                                 run 'node serve' at login (systemd --user / launchd)
   uninstall [--purge]                                     remove the login service (--purge: and the data folder)
@@ -458,9 +461,33 @@ function cmdConfig(args: string[], dataDir: string): void {
   if (slots !== undefined) cfg.slots = slots;
   if (gcDays !== undefined) cfg.gcDays = gcDays;
   if (cacheCapGb !== undefined) cfg.cacheCapGb = cacheCapGb;
-  const changed = slots !== undefined || gcDays !== undefined || cacheCapGb !== undefined;
+  const autoRaw = flag(args, "--auto-slots");
+  let autoSlots: boolean | undefined;
+  if (autoRaw !== undefined) {
+    if (!/^(on|off|true|false)$/i.test(autoRaw)) throw new Error("--auto-slots must be on or off");
+    autoSlots = /^(on|true)$/i.test(autoRaw);
+    if (autoSlots) delete cfg.autoSlots;
+    else cfg.autoSlots = false;
+  }
+  const reserve = numFlag(args, "--reserve-memory-gb");
+  if (reserve !== undefined) cfg.reserveMemoryGb = reserve;
+  const maxLoad = numFlag(args, "--max-load");
+  if (maxLoad !== undefined) cfg.maxLoad = maxLoad;
+  const changed =
+    slots !== undefined ||
+    gcDays !== undefined ||
+    cacheCapGb !== undefined ||
+    autoSlots !== undefined ||
+    reserve !== undefined ||
+    maxLoad !== undefined;
   if (changed) writeNodeConfig(cfg);
+  const total = os.totalmem() / 1024 ** 3;
   out(`slots         ${cfg.slots}`);
+  out(
+    `auto-slots    ${cfg.autoSlots === false ? "off (only slots limits work)" : "on (no new work under memory or CPU pressure)"}`,
+  );
+  out(`reserve-memory-gb ${cfg.reserveMemoryGb ?? defaultReserveMemoryGb(total)}`);
+  out(`max-load      ${cfg.maxLoad ?? DEFAULT_MAX_LOAD}`);
   out(`gc-days       ${cfg.gcDays ?? DEFAULT_GC_DAYS}`);
   out(`cache-cap-gb  ${cfg.cacheCapGb ?? DEFAULT_CACHE_CAP_GB}`);
   if (changed)

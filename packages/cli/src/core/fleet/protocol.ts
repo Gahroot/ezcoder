@@ -64,6 +64,11 @@ export interface NodeInfo extends HelloResponse {
   /** Max concurrent jobs + agents (services don't take slots). */
   slots: number;
   slotsUsed: number;
+  /**
+   * Self-tuning slots (5.40+): why the node takes no new slot work right now
+   * (low memory, overloaded CPUs) even with slots free. Absent = no pressure.
+   */
+  pressure?: string;
   /** Has its own model credentials (ezcoder login done or shared). */
   modelAuth: boolean;
   /** Providers the node is signed in to (added in 5.40; absent on older nodes). */
@@ -169,6 +174,8 @@ export interface JobStatus {
   logTruncated?: boolean;
   /** Why a job is still waiting on the node, e.g. "waiting for a free slot" (A6). */
   waitingReason?: string;
+  /** Highest memory the job's processes used, GB (5.40+; host jobs on Linux/macOS). */
+  peakMemoryGb?: number;
 }
 
 // GET /v1/jobs/:id -> JobStatus

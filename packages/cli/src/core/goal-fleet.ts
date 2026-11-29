@@ -159,6 +159,7 @@ function nodeProblem(
   if (info.dockerOnly) return "it only takes Docker work (`node serve --docker-only`)";
   if (purpose === "worker") return agentNodeProblem({ node, info });
   if (info.slotsUsed >= info.slots) return `full (${info.slotsUsed}/${info.slots} slots)`;
+  if (info.pressure) return `busy: ${info.pressure}`;
   return undefined;
 }
 

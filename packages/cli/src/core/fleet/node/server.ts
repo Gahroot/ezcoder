@@ -47,6 +47,7 @@ import { createOpsRouteModule, type OpsRouteOptions } from "./ops-routes.js";
 import { createPairCodeRoute } from "./pair-code-route.js";
 import { ServiceManager } from "./services.js";
 import { StateStore } from "./state.js";
+import { PressureGauge, type PressureReading } from "./pressure.js";
 import { createNodeListener } from "./tls.js";
 import { prepareWorkspace } from "./workspace.js";
 import { createGoalHostRouteModule, GOAL_HOST_FEATURE, isGoalHostModule } from "./goals.js";
@@ -56,6 +57,8 @@ export const MAX_BODY_BYTES = 64 * 1024 * 1024;
 
 export interface NodeServerOptions {
   config: NodeConfig;
+  /** Memory/load reading for self-tuning slots (tests inject one). */
+  pressureReading?: () => PressureReading;
   exec?: NodeExec;
   /** Route modules; when omitted, ./agents.js is loaded if it exists. */
   modules?: NodeRouteModule[];
@@ -120,14 +123,24 @@ export interface NodeServer {
   close(): Promise<void>;
 }
 
-class Slots implements SlotTable {
+export class Slots implements SlotTable {
   private owners = new Set<string>();
-  constructor(private readonly max: () => number) {}
+  constructor(
+    private readonly max: () => number,
+    /** Self-tuning slots: why no new work may start now (pressure.ts). */
+    private readonly pressure: () => string | undefined = () => undefined,
+  ) {}
   acquire(owner: string, force = false): boolean {
     if (this.owners.has(owner)) return true;
-    if (!force && this.owners.size >= this.max()) return false;
+    if (!force && (this.owners.size >= this.max() || this.pressure())) return false;
     this.owners.add(owner);
     return true;
+  }
+  /** Why acquire() refuses right now. */
+  whyFull(): string {
+    if (this.owners.size >= this.max()) return "all slots are busy";
+    const p = this.pressure();
+    return p ? `busy: ${p}` : "all slots are busy";
   }
   release(owner: string): void {
     this.owners.delete(owner);
@@ -248,7 +261,15 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
   const log = opts.log ?? ((m: string) => process.stderr.write(`[ezcoder node] ${m}\n`));
   fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
 
-  const slots = new Slots(() => config.slots);
+  const gauge = new PressureGauge(opts.pressureReading ?? machineSnapshot, () => ({
+    autoSlots: config.autoSlots,
+    reserveMemoryGb: config.reserveMemoryGb,
+    maxLoad: config.maxLoad,
+  }));
+  const slots = new Slots(
+    () => config.slots,
+    () => gauge.reason(),
+  );
   const state = new StateStore(config.dataDir);
   const dockerProbe = new Probe(opts.dockerAvailable ?? (() => dockerAvailable(exec)), 30_000);
   const platform = detectPlatform();
@@ -270,6 +291,7 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
     state,
     // One pool for every kind of work: jobs, agents, goal-hosted work.
     acquireSlot: (owner, force) => slots.acquire(owner, force),
+    slotBusyReason: () => slots.whyFull(),
     releaseSlot: (owner) => slots.release(owner),
     prepareWorkspace: (kind, id, source) =>
       prepareWorkspace({ dataDir: config.dataDir, kind, id, source, exec }),
@@ -357,6 +379,9 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
       config.slots = fresh.slots;
       log(`slots now ${config.slots}`);
     }
+    config.autoSlots = fresh.autoSlots;
+    config.reserveMemoryGb = fresh.reserveMemoryGb;
+    config.maxLoad = fresh.maxLoad;
     // `serve --docker-only` stays on for this run whatever node.json says.
     const dockerOnly = startedDockerOnly || fresh.dockerOnly === true;
     if (dockerOnly !== !!config.dockerOnly) config.dockerOnly = dockerOnly;
@@ -421,6 +446,7 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
       labels,
       slots: config.slots,
       slotsUsed: slots.used,
+      ...(slots.used < config.slots && gauge.reason() && { pressure: gauge.reason() }),
       modelAuth: providers.length > 0,
       modelProviders: providers,
       jobs: jobs.list(),

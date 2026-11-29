@@ -196,7 +196,7 @@ describe("ValidationService", () => {
     const svc = new ValidationService({
       dir: path.join(tmp, "state"),
       exec: execWithFakeGh(calls),
-      backends: [new LocalBackend(path.join(tmp, "state", "logs")), fake],
+      backends: [new LocalBackend(path.join(tmp, "state", "logs"), 2, () => undefined), fake],
       pollMs: 60_000,
     });
     const sha = git(repo, "rev-parse", "HEAD");
@@ -367,7 +367,7 @@ describe("ValidationService", () => {
     const svc = new ValidationService({
       dir: path.join(tmp, "state"),
       exec: execWithFakeGh([]),
-      backends: [new LocalBackend(path.join(tmp, "state", "logs"))],
+      backends: [new LocalBackend(path.join(tmp, "state", "logs"), 2, () => undefined)],
       pollMs: 60_000,
     });
     const r = await svc.enqueue(repo);
@@ -1025,5 +1025,35 @@ describe("tick while a pass is running", () => {
     await Promise.all([first, second]);
     expect(passes).toBe(2);
     svc.stop();
+  });
+});
+
+describe("protect this computer (local pressure)", () => {
+  it("holds back extra local stages under pressure but always lets one run", async () => {
+    let pressure: string | undefined = "CPUs overloaded (load 3 per core, limit 1.5)";
+    const local = new LocalBackend(path.join(tmp, "logs"), 3, () => pressure);
+    const targets = await listTargets([local]);
+    const pinned = (o: Partial<ValidationJob> = {}) =>
+      qjob({ run: "local", backend: "local", ...o });
+    expect((chooseTarget(pinned(), targets, []) as { key: string }).key).toBe("local");
+    const running = [pinned({ state: "running" })];
+    expect(chooseTarget(pinned(), targets, running)).toBeUndefined();
+    pressure = undefined;
+    expect((chooseTarget(pinned(), targets, running) as { key: string }).key).toBe("local");
+  });
+
+  it("protectLocal: false turns it off", async () => {
+    fs.mkdirSync(path.join(tmp, "vd"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "vd", "backends.json"),
+      JSON.stringify({ protectLocal: false, fleetNodes: false, cloud: false }),
+    );
+    const { loadBackends } = await import("./backends.js");
+    const local = loadBackends(path.join(tmp, "vd"), async () => ({
+      code: 0,
+      stdout: "",
+      stderr: "",
+    })).backends[0] as LocalBackend;
+    expect(local.pressure()).toBeUndefined();
   });
 });

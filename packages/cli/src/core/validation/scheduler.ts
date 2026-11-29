@@ -126,6 +126,8 @@ export function loadOf(t: Target, jobs: readonly ValidationJob[]): TargetLoad {
 function hasRoom(t: Target, job: ValidationJob, jobs: readonly ValidationJob[]): boolean {
   const l = loadOf(t, jobs);
   if (l.used >= t.slots) return false;
+  // This computer under pressure: no extra local stage (one always may run).
+  if (l.used > 0 && t.backend.pressure?.()) return false;
   const need = job.resources;
   if (need?.cpus && t.capacity?.cpus !== undefined && l.reservedCpus + need.cpus > t.capacity.cpus)
     return false;

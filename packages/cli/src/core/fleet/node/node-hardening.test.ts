@@ -294,3 +294,103 @@ describe.skipIf(process.platform === "win32")("node hardening", () => {
     expect(diff.ignoredChanged).toEqual(["build.log"]);
   });
 });
+
+describe("self-tuning slots (pressure)", () => {
+  it("refuses new work under low memory or overloaded CPUs, never below running work", async () => {
+    const { pressureReason, defaultReserveMemoryGb, PressureGauge } = await import("./pressure.js");
+    expect(defaultReserveMemoryGb(8)).toBe(1);
+    expect(defaultReserveMemoryGb(32)).toBe(2.6);
+    expect(defaultReserveMemoryGb(128)).toBe(4);
+    expect(pressureReason({ memoryGb: 32, memoryFreeGb: 20, load: 0.5 })).toBeUndefined();
+    expect(pressureReason({ memoryGb: 32, memoryFreeGb: 2, load: 0.5 })).toMatch(/low memory/);
+    expect(pressureReason({ memoryGb: 32, memoryFreeGb: 20, load: 2 })).toMatch(/CPUs overloaded/);
+    expect(
+      pressureReason({ memoryGb: 32, memoryFreeGb: 2, load: 2 }, { autoSlots: false }),
+    ).toBeUndefined();
+    expect(
+      pressureReason(
+        { memoryGb: 32, memoryFreeGb: 2, load: 2 },
+        { reserveMemoryGb: 1, maxLoad: 3 },
+      ),
+    ).toBeUndefined();
+    let reads = 0;
+    let t = 0;
+    const g = new PressureGauge(
+      () => (reads++, { memoryGb: 32, memoryFreeGb: 1, load: 0 }),
+      () => ({}),
+      2000,
+      () => t,
+    );
+    expect(g.reason()).toMatch(/low memory/);
+    g.reason();
+    expect(reads).toBe(1);
+    t = 2500;
+    g.reason();
+    expect(reads).toBe(2);
+  });
+
+  it("Slots holds back new owners under pressure and says why", async () => {
+    const { Slots } = await import("./server.js");
+    let pressure: string | undefined;
+    const slots = new Slots(
+      () => 3,
+      () => pressure,
+    );
+    expect(slots.acquire("a")).toBe(true);
+    pressure = "low memory (1 GB free, keeps 2 GB for the machine)";
+    expect(slots.acquire("b")).toBe(false);
+    expect(slots.whyFull()).toBe("busy: low memory (1 GB free, keeps 2 GB for the machine)");
+    expect(slots.acquire("a")).toBe(true); // already held
+    expect(slots.acquire("c", true)).toBe(true); // re-adopted work is never refused
+    pressure = undefined;
+    expect(slots.acquire("b")).toBe(true);
+    expect(slots.acquire("d")).toBe(false);
+    expect(slots.whyFull()).toBe("all slots are busy");
+  });
+
+  it("sums resident memory per process group", async () => {
+    const { sumRssByGroup } = await import("./jobs.js");
+    const out = " 100  2048\n 100 1024\n 200 4096\n abc x\n 300 10\n";
+    const m = sumRssByGroup(out, new Set([100, 200]));
+    expect(m.get(100)).toBe(3072);
+    expect(m.get(200)).toBe(4096);
+    expect(m.has(300)).toBe(false);
+  });
+});
+
+describe("self-tuning slots on a live node", () => {
+  it("answers 429 with the pressure reason, reports it in info, and takes work once it eases", async () => {
+    const { startTestServer, tempDir, api } = await import("./__fixtures__/server.js");
+    let free = 0.5;
+    const server = await startTestServer(
+      tempDir(),
+      { slots: 4 },
+      {
+        pressureReading: () => ({ memoryGb: 16, memoryFreeGb: free, load: 0.2 }),
+      },
+    );
+    try {
+      const a = api(server);
+      const info = (await (await a("GET", "/v1/info")).json()) as { pressure?: string };
+      expect(info.pressure).toMatch(/low memory/);
+      const body = {
+        id: "j1",
+        kind: "custom",
+        project: "you/repo",
+        command: "true",
+        timeoutMinutes: 1,
+      };
+      const busy = await a("POST", "/v1/jobs", body);
+      expect(busy.status).toBe(429);
+      expect(((await busy.json()) as { error: string }).error).toMatch(/^busy: low memory/);
+      free = 8;
+      await new Promise((r) => setTimeout(r, 2100)); // gauge cache
+      const ok = await a("POST", "/v1/jobs", body);
+      expect(ok.status).toBe(201);
+      const after = (await (await a("GET", "/v1/info")).json()) as { pressure?: string };
+      expect(after.pressure).toBeUndefined();
+    } finally {
+      await server.close();
+    }
+  });
+});

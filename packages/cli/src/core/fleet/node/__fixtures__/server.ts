@@ -41,6 +41,8 @@ export async function startTestServer(
     killGraceSeconds: 1,
     secretStore: memorySecretStore(),
     configCheckMs: 0,
+    // A calm machine: the test host's real load must not refuse work.
+    pressureReading: () => ({ memoryGb: 32, memoryFreeGb: 16, load: 0.1 }),
     ...opts,
   });
 }

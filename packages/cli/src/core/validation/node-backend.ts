@@ -107,14 +107,16 @@ export class NodeBackend implements ValidationBackend {
             name,
             online: true,
             slots: info.slots,
-            busy: info.slotsUsed,
+            // Under memory/CPU pressure the node takes no new work: count it full.
+            busy: info.pressure ? info.slots : info.slotsUsed,
             externalInFlight: fleet.get(name) ?? 0,
             platform: PLATFORM_LABELS[info.platform] ?? [info.platform],
             capacity: { cpus: info.cpus, memoryGb: info.memoryGb, labels },
             runsOn: [],
             detail:
               `${info.platform} ${info.arch}, ${info.cpus} cpus, ${Math.round(info.memoryGb)} GB, ` +
-              `${info.slotsUsed}/${info.slots} slots busy, load ${info.load.toFixed(2)}`,
+              `${info.slotsUsed}/${info.slots} slots busy, load ${info.load.toFixed(2)}` +
+              (info.pressure ? `; taking no new work: ${info.pressure}` : ""),
           };
         } catch (e) {
           return {
@@ -196,11 +198,16 @@ export class NodeBackend implements ValidationBackend {
       case "running":
         return { state: "running" };
       case "passed":
-        return { state: "passed", ...(summary && { summary }) };
+        return {
+          state: "passed",
+          ...(summary && { summary }),
+          ...(status.peakMemoryGb && { peakMemoryGb: status.peakMemoryGb }),
+        };
       case "failed":
         return {
           state: "failed",
           summary: summary ?? `exit code ${status.exitCode ?? "?"}`,
+          ...(status.peakMemoryGb && { peakMemoryGb: status.peakMemoryGb }),
         };
       case "cancelled":
         return { state: "cancelled", ...(summary && { summary }) };

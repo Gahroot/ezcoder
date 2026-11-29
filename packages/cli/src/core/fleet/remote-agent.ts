@@ -132,6 +132,22 @@ async function git(
   return result.stdout.toString("utf-8");
 }
 
+/**
+ * Quick check (no patch built) that another machine could rebuild `cwd`: a
+ * git repo with an origin remote whose HEAD is already pushed.
+ */
+export async function remoteSourceReady(cwd: string): Promise<boolean> {
+  try {
+    const root = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
+    await git(root, ["remote", "get-url", "origin"]);
+    const sha = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim();
+    const containing = await runGit(root, ["branch", "-r", "--contains", sha]);
+    return containing.code === 0 && containing.stdout.toString().trim() !== "";
+  } catch {
+    return false;
+  }
+}
+
 export interface PreparedRemoteSource {
   repoRoot: string;
   source: SourceSpec;

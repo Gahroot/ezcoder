@@ -3,6 +3,14 @@
 // dispatches them to nodes with bounded concurrency, polls them, downloads
 // artifacts, requeues work lost with a node (never deploys) and records results.
 // Every process watches the shared store and tells its own sessions.
+import { buildFleetReport, fromFleetJob, fromValidationJob, type FleetReport } from "./report.js";
+import {
+  jobProfileKey,
+  longestFirst,
+  ProfileStore,
+  runSeconds,
+  type Expected,
+} from "./profiles.js";
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -289,6 +297,8 @@ export class FleetService {
   private readonly cloudHooks: FleetCloudHooks | undefined;
   private readonly events = new EventEmitter();
   private readonly lastInfo = new Map<string, NodeInfo>();
+  /** Learned run time and memory per kind of job (profiles.ts). */
+  readonly profiles: ProfileStore;
   private readonly stuckServiceMs: number;
   private readonly cleanupEveryMs: number;
   private lastCleanup = 0;
@@ -309,6 +319,7 @@ export class FleetService {
       prune: pruneServices,
     });
     this.registry = new NodeRegistry(this.dir);
+    this.profiles = new ProfileStore(this.dir);
     this.validationDir = opts.validationDir ?? path.join(path.dirname(this.dir), "validation");
     this.exec = opts.exec ?? defaultExec;
     this.git = new FleetGit(this.exec);
@@ -353,6 +364,23 @@ export class FleetService {
   /** Slots of this machine for local validation stages (backends.json localMaxConcurrent). */
   localCapacity(): number {
     return readBackendsFile(this.validationDir).localMaxConcurrent ?? DEFAULT_LOCAL_SLOTS;
+  }
+
+  /** `ezcoder fleet report`: history of fleet jobs and validation stages, plus live nodes. */
+  async report(sinceMs: number): Promise<FleetReport> {
+    const { JobStore } = await import("../validation/store.js");
+    const [jobs, stages, nodes] = await Promise.all([
+      this.jobs.read(),
+      new JobStore(this.validationDir).read(),
+      this.nodeViews(),
+    ]);
+    return buildFleetReport({
+      runs: [...jobs.map(fromFleetJob), ...stages.map(fromValidationJob)],
+      nodes,
+      localSlots: this.localCapacity(),
+      profiles: { ...new ProfileStore(this.validationDir).all(), ...this.profiles.all() },
+      sinceMs,
+    });
   }
 
   onEvent(listener: (e: FleetEvent) => void): () => void {
@@ -1088,6 +1116,15 @@ export class FleetService {
     this.observe(jobs, services);
   }
 
+  private profileKey(j: FleetJob): string {
+    return jobProfileKey(j.projectKey, j.name, j.command, j.adhoc);
+  }
+
+  /** What past runs of this kind of job took (undefined = no history). */
+  expectedFor(j: FleetJob): Expected | undefined {
+    return this.profiles.expected(this.profileKey(j));
+  }
+
   private async dispatchQueued(jobs: FleetJob[], queued: FleetJob[]): Promise<void> {
     const inFlight: InFlightWork[] = jobs
       .filter((j) => (j.state === "preparing" || j.state === "running") && j.node)
@@ -1099,7 +1136,8 @@ export class FleetService {
     }
     const views = await this.nodeViews();
     const cloud = this.cloudPass(jobs);
-    for (const j of queued) {
+    // Longest expected work first: a batch finishes sooner (unknowns keep queue order).
+    for (const j of longestFirst(queued, (x) => this.expectedFor(x)?.seconds)) {
       if (count >= this.maxConcurrent) break;
       if (!canRequeue(j) && j.node && j.remoteId) {
         const claim = await this.reconcileClaim(j);
@@ -1151,6 +1189,10 @@ export class FleetService {
         ...(last?.node ? { affinity: last.node } : {}),
         takesSlot: true,
       };
+      const learned = this.expectedFor(j)?.memoryGb;
+      if (learned && !j.resources?.memoryGb) {
+        req.expectedMemoryGb = Math.round(learned * 1.2 * 10) / 10;
+      }
       let p = chooseNode(req, views, inFlight);
       const pinnedNode = !!(j.pinned && j.node);
       if (!pinnedNode && !("node" in p)) {
@@ -1423,6 +1465,17 @@ export class FleetService {
       if (state === "running") patch.startedAt = status.startedAt ?? nowIso();
       if (isFleetTerminal(state)) {
         patch.finishedAt = status.finishedAt ?? nowIso();
+        if (status.peakMemoryGb) patch.peakMemoryGb = status.peakMemoryGb;
+        if (state === "passed" || state === "failed") {
+          const seconds = runSeconds(status.startedAt ?? j.startedAt, patch.finishedAt);
+          if (seconds !== undefined) {
+            this.profiles.record(this.profileKey(j), {
+              seconds,
+              ...(status.peakMemoryGb && { memoryGb: status.peakMemoryGb }),
+              ...(j.node && { node: j.node }),
+            });
+          }
+        }
         if (status.exitCode !== undefined) patch.exitCode = status.exitCode;
         if (status.artifacts) patch.artifacts = status.artifacts;
         patch.summary = status.summary ?? (state === "passed" ? "passed" : state);
@@ -2053,6 +2106,7 @@ export function describeNode(n: NodeSummary): string {
     `${i.cpus} cpu, ${i.memoryFreeGb}/${i.memoryGb} GB free, load ${i.load.toFixed(2)}${gpus}` +
     `${i.docker ? "" : "; no docker"}${labels.length ? `; labels ${labels.join(",")}` : ""}` +
     `${i.modelAuth ? (i.modelProviders?.length ? `; model login: ${i.modelProviders.join(", ")}` : "; model login ok") : "; no model login"}${n.active ? `; ${n.active} of our jobs` : ""}` +
+    `${i.pressure ? `\n  taking no new work right now: ${i.pressure}` : ""}` +
     `${n.updateNotice ? `\n  notice: ${n.updateNotice}` : ""}`
   );
 }

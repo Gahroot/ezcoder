@@ -119,6 +119,19 @@ export function parseLogQuery(params: URLSearchParams): LogQuery | string {
   return q;
 }
 
+/** `ps -A -o pgid=,rss=` output -> resident KB per wanted process group. */
+export function sumRssByGroup(out: string, wanted: ReadonlySet<number>): Map<number, number> {
+  const kb = new Map<number, number>();
+  for (const line of out.split("\n")) {
+    const [g, r] = line.trim().split(/\s+/);
+    const pgid = Number(g);
+    const rss = Number(r);
+    if (!wanted.has(pgid) || !Number.isFinite(rss)) continue;
+    kb.set(pgid, (kb.get(pgid) ?? 0) + rss);
+  }
+  return kb;
+}
+
 export function isTerminalJob(state: NodeJobState): boolean {
   return TERMINAL.has(state);
 }
@@ -127,6 +140,8 @@ export interface SlotTable {
   /** `force` re-takes a slot for a re-adopted job even when over the limit. */
   acquire(owner: string, force?: boolean): boolean;
   release(owner: string): void;
+  /** Why acquire() refuses right now. */
+  whyFull?(): string;
 }
 
 export interface JobManagerOptions {
@@ -366,7 +381,9 @@ export class JobManager {
     if (req.docker && this.opts.dockerAvailable && !(await this.opts.dockerAvailable())) {
       return err(409, "docker is not available on this node");
     }
-    if (!this.slots.acquire(req.id)) return err(429, "all slots are busy", "busy");
+    if (!this.slots.acquire(req.id)) {
+      return err(429, this.slots.whyFull?.() ?? "all slots are busy", "busy");
+    }
 
     const rec: JobRecord = {
       status: {
@@ -617,7 +634,38 @@ export class JobManager {
   }
 
   // ── polling / finalize ─────────────────────────────────────────────────
+  private memorySampledAt = 0;
+
+  /**
+   * Peak memory per running host job: the sum of resident memory of its
+   * process group (the wrapper starts the command in its own group). One `ps`
+   * for all jobs, at most every 5 s; skipped where `ps` is missing. Docker
+   * jobs are not measured (their processes live in the container).
+   */
+  private async sampleMemory(): Promise<void> {
+    const now = Date.now();
+    if (now - this.memorySampledAt < 5000) return;
+    this.memorySampledAt = now;
+    const groups = new Map<number, JobRecord>();
+    for (const rec of this.records()) {
+      if (rec.status.state !== "running" || rec.docker) continue;
+      const pid = Number(this.readText(path.join(this.runDir(rec.status.id), "pid")));
+      if (pid > 0) groups.set(pid, rec);
+    }
+    if (!groups.size) return;
+    const r = await this.exec("ps", ["-A", "-o", "pgid=,rss="], { timeoutMs: 5000 }).catch(
+      () => undefined,
+    );
+    if (!r || r.code !== 0) return;
+    const kb = sumRssByGroup(r.stdout, new Set(groups.keys()));
+    for (const [pgid, rec] of groups) {
+      const gb = Math.round(((kb.get(pgid) ?? 0) / 1024 ** 2) * 100) / 100;
+      if (gb > (rec.status.peakMemoryGb ?? 0)) rec.status.peakMemoryGb = gb;
+    }
+  }
+
   private async pollAll(): Promise<void> {
+    await this.sampleMemory().catch(() => {});
     for (const rec of [...this.records()]) {
       if (rec.status.state !== "running") continue;
       const id = rec.status.id;

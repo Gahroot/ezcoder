@@ -21,7 +21,7 @@ import {
   RemoteWorkerProcess,
   retryAfterMs,
 } from "./remote-agent.js";
-import { acquireAgentNode, type FleetNodeEntry } from "./remote-agent-nodes.js";
+import { acquireAgentNode, selectAgentNode, type FleetNodeEntry } from "./remote-agent-nodes.js";
 import type { NodeInfo } from "./protocol.js";
 
 const localWorker = fileURLToPath(
@@ -104,6 +104,15 @@ async function fleet(slotsPerNode: number[], opts: FleetOptions = {}): Promise<F
       store: new SubAgentStore(path.join(root, `subagents-${count}`)),
       sessionRootDir: path.join(root, `sessions-${count}`),
       remoteStateDir: path.join(root, `remote-${count}`),
+      // Overflow uses this test's nodes only (never the real ~/.ezcoder nodes).
+      overflowMachine: async (_cwd, provider) => {
+        try {
+          return (await selectAgentNode("auto", { file: nodesFile, ...(provider && { provider }) }))
+            .name;
+        } catch {
+          return undefined;
+        }
+      },
       createRemoteWorker: (spawn) =>
         new RemoteWorkerProcess({
           ...spawn,
@@ -245,19 +254,24 @@ describe("remote agents use node capacity", () => {
     expect(fs.readFileSync(path.join(f.local, "s.txt"), "utf-8")).toBe("7");
   }, 90_000);
 
-  it("does not count remote agents against the local limit", async () => {
+  it("does not count remote agents against the local limit; a full machine overflows to a node", async () => {
     const f = await fleet([2]);
     const manager = f.manager();
     const local = await Promise.all(
       Array.from({ length: ACTIVE_LIMIT }, (_, i) => manager.spawn(`l-${i}`, "hold")),
     );
     expect(local.every((agent) => agent.state === "running")).toBe(true);
-    await expect(manager.spawn("l-extra", "hold")).rejects.toThrow(
-      `At most ${ACTIVE_LIMIT} agents may run at once on this machine`,
-    );
+    // This machine is full: the next agent goes to the paired node on its own.
+    const spilled = await manager.spawn("l-extra", "hold");
+    expect(spilled.machine).toBe("pc-0");
+    expect(spilled.state).toBe("running");
     const remote = await manager.spawn("remote", "hold", undefined, { machine: "pc-0" });
     expect(remote.state).toBe("running");
-    expect(f.nodes[0]!.slotsUsed()).toBe(1);
+    expect(f.nodes[0]!.slotsUsed()).toBe(2);
+    // Node full too: the local limit error, as before.
+    await expect(manager.spawn("l-extra-2", "hold")).rejects.toThrow(
+      `At most ${ACTIVE_LIMIT} agents may run at once on this machine`,
+    );
   }, 90_000);
 });
 

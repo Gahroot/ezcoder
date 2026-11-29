@@ -291,3 +291,69 @@ describe("validation backends", () => {
     expect(loaded.maxConcurrent).toBe(3);
   });
 });
+
+describe("automatic compute: learning, longest-first, pressure", () => {
+  function twoJobs() {
+    fs.writeFileSync(
+      path.join(repo, ".ezcoder", "fleet.json"),
+      JSON.stringify({
+        jobs: {
+          quick: { kind: "custom", command: "echo quick" },
+          slow: { kind: "custom", command: "echo slow" },
+        },
+      }),
+    );
+  }
+
+  it("learns run time and peak memory from finished jobs, and the report shows them", async () => {
+    const node = await addNode("pc", { slots: 2 });
+    const svc = fleet();
+    const { job } = await svc.run(repo, "build");
+    await svc.tick();
+    Object.assign(node.jobs.get(job.id)!, {
+      state: "passed",
+      exitCode: 0,
+      startedAt: "2026-11-29T10:00:00.000Z",
+      finishedAt: "2026-11-29T10:02:00.000Z",
+      peakMemoryGb: 3.2,
+    });
+    await svc.tick();
+    expect((await svc.get(job.id))!.peakMemoryGb).toBe(3.2);
+    expect(svc.expectedFor((await svc.get(job.id))!)).toEqual({
+      seconds: 120,
+      memoryGb: 3.2,
+      runs: 1,
+    });
+    const report = await svc.report(10 * 365 * 86_400_000);
+    expect(report.machines.find((m) => m.name === "pc")!.peakMemoryGb).toBe(3.2);
+    expect(report.slowest[0]).toMatchObject({ seconds: 120, memoryGb: 3.2 });
+  });
+
+  it("starts the longest known job first when slots are short", async () => {
+    twoJobs();
+    const node = await addNode("pc", { slots: 1 });
+    const svc = fleet();
+    const quick = (await svc.run(repo, "quick")).job;
+    const slow = (await svc.run(repo, "slow")).job;
+    svc.profiles.record(`${quick.projectKey}|job:quick`, { seconds: 5 });
+    svc.profiles.record(`${slow.projectKey}|job:slow`, { seconds: 600 });
+    await svc.tick();
+    expect(node.requests).toHaveLength(1);
+    expect(node.requests[0]!.command).toContain("echo slow");
+    expect((await svc.get(quick.id))!.state).toBe("queued");
+  });
+
+  it("keeps work queued while a node reports memory/CPU pressure, then starts it", async () => {
+    const node = await addNode("pc", { slots: 4, pressure: "low memory (1 GB free, keeps 2 GB)" });
+    const svc = fleet();
+    const [id] = await queue(svc, 1);
+    await svc.tick();
+    const waiting = (await svc.get(id!))!;
+    expect(waiting.state).toBe("queued");
+    expect(waiting.summary).toMatch(/busy: low memory/);
+    expect(node.requests).toHaveLength(0);
+    delete (node.info as Partial<NodeInfo>).pressure;
+    await svc.tick();
+    expect((await svc.get(id!))!.state).toBe("running");
+  });
+});

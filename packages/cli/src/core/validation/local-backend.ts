@@ -1,5 +1,7 @@
 // Local backend: runs a stage on this machine in a detached shell, so it keeps
 // going (and its result is still collected) if EZCODER restarts meanwhile.
+import { machineSnapshot } from "../fleet/node/info.js";
+import { PressureGauge } from "../fleet/node/pressure.js";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -40,6 +42,13 @@ function readText(file: string): string | undefined {
   }
 }
 
+const localGauge = new PressureGauge(machineSnapshot, () => ({}));
+
+/** This computer's memory/CPU pressure (cached 2 s). */
+export function localPressure(): string | undefined {
+  return localGauge.reason();
+}
+
 export class LocalBackend implements ValidationBackend {
   readonly id = "local";
   readonly kind = "local";
@@ -48,6 +57,13 @@ export class LocalBackend implements ValidationBackend {
   constructor(
     private readonly logsDir: string,
     readonly maxConcurrent = 2,
+    /**
+     * Protect this computer: why no more local stages should start now (low
+     * memory, overloaded CPUs). One local stage may always run, so pinned
+     * local work never waits forever. `"protectLocal": false` in
+     * backends.json turns it off.
+     */
+    readonly pressure: () => string | undefined = localPressure,
   ) {}
 
   private dir(job: ValidationJob): string {

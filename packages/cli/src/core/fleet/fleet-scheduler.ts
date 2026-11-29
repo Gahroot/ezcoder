@@ -34,6 +34,11 @@ export interface PlacementRequest {
   affinity?: string;
   /** Jobs take slots; services don't. */
   takesSlot: boolean;
+  /**
+   * Learned peak memory of this kind of work (profiles.ts), GB. A soft need:
+   * nodes with that much free go first; it never makes the job wait.
+   */
+  expectedMemoryGb?: number;
 }
 
 /** Our dispatched, unfinished work per node (the node's own count may lag). */
@@ -93,6 +98,7 @@ export function liveShortage(
   if (!v.online || !info) return "offline";
   if (v.unavailable) return v.unavailable;
   if (req.takesSlot && slotsUsed(v, inFlight) >= info.slots) return "all slots busy";
+  if (req.takesSlot && info.pressure) return `busy: ${info.pressure}`;
   const need = req.resources ?? {};
   const mine = inFlight.filter((w) => w.node === v.name);
   const reservedCpus = mine.reduce((n, w) => n + (w.resources?.cpus ?? 0), 0);
@@ -153,9 +159,12 @@ export function chooseNode(
   const ratio = (n: NodeView) =>
     req.takesSlot ? slotsUsed(n, inFlight) / Math.max(1, n.info!.slots) : 0;
   const order = new Map(withRoom.map((n, i) => [n.name, i]));
+  const short = (n: NodeView) =>
+    req.expectedMemoryGb !== undefined && n.info!.memoryFreeGb < req.expectedMemoryGb;
   const best = [...withRoom].sort(
     (a, b) =>
       Number(avoid.has(a.name)) - Number(avoid.has(b.name)) ||
+      Number(short(a)) - Number(short(b)) ||
       Number(b.name === req.affinity) - Number(a.name === req.affinity) ||
       ratio(a) - ratio(b) ||
       a.info!.load - b.info!.load ||

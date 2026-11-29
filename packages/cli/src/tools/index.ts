@@ -3,6 +3,7 @@ import type { Provider, ThinkingLevel, ToolCall, ToolResult } from "@prestyj/ai"
 import type { ContextLimits } from "../core/context-limits.js";
 import {
   SubAgentManager,
+  defaultOverflowMachine,
   type ChildModelPick,
   type SubAgentSnapshot,
 } from "../core/subagent-manager.js";
@@ -396,6 +397,8 @@ export async function createTools(
       getMaxPerModel: () => opts.getMaxPerModel?.(),
       onState: opts.onSubAgentState,
       notifications: opts.notifications,
+      // This machine at its agent limit: hand the next one to a free paired node.
+      overflowMachine: defaultOverflowMachine,
     });
     tools.push(...createSubAgentControlTools(subAgentManager, planModeRef));
   }

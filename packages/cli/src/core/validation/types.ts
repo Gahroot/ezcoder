@@ -117,6 +117,8 @@ export interface ValidationJob {
   supersededBy?: string;
   /** Previous job this one retries. */
   retryOf?: string;
+  /** Highest memory the run used (fleet nodes 5.40+), GB. */
+  peakMemoryGb?: number;
   /** Pool machine the job was sent to (or pinned to); "cloud" for GitHub-hosted overflow. */
   machine?: string;
   /** The stage pinned `backend` (and maybe `machine`); requeues keep the pin. */
@@ -152,6 +154,8 @@ export interface BackendPollResult {
   lost?: string;
   /** GitHub refused to start the run (Actions budget, billing, spending limit): why. */
   blocked?: string;
+  /** Fleet nodes: highest memory the run used, GB. */
+  peakMemoryGb?: number;
 }
 
 /** One schedulable machine of a pool backend (a group of runners, or cloud runners). */
@@ -208,6 +212,8 @@ export interface ValidationBackend {
   logs(job: ValidationJob, failedOnly: boolean): Promise<string>;
   cancel(job: ValidationJob): Promise<void>;
   health(): Promise<BackendHealth>;
+  /** Why this backend should take no extra work now (local: memory/CPU pressure). */
+  readonly pressure?: () => string | undefined;
   /** Pools only: the machines behind this backend (discovery is cached). */
   readonly machines?: () => Promise<MachineInfo[]>;
 }

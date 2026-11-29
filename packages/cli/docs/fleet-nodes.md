@@ -112,7 +112,15 @@ ezcoder node config                       # show them
 ezcoder node config --slots 8             # any N >= 1
 ezcoder node config --gc-days 3           # remove finished work older than this (default 7)
 ezcoder node config --cache-cap-gb 50     # trim caches beyond this, oldest-used first (default 20)
+ezcoder node config --auto-slots off      # only slots limit work (default on: none under pressure)
+ezcoder node config --reserve-memory-gb 4 # free memory kept for the machine (default 8%, 1-4 GB)
+ezcoder node config --max-load 2          # load per core above which no new work starts (default 1.5)
 ```
+
+With auto-slots on, the node starts no new job, agent or Goal worker while it
+is short of memory or overloaded, and answers "busy: low memory …" or
+"busy: CPUs overloaded …" instead. The main machine keeps that work queued. See
+[Automatic compute](fleet.md#automatic-compute).
 
 To limit a node to containerised work, use `ezcoder node init --docker-only`
 (saved in `node.json`) or `ezcoder node serve --docker-only` (for that run).

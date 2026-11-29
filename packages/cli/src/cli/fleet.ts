@@ -24,6 +24,8 @@ import {
   FleetService,
   short,
 } from "../core/fleet/service.js";
+import { formatExpected } from "../core/fleet/profiles.js";
+import { formatFleetReport, parseSince } from "../core/fleet/report.js";
 import { isFleetTerminal } from "../core/fleet/types.js";
 
 const HELP = `ezcoder fleet — send jobs and services to your other machines (nodes)
@@ -40,6 +42,8 @@ const HELP = `ezcoder fleet — send jobs and services to your other machines (n
   run <job> [--node N|cloud] [--uncommitted] [--out DIR] [--wait]
                                           queue a job from ${FLEET_CONFIG_FILE} (or detected); returns at once
   status                                  jobs/services config and recent jobs for this project
+  report [--since 24h|7d] [--json]        what ran where, how busy each machine was, waits,
+                                          machine failures, and advice on adding capacity
   logs <id> | cancel <id>
   artifacts <id> [--out DIR]              download a job's artifacts
   service up <name> [--node N] | down <name|id> | list | log <name|id>
@@ -242,6 +246,12 @@ export async function runFleet(
       }
       return;
     }
+    case "report": {
+      const json = bool(args, "--json");
+      const report = await svc.report(parseSince(flag(args, "--since")));
+      out(json ? JSON.stringify(report, null, 2) : formatFleetReport(report));
+      return;
+    }
     case "status": {
       const cfg = svc.config(cwd);
       if ("error" in cfg) out(`Config error: ${cfg.error}`);
@@ -257,7 +267,12 @@ export async function runFleet(
         ...jobs.filter((j) => isFleetTerminal(j.state)).slice(-10),
       ];
       out(shown.length ? "Jobs:" : "No jobs yet.");
-      for (const j of shown) out(`  ${describeFleetJob(j)}`);
+      for (const j of shown) {
+        const usual = isFleetTerminal(j.state) ? undefined : svc.expectedFor(j);
+        out(
+          `  ${describeFleetJob(j)}${usual ? ` (usually ${formatExpected(usual.seconds).slice(1)})` : ""}`,
+        );
+      }
       const services = (await svc.serviceList(cwd)).filter((s) => s.state !== "stopped");
       if (services.length) out("Services:");
       for (const s of services) out(`  ${describeFleetService(s)}`);

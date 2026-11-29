@@ -28,12 +28,20 @@ export interface NodeConfig {
   gcDays?: number;
   /** R5: caches beyond this total size are trimmed, least recently used first (default 20). */
   cacheCapGb?: number;
+  /** Self-tuning slots (pressure.ts): false = only `slots` limits work. Default on. */
+  autoSlots?: boolean;
+  /** Free memory kept for the machine itself, GB (default 8% of memory, 1-4 GB). */
+  reserveMemoryGb?: number;
+  /** Load per CPU above which no new work starts (default 1.5). */
+  maxLoad?: number;
 }
 
 export interface NodeContext {
   config: NodeConfig;
   /** Take one job/agent slot; false when full. Release exactly once. */
   acquireSlot(owner: string, force?: boolean): boolean;
+  /** Why acquireSlot just refused ("all slots are busy", "busy: low memory ..."). */
+  slotBusyReason?(): string;
   releaseSlot(owner: string): void;
   /**
    * Fresh isolated workspace at exactly source.sha (+ patch). Returns its path.

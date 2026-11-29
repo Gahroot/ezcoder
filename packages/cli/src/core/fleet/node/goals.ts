@@ -436,7 +436,10 @@ export function createGoalHostRouteModule(options: GoalHostOptions = {}): NodeRo
           return true;
         }
         if (!ctx.acquireSlot(owner(body.id))) {
-          ctx.json(res, 429, { error: "No free slot on this node", code: "busy" });
+          ctx.json(res, 429, {
+            error: ctx.slotBusyReason?.() ?? "No free slot on this node",
+            code: "busy",
+          });
           return true;
         }
         const record: GoalHostRecord = {

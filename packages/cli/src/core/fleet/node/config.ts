@@ -83,6 +83,10 @@ export function readNodeConfig(dataDir = defaultNodeDataDir()): NodeConfig | und
     ...(typeof raw.tlsKey === "string" && raw.tlsKey && { tlsKey: raw.tlsKey }),
     ...(typeof raw.gcDays === "number" && raw.gcDays > 0 && { gcDays: raw.gcDays }),
     ...(typeof raw.cacheCapGb === "number" && raw.cacheCapGb > 0 && { cacheCapGb: raw.cacheCapGb }),
+    ...(raw.autoSlots === false && { autoSlots: false }),
+    ...(typeof raw.reserveMemoryGb === "number" &&
+      raw.reserveMemoryGb >= 0 && { reserveMemoryGb: raw.reserveMemoryGb }),
+    ...(typeof raw.maxLoad === "number" && raw.maxLoad > 0 && { maxLoad: raw.maxLoad }),
   };
 }
 
@@ -214,6 +218,9 @@ export async function initNodeConfig(opts: InitOptions = {}): Promise<NodeConfig
   if (tlsCert && tlsKey) Object.assign(config, { tlsCert, tlsKey });
   if (existing?.gcDays) config.gcDays = existing.gcDays;
   if (existing?.cacheCapGb) config.cacheCapGb = existing.cacheCapGb;
+  if (existing?.autoSlots === false) config.autoSlots = false;
+  if (existing?.reserveMemoryGb !== undefined) config.reserveMemoryGb = existing.reserveMemoryGb;
+  if (existing?.maxLoad !== undefined) config.maxLoad = existing.maxLoad;
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   writeNodeConfig(config);
   return config;

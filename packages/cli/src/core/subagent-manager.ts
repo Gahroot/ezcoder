@@ -143,6 +143,28 @@ export interface SubAgentManagerOptions {
   createRemoteWorker?: (spawn: RemoteWorkerSpawn) => RemoteWorkerHandle;
   /** Sync state and kept conflict patches of remote children (default: <sessionRootDir>/remote). */
   remoteStateDir?: string;
+  /**
+   * This machine already runs ACTIVE_LIMIT agents: a paired node that can take
+   * one more right now (signed in to `provider`, a free slot, the code pushed),
+   * or undefined. Unset: no overflow (the app passes defaultOverflowMachine).
+   */
+  overflowMachine?: (cwd: string, provider: string | undefined) => Promise<string | undefined>;
+}
+
+/** Overflow for a full machine: the best paired node with a free slot, when the code can reach it. */
+export async function defaultOverflowMachine(
+  cwd: string,
+  provider: string | undefined,
+): Promise<string | undefined> {
+  const { readFleetNodes, selectAgentNode } = await import("./fleet/remote-agent-nodes.js");
+  if (!(await readFleetNodes().catch(() => [])).length) return undefined;
+  const { remoteSourceReady } = await import("./fleet/remote-agent.js");
+  if (!(await remoteSourceReady(cwd))) return undefined;
+  try {
+    return (await selectAgentNode("auto", provider ? { provider } : {})).name;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The part of a ChildProcess the manager drives; a remote worker provides the same. */
@@ -482,15 +504,11 @@ export class SubAgentManager {
     if ([...this.workers.values()].some((worker) => worker.task_name === taskName)) {
       throw new Error(`An agent named "${taskName}" already exists`);
     }
-    // Remote children run on their node's slots, not this machine's (the node,
-    // or the start queue for "auto", limits them); only local ones count here.
-    if (!overrides?.machine?.trim() && this.localActiveCount() >= ACTIVE_LIMIT)
-      throw new Error(`At most ${ACTIVE_LIMIT} agents may run at once on this machine`);
-
     this.reapExcessIdle();
     const pick = this.options.getChildModel?.();
     const parentProvider = this.options.getProvider();
     const provider = pick?.provider ?? parentProvider;
+
     const parentModel = this.options.getModel();
     const parentThinkingLevel = this.options.getThinkingLevel?.();
     const base = selectSubAgent(
@@ -518,10 +536,21 @@ export class SubAgentManager {
       throw new Error(`Unknown agent: "${agentName}". Available agents: ${available}`);
     }
     this.assertModelCapacity(selection.model);
+    // Remote children run on their node's slots, not this machine's (the node,
+    // or the start queue for "auto", limits them); only local ones count here.
+    // A full machine hands the agent to a paired node that can take it now.
+    let overflow: string | undefined;
+    if (!overrides?.machine?.trim() && this.localActiveCount() >= ACTIVE_LIMIT) {
+      overflow = await this.options
+        .overflowMachine?.(childCwd, selection.provider)
+        .catch(() => undefined);
+      if (!overflow)
+        throw new Error(`At most ${ACTIVE_LIMIT} agents may run at once on this machine`);
+    }
 
     const now = Date.now();
     const agentId = this.createId();
-    const machine = overrides?.machine?.trim() || undefined;
+    const machine = overrides?.machine?.trim() || overflow;
     const child = machine
       ? this.spawnRemoteWorker(agentId, childCwd, { machine, provider: selection.provider })
       : this.spawnWorkerProcess(childCwd);

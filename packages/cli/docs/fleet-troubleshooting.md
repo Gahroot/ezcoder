@@ -109,6 +109,12 @@ Native Windows can't be a node. Follow the WSL2 steps in
 
 ## Sending work
 
+**`taking no new work right now: low memory (… GB free, keeps … GB for the machine)`** / **`busy: CPUs overloaded (load … per core, limit 1.5)`**
+The node is protecting itself (self-tuning slots). Work stays queued and starts
+when the pressure eases. If the machine is meant to be busy with fleet work,
+raise the limit there: `ezcoder node config --max-load 3` or
+`--reserve-memory-gb 1`, or turn it off with `--auto-slots off`.
+
 **``this repo has no `origin` remote; nodes clone the code from it (add one and push first)``**
 Nodes fetch code from `origin` with their own credentials. Add a remote and push.
 

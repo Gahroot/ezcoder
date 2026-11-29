@@ -472,7 +472,10 @@ export function createAgentRouteModule(options: AgentRoutesOptions = {}): NodeRo
     const owner = `agent:${body.id}`;
     if (!ctx.acquireSlot(owner)) {
       res.setHeader("retry-after", BUSY_RETRY_AFTER);
-      return ctx.json(res, 429, { error: "all slots are busy", code: "busy" });
+      return ctx.json(res, 429, {
+        error: ctx.slotBusyReason?.() ?? "all slots are busy",
+        code: "busy",
+      });
     }
     let workspace: string;
     try {

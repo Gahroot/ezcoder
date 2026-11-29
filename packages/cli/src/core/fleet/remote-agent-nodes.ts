@@ -132,6 +132,8 @@ export function reserveAgentStart(name: string): () => void {
 export function freeAgentSlots(probed: ProbedNode): number {
   const { info } = probed;
   if (!info) return 0;
+  // Under memory/CPU pressure the node takes no new work (self-tuning slots).
+  if (info.pressure) return 0;
   return info.slots - info.slotsUsed - pendingAgentStarts(probed.node.name);
 }
 
@@ -159,6 +161,7 @@ export function agentNodeProblem(probed: ProbedNode, provider?: string): string 
   if (!info.modelAuth) return "no model credentials (run `ezcoder login` there, or share-auth)";
   const missing = missingProviderProblem(probed, provider);
   if (missing) return missing;
+  if (info.pressure) return `busy: ${info.pressure}`;
   if (freeAgentSlots(probed) <= 0) {
     const pending = pendingAgentStarts(probed.node.name);
     return `full (${info.slotsUsed}/${info.slots} slots${pending ? `, ${pending} starting` : ""})`;

@@ -99,6 +99,8 @@ export interface FleetJob {
   failTail?: string[];
   /** Ad hoc command (fleet tool `run` with `command`), not a job from the project config. */
   adhoc?: boolean;
+  /** Highest memory the job used on its node, GB (nodes 5.40+). */
+  peakMemoryGb?: number;
   /** A1: shard index/total when the job is one of `count` copies. */
   shard?: { index: number; total: number };
   artifacts?: ArtifactInfo[];
