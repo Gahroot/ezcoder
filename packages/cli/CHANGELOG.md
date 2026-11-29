@@ -1,5 +1,14 @@
 # @prestyj/cli
 
+## 5.39.3
+
+### Patch Changes
+
+- MiMo-V2.6-Pro-UltraSpeed now works on the Xiaomi Token Plan (Pro and Max, limited time): it prefers the Token Plan key and falls back to API Credits, and each Xiaomi key is sent to its own host, including older logins saved without one.
+  - @prestyj/ai@5.39.3
+  - @prestyj/agent@5.39.3
+  - @prestyj/core@5.39.3
+
 ## 5.39.2
 
 ### Patch Changes
