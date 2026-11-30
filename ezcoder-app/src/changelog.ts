@@ -17,6 +17,17 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.102.0",
+    date: "2026-11-30",
+    items: [
+      "Running lots of sessions at once no longer drags your machine down. When memory gets tight, I hold heavy commands until there's room, and parallel test runs share your CPU instead of each grabbing all of it.",
+      "See where your memory goes. Each window now shows a `memory` chip with what that session is using, and one click lists every session heaviest first.",
+      "No more leftover dev servers and browsers after a crash. Next time I start, I clean up anything a closed session left running.",
+      "Ask any helper for a picture. Every helper that makes changes can now use `generate_image`, and `EZ Goals` hands image work straight to a builder.",
+      "Smoother everyday flow: sign-in can be cancelled cleanly, your chosen model sticks when you start or resume, recovered windows pick up where they left off, and silence cuts in `Premiere` keep every segment.",
+    ],
+  },
+  {
     version: "0.101.0",
     date: "2026-11-30",
     items: [
