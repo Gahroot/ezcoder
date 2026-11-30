@@ -181,9 +181,10 @@ export const GOALS_START_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Tools EZ Goals never has: UI component adoption and image generation (not
- * part of a goal's work), and the one-shot \`subagent\`, which always runs in
- * EZ Goals' own goal folder and can't be pointed at an attached folder;
+ * Tools EZ Goals never has: UI component adoption and image generation (its
+ * builder workers make images, not the coordinator), and the one-shot
+ * \`subagent\`, which always runs in EZ Goals' own goal folder and can't be
+ * pointed at an attached folder;
  * spawn_agent is the only way it starts workers.
  */
 export const GOALS_WITHOUT_TOOLS: readonly string[] = ["ui_adopt", "generate_image", "subagent"];

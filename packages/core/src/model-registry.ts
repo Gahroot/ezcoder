@@ -732,12 +732,28 @@ export const MODELS: ModelInfo[] = [
     maxThinkingLevel: "high",
   },
   // ── Z.AI (GLM) ─────────────────────────────────────────
-  // Two GLM entries, both live on the coding endpoint (verified against its
+  // All GLM entries are live on the coding endpoint (verified against its
   // /models list). The pre-5.3 ids stay retired: they routed to strictly worse
   // coding for the same plan quota, and the endpoint already answers `glm-5.2`
   // requests as glm-5.3.
   // `max` is both the ceiling and Z.AI's own default — the rungs below it live
   // in thinking-level.ts.
+  // GLM-5.4 (released 2026-11) is served on the coding endpoint, which our
+  // `glm` key already uses (listed in its /models, 2026-11-30). Images
+  // are native (verified: base64 PNG read back exactly), so its attachments go
+  // inline rather than through the zai_vision MCP that 5.3 still needs.
+  {
+    id: "glm-5.4",
+    name: "GLM-5.4",
+    provider: "glm",
+    contextWindow: 1_000_000,
+    maxOutputTokens: 131_072,
+    supportsThinking: true,
+    supportsImages: true,
+    supportsVideo: false,
+    costTier: "medium",
+    maxThinkingLevel: "max",
+  },
   {
     id: "glm-5.3",
     name: "GLM-5.3",
@@ -749,6 +765,9 @@ export const MODELS: ModelInfo[] = [
     supportsVideo: false,
     costTier: "medium",
     maxThinkingLevel: "max",
+    // When 5.4 landed (2026-11-23), 5.3's ladder shrank: medium/xhigh and thinking-off now 400 with
+    // "always engages in thinking … please use low, high, or max".
+    thinkingLevels: ["low", "high", "max"],
   },
   // GLM-5.3-Flash (released 2026-08-26): 320B-A18B natively multimodal sibling
   // at ~1/20th of 5.3's API price with 3× the coding-plan quota, so it is the
@@ -1253,7 +1272,7 @@ const DEFAULT_MODEL_IDS: Partial<Record<Provider, string>> = {
   xiaomi: "mimo-v2.6-pro",
   openai: "gpt-6.2-sol",
   gemini: "gemini-3.1-flash-lite",
-  glm: "glm-5.3",
+  glm: "glm-5.4",
   moonshot: "kimi-k3",
   minimax: "MiniMax-M3.1-Flash",
   deepseek: "deepseek-v4-pro",

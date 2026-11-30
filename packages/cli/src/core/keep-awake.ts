@@ -89,7 +89,7 @@ export function keepAwakeCommand(platform: NodeJS.Platform, pid: number): KeepAw
         command: "systemd-inhibit",
         args: [
           "--what=idle:sleep",
-          "--who=GG",
+          "--who=EZ Coder",
           `--why=${LINUX_WHY}`,
           "--mode=block",
           "tail",

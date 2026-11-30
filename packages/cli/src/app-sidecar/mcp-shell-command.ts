@@ -147,7 +147,7 @@ async function add(command: string, deps: McpShellDeps, out: Output): Promise<nu
   const status = live.here ?? (await deps.probe(config));
   const tools = `${status.toolCount} tool${status.toolCount === 1 ? "" : "s"}`;
   if (live.here?.connected) {
-    out.line(`  Connected — ${tools}, loaded into this session. GG can use them now.`);
+    out.line(`  Connected — ${tools}, loaded into this session. EZ Coder can use them now.`);
   } else if (!live.here && "ok" in status && status.ok) {
     out.line(`  Connected — ${tools}.`);
   } else if (status.requiresAuth) {

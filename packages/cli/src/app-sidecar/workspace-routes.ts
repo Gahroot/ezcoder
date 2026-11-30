@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import type http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { sessionToMarkdown, defaultExportFilename } from "../core/session-export.js";
 import { discoverProjects } from "../core/project-discovery.js";
@@ -17,6 +19,23 @@ import { parseToolDetail } from "./history.js";
 import { searchProjectFiles } from "./file-search.js";
 import { loadAppSettings, updateAppSettings } from "./app-settings.js";
 import type { SessionRouteContext } from "./route-context.js";
+
+/**
+ * The OS temp folders, as written and as resolved (macOS's /var is /private/var).
+ * Benchmarks and scripts run sessions in fresh scratch dirs there; listed as
+ * projects, a removed one is replaced by its near-identical twin.
+ */
+export function tempRoots(): string[] {
+  const roots = [os.tmpdir(), ...(process.platform === "win32" ? [] : ["/tmp"])];
+  const all = roots.flatMap((root) => {
+    try {
+      return [root, fs.realpathSync(root)];
+    } catch {
+      return [root];
+    }
+  });
+  return [...new Set(all.map((root) => path.resolve(root)))];
+}
 
 export function handleWorkspaceRoutes(
   ctx: SessionRouteContext,
@@ -231,7 +250,8 @@ export function handleWorkspaceRoutes(
           extraRoots: projectRoots,
           hiddenPaths: hiddenProjects,
           // Goal workspaces have their own list; they are not coding projects.
-          excludeRoots: [goalsRoot(ctx.paths.agentDir)],
+          // Scratch sessions in the OS temp folders aren't projects.
+          excludeRoots: [goalsRoot(ctx.paths.agentDir), ...tempRoots()],
         }),
       )
       .then((projects) => json(res, 200, { projects }))

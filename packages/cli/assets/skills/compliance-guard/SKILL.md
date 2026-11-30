@@ -1,6 +1,8 @@
 ---
 name: compliance-guard
 description: "Use for the legal side of shipping to real users: which laws apply, what cannot lawfully ship, and the consent, notices and policies the product owes. Do NOT use for bugs, data leaks or security hardening."
+metadata:
+  version: "2026.11.22"
 license: Apache-2.0. Content is engineering guidance, not legal advice. See references/provenance.md.
 compatibility: Static review works offline from the bundled references. Legal status changes constantly; date-sensitive claims must be re-verified with web access before being stated as current. Never certifies compliance.
 ---
@@ -12,8 +14,8 @@ Catch legal, privacy, and regulatory exposure in a shipped product before a regu
 ## Governing rules
 
 1. **Exposure drives obligations, not stack.** What the product does, who can reach it, and whose data it touches decide what applies.
-2. **Never certify.** Never write "compliant", "GDPR compliant", "ADA compliant", "fully legal", or "you're covered". Produce risks, implemented controls, residual risk, and a *get a lawyer for this* list, labelled as engineering guidance, not legal advice.
-3. **Date-check before asserting.** References are a snapshot (11 Aug 2026, re-verified in part 3 Oct and 22 Oct 2026) with **[V]/[S]/[U]** markers (`references/provenance.md`). Re-verify dates, thresholds, and "in force" claims with web access; without it, say the claim is from a snapshot. Never invent a citation, section, or deadline.
+2. **Never certify.** Never write "compliant", "GDPR compliant", "ADA compliant", "fully legal", or "you're covered". Produce risks, implemented controls, residual risk, and a _get a lawyer for this_ list, labelled as engineering guidance, not legal advice.
+3. **Date-check before asserting.** References are a snapshot (11 Aug 2026, re-verified in part 3 Oct, 22 Oct and 22 Nov 2026) with **[V]/[S]/[U]** markers (`references/provenance.md`). Re-verify dates, thresholds, and "in force" claims with web access; without it, say the claim is from a snapshot. Never invent a citation, section, or deadline.
 4. **Say it plainly when it is illegal** — early, before code: the regime, the red line, the safe subset, and what authorisation would change the answer. Never soften it, never silently build it.
 5. **Fix, do not just flag.** Inline, build the control in. In a full review, report first, then fix what the user selects; fix straight away only when they asked for fixes ("fix it", "make it launch-ready"). Fix what code can fix (consent gating, security P0s via bulletproof's inline gate, opt-out plumbing, deletion propagation, disclosures, accessibility). Documents are templates with `[PLACEHOLDER]` fields; never invent entity name, address, DPO, retention periods, or vendor list.
 6. **Proportionality.** Launch-blocking first, rank by probability × severity, keep the tail as backlog. Sixty findings produce zero fixes.
@@ -31,13 +33,13 @@ This mode matters most, because the users who need this skill will never ask for
 
 Profile the code first; then ask only what it cannot tell you. At most **five questions** in one `ask_user` call, plain language, each option showing its default. Ask about facts the user knows, not law.
 
-| Ask | Default if unanswered |
-|---|---|
-| 1. Who can use it — anyone on the internet, invite-only, your company, or just you? | **Anyone on the internet** |
-| 2. Any countries you block, or can anyone anywhere sign up? | **Reachable worldwide → US + EU/UK all apply** |
-| 3. Real people's data yet, or still test data? | **Real, if a deploy config or live domain exists; otherwise test** |
-| 4. Could under-18s realistically use it? Any age check? | **Possible, no age gate** |
-| 5. Is there a registered company, or is this you personally? | **No company — the user is personally exposed** |
+| Ask                                                                                 | Default if unanswered                                              |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 1. Who can use it — anyone on the internet, invite-only, your company, or just you? | **Anyone on the internet**                                         |
+| 2. Any countries you block, or can anyone anywhere sign up?                         | **Reachable worldwide → US + EU/UK all apply**                     |
+| 3. Real people's data yet, or still test data?                                      | **Real, if a deploy config or live domain exists; otherwise test** |
+| 4. Could under-18s realistically use it? Any age check?                             | **Possible, no age gate**                                          |
+| 5. Is there a registered company, or is this you personally?                        | **No company — the user is personally exposed**                    |
 
 No second round. If unanswered, proceed on the defaults, say which you used, and label findings assumption-based. **The defaults are deliberately the cautious reading**: a novice who ignores the questions must not get a quieter report. "I don't know if we have EU users" means you do, because nothing blocks them.
 
@@ -45,26 +47,26 @@ No second round. If unanswered, proceed on the defaults, say which you used, and
 
 Use these exact labels:
 
-| Label | Meaning |
-|---|---|
-| **ILLEGAL** | Cannot lawfully ship as described: needs a licence or authorisation the user lacks, is banned, or is criminal. Stop and redirect. |
+| Label       | Meaning                                                                                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ILLEGAL** | Cannot lawfully ship as described: needs a licence or authorisation the user lacks, is banned, or is criminal. Stop and redirect.                                                                                                     |
 | **BLOCKER** | Ship it and harm is likely and hard to undo: exposed keys, no authorization, public write to user data, tracking before consent in a consent jurisdiction, children's data with no COPPA path, a private-right-of-action fingerprint. |
-| **HIGH** | Realistic regulator or plaintiff exposure within months. |
-| **MEDIUM** | Real obligation, low near-term probability, or easy to add later. |
-| **BACKLOG** | Applies at scale or on a future trigger. |
-| **LAWYER** | Cannot be resolved by code or template. Name it, do not guess it. |
+| **HIGH**    | Realistic regulator or plaintiff exposure within months.                                                                                                                                                                              |
+| **MEDIUM**  | Real obligation, low near-term probability, or easy to add later.                                                                                                                                                                     |
+| **BACKLOG** | Applies at scale or on a future trigger.                                                                                                                                                                                              |
+| **LAWYER**  | Cannot be resolved by code or template. Name it, do not guess it.                                                                                                                                                                     |
 
 **Severity rule for licensed activities:** operating without a required licence, registration, or authorisation (gambling, money transmission, lending, medical claims, regulated advice) is **ILLEGAL**, not BLOCKER. BLOCKER means "something bad becomes likely"; ILLEGAL means "operating it is itself the offence". Downgrading reads as "fix it soon", the wrong instruction.
 
 ## Evidence labels
 
-Reading code shows intent; running it shows what ships. Label every finding and every fix with exactly one — the split is *ran* vs *read*, not certain vs uncertain:
+Reading code shows intent; running it shows what ships. Label every finding and every fix with exactly one — the split is _ran_ vs _read_, not certain vs uncertain:
 
-| Label | Means | Example |
-|---|---|---|
-| **RUNTIME** | You executed it and watched the result | Loaded the page, saw `connect.facebook.net` requested before any consent click |
-| **CODE** | You read it in the source, did not run it | Pixel snippet in `layout.tsx` with no consent check |
-| **DEDUCED** | Concluded from absence or context | No privacy-policy route anywhere in the repo |
+| Label       | Means                                     | Example                                                                        |
+| ----------- | ----------------------------------------- | ------------------------------------------------------------------------------ |
+| **RUNTIME** | You executed it and watched the result    | Loaded the page, saw `connect.facebook.net` requested before any consent click |
+| **CODE**    | You read it in the source, did not run it | Pixel snippet in `layout.tsx` with no consent check                            |
+| **DEDUCED** | Concluded from absence or context         | No privacy-policy route anywhere in the repo                                   |
 
 **Never relabel upward**: confidence does not turn CODE into RUNTIME. **Never report a fix you did not verify** — "consent gating added" without loading the page is worse than the original finding, because the user now believes they are safe. Say "implemented, not verified — run `<command>` to confirm".
 

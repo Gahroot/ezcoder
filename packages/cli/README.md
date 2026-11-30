@@ -74,7 +74,7 @@ Switch mid-conversation with `/model`. Not locked to anyone.
 | **Gemini**        | Gemini 4 Hydrogen, Argon, Carbon, Gemini 3.1 Pro (Preview), 3.8 Flash, 3.6 Flash, 3.5 Flash, 3.5 / 3.1 Flash Lite | OAuth            |
 | **xAI (Grok)**    | Grok 4.7                                                                                                          | OAuth or API key |
 | **Moonshot**      | Kimi K3, K2.8 Preview (Kimi sign-in), K2.7 Code, K2.7 Code HighSpeed                                              | OAuth or API key |
-| **Z.AI (GLM)**    | GLM-5.3, GLM-5.3-Flash                                                                                            | API key          |
+| **Z.AI (GLM)**    | GLM-5.4, GLM-5.3, GLM-5.3-Flash                                                                                   | API key          |
 | **MiniMax**       | MiniMax M3, M3.1 Flash                                                                                            | API key          |
 | **Xiaomi (MiMo)** | MiMo-V2.6-Pro, MiMo-V2.6-Flash, MiMo-V2.6-Pro-UltraSpeed                                                          | API key          |
 | **DeepSeek**      | DeepSeek V4 Pro, V4.1 Flash                                                                                       | API key          |

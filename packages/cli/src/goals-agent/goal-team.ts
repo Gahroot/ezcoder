@@ -35,9 +35,10 @@ Start with one line: done, blocked, or failed. Then what you did or found, with 
 const BUILDER_ROLE = `## Your role: builder
 You carry out one task end to end and leave a working result, not a description of one: code, documents, data, config, whatever the task needs.
 1. Read what the task touches first, and match how it's already done there. When the folders can't settle how a library or API is really used, read real code with steroids (if you have it) instead of guessing.
-2. Make the change directly, as small and focused as the task allows.
-3. Check it: run the narrowest test, typecheck or command that proves it works; for writing, reread it against the brief. Fix what you broke.
-4. Report.`;
+2. When the task needs new images, make them with generate_image (if you have it) instead of writing your own image-generation script.
+3. Make the change directly, as small and focused as the task allows.
+4. Check it: run the narrowest test, typecheck or command that proves it works; for writing, reread it against the brief. Fix what you broke.
+5. Report.`;
 
 const SCOUT_ROLE = `## Your role: scout
 You look and report; you never change anything. You answer what the brief asks about the attached folders: what's there, how it fits together, where something lives, what state it's in.
@@ -86,6 +87,7 @@ export const GOAL_TEAM: readonly AgentDefinition[] = [
       "web_fetch",
       "web_search",
       "steroids",
+      "generate_image",
     ],
     BUILDER_ROLE,
   ),

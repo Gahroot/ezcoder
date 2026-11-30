@@ -1,6 +1,8 @@
 ---
 name: task-list
 description: Use whenever the user asks to add, put or turn items into tasks on the task list. Writes each as a standalone plain-language task. Do NOT use for goal runs or tracking your own in-session steps.
+metadata:
+  version: "2026.11.30"
 ---
 
 # Task List

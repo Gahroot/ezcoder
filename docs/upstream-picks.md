@@ -119,4 +119,53 @@ Ports live on branch `upstream-picks` (PR #45) as `Port upstream <sha>: …` com
 
 ## Deferred
 
-- None. Upstream commits after 4b1946a3 haven't been reviewed.
+- None for upstream up to 4b1946a3.
+
+## Upstream after 4b1946a3 (through c8b094e4, 2026-11-30)
+
+Reviewed and ported 2026-11-30 into the working tree, not committed yet. Each
+file was ported as a three-way merge: upstream's before and after versions,
+rebranded with the same rules as `sync-upstream.sh`, merged into our file.
+
+Taken:
+
+| Upstream                     | What                                                            | Notes                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| c1e0cd64                     | Stop three prompt-cache rewrites in long sessions               |                                                                                                                          |
+| a6247356                     | Sidecar request hangs, re-grounding after ask_user/compaction   | Engine and Tauri parts. Kept our `.no_proxy()` loopback client. Skipped the frontend size gate and the UI changes        |
+| fc696da0                     | Claude Code tool-call deltas without the `mcp__ez__` prefix     |                                                                                                                          |
+| 6f2a8b19                     | `thinkingDisplay` for summarized Claude Code thinking           |                                                                                                                          |
+| 4c2b0974                     | Streamed tool-call argument deltas; no cards during discussion  |                                                                                                                          |
+| ae66882a                     | Browser tool downloads its Chromium on first use                | Merged with our fleet remote browser (`wsEndpoint`)                                                                      |
+| ce3827c6                     | GLM-5.4 (new GLM default), GLM-5.3 thinking ladder, Z.AI MCP    | Not the Coding Plan / pay-per-token key split: our `glm` key is already on the coding endpoint, which serves 5.4 and 5.3 |
+| fb704efa                     | List and run project tasks over ACP                             | On our `task-store.ts` (`~/.ezcoder/tasks`), not upstream's `tasks-store.ts`. The ACP `_gg/` wire names stay as they are |
+| 621d402e                     | Speed-up checking prompt rule                                   |                                                                                                                          |
+| 8ea7546c                     | One-shot quit, temp dirs not listed as projects, record pruning | Engine and Tauri parts only. Skipped detached sessions, the live-preview frame and the UI                                |
+| 814af6c6, 57d7e58f           | Agent Skills spec, `.agents/skills`, skill refreshes            | Skipped `gg-guide`. `task-list` got a `metadata.version`                                                                 |
+| ea84bfa1, f4be1e9c, d82377d3 | CI flake fixes                                                  |                                                                                                                          |
+
+Not taken yet:
+
+- **3777ed8d** Node 24 runtime, engines and CI: it changes the bundled runtime
+  and every CI leg, Windows included. Do it as its own change.
+- **6981becd, 7a899b67, 92aee697** Per-window branches with worktrees: a large
+  app feature (backend and UI), not an engine fix.
+
+Check before taking:
+
+- **1d64d558** ChatGPT sign-in for other accounts/workspaces: written against
+  upstream's `loginChatGPT`, which we don't use (see 16913f9e). Take the RPM-safe
+  update install and undici 7.30.2; port the workspace picker only if it fits
+  our `loginOpenAI` flow.
+
+UI, port by hand into our UI only if wanted: c8b094e4 and 232360e1 (live
+preview panel/chat), 10234a2f (unread marks, keep sessions with running apps
+alive), f3cbdfde, 9c09aff0, 87483479, d3031cc4, c57487e3, 45904fc4.
+
+Drop:
+
+- f86ead25 MiMo UltraSpeed on the Token Plan: already done in our f8e20254.
+- f802eef3, 537cebf1, a8a796ef: Studio shell redesign, installer art, README
+  screenshot.
+- Dependabot bumps: 18c403dd, 6451005a, d6e1c993, 7e57c2b9, f6e9a22c, 77c1517d.
+  Take them when needed.

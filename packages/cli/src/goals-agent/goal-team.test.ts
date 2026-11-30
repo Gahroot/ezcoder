@@ -73,3 +73,14 @@ describe("EZ Goals' team", () => {
     }
   });
 });
+
+describe("goal team images", () => {
+  it("lets builders make images with generate_image instead of hand-rolled scripts", () => {
+    const builder = GOAL_TEAM.find((a) => a.name === "builder")!;
+    expect(builder.tools).toContain("generate_image");
+    expect(builder.systemPrompt).toMatch(/generate_image/);
+    for (const name of ["scout", "researcher", "checker"]) {
+      expect(GOAL_TEAM.find((a) => a.name === name)!.tools).not.toContain("generate_image");
+    }
+  });
+});

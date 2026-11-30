@@ -91,6 +91,7 @@ describe("buildSystemPrompt", () => {
   it("asks for one check after the edits and never a claimed one", async () => {
     const prompt = await buildSystemPrompt(await makeProject());
     expect(prompt).toContain("then run the relevant check once");
+    expect(prompt).toContain("run the slow original at most once");
     // The command shape is the host's job now (it re-runs a check whose exit
     // status could not count), so the prompt no longer teaches shell syntax,
     // and no longer defers checks to /commit, which left turns unverified.
@@ -228,7 +229,7 @@ describe("buildSystemPrompt", () => {
 
   it.each([
     [[], "6d6afd179a5aa52c7b06f957c2eb580eed552e35ad7205f97a965a67543c4ab3"],
-    [["ask_user"], "3f6df864bf0144f8eb51de4ad286a2dfb564044f68b2cd999734876ade4a610e"],
+    [["ask_user"], "891143b675b29d92d8d6125b0dac2aa8295ca51768ccc994bfeed896e5e70110"],
   ] as const)(
     "preserves the message-aware takeaway policy with tools %j",
     async (toolNames, hash) => {
@@ -292,13 +293,16 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain(
       "is an `ask_user` call with your pick marked `recommended`, never prose",
     );
-    // Optional follow-up offers are questions too, so they also go on the card.
-    expect(prompt).toContain('a blocker or an optional "want me to also…?"');
+    // Optional offers on cards turned every discussion reply into a question
+    // and a plan before the user had finished talking it through.
+    expect(prompt).toContain(
+      'While the user is asking or discussing, answer and stop: no question card, no "want me to…?" offer and no plan',
+    );
+    expect(prompt).not.toContain("an optional");
+    expect(prompt).toContain("(work they asked for is blocked on a decision only they can make)");
     // A capped lead-in cut the answer to three sentences, so the user had to
     // skip the card to learn what was going on before they could choose.
-    expect(prompt).toContain(
-      "A card never stands in for an answer: if the user asked something, answer it in full before the card, so they know enough to choose.",
-    );
+    expect(prompt).toContain("answer anything they asked in full before the card.");
     expect(prompt).not.toContain("one to three");
     expect(prompt).toContain("No question? Just end.");
     expect(prompt).not.toContain("is the last line");
@@ -632,12 +636,15 @@ describe("buildSystemPrompt", () => {
     // +100 for the light-comments rule (Haiku 5.5 arena 2026-10-28, 160/160 pass:
     // added comment lines −60%, output tokens −5.5%; RESULTS-2026-10-28-haiku55.md).
     // +~200 for where new skills go (project vs global, ask when unsaid), 2026-11.
-    expect(measurements.normal.characters).toBeLessThan(3_400);
+    // +~200 for the speed-up checking line (h2h perf, 2026-11-21: EZ Coder re-ran the
+    // slow original on huge inputs, 70-160s in 1 of 3 reps across gate runs).
+    expect(measurements.normal.characters).toBeLessThan(3_600);
     // Plan mode +300 for the 2026-11 refresh: research callers/tests, ask when
     // a requirement is unclear, keep the plan out of chat, verification commands.
     // +~200 for the new-skills line, as for normal above.
     // +~100 for "fix broken things without asking" (#152: needless fix-or-ignore asks).
-    expect(measurements.planMode.characters).toBeLessThan(4_200);
+    // +~200 for the speed-up checking line, as for normal above.
+    expect(measurements.planMode.characters).toBeLessThan(4_400);
     // +~120 for the parallel-calls fact shown with bash (agent-race, 2026-11-03).
     expect(measurements.typescriptProjectContextToolsSkills.characters).toBeLessThan(4_400);
     expect(measurements.planMode.characters).toBeGreaterThan(measurements.normal.characters);

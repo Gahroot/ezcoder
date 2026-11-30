@@ -67,7 +67,7 @@ describe("keepAwakeCommand", () => {
     expect(cmd?.command).toBe("systemd-inhibit");
     expect(cmd?.args).toEqual([
       "--what=idle:sleep",
-      "--who=GG",
+      "--who=EZ Coder",
       "--why=Agent is working",
       "--mode=block",
       "tail",

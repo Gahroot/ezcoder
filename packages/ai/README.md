@@ -45,7 +45,7 @@ Tool parameters are Zod schemas. Converted to JSON Schema at the provider bounda
 | `gemini`      | Gemini 3.1 Pro (Preview), 3.8 / 3.7 / 3.5 Flash, 3.5 / 3.1 Flash Lite | OAuth (Code Assist); native video input                                            |
 | `xai`         | Grok 4.7                                                              | OpenAI-compatible, `https://api.x.ai/v1`                                           |
 | `moonshot`    | Kimi K3, K2.8 Preview, K2.7 Code, K2.7 Code HighSpeed                 | OpenAI-compatible; native video input                                              |
-| `glm`         | GLM-5.3, GLM-5.3-Flash                                                | Z.AI coding endpoint, OpenAI-compatible                                            |
+| `glm`         | GLM-5.4, GLM-5.3, GLM-5.3-Flash                                       | Z.AI coding endpoint, OpenAI-compatible                                            |
 | `minimax`     | MiniMax M3                                                            | Anthropic-compatible endpoint                                                      |
 | `xiaomi`      | MiMo-V2.6-Pro, MiMo-V2.6-Flash, MiMo-V2.6-Pro-UltraSpeed              | OpenAI-compatible                                                                  |
 | `deepseek`    | DeepSeek V4 Pro, V4.1 Flash                                           | OpenAI-compatible                                                                  |

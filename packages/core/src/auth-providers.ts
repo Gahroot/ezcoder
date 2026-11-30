@@ -175,7 +175,7 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
   {
     value: "glm",
     label: "Z.AI (GLM)",
-    description: "GLM-5.3, GLM-5.3-Flash",
+    description: "GLM-5.4, GLM-5.3, GLM-5.3-Flash",
     methods: ["apikey"],
     apiKeyLabel: "Z.AI",
   },

@@ -108,7 +108,7 @@ export class VerificationTracker {
     } else {
       this.gate.recordRejectedCheck(
         check.command,
-        "GG re-ran this check on its own and it did not pass",
+        "EZ Coder re-ran this check on its own and it did not pass",
       );
     }
   }

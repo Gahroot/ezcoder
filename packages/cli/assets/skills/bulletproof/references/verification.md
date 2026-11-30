@@ -22,23 +22,30 @@ For a small team, four tests cover most real risk. Write these instead of a larg
 3. **Role boundary.** A normal user hits every admin route; expect denial.
 4. **The fix regression test.** For each finding fixed, a test that fails against the old code. If it passes both ways, you did not test the fix.
 
-Then, where the surface justifies it: property or fuzz tests over parsers and deserializers, invariant tests for financial and contract logic, and a test that the failure path denies (kill the auth dependency, expect denial, not a pass-through).
+Then, where the surface justifies it:
+
+- **Concurrent redemption:** send the same coupon, credit spend or invite acceptance many times in parallel; exactly one succeeds.
+- **Webhook rejection:** unsigned, wrongly signed and replayed events are rejected with no side effect.
+- **Revocation:** remove a member or change a password, then reuse the old session, refresh token and API key; all are denied.
+- **Derived copies:** as user B, search, export and count; none of user A's records appear.
+
+Beyond those: property or fuzz tests over parsers and deserializers, invariant tests for financial and contract logic, and a test that the failure path denies (kill the auth dependency, expect denial, not a pass-through).
 
 ## Free tooling by job
 
 Pick one per row. Running one scanner in CI beats evaluating five.
 
-| Job | Options |
-|---|---|
-| Secret scanning | gitleaks, trufflehog — as a pre-commit hook **and** in CI. Also scan git history once, at the start |
-| Dependency vulnerabilities | the package manager's own audit, OSV-Scanner, Dependabot or Renovate with a review gate |
-| Static analysis | Semgrep (with its registry rules), CodeQL on public repositories, plus the language's own linters with security rules enabled |
-| Container | Trivy or Grype against the built image; pin base images by digest |
-| IaC | Checkov or tfsec for Terraform, Kubernetes manifests, and Dockerfiles |
-| Fuzzing | OSS-Fuzz for eligible open-source projects; cargo-fuzz, atheris, Jazzer, or Go's built-in fuzzing locally |
-| Contracts | Slither failing on high/medium, Foundry invariant suites, Echidna |
-| Mobile | MASTG test IDs as the checklist; the platform's own build-time warnings |
-| Web runtime | ZAP baseline scan against a staging deployment |
+| Job                        | Options                                                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Secret scanning            | gitleaks, trufflehog — as a pre-commit hook **and** in CI. Also scan git history once, at the start                           |
+| Dependency vulnerabilities | the package manager's own audit, OSV-Scanner, Dependabot or Renovate with a review gate                                       |
+| Static analysis            | Semgrep (with its registry rules), CodeQL on public repositories, plus the language's own linters with security rules enabled |
+| Container                  | Trivy or Grype against the built image; pin base images by digest                                                             |
+| IaC                        | Checkov or tfsec for Terraform, Kubernetes manifests, and Dockerfiles                                                         |
+| Fuzzing                    | OSS-Fuzz for eligible open-source projects; cargo-fuzz, atheris, Jazzer, or Go's built-in fuzzing locally                     |
+| Contracts                  | Slither failing on high/medium, Foundry invariant suites, Echidna                                                             |
+| Mobile                     | MASTG test IDs as the checklist; the platform's own build-time warnings                                                       |
+| Web runtime                | ZAP baseline scan against a staging deployment                                                                                |
 
 **Rules for tooling, learned the hard way:** run scanners in CI on pull requests, not on a schedule nobody reads; fail the build only on high-confidence, reachable findings, or the team disables the gate within a month; triage the first run's backlog once and suppress with a written reason, in the repo, so suppressions are reviewable.
 
@@ -48,7 +55,7 @@ Pick one per row. Running one scanner in CI beats evaluating five.
 - **Backend-as-a-service**: query the REST layer directly with the public anon key as an unauthenticated client and as a second user. The dashboard's "enabled" badge is not evidence — a permissive policy shows the same badge [S].
 - **Mobile**: inspect the built artifact, not the source — extract the bundle and grep for keys; check the manifest's exported components and network security config as they appear in the built app.
 - **Desktop**: read fuses from the **packaged** application; confirm loopback endpoints reject a request with no token and a wrong `Origin`; confirm the updater rejects an unsigned or downgraded payload.
-- **Supply chain / CI**: `grep -rn 'uses:' .github/workflows | grep -v '@[0-9a-f]\{40\}'` returns nothing; no workflow uses `pull_request_target` with a PR-head checkout; `npm config get allow-scripts`/the allowlist is what you expect; `git log --all -- .claude/settings.json .vscode/tasks.json` shows only commits you made.
+- **Supply chain / CI**: `grep -rn 'uses:' .github/workflows | grep -v '@[0-9a-f]\{40\}'` returns nothing; no workflow uses `pull_request_target` with a PR-head checkout, and any Actions policy re-allowing it names a reviewed workflow; `npm config get allow-scripts`/the allowlist is what you expect; `git log --all -- .claude/settings.json .vscode/tasks.json` shows only commits you made.
 - **CLI/dev tools**: run against a deliberately hostile fixture repository containing a path-traversal archive entry, a symlink pointing outside the tree, a file name with terminal escape sequences, and a config file with a plugin path. Assert the tool refuses each.
 - **Contracts**: invariant tests plus a storage-layout diff on every upgradeable deploy.
 - **ML**: attempt to load a non-safetensors artifact and confirm rejection; confirm inference endpoints are unreachable from outside the private network.

@@ -197,3 +197,14 @@ export function markTaskInProgress(cwd: string, taskId: string): void {
   );
   saveTasksSync(cwd, updated);
 }
+
+/** A task's prompt plus the hint that has the agent mark it done. */
+export function taskRunPrompt(
+  task: Pick<TaskListItem, "id" | "title" | "prompt" | "text">,
+): string {
+  const prompt = task.prompt || task.text || task.title;
+  return (
+    `${prompt}\n\n---\nWhen you have fully completed this task, call the tasks tool to mark it done:\n` +
+    `tasks({ action: "done", id: "${task.id.slice(0, 8)}" })`
+  );
+}
