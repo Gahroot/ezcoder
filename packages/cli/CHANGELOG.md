@@ -1,5 +1,16 @@
 # @prestyj/cli
 
+## 5.42.1
+
+### Patch Changes
+
+- Fix `ezcoder` crashing at startup on 5.42.0 (`@prestyj/pixel` does not provide an export named `normalizeIngestUrl`): publish the matching `@prestyj/pixel`.
+- Updated dependencies
+  - @prestyj/pixel@4.3.102
+  - @prestyj/ai@5.42.1
+  - @prestyj/agent@5.42.1
+  - @prestyj/core@5.42.1
+
 ## 5.42.0
 
 ### Minor Changes
