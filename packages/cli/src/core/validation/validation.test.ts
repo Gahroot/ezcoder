@@ -7,7 +7,7 @@ import { buildStageCommand, detectStages, loadProjectConfig, parseGitHubRepo } f
 import { defaultExec } from "./exec.js";
 import { GitHubActionsBackend } from "./github-actions-backend.js";
 import { LocalBackend } from "./local-backend.js";
-import { notificationFor, ValidationService } from "./service.js";
+import { describeJob, notificationFor, ValidationService } from "./service.js";
 import type {
   BackendPollResult,
   Exec,
@@ -350,13 +350,13 @@ describe("ValidationService", () => {
     svc.stop();
   });
 
-  it("runs local stages on this machine, detached, and marks dirty-tree results advisory", async () => {
+  it("does not attest a local pass that depends on an untracked fixture", async () => {
     const repo = makeRepo();
     write(
       ".ezcoder/validation.json",
       JSON.stringify({
         stages: [
-          { name: "ok", command: "echo hello-local", run: "local", required: true },
+          { name: "ok", command: "cat fixture.txt", run: "local", required: true },
           { name: "bad", command: "echo boom; exit 3", run: "local" },
         ],
       }),
@@ -364,6 +364,8 @@ describe("ValidationService", () => {
     );
     git(repo, "add", ".");
     git(repo, "commit", "-qm", "cfg");
+    write("fixture.txt", "hello-local", repo);
+    expect(git(repo, "status", "--porcelain")).toBe("?? fixture.txt");
     const svc = new ValidationService({
       dir: path.join(tmp, "state"),
       exec: execWithFakeGh([]),
@@ -382,11 +384,19 @@ describe("ValidationService", () => {
     expect((await svc.get(ok!))!.state).toBe("passed");
     expect((await svc.get(bad!))!.state).toBe("failed");
     expect(await svc.logs(ok!)).toContain("hello-local");
-    expect((await svc.gate(repo)).ok).toBe(true);
+    const passed = (await svc.get(ok!))!;
+    expect(passed.dirty).toBeFalsy();
+    expect(describeJob(passed)).toContain("working copy only");
+    expect(notificationFor(passed)?.text).toContain(`--ref ${passed.sha}`);
+    expect(await svc.gate(repo)).toMatchObject({
+      ok: false,
+      rows: [{ stage: "ok", state: "passed", note: expect.stringContaining("working copy only") }],
+    });
+    expect((await svc.enqueue(repo, { stages: ["ok"] })).jobs).toHaveLength(1);
 
     write("f.txt", "uncommitted", repo);
     git(repo, "add", "f.txt");
-    const dirty = await svc.enqueue(repo, { stages: ["ok"] });
+    const dirty = await svc.enqueue(repo, { stages: ["ok"], force: true });
     expect(dirty.jobs).toHaveLength(1);
     expect(dirty.jobs[0]!.dirty).toBe(true);
     svc.stop();

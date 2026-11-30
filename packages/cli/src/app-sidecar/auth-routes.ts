@@ -10,7 +10,7 @@ import { loginOpenAI } from "../core/oauth/openai.js";
 import { loginGemini } from "../core/oauth/gemini.js";
 import { loginKimi } from "../core/oauth/kimi.js";
 import { loginXai } from "../core/oauth/xai.js";
-import type { OAuthCredentials } from "../core/oauth/types.js";
+import type { OAuthCredentials, OAuthLoginCallbacks } from "../core/oauth/types.js";
 import { AUTH_PROVIDERS, type AuthMethod } from "../core/auth-providers.js";
 import type { ElicitResult } from "@modelcontextprotocol/client";
 import type { AskUserResult } from "../core/ask-user.js";
@@ -24,6 +24,31 @@ import {
   syncOpenRouterCatalog,
 } from "../core/openrouter-catalog-store.js";
 import type { SessionRouteContext } from "./route-context.js";
+
+export interface OAuthAttempt {
+  id: string;
+  provider: string;
+  committing: boolean;
+  pendingCode?: { resolve: (code: string) => void; reject: (error: Error) => void };
+}
+
+function releaseOAuthAttempt(ctx: SessionRouteContext, attempt: OAuthAttempt): boolean {
+  if (ctx.oauthAttempt !== attempt) return false;
+  ctx.oauthAttempt = null;
+  ctx.oauthInFlightProviders.delete(attempt.provider);
+  return true;
+}
+
+export function cancelAnthropicOAuth(ctx: SessionRouteContext, attemptId?: string): void {
+  const attempt = ctx.oauthAttempt;
+  if (!attempt || attempt.provider !== "anthropic" || attempt.committing) return;
+  if (attemptId !== undefined && attempt.id !== attemptId) return;
+  // Release immediately, before the abandoned attempt's rejection unwinds.
+  // Its completion/finally must not mutate the retry's state or provider lock.
+  releaseOAuthAttempt(ctx, attempt);
+  attempt.pendingCode?.reject(new Error("Login cancelled"));
+  attempt.pendingCode = undefined;
+}
 
 export function handleAuthRoutes(
   ctx: SessionRouteContext,
@@ -128,9 +153,13 @@ export function handleAuthRoutes(
   if (method === "POST" && url === "/auth/oauth/start") {
     void readBody(req, res).then((raw) => {
       if (raw === null) return;
-      let provider = "";
+      let provider: string;
+      let attemptId: string;
       try {
-        provider = (JSON.parse(raw) as { provider?: string }).provider ?? "";
+        const body = JSON.parse(raw) as { provider?: string; attemptId?: string };
+        provider = body.provider ?? "";
+        if (typeof body.attemptId !== "string" || !body.attemptId) throw new Error();
+        attemptId = body.attemptId;
       } catch {
         json(res, 400, { error: "invalid JSON body" });
         return;
@@ -140,7 +169,7 @@ export function handleAuthRoutes(
         json(res, 400, { error: "provider does not support OAuth" });
         return;
       }
-      if (ctx.oauthInFlight) {
+      if (ctx.oauthAttempt) {
         json(res, 409, { error: "a login is already in progress" });
         return;
       }
@@ -154,11 +183,28 @@ export function handleAuthRoutes(
         });
         return;
       }
-      ctx.oauthInFlight = true;
+      const attempt: OAuthAttempt = { id: attemptId, provider, committing: false };
+      ctx.oauthAttempt = attempt;
       ctx.oauthInFlightProviders.add(provider);
       json(res, 202, { accepted: true });
+      const isCurrent = (): boolean => ctx.oauthAttempt === attempt;
+      const publish = (type: string, data: Record<string, string>): void => {
+        if (isCurrent()) ctx.broadcast(type, { ...data, provider, attemptId });
+      };
+      const cb: OAuthLoginCallbacks = {
+        onOpenUrl: (url) => publish("auth_url", { url }),
+        onStatus: (message) => publish("auth_status", { message }),
+        onPromptCode: (message) =>
+          new Promise<string>((resolve, reject) => {
+            if (!isCurrent()) {
+              reject(new Error("Login cancelled"));
+              return;
+            }
+            attempt.pendingCode = { resolve, reject };
+            publish("auth_need_code", { message });
+          }),
+      };
       void (async () => {
-        const cb = ctx.authCallbacks();
         try {
           let creds: OAuthCredentials;
           let storageKey = provider;
@@ -175,15 +221,18 @@ export function handleAuthRoutes(
           } else {
             throw new Error(`OAuth not implemented for ${provider}`);
           }
+          if (!isCurrent()) return;
+          attempt.committing = true;
           await ctx.auth.setCredentials(storageKey, creds);
           // Terminal outcome of a GLOBAL change: every window's login modal
           // should close and its provider list refresh, not just the one
           // that started the flow.
-          ctx.broadcastAll("auth_done", { provider });
+          ctx.broadcastAll("auth_done", { provider, attemptId });
           ctx.broadcastAll("auth_change", { provider });
           // The OAuth provider's models just became selectable everywhere.
           ctx.broadcastAll("models_change", {});
         } catch (err) {
+          if (!isCurrent()) return;
           // Deliberately session-scoped: this is the outcome of ONE window's
           // attempt. Another window that never pressed Connect has nothing to
           // show an error about, and its modal correctly still offers login.
@@ -194,17 +243,14 @@ export function handleAuthRoutes(
             ...(err instanceof Error && err.stack ? { stack: err.stack } : {}),
           });
           // Shown inside the sign-in dialog: "not logged in" there means the sign-in didn't take.
-          ctx.broadcast("auth_error", {
-            provider,
+          publish("auth_error", {
             message:
               err instanceof NotLoggedInError
                 ? `${meta.label} sign-in didn't finish. Try again.`
                 : desktopGuidance(message),
           });
         } finally {
-          ctx.oauthInFlight = false;
-          ctx.oauthInFlightProviders.delete(provider);
-          ctx.pendingCode = null;
+          releaseOAuthAttempt(ctx, attempt);
         }
       })();
     });
@@ -214,19 +260,31 @@ export function handleAuthRoutes(
   if (method === "POST" && url === "/auth/oauth/code") {
     void readBody(req, res).then((raw) => {
       if (raw === null) return;
-      let code: string;
+      let body: { code?: string; attemptId: string; cancel?: boolean };
       try {
-        code = (JSON.parse(raw) as { code?: string }).code ?? "";
+        body = JSON.parse(raw) as typeof body;
+        if (typeof body.attemptId !== "string" || !body.attemptId) throw new Error();
       } catch {
         json(res, 400, { error: "invalid JSON body" });
         return;
       }
-      if (!ctx.pendingCode) {
-        json(res, 409, { error: "no login is awaiting a code" });
+      if (body.cancel === true) {
+        cancelAnthropicOAuth(ctx, body.attemptId);
+        json(res, 200, { ok: true });
         return;
       }
-      ctx.pendingCode(code.trim());
-      ctx.pendingCode = null;
+      const attempt = ctx.oauthAttempt;
+      if (!attempt || attempt.id !== body.attemptId || !attempt.pendingCode) {
+        json(res, 409, { error: "no login is awaiting a code for this attempt" });
+        return;
+      }
+      if (typeof body.code !== "string" || !body.code.trim()) {
+        json(res, 400, { error: "login code is required" });
+        return;
+      }
+      const pending = attempt.pendingCode;
+      attempt.pendingCode = undefined;
+      pending.resolve(body.code.trim());
       json(res, 200, { ok: true });
     });
     return true;
@@ -309,7 +367,12 @@ export function handleAuthRoutes(
         return;
       }
       json(res, 200, { ok: true });
-      if (result.action === "answer") void ctx.trophies.count("questionsAnswered", ctx.sessionId);
+      if (result.action === "answer") {
+        // Retain the acknowledgement in the session stream, including for a
+        // preview frame that reloads and replays this question and its answer.
+        ctx.broadcast("ask_user_answered", { id, answers: result.answers, by: "user" });
+        void ctx.trophies.count("questionsAnswered", ctx.sessionId);
+      }
     });
     return true;
   }

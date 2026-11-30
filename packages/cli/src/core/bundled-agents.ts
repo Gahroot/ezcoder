@@ -210,7 +210,7 @@ export const BUNDLED_AGENTS: AgentDefinition[] = [
   {
     name: "bee",
     description: "Implements a self-contained change in place.",
-    tools: ["read", "write", "edit", "bash", "find", "grep", "ls", "source_path"],
+    tools: ["read", "write", "edit", "bash", "find", "grep", "ls", "source_path", "generate_image"],
     model: "inherit",
     systemPrompt: BEE_PROMPT,
     source: "bundled",
@@ -237,7 +237,7 @@ export const BUNDLED_AGENTS: AgentDefinition[] = [
   {
     name: "worker",
     description: "Lands one change on its own branch and commits it.",
-    tools: ["read", "write", "edit", "bash", "find", "grep", "ls"],
+    tools: ["read", "write", "edit", "bash", "find", "grep", "ls", "generate_image"],
     model: "inherit",
     systemPrompt: WORKER_PROMPT,
     source: "bundled",

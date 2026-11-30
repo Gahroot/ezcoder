@@ -46,13 +46,13 @@ After UXP install:
   3. Restart Premiere
   4. Window menu → UXP Plugins → "EZ Editor"
   5. Click Connect — the panel dials ezeditor's WS server (default port 7437)
-  6. Now run \`ezeditor --host premiere\`
+  6. Run \`ezeditor\` in a terminal, then type your editing request in the session
 
 After CEP install:
   1. Quit and restart Premiere Pro
   2. Window menu → Extensions → "EZ Editor"
   3. The panel should show "listening" with a port (default 7437)
-  4. Now run \`ezeditor --host premiere\`
+  4. Run \`ezeditor\` in a terminal, then type your editing request in the session
 
 The ezeditor CLI hosts a WebSocket server on 127.0.0.1 only — never beyond
 localhost — that the UXP plugin connects to. (UXP plugins can't open listening
@@ -91,7 +91,8 @@ function doInstallUxp(): void {
   process.stdout.write("  2. Settings → Plugins → enable \"Enable Developer Mode\"\n");
   process.stdout.write("  3. Restart Premiere again (developer mode requires a restart)\n");
   process.stdout.write("  4. Window → UXP Plugins → \"EZ Editor\"\n");
-  process.stdout.write("  5. Click Connect, then run: ezeditor --host premiere\n");
+  process.stdout.write("  5. Click Connect, then run: ezeditor\n");
+  process.stdout.write("  6. Type your editing request in the ezeditor session\n");
 }
 
 function doInstallCep(): void {
@@ -112,7 +113,8 @@ function doInstallCep(): void {
   process.stdout.write("\n" + chalk.bold("Next steps:\n"));
   process.stdout.write("  1. Quit and restart Premiere Pro\n");
   process.stdout.write("  2. Window → Extensions → \"EZ Editor\"\n");
-  process.stdout.write("  3. Run: ezeditor --host premiere\n");
+  process.stdout.write("  3. Run: ezeditor\n");
+  process.stdout.write("  4. Type your editing request in the ezeditor session\n");
   process.stdout.write(
     chalk.yellow(
       "\nNote: Adobe is removing CEP support in September 2026. " +

@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { Browser, BrowserContext, Page, Request, Response } from "playwright";
 import { log } from "../core/logger.js";
+import { defaultProcessRegistry, type ProcessRegistry } from "../core/process-registry.js";
 
 export const BROWSER_INSTALL_HINT =
   "No browser available. Install Google Chrome, or add the optional dependency and download Chromium:\n" +
@@ -72,6 +73,11 @@ export interface BrowserManagerOptions {
   installChromium?: () => Promise<void>;
   /** How long one call waits on that download before reporting it still running. */
   installWaitMs?: number;
+  /**
+   * Orphan registry the launched browser is recorded in, so a crashed host's
+   * headless Chromium is swept on the next start. Defaults to the host-wide one.
+   */
+  registry?: ProcessRegistry | null;
 }
 
 // Longest one browser call waits on the download; it keeps going after that.
@@ -177,6 +183,8 @@ export class BrowserManager {
   private closedWhileIdle = false;
   /** ws endpoint of the remote browser in use, if connected rather than launched. */
   remoteEndpoint: string | undefined;
+  /** Pid of the locally launched browser process, once known (for memory per session). */
+  browserPid: number | undefined;
 
   constructor(private readonly opts: BrowserManagerOptions = {}) {}
 
@@ -236,9 +244,15 @@ export class BrowserManager {
     return { problems, events: this.events.slice(from.events) };
   }
 
+  private get registry(): ProcessRegistry | null {
+    return this.opts.registry === undefined ? defaultProcessRegistry() : this.opts.registry;
+  }
+
   private reset(): void {
+    if (this.browserPid) this.registry?.remove(this.browserPid);
     this.browser = undefined;
     this.remoteEndpoint = undefined;
+    this.browserPid = undefined;
     this.context = undefined;
     this.current = undefined;
     this.console = [];
@@ -306,8 +320,27 @@ export class BrowserManager {
     context.on("page", (p) => this.attach(p));
     this.browser = browser;
     this.context = context;
+    if (!ws) void this.readBrowserPid(browser);
     this.current = await context.newPage();
     return this.current;
+  }
+
+  /** Playwright hides a launched browser's pid; Chromium's own process list reports it. */
+  private async readBrowserPid(browser: Browser): Promise<void> {
+    try {
+      const cdp = await browser.newBrowserCDPSession();
+      const info = await cdp.send("SystemInfo.getProcessInfo");
+      await cdp.detach().catch(() => {});
+      const pid = info.processInfo.find((p) => p.type === "browser")?.id;
+      if (this.browser === browser && pid && pid > 0) {
+        this.browserPid = pid;
+        // Playwright launches Chromium detached (its own process group), so a
+        // crashed host leaves it running unless the next start sweeps it.
+        this.registry?.add(pid, "headless browser (browser tool)");
+      }
+    } catch {
+      // Best-effort: without the pid the browser just isn't counted.
+    }
   }
 
   private async download(): Promise<void> {

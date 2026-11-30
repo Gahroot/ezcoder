@@ -19,6 +19,7 @@ import { useTheme } from "@prestyj/cli/ui/theme";
 import type { Message, Provider } from "@prestyj/ai";
 import { getMaxThinkingLevel } from "@prestyj/cli/models";
 import type { AgentTool } from "@prestyj/agent";
+import { routeEditorVideos, type EditorAttachment } from "./video-attachments.js";
 import { Banner } from "./components/Banner.js";
 import type { LazyHost } from "../core/hosts/lazy.js";
 import { saveSession } from "../core/sessions.js";
@@ -216,7 +217,7 @@ export function App(props: AppProps) {
   // only rebuild + splice when the host identity actually flips. Reading
   // back from messagesRef is unreliable (it's mutated by the agent loop)
   // so we keep our own pointer.
-  const installedHostNameRef = useRef<string>(props.hostName);
+  const installedHostRef = useRef({ name: props.hostName, available: props.hostAvailable });
 
   useEffect(() => {
     let cancelled = false;
@@ -248,7 +249,10 @@ export function App(props: AppProps) {
         // system prompt and patch messagesRef.current[0] in place. The
         // static body is reused — only ~150 bytes of host-specific text
         // is regenerated.
-        if (installedHostNameRef.current !== liveName) {
+        if (
+          installedHostRef.current.name !== liveName ||
+          installedHostRef.current.available !== caps.isAvailable
+        ) {
           try {
             const hostBlock = await buildEditorHostBlock(host);
             if (cancelled) return;
@@ -257,7 +261,7 @@ export function App(props: AppProps) {
             if (sys && sys.role === "system") {
               messagesRef.current[0] = { role: "system", content: fresh };
             }
-            installedHostNameRef.current = liveName;
+            installedHostRef.current = { name: liveName, available: caps.isAvailable };
           } catch {
             /* ignore — keep the previous prompt rather than crash */
           }
@@ -379,7 +383,8 @@ export function App(props: AppProps) {
   }, [flushGeneration]);
 
   const runAgentTurn = useCallback(
-    (displayText: string, agentText: string) => {
+    (display: string, prompt: string, attachments: EditorAttachment[]) => {
+      const { displayText, agentText } = routeEditorVideos(display, prompt, attachments);
       lastUserMessageRef.current = displayText;
       setLastUserMessage(displayText);
       setHistoryItems((items) => [...items, { id: nextId(), kind: "user", text: displayText }]);
@@ -399,7 +404,7 @@ export function App(props: AppProps) {
 
   // ── Slash + submit handling ─────────────────────────────────────────
   const handleSubmit = useCallback(
-    (value: string) => {
+    (value: string, attachments: EditorAttachment[]) => {
       // Local slash commands.
       if (value === "/quit" || value === "/exit" || value === "/q") {
         props.onShutdown();
@@ -465,12 +470,12 @@ export function App(props: AppProps) {
           // Show the user's literal /command invocation in scrollback so the
           // history stays a faithful transcript; the expanded prompt itself
           // goes to the agent loop only.
-          runAgentTurn(value, fullPrompt);
+          runAgentTurn(value, fullPrompt, attachments);
           return;
         }
       }
 
-      runAgentTurn(value, value);
+      runAgentTurn(value, value, attachments);
     },
     [exit, props, runAgentTurn],
   );
@@ -628,7 +633,7 @@ export function App(props: AppProps) {
 
       {/* Input */}
       <InputArea
-        onSubmit={(value) => handleSubmit(value)}
+        onSubmit={handleSubmit}
         onAbort={handleAbort}
         disabled={agentLoop.isRunning}
         isActive={overlay === null}
@@ -665,7 +670,7 @@ export function App(props: AppProps) {
   );
 }
 
-function composeStatusLabel(
+export function composeStatusLabel(
   status: { name: string; displayName: string; available: boolean },
   timeline: {
     name: string;
@@ -674,12 +679,12 @@ function composeStatusLabel(
     clips: number;
     markers: number;
   } | null,
-): string | undefined {
-  if (status.name === "none") return undefined;
+): string {
+  if (status.name === "none") return "File-only · No NLE detected";
   const short = status.name === "resolve" ? "DaVinci Resolve" : "Premiere Pro";
-  if (!status.available) return `Disconnected from ${short}`;
+  if (!status.available) return `File-only · ${short} detected, scripting unavailable`;
 
-  if (!timeline) return `Connected to ${short}`;
+  if (!timeline) return `${short} detected · No verified timeline`;
 
   // Compose: "Connected to DaVinci Resolve · Episode 47 (29.97 · 1h24m · 127 clips)"
   const fpsLabel = formatFps(timeline.fps);

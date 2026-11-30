@@ -7,9 +7,8 @@
  * execute body in try/catch and return `err(...)` on throw.
  *
  * detect-silence and analyze-hook have no `output` parameter — they are
- * read-only analysis tools.  Their entries below confirm this and verify
- * that passing a rogue value through the schema is silently dropped (Zod
- * strips unknown keys by default).
+ * analysis tools with no agent-selected output destination. The tests
+ * below guard against accidentally exposing such a parameter.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -265,11 +264,11 @@ describe("path-traversal guard — tools with output param", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Read-only tools — no `output` parameter, so no traversal risk.
+// Analysis tools with no agent-supplied `output` parameter.
 // Verify the tool schema does not expose an output field.
 // ---------------------------------------------------------------------------
 
-describe("path-traversal guard — read-only tools (no output param)", () => {
+describe("path-traversal guard — analysis tools (no output param)", () => {
   it("detect_silence schema has no output field", () => {
     const tool = createDetectSilenceTool(SAFE_CWD);
     const shape = tool.parameters.shape;

@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Static, Text, useInput, useStdout } from "ink";
 import { basename } from "node:path";
 import {
+  archiveGoalRun,
   formatGoalPrerequisiteInstruction,
   goalHasBlockingPrerequisites,
   isBlockingGoalPrerequisite,
   loadGoalRuns,
-  saveGoalRuns,
   summarizeGoalCountsFromRuns,
   type GoalRun,
   type GoalRunStatus,
@@ -750,8 +750,6 @@ export function GoalOverlay({
   const [status, setStatus] = useState("");
   const autoExpandedRef = useRef(false);
   const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastPersistedRunsRef = useRef<GoalRun[]>([]);
   const { stdout } = useStdout();
   const { rows, columns } = useTerminalSize();
   const markdownWidth = Math.max(40, columns - PREFIX_WIDTH);
@@ -800,7 +798,6 @@ export function GoalOverlay({
       cancelled = true;
       clearInterval(interval);
       if (statusTimer.current) clearTimeout(statusTimer.current);
-      if (saveTimer.current) clearTimeout(saveTimer.current);
     };
   }, [cwd]);
 
@@ -826,19 +823,6 @@ export function GoalOverlay({
     setSelectedIndex(nextState.selectedIndex);
     expandGoal(run);
   }, [autoExpandNewest, loaded, runs, markdownWidth]);
-
-  useEffect(() => {
-    if (!loaded) return;
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      if (!shouldPersistGoalOverlayRuns(lastPersistedRunsRef.current, runs)) {
-        showStatus("Refusing to save an empty Goal list while work is active.");
-        return;
-      }
-      lastPersistedRunsRef.current = runs;
-      void saveGoalRuns(cwd, runs);
-    }, 100);
-  }, [cwd, loaded, runs]);
 
   const viewportRows = getGoalOverlayViewportRows(rows);
   const selectedRun = runs[selectedIndex];
@@ -885,11 +869,20 @@ export function GoalOverlay({
         return;
       }
       if (input === "y" && selectedRun) {
-        setRuns((previousRuns) => previousRuns.filter((run) => run.id !== selectedRun.id));
         setExpandedRunId(null);
         setReviewSnapshot(null);
         setMode("normal");
-        showStatus("Goal archived");
+        // Polling only reads; saving those snapshots could overwrite a verifier
+        // result (or worker progress) recorded between the read and the save.
+        void archiveGoalRun(cwd, selectedRun.id)
+          .then((archived) => {
+            if (archived)
+              setRuns((previous) => previous.filter((run) => run.id !== selectedRun.id));
+            showStatus(
+              archived ? "Goal archived" : "Goal could not be archived (active or missing).",
+            );
+          })
+          .catch(() => showStatus("Could not save Goal archive."));
       }
       return;
     }

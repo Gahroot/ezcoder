@@ -1,7 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { authApiKey, authSetBaseUrl, openRouterCatalog, type AuthProvider } from "./agent";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  authApiKey,
+  authOAuthCancel,
+  authOAuthCode,
+  authOAuthStart,
+  authSetBaseUrl,
+  openRouterCatalog,
+  openUrl,
+  subscribe,
+  type AuthProvider,
+  type SidecarEvent,
+} from "./agent";
 import { ProviderLoginModal } from "./ProviderLoginModal";
 
 vi.mock("./agent", () => ({
@@ -9,6 +20,7 @@ vi.mock("./agent", () => ({
   authApiKey: vi.fn(),
   authOAuthStart: vi.fn(),
   authOAuthCode: vi.fn(),
+  authOAuthCancel: vi.fn(),
   authLogout: vi.fn(),
   authSetBaseUrl: vi.fn(),
   openRouterCatalog: vi.fn(),
@@ -138,5 +150,80 @@ describe("ProviderLoginModal — custom base URL", () => {
 
     expect(screen.queryByLabelText("API base URL")).toBeNull();
     expect(catalogMock).not.toHaveBeenCalled();
+  });
+});
+
+const ANTHROPIC: AuthProvider = {
+  value: "anthropic",
+  label: "Anthropic",
+  description: "",
+  methods: ["oauth"],
+  connected: false,
+  connectedMethods: [],
+};
+
+function emitOAuth(type: string, attemptId: string, data = {}): void {
+  const current = vi.mocked(subscribe).mock.lastCall![0];
+  act(() => current({ type, data: { provider: "anthropic", attemptId, ...data } } as SidecarEvent));
+}
+
+describe("ProviderLoginModal — cancel Anthropic OAuth", () => {
+  it.each(["Cancel", "Close", "Escape"])(
+    "%s at Paste the code releases the attempt before closing",
+    async (action) => {
+      vi.mocked(authOAuthStart).mockResolvedValue(undefined);
+      let finishCancel!: () => void;
+      const cancellation = new Promise<void>((resolve) => {
+        finishCancel = resolve;
+      });
+      vi.mocked(authOAuthCancel).mockReturnValueOnce(cancellation);
+      const onClose = vi.fn();
+      render(<ProviderLoginModal provider={ANTHROPIC} onClose={onClose} onChanged={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      const id = vi.mocked(authOAuthStart).mock.lastCall![1];
+      emitOAuth("auth_need_code", id);
+      expect(screen.getByPlaceholderText("Paste the code")).toBeTruthy();
+      if (action === "Escape") fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      else fireEvent.click(screen.getByRole("button", { name: action }));
+      await waitFor(() => expect(authOAuthCancel).toHaveBeenCalledExactlyOnceWith(id));
+      expect(onClose).not.toHaveBeenCalled();
+      await act(async () => finishCancel());
+      expect(onClose).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("opens a fresh paste prompt after retry and ignores the old attempt's events", async () => {
+    vi.mocked(authOAuthStart).mockResolvedValue(undefined);
+    vi.mocked(authOAuthCancel).mockResolvedValue(undefined);
+    vi.mocked(authOAuthCode).mockResolvedValue(undefined);
+    const oldClose = vi.fn();
+    const old = render(
+      <ProviderLoginModal provider={ANTHROPIC} onClose={oldClose} onChanged={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const oldId = vi.mocked(authOAuthStart).mock.lastCall![1];
+    emitOAuth("auth_need_code", oldId);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(oldClose).toHaveBeenCalledOnce());
+    old.unmount();
+
+    const onClose = vi.fn();
+    render(<ProviderLoginModal provider={ANTHROPIC} onClose={onClose} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const newId = vi.mocked(authOAuthStart).mock.lastCall![1];
+    expect(newId).not.toBe(oldId);
+    emitOAuth("auth_url", oldId, { url: "https://test.invalid/stale" });
+    emitOAuth("auth_error", oldId, { message: "old failure" });
+    emitOAuth("auth_done", oldId);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(openUrl).not.toHaveBeenCalled();
+    expect(screen.queryByText("old failure")).toBeNull();
+    emitOAuth("auth_need_code", newId);
+    const input = screen.getByPlaceholderText("Paste the code");
+    fireEvent.change(input, { target: { value: "retry-code" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(authOAuthCode).toHaveBeenCalledExactlyOnceWith(newId, "retry-code");
+    emitOAuth("auth_done", newId);
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

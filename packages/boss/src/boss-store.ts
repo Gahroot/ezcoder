@@ -1015,6 +1015,7 @@ export const bossStore = {
           kind: "worker_event",
           id: id(),
           project: summary.project,
+          cwd: summary.cwd,
           status: summary.status,
           finalText: summary.finalText,
           toolsUsed: summary.toolsUsed,

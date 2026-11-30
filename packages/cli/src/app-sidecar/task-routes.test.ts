@@ -1,9 +1,11 @@
 import { Readable } from "node:stream";
+import type { Message } from "@prestyj/ai";
+import type { RunOutcome } from "../core/session-manager.js";
 import type http from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RunClaim } from "../core/run-claim.js";
 import { RunLifecycle } from "../core/run-lifecycle.js";
-import type { TaskListItem } from "../core/task-store.js";
+import { appendTaskSync, type TaskListItem } from "../core/task-store.js";
 import { createAutopilotRunner, type AutopilotRunnerContext } from "./autopilot-runner.js";
 import { handlePromptRoutes } from "./prompt-routes.js";
 import { handleTaskRoutes } from "./task-routes.js";
@@ -13,6 +15,7 @@ import type { SessionRouteContext } from "./route-context.js";
 const store = vi.hoisted(() => ({ tasks: [] as TaskListItem[] }));
 vi.mock("../core/task-store.js", () => ({
   loadTasksSync: () => store.tasks,
+  appendTaskSync: vi.fn(),
   saveTasksSync: (_cwd: string, tasks: readonly TaskListItem[]) => {
     store.tasks = [...tasks];
   },
@@ -77,7 +80,7 @@ function harness(tasks: TaskListItem[]) {
     takeNextQueuedMessage: () => queue.shift() ?? null,
     getQueuedCount: () => queue.length,
     listQueuedMessages: () => queue.map((m, i) => ({ id: `q${i}`, text: m.text })),
-    getMessages: () => [],
+    getMessages: (): Message[] => [],
     getPlanMode: () => false,
     loadCustomCommands: async () => [],
     willExpandPromptTemplate: async () => false,
@@ -107,12 +110,20 @@ function harness(tasks: TaskListItem[]) {
     deactivateApprovedPlan: vi.fn(),
     offerPendingPlan: vi.fn(),
     // Mirrors runAgent: `running` is true only while a run is in flight.
-    runAgent: async (_label: string, run: () => Promise<void>) => {
+    runAgent: async (
+      _label: string,
+      run: () => Promise<void>,
+      _review?: () => boolean,
+      outcome?: (value: RunOutcome) => void,
+    ) => {
       ctx.running = true;
       stats.concurrent += 1;
       stats.maxConcurrent = Math.max(stats.maxConcurrent, stats.concurrent);
       try {
         await run();
+        outcome?.("completed");
+      } catch {
+        outcome?.("failed");
       } finally {
         stats.concurrent -= 1;
         ctx.running = false;
@@ -122,6 +133,18 @@ function harness(tasks: TaskListItem[]) {
   Object.assign(ctx, createAutopilotRunner(ctx as unknown as AutopilotRunnerContext));
   return { ctx, session, prompts, stats };
 }
+
+it("does not publish an empty task list when the add could not be stored", async () => {
+  const existing = task("existing", "Keep my review");
+  const { ctx } = harness([existing]);
+  vi.mocked(appendTaskSync).mockImplementationOnce(() => {
+    throw new Error("Disk unavailable");
+  });
+  const reply = await post(handleTaskRoutes, ctx, "/tasks/add", { title: "New review" });
+  expect(reply).toMatchObject({ status: 500, body: { error: expect.stringContaining("retry") } });
+  expect(ctx.broadcast).not.toHaveBeenCalled();
+  expect(store.tasks).toEqual([existing]);
+});
 
 describe("task run-all sweep", () => {
   beforeEach(() => {
@@ -152,6 +175,31 @@ describe("task run-all sweep", () => {
     expect(stats.maxConcurrent).toBe(1);
   });
 
+  it("keeps each review with its own outcome and answer after later session resets", async () => {
+    const { ctx, session } = harness([task("a", "first"), task("b", "second"), task("c", "third")]);
+    let messages: Message[] = [];
+    session.getMessages = () => messages;
+    session.newSession.mockImplementation(async () => {
+      messages = [];
+    });
+    session.prompt.mockImplementation(async (text) => {
+      const label = text.split("\n")[0];
+      messages.push({ role: "assistant", content: `${label} review` });
+      if (label === "first") {
+        store.tasks[0].status = "done";
+        messages.push({ role: "assistant", content: [] });
+      }
+      if (label === "third") throw new Error("provider failed");
+    });
+    await post(handleTaskRoutes, ctx, "/tasks/run", { all: true });
+    await vi.waitFor(() => expect(ctx.runClaim.active).toBe(false), { timeout: 5000 });
+    expect(store.tasks.map((t) => t.result)).toEqual([
+      { outcome: "completed", answer: "first review" },
+      { outcome: "unfinished", answer: "second review" },
+      { outcome: "failed", answer: "third review" },
+    ]);
+  });
+
   it("refuses to start while a prompt holds the run claim", async () => {
     const { ctx, session } = harness([task("aaaaaaaa1", "do one")]);
     ctx.runClaim.claim();
@@ -175,6 +223,7 @@ describe("task run-all sweep", () => {
         expect.any(Error),
       ),
     );
+    expect(store.tasks[0].result).toEqual({ outcome: "failed", answer: "" });
     expect(ctx.taskRunAll).toBe(false);
     expect(ctx.runClaim.active).toBe(false);
     expect(ctx.broadcast).toHaveBeenCalledWith("tasks_run_done", {});

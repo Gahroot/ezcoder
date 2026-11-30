@@ -13,9 +13,16 @@ import { longestFirst, ProfileStore, runSeconds, stageProfileKey } from "../flee
 import { fits, loadBackends } from "./backends.js";
 import { CLOUD_LIMIT_SUMMARY } from "./cloud-backend.js";
 import { BILLING_SUMMARY } from "./github-actions-backend.js";
-import { buildStageCommand, cacheKeyFor, loadProjectConfig, parseGitHubRepo } from "./config.js";
+import {
+  buildStageCommand,
+  cacheKeyFor,
+  loadProjectConfig,
+  NO_REQUIRED_STAGES,
+  parseGitHubRepo,
+} from "./config.js";
 import { defaultExec } from "./exec.js";
 import { chooseTarget, jobTarget, jobsOn, listTargets, loadOf, type Target } from "./scheduler.js";
+import { subdirFromGitPrefix } from "./scope.js";
 import { JobStore, defaultValidationDir } from "./store.js";
 import {
   isTerminal,
@@ -69,12 +76,14 @@ export interface GateRow {
   jobId?: string;
   url?: string;
   note?: string;
+  commitPassed?: boolean;
 }
 
 export interface GateResult {
   sha: string;
   ok: boolean;
   rows: GateRow[];
+  message?: string;
 }
 
 export interface WorkerInfo {
@@ -129,6 +138,16 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+// A clean status cannot prove what a command read from a live working copy.
+// Derive scope from the execution mode, including for already-stored results.
+function commitPass(j: ValidationJob): boolean {
+  return j.state === "passed" && j.run === "remote" && !j.dirty;
+}
+
+function workingCopyNote(j: ValidationJob): string {
+  return `working copy only; for exact-commit validation, configure ${j.stage} to run on a remote worker and run ezcoder validate run ${j.stage} --ref ${j.sha}`;
+}
+
 export function short(sha: string): string {
   return sha.slice(0, 8);
 }
@@ -147,6 +166,7 @@ export class ValidationService {
   private readonly unavailableMs: number;
   private backends: ValidationBackend[];
   private maxConcurrent: number | undefined;
+  private refreshFleet?: () => void;
   private readonly injected: boolean;
   private readonly events = new EventEmitter();
   private seen = new Map<string, string>();
@@ -187,6 +207,7 @@ export class ValidationService {
   reloadBackends(): void {
     if (this.injected) return;
     const loaded = loadBackends(this.dir, this.exec);
+    this.refreshFleet = loaded.refreshFleet;
     this.backends = loaded.backends;
     this.maxConcurrent = loaded.maxConcurrent;
     this.problems = loaded.problems;
@@ -207,6 +228,7 @@ export class ValidationService {
   }
 
   getBackends(): readonly ValidationBackend[] {
+    this.refreshFleet?.();
     return this.backends;
   }
 
@@ -245,6 +267,12 @@ export class ValidationService {
   private async git(cwd: string, args: string[]): Promise<string | undefined> {
     const r = await this.exec("git", args, { cwd, timeoutMs: 15_000 });
     return r.code === 0 ? r.stdout.trim() : undefined;
+  }
+
+  private async repoSubdir(cwd: string): Promise<string | undefined> {
+    const r = await this.exec("git", ["rev-parse", "--show-prefix"], { cwd, timeoutMs: 15_000 });
+    if (r.code !== 0) throw new Error(`Could not determine validation working directory in ${cwd}`);
+    return subdirFromGitPrefix(r.stdout);
   }
 
   private async gitState(cwd: string, ref: string) {
@@ -291,7 +319,10 @@ export class ValidationService {
     const messages: string[] = [];
     // Cloud overflow alone doesn't make stages remote: without a self-hosted
     // worker they keep running on this machine.
-    const hasRemote = this.backends.some((b) => b.runs === "remote" && b.kind !== "cloud");
+    const hasRemote = this.getBackends().some((b) => b.runs === "remote" && b.kind !== "cloud");
+    const subdir = stages.some((s) => s.run === "remote" && (s.backend || (repo && hasRemote)))
+      ? await this.repoSubdir(cwd)
+      : undefined;
     if (g.dirty && stages.some((s) => s.run === "remote")) {
       messages.push(
         `Uncommitted changes are not included in remote stages; they test commit ${short(sha)}. Commit first to test them.`,
@@ -328,15 +359,15 @@ export class ValidationService {
         const same = jobs
           .filter(
             (j) =>
-              j.project === cwd && j.sha === sha && j.stage === stage.name && j.command === command,
+              j.project === cwd &&
+              j.sha === sha &&
+              j.stage === stage.name &&
+              j.command === command &&
+              j.subdir === (isLocal ? undefined : subdir) &&
+              j.run === (isLocal ? "local" : "remote"),
           )
           .at(-1);
-        if (
-          same &&
-          !opts.force &&
-          (ACTIVE.has(same.state) ||
-            (same.state === "passed" && !same.dirty && !(isLocal && g.dirty)))
-        ) {
+        if (same && !opts.force && (ACTIVE.has(same.state) || commitPass(same))) {
           reused.push(same);
           continue;
         }
@@ -344,6 +375,7 @@ export class ValidationService {
         const job: ValidationJob = {
           id: newJobId(),
           project: cwd,
+          ...(!isLocal && subdir ? { subdir } : {}),
           ...(repo ? { repo } : {}),
           sha,
           ...(g.branch ? { branch: g.branch } : {}),
@@ -401,33 +433,47 @@ export class ValidationService {
     return (await this.store.read()).find((j) => j.id === id);
   }
 
-  /** Required stages for an exact commit: ok only when every one passed at that SHA. */
+  /** At least one required stage must apply, and all must pass at the exact SHA. */
   async gate(cwdIn: string, ref = "HEAD"): Promise<GateResult> {
     const cwd = path.resolve(cwdIn);
     const config = loadProjectConfig(cwd);
     if ("error" in config) throw new Error(config.error);
     const sha = await this.git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]);
     if (!sha) throw new Error(`"${ref}" is not a commit`);
+    const required = config.stages.filter((s) => s.required);
+    if (!required.length) return { sha, ok: false, rows: [], message: NO_REQUIRED_STAGES };
     const jobs = (await this.store.read()).filter(
       (j) => j.project === cwd && j.sha === sha && j.state !== "superseded",
     );
-    const rows: GateRow[] = config.stages
-      .filter((s) => s.required)
-      .map((s) => {
-        const mine = jobs.filter((j) => j.stage === s.name);
-        const job =
-          [...mine].reverse().find((j) => j.state === "passed" && !j.dirty) ?? mine.at(-1);
-        if (!job) return { stage: s.name, state: "missing" as const };
-        const note = job.dirty ? "ran on uncommitted changes; doesn't count" : job.summary;
-        return {
-          stage: s.name,
-          state: job.state,
-          jobId: job.id,
-          url: job.url,
-          ...(note ? { note } : {}),
-        };
-      });
-    const ok = rows.every((r) => r.state === "passed" && !r.note?.includes("doesn't count"));
+    // Node jobs queued before scope was recorded ran at the clone root.
+    const nodeJob = (j: ValidationJob) =>
+      j.runSubdir !== undefined || this.backend(j.backend)?.kind === "node";
+    const subdir = jobs.some(nodeJob) ? await this.repoSubdir(cwd) : undefined;
+    const wrongScope = (j: ValidationJob) => nodeJob(j) && j.runSubdir !== subdir;
+    const counts = (j: ValidationJob) => commitPass(j) && !wrongScope(j);
+    const rows: GateRow[] = required.map((s) => {
+      const mine = jobs.filter((j) => j.stage === s.name);
+      const job = [...mine].reverse().find(counts) ?? mine.at(-1);
+      if (!job) return { stage: s.name, state: "missing" as const };
+      const note = [
+        job.dispatchedAt && job.runSubdir ? `in ${job.runSubdir}` : undefined,
+        job.run === "local" ? workingCopyNote(job) : job.summary,
+        commitPass(job) && wrongScope(job)
+          ? "did not run in this folder; run validation again"
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join("; ");
+      return {
+        stage: s.name,
+        state: job.state,
+        commitPassed: counts(job),
+        jobId: job.id,
+        url: job.url,
+        ...(note ? { note } : {}),
+      };
+    });
+    const ok = rows.every((r) => r.commitPassed === true);
     return { sha, ok, rows };
   }
 
@@ -458,6 +504,7 @@ export class ValidationService {
       const copy: ValidationJob = {
         id: newJobId(),
         project: j.project,
+        ...(j.subdir ? { subdir: j.subdir } : {}),
         ...(j.repo ? { repo: j.repo } : {}),
         sha: j.sha,
         ...(j.branch ? { branch: j.branch } : {}),
@@ -498,7 +545,7 @@ export class ValidationService {
   async workers(): Promise<WorkerInfo[]> {
     const jobs = await this.store.read();
     const dayAgo = Date.now() - 86_400_000;
-    const targets = await listTargets(this.backends);
+    const targets = await listTargets(this.getBackends());
     return Promise.all(
       targets.map(async (t) => {
         const mine = jobsOn(t, jobs);
@@ -601,6 +648,7 @@ export class ValidationService {
       return;
     }
     if (!(await this.lead())) return;
+    this.refreshFleet?.(); // The pairing and enqueue may both be in other processes.
 
     // Superseded jobs that were already running: stop them on the worker.
     for (const j of pendingCancels) {
@@ -768,7 +816,13 @@ export class ValidationService {
         const at = nowIso();
         const updated = await this.patch(
           j.id,
-          { state: "waiting", dispatchedAt: at, attempts: j.attempts ?? 1, ...handle },
+          {
+            state: "waiting",
+            dispatchedAt: at,
+            attempts: j.attempts ?? 1,
+            runSubdir: undefined,
+            ...handle,
+          },
           "queued",
         );
         if (b.kind !== "cloud") inFlight++;
@@ -1080,8 +1134,9 @@ export function describeWorker(w: WorkerInfo): string {
 export function describeJob(j: ValidationJob): string {
   const where = j.backend ? ` on ${jobTarget(j)}` : "";
   const extra = j.summary ? ` — ${j.summary}` : "";
-  const dirty = j.dirty ? " (uncommitted changes; advisory only)" : "";
-  return `${j.id} ${j.stage} @ ${short(j.sha)}${where}: ${j.state}${dirty}${extra}${j.url ? ` ${j.url}` : ""}`;
+  const scope = j.run === "local" ? ` (${workingCopyNote(j)})` : "";
+  const folder = j.dispatchedAt && j.runSubdir ? ` in ${j.runSubdir}` : "";
+  return `${j.id} ${j.stage} @ ${short(j.sha)}${where}${folder}: ${j.state}${scope}${extra}${j.url ? ` ${j.url}` : ""}`;
 }
 
 /** Non-urgent note that a job went back to the queue after a lost runner or billing refusal. */
@@ -1099,11 +1154,14 @@ export function requeueNotification(j: ValidationJob): string | undefined {
 export function notificationFor(
   j: ValidationJob,
 ): { text: string; terminal: boolean; urgent: boolean } | undefined {
-  const at = `${j.stage} at ${short(j.sha)}${j.backend ? ` on ${jobTarget(j)}` : ""}`;
+  const at =
+    j.run === "local"
+      ? `${j.stage} (${workingCopyNote(j)})`
+      : `${j.stage} at ${short(j.sha)}${j.backend ? ` on ${jobTarget(j)}` : ""}${j.runSubdir ? ` in ${j.runSubdir}` : ""}`;
   switch (j.state) {
     case "passed":
       return {
-        text: `Validation passed: ${at}${j.dirty ? " (on uncommitted changes, advisory only)" : ""}.`,
+        text: `Validation passed: ${at}.`,
         terminal: true,
         urgent: false,
       };

@@ -305,6 +305,54 @@ pub(crate) const AUTH_PROVIDERS: &[ProviderMeta] = &[
         api_key_variants: &[],
     },
     ProviderMeta {
+        value: "huggingface",
+        label: "Hugging Face",
+        description: "Kimi K2.7 Code, DeepSeek V4.1 Flash, GPT-OSS 120B",
+        methods: &["apikey"],
+        oauth_key: None,
+        oauth_label: None,
+        method_details: &[],
+        api_key_label: Some("Hugging Face"),
+        api_key_base_url: None,
+        api_key_variants: &[],
+    },
+    ProviderMeta {
+        value: "opencode-go",
+        label: "OpenCode Go",
+        description: "Kimi K3, GLM-5.3, GLM-5.3-Flash and more Go models",
+        methods: &["apikey"],
+        oauth_key: None,
+        oauth_label: None,
+        method_details: &[MethodDetail {
+            method: "apikey",
+            label: "OpenCode API key",
+            billing: "Uses your OpenCode Go subscription.",
+            when: "Create a personal API key in the OpenCode Console, in a workspace subscribed to Go.",
+            requires: None,
+        }],
+        api_key_label: Some("OpenCode"),
+        api_key_base_url: None,
+        api_key_variants: &[],
+    },
+    ProviderMeta {
+        value: "opencode",
+        label: "OpenCode Zen",
+        description: "Kimi K3, GLM-5.3, GLM-5.3-Flash and more paid Zen models",
+        methods: &["apikey"],
+        oauth_key: None,
+        oauth_label: None,
+        method_details: &[MethodDetail {
+            method: "apikey",
+            label: "OpenCode API key",
+            billing: "Pay-per-token from your OpenCode Console credits.",
+            when: "Free-tier models only run inside OpenCode, so they are not listed here.",
+            requires: None,
+        }],
+        api_key_label: Some("OpenCode"),
+        api_key_base_url: None,
+        api_key_variants: &[],
+    },
+    ProviderMeta {
         value: "openrouter",
         label: "OpenRouter",
         description: "Qwen3.8 Max · multi-provider gateway",
@@ -881,9 +929,57 @@ mod tests {
                 "xiaomi",
                 "deepseek",
                 "sakana",
+                "huggingface",
+                "opencode-go",
+                "opencode",
                 "openrouter",
             ]
         );
+    }
+
+    #[test]
+    fn huggingface_key_alone_connects_native_login() {
+        assert_eq!(
+            resolve_apikey_target("huggingface", None),
+            Some(("huggingface".to_string(), None))
+        );
+        let creds = serde_json::json!({"huggingface": apikey_credential_json("test", None, 0)});
+        let status = auth_status_snapshot(Some(&creds));
+        let connected: Vec<_> = status["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["connected"] == true)
+            .map(|p| p["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(connected, ["huggingface"]);
+    }
+
+    #[test]
+    fn opencode_keys_connect_and_disconnect_independently() {
+        for (provider, other, label) in [
+            ("opencode-go", "opencode", "OpenCode Go"),
+            ("opencode", "opencode-go", "OpenCode Zen"),
+        ] {
+            let (key, base_url) = resolve_apikey_target(provider, None).unwrap();
+            assert_eq!(key, provider);
+            assert!(base_url.is_none());
+            let first = apply_apikey(None, &key, None, 0, "test").unwrap();
+            let creds = serde_json::from_str(&first).unwrap();
+            let status = auth_status_snapshot(Some(&creds));
+            let rows = status["providers"].as_array().unwrap();
+            let connected: Vec<_> = rows.iter().filter(|p| p["connected"] == true).collect();
+            assert_eq!(connected.len(), 1);
+            assert_eq!(connected[0]["value"], provider);
+            assert_eq!(connected[0]["label"], label);
+            assert_eq!(connected[0]["connectedMethods"], serde_json::json!(["apikey"]));
+
+            let both = apply_apikey(Some(&first), other, None, 0, "other").unwrap();
+            let remaining = apply_logout(Some(&both), provider, None).unwrap();
+            let creds: serde_json::Value = serde_json::from_str(&remaining).unwrap();
+            assert!(creds.get(provider).is_none());
+            assert_eq!(creds[other]["accessToken"], "other");
+        }
     }
 
     #[test]

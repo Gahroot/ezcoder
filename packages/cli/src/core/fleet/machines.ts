@@ -246,6 +246,8 @@ export async function addMachine(
       );
     }
   }
+  // This persisted registry is also validation's discovery source. Do not enable
+  // validation here: pairing must leave an explicit fleetNodes:false intact.
   const node = await svc.registry.add({
     name: p.name,
     url: p.url,

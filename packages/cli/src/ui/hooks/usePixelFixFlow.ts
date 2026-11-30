@@ -33,7 +33,7 @@ interface UsePixelFixFlowOptions {
   // Refs declared in App (created before useAgentLoop so its callbacks can read them).
   currentPixelFixRef: MutableRefObject<PreparedPixelFix | null>;
   runAllPixelRef: MutableRefObject<boolean>;
-  startPixelFixRef: MutableRefObject<(errorId: string) => void>;
+  startPixelFixRef: MutableRefObject<(errorId: string, projectId?: string) => void>;
   cwdRef: MutableRefObject<string>;
   currentToolsRef: MutableRefObject<AgentTool[]>;
   injectedLanguagesRef: MutableRefObject<Set<LanguageId>>;
@@ -55,7 +55,7 @@ interface UsePixelFixFlowOptions {
 }
 
 export interface PixelFixFlow {
-  startPixelFix: (errorId: string) => void;
+  startPixelFix: (errorId: string, projectId?: string) => void;
   runAllPixel: boolean;
   setRunAllPixel: Dispatch<SetStateAction<boolean>>;
 }
@@ -97,11 +97,11 @@ export function usePixelFixFlow({
   const [runAllPixel, setRunAllPixel] = useState(initialRunAllPixel);
 
   const startPixelFix = useCallback(
-    (errorId: string) => {
+    (errorId: string, projectId?: string) => {
       void (async () => {
         try {
           const { preparePixelFix } = await import("../../core/pixel-fix.js");
-          const prep = await preparePixelFix(errorId);
+          const prep = await preparePixelFix(errorId, { projectId });
           currentPixelFixRef.current = prep;
 
           // Move the agent into the error's project root. Four things must

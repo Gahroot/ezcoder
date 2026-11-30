@@ -188,7 +188,7 @@ function renderWorkerEvent(
   return toolStatusHeader({
     status: isError ? "error" : isWarning ? "queued" : "done",
     label: color(headerColor, item.project, true),
-    suffix: `${color(theme.text, `  turn ${item.turnIndex}`)}${grade ? `${dim(context, "  ·  ")}${color(statusColor, grade, true)}` : ""}`,
+    suffix: `${dim(context, `  ${item.cwd}`)}${color(theme.text, `  turn ${item.turnIndex}`)}${grade ? `${dim(context, "  ·  ")}${color(statusColor, grade, true)}` : ""}`,
     context,
     labelAlreadyStyled: true,
   });

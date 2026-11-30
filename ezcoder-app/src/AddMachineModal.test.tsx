@@ -37,6 +37,16 @@ describe("AddMachineModal", () => {
     expect(screen.getByRole("tabpanel").textContent).toContain("Tailscale app");
   });
 
+  it("copies Linux service startup before the readiness-gated code command", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<AddMachineModal onClose={vi.fn()} onAdded={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy all as one line" }));
+    expect(writeText).toHaveBeenCalledWith(
+      "npm i -g @prestyj/cli && ezcoder node init && ezcoder node install && systemctl --user daemon-reload && systemctl --user enable --now ezcoder-node && ezcoder node pair --code",
+    );
+  });
+
   it("pairs by short code and shows the checks with their fixes", async () => {
     const onAdded = vi.fn();
     addMachineMock.mockResolvedValue({

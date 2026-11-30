@@ -7,7 +7,7 @@
 // use (remote-agent-nodes.ts), so it doesn't depend on the fleet client.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   FLEET_MIN_PROTOCOL,
@@ -478,6 +478,22 @@ function hostedFromStatus(node: string, status: GoalHostStatus): GoalHostedInfo 
   };
 }
 
+/** Hosting must use the Goal's exact checkout and project directory. Symlink
+ * aliases are fine; a linked worktree or a different subdir is not (the patch,
+ * HEAD, or source subdir could differ even with a shared Git repository).
+ */
+export async function assertGoalHostProject(cwd: string, run: GoalRun): Promise<void> {
+  const [current, owner] = await Promise.all([
+    realpath(cwd).catch(() => undefined),
+    realpath(run.projectPath).catch(() => undefined),
+  ]);
+  if (!current || !owner || current !== owner) {
+    throw new GoalFleetError(
+      `Goal "${run.title}" belongs to a different project (${run.projectPath}). Run goals host there.`,
+    );
+  }
+}
+
 /**
  * GL4: start a whole Goal on a node. The node clones the exact commit (plus a
  * patch of uncommitted work), runs the Goal controller headless there, and on
@@ -492,6 +508,7 @@ export async function hostGoalOnNode(options: {
   deps?: GoalFleetDeps;
 }): Promise<{ run: GoalRun; message: string }> {
   const { run } = options;
+  await assertGoalHostProject(options.cwd, run);
   if (run.hosted && (run.hosted.state === "running" || run.hosted.state === "preparing")) {
     throw new GoalFleetError(
       `Goal "${run.title}" already runs on ${run.hosted.node}. Check it with goals status, or stop it first.`,
@@ -541,7 +558,8 @@ export async function hostGoalOnNode(options: {
     }
     throw error;
   }
-  const updated = await upsertGoalRun(options.cwd, {
+  // An alias may have resolved the run through the global lookup. Keep its original store.
+  const updated = await upsertGoalRun(run.projectPath, {
     ...run,
     hosted: hostedFromStatus(node.name, status),
   });

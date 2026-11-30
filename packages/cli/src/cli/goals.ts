@@ -5,6 +5,7 @@
 //   fetch <run-id>              fetch a hosted Goal's result branch from origin (GL6)
 //   stop <run-id>               stop a hosted Goal on its node
 import {
+  assertGoalHostProject,
   formatHostedGoal,
   fetchHostedGoalResult,
   hostGoalOnNode,
@@ -99,6 +100,7 @@ export async function runGoals(
       const provider = flag(args, "--provider");
       const model = flag(args, "--model");
       const run = await requireRun(cwd, args.shift());
+      await assertGoalHostProject(cwd, run);
       const hosted = await hostGoalOnNode({
         cwd,
         run,

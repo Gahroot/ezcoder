@@ -13,6 +13,7 @@ import {
   type ThinkingLevel,
   type Usage,
 } from "@prestyj/ai";
+import { assertUniqueProjectNames } from "./project-names.js";
 import { Worker } from "./worker.js";
 import { EventQueue } from "./event-queue.js";
 import { createBossTools, WORKER_PROMPT_BRIEF } from "./tools.js";
@@ -96,6 +97,7 @@ export class EzBoss {
   /** project → task id currently dispatched to that worker. Used to mark
    *  the right task done/blocked when the worker_turn_complete event arrives. */
   private inFlightTaskByProject = new Map<string, string>();
+  private dispatchingTaskProjects = new Set<string>();
   /**
    * Auto-chain notices waiting to be delivered to the boss. When the
    * orchestrator deterministically dispatches the next pending task for a
@@ -145,6 +147,7 @@ export class EzBoss {
   }
 
   async initialize(): Promise<void> {
+    assertUniqueProjectNames(this.opts.projects);
     await this.authStorage.load();
     await tasksStore.load();
     const loggedInProviders = (await this.authStorage.listProviders()) as Provider[];
@@ -263,8 +266,7 @@ export class EzBoss {
     });
     const taskTools = createTaskTools({
       workers: this.workers,
-      dispatchTaskByDescription: (project, description, fresh, taskId) =>
-        this.dispatchTaskByDescription(project, description, fresh, taskId),
+      dispatchTaskById: (taskId) => this.dispatchTaskById(taskId),
     });
     return [...bossTools, ...taskTools];
   }
@@ -280,43 +282,50 @@ export class EzBoss {
   async dispatchTaskById(taskId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     const task = tasksStore.byId(taskId);
     if (!task) return { ok: false, reason: "unknown task id" };
-    const w = this.workers.get(task.project);
-    if (!w) return { ok: false, reason: `unknown project: ${task.project}` };
-    if (w.getStatus() === "working") return { ok: false, reason: "worker is busy" };
-    await tasksStore.update(task.id, { status: "in_progress" });
-    return this.dispatchTaskByDescription(
-      task.project,
-      task.description,
-      task.fresh === true,
-      task.id,
-    );
-  }
-
-  /**
-   * Dispatch a task description to a worker. Used by both the task tool and
-   * the overlay (via dispatchTaskById). Tracks the in-flight task id per
-   * project so worker_turn_complete can resolve it back to the right task.
-   */
-  private async dispatchTaskByDescription(
-    project: string,
-    description: string,
-    fresh: boolean,
-    taskId: string,
-  ): Promise<{ ok: true } | { ok: false; reason: string }> {
-    const w = this.workers.get(project);
-    if (!w) {
-      log("WARN", "dispatch", "unknown project", { project, taskId });
-      return { ok: false, reason: `unknown project: ${project}` };
+    if (task.status !== "pending" && task.status !== "blocked") {
+      return { ok: false, reason: `task is ${task.status}` };
     }
-    if (w.getStatus() === "working") {
-      log("WARN", "dispatch", "worker busy", { project, taskId });
+    const { project } = task;
+    const worker = this.workers.get(project);
+    if (!worker) return { ok: false, reason: `unknown project: ${project}` };
+    if (
+      worker.getStatus() === "working" ||
+      this.dispatchingTaskProjects.has(project) ||
+      this.inFlightTaskByProject.has(project)
+    ) {
       return { ok: false, reason: "worker is busy" };
     }
-    if (fresh) await w.newSession();
-    this.inFlightTaskByProject.set(project, taskId);
-    log("INFO", "dispatch", "task dispatched", { project, taskId, fresh });
-    await w.prompt(WORKER_PROMPT_BRIEF + description);
-    return { ok: true };
+
+    // Reserve synchronously before persisting or resetting the worker session.
+    // Register the completion target only once we're ready to prompt.
+    this.dispatchingTaskProjects.add(project);
+    try {
+      await tasksStore.update(taskId, {
+        status: "in_progress",
+        ...(task.status === "blocked" ? { notes: undefined } : {}),
+      });
+      if (tasksStore.byId(taskId)?.status !== "in_progress") {
+        return { ok: false, reason: "task changed before dispatch" };
+      }
+      if (worker.getStatus() === "working") throw new Error("worker is busy");
+      if (task.fresh) await worker.newSession();
+      if (tasksStore.byId(taskId)?.status !== "in_progress") {
+        return { ok: false, reason: "task changed before dispatch" };
+      }
+      this.inFlightTaskByProject.set(project, taskId);
+      await worker.prompt(WORKER_PROMPT_BRIEF + task.description);
+      log("INFO", "dispatch", "task dispatched", { project, taskId, fresh: task.fresh });
+      return { ok: true };
+    } catch (error) {
+      this.inFlightTaskByProject.delete(project);
+      const reason = error instanceof Error ? error.message : String(error);
+      if (tasksStore.byId(taskId)?.status === "in_progress") {
+        await tasksStore.update(taskId, { status: "blocked", notes: `Dispatch failed: ${reason}` });
+      }
+      return { ok: false, reason };
+    } finally {
+      this.dispatchingTaskProjects.delete(project);
+    }
   }
 
   /**
@@ -637,10 +646,12 @@ export class EzBoss {
       const taskId = this.inFlightTaskByProject.get(event.project);
       if (taskId) {
         this.inFlightTaskByProject.delete(event.project);
-        await tasksStore.update(taskId, {
-          status: "blocked",
-          notes: `Worker error: ${event.message}`,
-        });
+        if (tasksStore.byId(taskId)?.status === "in_progress") {
+          await tasksStore.update(taskId, {
+            status: "blocked",
+            notes: `Worker error: ${event.message}`,
+          });
+        }
       }
     }
     if (event.kind === "worker_stuck") {
@@ -797,15 +808,12 @@ export class EzBoss {
       log("DEBUG", "auto_chain", "skip — task already in flight", { project });
       return;
     }
-    // Pull pending OR blocked — auto-chain retries blocked tasks too so a
-    // single bad turn doesn't park the whole project. Pending is preferred.
-    const next = tasksStore.nextDispatchable(project);
+    // Failed tasks stay blocked until explicitly retried. Auto-chain only
+    // claims pending work so a repeatable failure cannot loop on itself.
+    const next = tasksStore.nextPending(project);
     if (!next) {
       log("DEBUG", "auto_chain", "skip — no dispatchable tasks", { project });
       return;
-    }
-    if (next.status === "blocked") {
-      await tasksStore.update(next.id, { status: "pending", notes: undefined });
     }
     log("INFO", "auto_chain", "dispatching next task", {
       project,
@@ -813,7 +821,15 @@ export class EzBoss {
       title: next.title,
       previousStatus: next.status,
     });
-    await this.dispatchTaskByDescription(project, next.description, next.fresh === true, next.id);
+    const result = await this.dispatchTaskById(next.id);
+    if (!result.ok) {
+      log("WARN", "auto_chain", "dispatch failed", {
+        project,
+        taskId: next.id,
+        reason: result.reason,
+      });
+      return;
+    }
     // Queue a note for the boss so it knows this project is on a fresh task.
     // Without this the boss sees "X(working)" in the next event's trailer and
     // dismisses it as stale.
@@ -1040,7 +1056,7 @@ function formatEventForBoss(
       s.toolsUsed.length > 0
         ? s.toolsUsed.map((t) => `${t.ok ? "✓" : "✗"}${t.name}`).join(", ")
         : "(none)";
-    return `[event:worker_turn_complete] project="${s.project}" turn=${s.turnIndex} timestamp=${s.timestamp}
+    return `[event:worker_turn_complete] project="${s.project}" cwd="${s.cwd}" turn=${s.turnIndex} timestamp=${s.timestamp}
 tools_used: ${tools}
 final_text:
 ${s.finalText || "(empty)"}${renderOthers(s.project)}${renderAutoChain()}`;

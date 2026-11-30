@@ -1,9 +1,14 @@
 import chalk from "chalk";
 
+/** An actionable startup error: keep its details rather than guessing from keywords. */
+export class CliStartupError extends Error {}
+
 /**
  * Convert raw errors into clean, user-friendly one-liners.
  */
 export function formatUserError(err: unknown): string {
+  if (err instanceof CliStartupError) return chalk.red(`Error: ${err.message}`);
+
   if (err instanceof Error && err.name === "AbortError") {
     return chalk.red("Interrupted.");
   }

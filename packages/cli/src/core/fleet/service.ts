@@ -33,7 +33,7 @@ import {
   type CloudProviderId,
   type CloudTaskHandle,
 } from "../cloud/types.js";
-import { cacheKeyFor, parseGitHubRepo } from "../validation/config.js";
+import { cacheKeyFor, NO_REQUIRED_STAGES, parseGitHubRepo } from "../validation/config.js";
 import { defaultExec } from "../validation/exec.js";
 import type { GateResult } from "../validation/service.js";
 import type { Exec } from "../validation/types.js";
@@ -595,9 +595,18 @@ export class FleetService {
         cause: e,
       });
     }
+    if (!g.rows.length) {
+      throw new Error(
+        `deploy blocked: ${g.message ?? NO_REQUIRED_STAGES} For an intentionally ungated deploy, set "gate": false on that job in .ezcoder/fleet.json.`,
+      );
+    }
     if (!g.ok) {
-      const rows =
-        g.rows.map((r) => `${r.stage}: ${r.state}`).join(", ") || "no required stages passed";
+      const rows = g.rows
+        .map((r) => {
+          const note = r.state === "passed" && r.commitPassed === false && r.note;
+          return `${r.stage}: ${r.state}${note ? ` (${note})` : ""}`;
+        })
+        .join(", ");
       throw new Error(
         `deploy blocked: required validation hasn't passed at ${short(sha)} (${rows}). Run validate run, wait for it to pass, then deploy again.`,
       );

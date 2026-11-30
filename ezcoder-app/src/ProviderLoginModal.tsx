@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { theme } from "./theme";
 import { Modal } from "./Modal";
 import { ModalDismissButton } from "./modal-embed";
@@ -8,6 +8,7 @@ import {
   authApiKey,
   authOAuthStart,
   authOAuthCode,
+  authOAuthCancel,
   authLogout,
   authSetBaseUrl,
   openRouterCatalog,
@@ -79,6 +80,7 @@ export function ProviderLoginModal({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const oauth = useRef<{ id: string; started: Promise<void>; dismissing: boolean } | null>(null);
   const [baseUrl, setBaseUrl] = useState(provider.currentBaseUrl ?? "");
   // Only OpenRouter syncs a catalog today; `null` = not checked yet.
   const syncsCatalog = provider.allowCustomBaseUrl === true && provider.value === "openrouter";
@@ -104,28 +106,35 @@ export function ProviderLoginModal({
   useEffect(() => {
     const unsub = subscribe((e: SidecarEvent) => {
       const d = e.data as Record<string, unknown>;
+      const attempt = oauth.current;
+      const matchesAttempt = attempt && !attempt.dismissing && d.attemptId === attempt.id;
       switch (e.type) {
         case "auth_url":
+          if (!matchesAttempt) break;
           setStatus("Opening your browser to continue…");
           void openUrl(String(d.url ?? ""));
           break;
         case "auth_status":
+          if (!matchesAttempt) break;
           setStatus(String(d.message ?? ""));
           break;
         case "auth_need_code":
+          if (!matchesAttempt) break;
           setNeedCode(true);
           setCodePrompt(String(d.message ?? "Paste the code from the browser:"));
           setStatus(null);
           break;
         case "auth_done":
-          if (d.provider === provider.value) {
+          if (d.provider === provider.value && (!attempt || matchesAttempt)) {
+            oauth.current = null;
             setBusy(false);
             onChanged();
             onClose();
           }
           break;
         case "auth_error":
-          if (d.provider === provider.value) {
+          if (d.provider === provider.value && matchesAttempt) {
+            oauth.current = null;
             setBusy(false);
             setNeedCode(false);
             setError(String(d.message ?? "Login failed"));
@@ -199,26 +208,58 @@ export function ProviderLoginModal({
   }
 
   async function startOAuth(): Promise<void> {
-    if (busy) return;
+    if (busy || oauth.current) return;
     setBusy(true);
     setError(null);
+    setCode("");
     setStatus("Starting login…");
+    const id = crypto.randomUUID();
+    const attempt = { id, started: authOAuthStart(provider.value, id), dismissing: false };
+    oauth.current = attempt;
     try {
-      await authOAuthStart(provider.value);
+      await attempt.started;
     } catch (e) {
+      if (oauth.current !== attempt || attempt.dismissing) return;
+      oauth.current = null;
       setError(e instanceof Error ? e.message : String(e));
+      setStatus(null);
       setBusy(false);
     }
   }
 
   async function submitCode(): Promise<void> {
-    if (!code.trim()) return;
+    const attempt = oauth.current;
+    if (!code.trim() || !attempt || attempt.dismissing) return;
     setStatus("Verifying…");
     setNeedCode(false);
     try {
-      await authOAuthCode(code.trim());
+      await authOAuthCode(attempt.id, code.trim());
     } catch (e) {
+      if (oauth.current !== attempt || attempt.dismissing) return;
+      setNeedCode(true);
+      setStatus(null);
       setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function dismiss(): Promise<void> {
+    const attempt = oauth.current;
+    if (provider.value !== "anthropic" || !attempt) {
+      onClose();
+      return;
+    }
+    if (attempt.dismissing) return;
+    attempt.dismissing = true;
+    try {
+      // If the user closes before start returns, order cancel after start so
+      // the request cannot leave an orphaned prompt behind.
+      await attempt.started.catch(() => {});
+      await authOAuthCancel(attempt.id);
+      oauth.current = null;
+      onClose();
+    } catch (e) {
+      attempt.dismissing = false;
+      setError(`Couldn't cancel login: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -248,7 +289,7 @@ export function ProviderLoginModal({
   const guidance = provider.methodGuidance ?? [];
 
   return (
-    <Modal title={`Connect ${provider.label}`} onClose={onClose}>
+    <Modal title={`Connect ${provider.label}`} onClose={() => void dismiss()}>
       <div className="login-modal-desc">{provider.description}</div>
 
       {/* Method picker — only when the provider supports both. Each option spells
@@ -478,7 +519,7 @@ export function ProviderLoginModal({
             Back
           </button>
         )}
-        <ModalDismissButton onClick={onClose}>
+        <ModalDismissButton onClick={() => void dismiss()}>
           {needCode || busy ? "Cancel" : "Close"}
         </ModalDismissButton>
         {method === "apikey" &&

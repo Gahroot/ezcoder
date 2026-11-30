@@ -1,5 +1,13 @@
+import { AUTH_PROVIDERS } from "./auth-providers.js";
 import type { Provider } from "@prestyj/ai";
-import { getDefaultModel, getModel, type ModelInfo } from "./model-registry.js";
+import {
+  getDefaultModel,
+  getModel,
+  getModelsForProvider,
+  isPaidModel,
+  type ModelInfo,
+} from "./model-registry.js";
+import { CliStartupError } from "../utils/error-handler.js";
 
 /** A resolved startup provider + model for an AgentSession. */
 export interface ResolvedStart {
@@ -90,4 +98,143 @@ export async function resolveStartOrFallback(
   // keep the old behaviour rather than claiming the user is logged out.
   const provider = loggedIn[0]!;
   return { provider, model: getDefaultModel(provider).id, loggedIn: true };
+}
+
+export interface RequestedStart {
+  provider?: string;
+  model?: string;
+}
+
+function resolveRequestedStart(
+  requested: RequestedStart,
+  savedModel: string | undefined,
+): ResolvedStart | undefined {
+  const provider = AUTH_PROVIDERS.find(({ value }) => value === requested.provider)?.value as
+    Provider | undefined;
+  if (requested.provider !== undefined && !provider) {
+    throw new CliStartupError(
+      `Unsupported --provider ${JSON.stringify(requested.provider)}. Run "ezcoder login" to see available providers.`,
+    );
+  }
+  if (requested.model === undefined) {
+    if (!provider) return undefined;
+    // --provider alone can keep the saved model, but only if it belongs to that provider.
+    const saved = savedModel ? getModel(savedModel) : undefined;
+    return {
+      provider,
+      model: saved?.provider === provider ? saved.id : getDefaultModel(provider).id,
+    };
+  }
+
+  const providerModel =
+    provider && getModelsForProvider(provider).find((m) => m.id === requested.model);
+  const model = providerModel ?? getModel(requested.model);
+  if (!model) {
+    throw new CliStartupError(
+      `Unknown --model ${JSON.stringify(requested.model)}. Check the model ID in /model.`,
+    );
+  }
+  if (provider && model.provider !== provider) {
+    throw new CliStartupError(
+      `Model ${JSON.stringify(model.id)} belongs to provider "${model.provider}", not "${provider}". Use --provider ${model.provider} or select another model.`,
+    );
+  }
+  if (!AUTH_PROVIDERS.some(({ value }) => value === model.provider)) {
+    throw new CliStartupError(
+      `Model ${JSON.stringify(model.id)} uses provider "${model.provider}", which is unavailable in the interactive CLI.`,
+    );
+  }
+  return { provider: model.provider, model: model.id };
+}
+
+/**
+ * Pick the provider/model to start with. If the preferred provider isn't
+ * one the user is logged into, fall back to the first provider they ARE
+ * logged into (in login-screen order). Explicit requests never switch providers.
+ *
+ * This prevents the CLI from crashing with "Not logged in" on startup just
+ * because settings.json remembers a provider the user later logged out of.
+ */
+export async function resolveActiveProvider(
+  authStorage: Pick<ProviderAuthLookup, "hasProviderAuth">,
+  preferred: Provider,
+  savedModel: string | undefined,
+  requested: RequestedStart = {},
+): Promise<ResolvedStart & { loggedInProviders: Provider[] }> {
+  const explicit = resolveRequestedStart(requested, savedModel);
+  const loggedInProviders: Provider[] = [];
+  for (const { value } of AUTH_PROVIDERS) {
+    const p = value as Provider;
+    if (await authStorage.hasProviderAuth(p)) loggedInProviders.push(p);
+  }
+
+  if (explicit) {
+    if (!loggedInProviders.includes(explicit.provider)) {
+      throw new CliStartupError(
+        `The requested provider "${explicit.provider}" has no sign-in. Run "ezcoder login" and authenticate with "${explicit.provider}".`,
+      );
+    }
+    return { ...explicit, loggedInProviders };
+  }
+
+  if (loggedInProviders.length === 0) {
+    throw new Error('Not logged in to any provider. Run "ezcoder login" to authenticate.');
+  }
+
+  if (loggedInProviders.includes(preferred)) {
+    const savedModelInfo = savedModel ? getModel(savedModel) : undefined;
+    return {
+      provider: preferred,
+      model:
+        savedModelInfo?.provider === preferred ? savedModelInfo.id : getDefaultModel(preferred).id,
+      loggedInProviders,
+    };
+  }
+
+  // Preferred provider isn't authenticated — fall back to the first one
+  // that is, and use that provider's default model (the saved model
+  // belonged to a provider the user can no longer reach).
+  const provider = loggedInProviders[0]!;
+  return { provider, model: getDefaultModel(provider).id, loggedInProviders };
+}
+
+/** Finalize CLI startup after credential refresh, which can fail or leave only some model keys. */
+export function resolveAuthenticatedStart(
+  preferred: ResolvedStart,
+  loggedInProviders: readonly Provider[],
+  modelResolves: (provider: Provider, model: string) => boolean,
+  requested: RequestedStart = {},
+): ResolvedStart {
+  if (modelResolves(preferred.provider, preferred.model)) return preferred;
+
+  if (requested.model !== undefined) {
+    throw new CliStartupError(
+      `Cannot authenticate model "${preferred.model}" with provider "${preferred.provider}". Run "ezcoder login" and configure the credentials required by that model.`,
+    );
+  }
+
+  function resolvableModelFor(provider: Provider): string | undefined {
+    const def = getDefaultModel(provider).id;
+    if (modelResolves(provider, def)) return def;
+    // Never silently fall back to a paid model.
+    return getModelsForProvider(provider).find(
+      (m) => !isPaidModel(m.id) && modelResolves(provider, m.id),
+    )?.id;
+  }
+
+  const sameProvider = resolvableModelFor(preferred.provider);
+  if (sameProvider) return { provider: preferred.provider, model: sameProvider };
+  if (requested.provider !== undefined) {
+    throw new CliStartupError(
+      `Cannot authenticate the requested provider "${preferred.provider}". Run "ezcoder login" to re-authenticate.`,
+    );
+  }
+  for (const provider of loggedInProviders) {
+    if (provider === preferred.provider) continue;
+    const model = resolvableModelFor(provider);
+    if (model) return { provider, model };
+  }
+  throw new Error(
+    'All logged-in providers expired or failed to authenticate. Run "ezcoder login" to re-authenticate.',
+  );
 }

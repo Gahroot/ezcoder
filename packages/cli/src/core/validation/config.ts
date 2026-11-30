@@ -6,6 +6,9 @@ import type { DockerSpec, ProjectValidationConfig, StageConfig } from "./types.j
 
 export const VALIDATION_CONFIG_FILE = path.join(".ezcoder", "validation.json");
 
+export const NO_REQUIRED_STAGES =
+  'No required validation stages apply. Run `ezcoder validate status` to check the stages, then configure a remote stage with "required": true in .ezcoder/validation.json.';
+
 const DEFAULT_LOCAL_TIMEOUT = 15;
 const DEFAULT_REMOTE_TIMEOUT = 60;
 const STAGE_NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;

@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listAllErrors, fetchPixelEntries } from "./pixel.js";
+import * as pixel from "@prestyj/pixel";
+import { listAllErrors, fetchPixelEntries, runPixelInstall } from "./pixel.js";
 
 let home: string;
 const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -41,8 +42,8 @@ function fakeFetch(perProject: Record<string, unknown[]>): typeof fetch {
 // Builds a projects.json mapping with `secret` populated — what `pixel install`
 // produces in the new world. Tests that want to exercise the legacy
 // no-secret path can construct mappings without it explicitly.
-function project(name: string, path: string): { name: string; path: string; secret: string } {
-  return { name, path, secret: `sk_live_${name}_test` };
+function project(name: string, path: string) {
+  return { name, path, secret: `sk_live_${name}_test`, ingestUrl: `https://${name}.example.test` };
 }
 
 describe("listAllErrors", () => {
@@ -149,8 +150,10 @@ describe("listAllErrors", () => {
     );
     const failingFetch: typeof fetch = (async () =>
       new Response("oops", { status: 500 })) as unknown as typeof fetch;
-    await listAllErrors({ homeDir: home, fetchFn: failingFetch });
+    expect(await listAllErrors({ homeDir: home, fetchFn: failingFetch })).toBe(false);
     expect(output()).toContain("alpha: failed to fetch (500)");
+    expect(output()).toContain("0 of 1 projects checked; status unknown");
+    expect(output()).not.toContain("All clean");
   });
 
   it("fetchPixelEntries returns structured data with hasProjects=false when no map exists", async () => {
@@ -267,7 +270,12 @@ describe("listAllErrors", () => {
     writeFileSync(
       join(home, ".ezcoder", "projects.json"),
       JSON.stringify({
-        proj_a: { name: "alpha", path: "/p/a", secret: "sk_live_secret_a" },
+        proj_a: {
+          name: "alpha",
+          path: "/p/a",
+          secret: "sk_live_secret_a",
+          ingestUrl: "https://alpha.example.test",
+        },
       }),
     );
     const seen: Array<{ url: string; auth: string | null }> = [];
@@ -317,4 +325,76 @@ describe("listAllErrors", () => {
     expect(out).toContain("missing bearer secret");
     expect(out).toContain("ezcoder pixel install");
   });
+});
+
+it("prints a copyable fix command for each open or failed row only", async () => {
+  mkdirSync(join(home, ".ezcoder"));
+  writeFileSync(
+    join(home, ".ezcoder/projects.json"),
+    JSON.stringify({ p: project("alpha", "/p") }),
+  );
+  const statuses = ["open", "in_progress", "failed", "awaiting_review", "merged"];
+  const rows = statuses.map((status, i) => ({ id: `err_${i}`, status }));
+  await listAllErrors({ homeDir: home, fetchFn: fakeFetch({ p: rows }) });
+  expect(output().match(/ezcoder pixel fix err_\d/g)).toEqual([
+    "ezcoder pixel fix err_0",
+    "ezcoder pixel fix err_2",
+  ]);
+});
+
+it.each(["child_process", "direct_ingest"] as const)(
+  "does not treat %s as an app event",
+  async (method) => {
+    const setup = vi.spyOn(pixel, "install").mockResolvedValue({
+      projectKind: "node",
+      projectRoot: home,
+      ingestUrl: "https://pixel.example.test",
+      projectName: "app",
+      projectId: "p",
+      projectKey: "k",
+      projectSecret: "s",
+      initFilePath: "ez-pixel.init.mjs",
+      envFilePath: ".env",
+      projectsJsonPath: "projects.json",
+      entryWiring: { kind: "no_entry_found" },
+      packageInstalled: false,
+      packageManager: "npm",
+      reused: false,
+      warnings: [],
+    });
+    const probe = vi
+      .spyOn(pixel, "verifyInstall")
+      .mockResolvedValue({ kind: "ok", method, latencyMs: 10 });
+    try {
+      await runPixelInstall({ skipPackageInstall: true });
+      expect(output()).toContain("Could not auto-detect your entry file");
+      expect(output()).toContain("Backend received the installer probe");
+      expect(output()).toContain("App event capture is not verified");
+      expect(output()).not.toContain("verified end-to-end");
+    } finally {
+      setup.mockRestore();
+      probe.mockRestore();
+    }
+  },
+);
+
+it("lists the projects it can check without guessing an older project's backend", async () => {
+  mkdirSync(join(home, ".ezcoder"), { recursive: true });
+  writeFileSync(
+    join(home, ".ezcoder", "projects.json"),
+    JSON.stringify({
+      proj_self: project("self", "/local/project"),
+      proj_unknown: { name: "old", path: "/local/old", secret: "fixture-only" },
+    }),
+  );
+  const fetchFn = vi.fn<typeof fetch>().mockImplementation(fakeFetch({}));
+  expect(await listAllErrors({ homeDir: home, fetchFn })).toBe(false);
+  expect(fetchFn).toHaveBeenCalledExactlyOnceWith(
+    "https://self.example.test/api/projects/proj_self/errors",
+    expect.objectContaining({ redirect: "error" }),
+  );
+  expect(output()).toContain("1 of 2 projects checked; status unknown");
+  expect(output()).toContain("self  no open errors");
+  expect(output()).toContain("old: backend URL not saved");
+  expect(output()).not.toContain("All clean");
 });

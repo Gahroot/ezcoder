@@ -66,6 +66,7 @@ export type {
 } from "./core/types.js";
 
 export { install, DEFAULT_INGEST_URL } from "./install.js";
+export { normalizeIngestUrl } from "./install.js";
 export type { InstallOptions, InstallResult, PackageManager } from "./install.js";
 export { verifyInstall, isInstallProbeFingerprint } from "./verify.js";
 export type { VerifyOptions, VerifyOutcome } from "./verify.js";

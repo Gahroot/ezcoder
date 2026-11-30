@@ -107,6 +107,17 @@ describe("discoverProjects (ezcoder store)", () => {
     await fs.rm(tmp, { recursive: true, force: true });
   });
 
+  it("reports a failed root and still discovers projects in readable roots", async () => {
+    const projectsRoot = path.join(tmp, "good");
+    const bad = path.join(tmp, "not-a-directory");
+    await fs.writeFile(bad, "file");
+    await fs.mkdir(path.join(projectsRoot, "app"), { recursive: true });
+    const onUnreadableRoot = vi.fn();
+    const projects = await discoverProjects({ projectsRoot, extraRoots: [bad], onUnreadableRoot });
+    expect(onUnreadableRoot).toHaveBeenCalledWith(bad);
+    expect(projects.map((p) => p.name)).toContain("app");
+  });
+
   it("lists a project whose folder name contains an underscore (regression)", async () => {
     // Real project path with a literal underscore — the lossy slash→underscore
     // decode would resolve this to `.../projects/my/app`, which doesn't exist,

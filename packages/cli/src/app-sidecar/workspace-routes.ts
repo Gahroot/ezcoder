@@ -242,24 +242,26 @@ export function handleWorkspaceRoutes(
   }
 
   if (method === "GET" && url === "/projects") {
+    const unreadableRoots: string[] = [];
     // Session stores plus configured project folders, including unopened projects.
     void loadAppSettings()
       .then(({ projectsRoot, projectRoots, hiddenProjects }) =>
         discoverProjects({
           projectsRoot,
           extraRoots: projectRoots,
+          onUnreadableRoot: (root) => unreadableRoots.push(root),
           hiddenPaths: hiddenProjects,
           // Goal workspaces have their own list; they are not coding projects.
           // Scratch sessions in the OS temp folders aren't projects.
           excludeRoots: [goalsRoot(ctx.paths.agentDir), ...tempRoots()],
         }),
       )
-      .then((projects) => json(res, 200, { projects }))
+      .then((projects) => json(res, 200, { projects, unreadableRoots }))
       .catch((err) => {
         log("ERROR", "app-sidecar", "discoverProjects failed", {
           message: err instanceof Error ? err.message : String(err),
         });
-        json(res, 200, { projects: [] });
+        json(res, 500, { error: "Could not discover projects." });
       });
     return true;
   }

@@ -113,6 +113,7 @@ if [ "$SERVICE" = 1 ]; then
     run ezcoder node install
     run systemctl --user daemon-reload
     run systemctl --user enable --now ezcoder-node
+    run ezcoder node pair --code
     say "to keep it running while you are logged out: sudo loginctl enable-linger $(id -un)"
   else
     say "systemd is not running, so no login service was installed"

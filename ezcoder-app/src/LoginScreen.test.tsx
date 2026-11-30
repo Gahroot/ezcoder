@@ -2,12 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { AuthProvider, SidecarEvent } from "./agent";
-import { authStatus } from "./agent";
+import { authApiKey, authStatus } from "./agent";
 import { LoginScreen } from "./LoginScreen";
 
 const listeners = vi.hoisted(() => new Set<(e: SidecarEvent) => void>());
 
 vi.mock("./agent", () => ({
+  authApiKey: vi.fn(),
   authStatus: vi.fn(),
   subscribe: (fn: (e: SidecarEvent) => void) => {
     listeners.add(fn);
@@ -115,5 +116,33 @@ describe("LoginScreen cross-window auth", () => {
     expect(screen.getByText("Local models")).toBeTruthy();
     expect(screen.getByTitle(/LM Studio.*OpenAI-compatible endpoint/)).toBeTruthy();
     expect(screen.getByTitle("Hugging Face — download models to Ollama")).toBeTruthy();
+  });
+});
+
+describe("LoginScreen OpenCode providers", () => {
+  it.each([
+    { value: "opencode-go", label: "OpenCode Go", standalone: true },
+    { value: "opencode", label: "OpenCode Zen", standalone: false },
+  ])("offers $label through the existing API-key form", async ({ value, label, standalone }) => {
+    vi.mocked(authStatus).mockResolvedValue([
+      {
+        value,
+        label,
+        description: "",
+        methods: ["apikey"],
+        connected: false,
+        connectedMethods: [],
+      },
+    ]);
+    vi.mocked(authApiKey).mockResolvedValue(undefined);
+    render(<LoginScreen onClose={standalone ? vi.fn() : undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(label) }));
+    fireEvent.change(screen.getByPlaceholderText("Paste your API key"), {
+      target: { value: "mock-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(authApiKey).toHaveBeenLastCalledWith(value, "mock-key", undefined, undefined);
+    await act(async () => {});
   });
 });

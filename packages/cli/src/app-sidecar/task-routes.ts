@@ -1,9 +1,9 @@
 import type http from "node:http";
 import { randomUUID } from "node:crypto";
 import {
+  appendTaskSync,
   loadTasksSync,
   saveTasksSync,
-  pruneDoneTasksSync,
   type TaskStatus,
 } from "../core/task-store.js";
 import { readChecklistSnapshot } from "../core/checklist-snapshot.js";
@@ -29,7 +29,7 @@ export function handleTaskRoutes(
   method: string,
 ): boolean {
   if (method === "GET" && url === "/tasks") {
-    json(res, 200, { tasks: pruneDoneTasksSync(ctx.cwd) });
+    json(res, 200, { tasks: loadTasksSync(ctx.cwd) });
     return true;
   }
 
@@ -171,10 +171,12 @@ export function handleTaskRoutes(
       if (raw === null) return;
       let title: string;
       let prompt: string;
+      let requestId: unknown;
       try {
-        const body = JSON.parse(raw) as { title?: string; prompt?: string };
+        const body = JSON.parse(raw) as { title?: string; prompt?: string; requestId?: unknown };
         title = (body.title ?? "").trim();
         prompt = (body.prompt ?? "").trim();
+        requestId = body.requestId;
       } catch {
         json(res, 400, { error: "invalid JSON body" });
         return;
@@ -183,16 +185,32 @@ export function handleTaskRoutes(
         json(res, 400, { error: "missing task title" });
         return;
       }
-      const tasks = loadTasksSync(ctx.cwd);
+      if (
+        requestId != null &&
+        (typeof requestId !== "string" ||
+          !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(requestId))
+      ) {
+        json(res, 400, { error: "invalid task request id" });
+        return;
+      }
       const newTask = {
-        id: randomUUID(),
+        id: requestId ?? randomUUID(),
         title,
         prompt: prompt || title,
         status: "pending" as const,
         createdAt: new Date().toISOString(),
       };
-      const next = [...tasks, newTask];
-      saveTasksSync(ctx.cwd, next);
+      let next;
+      try {
+        next = appendTaskSync(ctx.cwd, newTask);
+      } catch (error) {
+        log("WARN", "app-sidecar", "could not add task", { error: String(error) });
+        json(res, 500, {
+          error:
+            "Could not save the project task list. Check that the task storage is readable and writable, then retry.",
+        });
+        return;
+      }
       ctx.broadcast("tasks_list", { tasks: next });
       json(res, 200, { tasks: next });
     });

@@ -3,6 +3,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createAskUserBridge } from "../../core/ask-user.js";
+import { handleAuthRoutes } from "../auth-routes.js";
+import type { SessionRouteContext } from "../route-context.js";
 import type { SessionContext } from "../session-types.js";
 import { createFrameServer, frameCsp, type FrameServer } from "./frame-server.js";
 
@@ -53,7 +56,7 @@ afterEach(async () => {
 
 function request(
   pathname: string,
-  opts: { method?: string; headers?: Record<string, string>; until?: string } = {},
+  opts: { method?: string; headers?: Record<string, string>; until?: string; body?: string } = {},
 ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -79,7 +82,7 @@ function request(
       },
     );
     req.on("error", (e) => (opts.until ? undefined : reject(e)));
-    req.end(opts.method === "POST" ? "{}" : undefined);
+    req.end(opts.method === "POST" ? (opts.body ?? "{}") : undefined);
   });
 }
 
@@ -97,6 +100,79 @@ describe("live preview frame server", () => {
       { url: "/state", method: "GET" },
       { url: "/git/overview", method: "GET" },
     ]);
+  });
+
+  it("settles only the bound preview question through the guarded frame route and streams its ack", async () => {
+    const replay: string[] = [];
+    const broadcast = (type: string, data: unknown) =>
+      replay.push(`data: ${JSON.stringify({ type, data })}\n\n`);
+    const asks = createAskUserBridge({ broadcast: (prompt) => broadcast("ask_user", prompt) });
+    const otherAsks = createAskUserBridge({ broadcast: () => {} });
+    const questions = [
+      { id: "q", kind: "choice" as const, question: "Which color?", options: [{ label: "Blue" }] },
+    ];
+    const result = asks.park({ questions });
+    const otherResult = otherAsks.park({ questions });
+    await frame.close();
+    const ctx = {
+      asks,
+      broadcast,
+      trophies: { count: async () => {} },
+    } as unknown as SessionRouteContext;
+    frame = createFrameServer({
+      assetsDir: dir,
+      usage: async () => ({}),
+      config: () => ({ devUrl: "http://localhost:5173", proxyOrigins: [] }),
+      replay: () => replay,
+      session: () => ({
+        ...fakeSession(),
+        handle: (req, res, url, method) => {
+          if (url === "/events") return fakeSession().handle(req, res, url, method);
+          expect(handleAuthRoutes(ctx, req, res, url, method)).toBe(true);
+        },
+      }),
+    });
+    port = await frame.listen(0);
+    const route = "/api/ask/ask-1";
+    const body = JSON.stringify({ action: "answer", answers: { q: "Blue" } });
+    expect((await request(route, { method: "POST", body })).status).toBe(403);
+    expect(
+      (
+        await request(route, {
+          method: "POST",
+          headers: { ...frameHeaders(), origin: "http://localhost:4100" },
+          body,
+        })
+      ).status,
+    ).toBe(403);
+    expect((await request(route, { headers: frameHeaders() })).status).toBe(404);
+    expect(asks.pendingCount).toBe(1);
+    expect(
+      (await request("/api/ask/ask-2", { method: "POST", headers: frameHeaders(), body })).status,
+    ).toBe(409);
+    expect(
+      (
+        await request(route, {
+          method: "POST",
+          headers: { ...frameHeaders(), "x-ez-session": "other" },
+          body,
+        })
+      ).status,
+    ).toBe(200);
+    await expect(result).resolves.toEqual({ action: "answer", answers: { q: "Blue" } });
+    expect(otherAsks.pendingCount).toBe(1);
+    otherAsks.cancelAll();
+    await otherResult;
+    const events = await request("/api/events", {
+      headers: frameHeaders(),
+      until: "ask_user_answered",
+    });
+    expect(events.body).toContain(
+      JSON.stringify({
+        type: "ask_user_answered",
+        data: { id: "ask-1", answers: { q: "Blue" }, by: "user" },
+      }),
+    );
   });
 
   it("fails closed for anything not on the list", async () => {

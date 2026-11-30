@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircleIcon, XCircleIcon, LockIcon, XIcon } from "@phosphor-icons/react";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { parseMcpAddCommand } from "../../packages/cli/src/core/mcp/parse-add-command";
 import { theme } from "./theme";
 import { Modal } from "./Modal";
 import { ModalDismissButton, useModalEmbedState } from "./modal-embed";
@@ -41,7 +43,10 @@ export function McpModal({ onClose }: Props): React.ReactElement {
   // The last list request failed; shown instead of "No MCP's configured".
   const [loadError, setLoadError] = useState(false);
   const [line, setLine] = useState("");
-  const [scope, setScope] = useState<"global" | "project">("global");
+  const [formScope, setScope] = useState<"global" | "project">("global");
+  const parsed = parseMcpAddCommand(line);
+  const commandScope = parsed.ok ? parsed.value.scope : undefined;
+  const scope = commandScope ?? formScope;
   const [projects, setProjects] = useState<DiscoveredProject[]>([]);
   const [projectPath, setProjectPath] = useState<string>("");
   const [busy, setBusy] = useState(false);
@@ -114,16 +119,28 @@ export function McpModal({ onClose }: Props): React.ReactElement {
   async function add(): Promise<void> {
     const trimmed = line.trim();
     if (!trimmed || busy) return;
-    if (scope === "project" && !projectPath) {
+    if (scope === "project" && !projectPath.trim()) {
       toast("Enter or pick a project path first.", "warning");
       return;
     }
     setBusy(true);
     try {
+      const destination =
+        scope === "project"
+          ? `${projectPath.trim().replace(/[\\/]$/, "")}/.ezcoder/mcp.json`
+          : "~/.ezcoder/mcp.json";
+      if (
+        !(await ask(`Save this server to ${destination}?`, {
+          title: "Confirm MCP destination",
+          okLabel: "Save",
+          cancelLabel: "Cancel",
+        }))
+      )
+        return;
       const result = await addMcpServer(
         trimmed,
         scope,
-        scope === "project" ? projectPath : undefined,
+        scope === "project" ? projectPath.trim() : undefined,
       );
       setLine("");
       if (result.connected) {
@@ -183,7 +200,7 @@ export function McpModal({ onClose }: Props): React.ReactElement {
   const addButton = (
     <button
       className="btn btn-primary btn-sm"
-      disabled={!line.trim() || busy}
+      disabled={!line.trim() || busy || (scope === "project" && !projectPath.trim())}
       onClick={() => void add()}
     >
       {busy ? "Adding\u2026" : "Add"}
@@ -304,12 +321,16 @@ export function McpModal({ onClose }: Props): React.ReactElement {
             <div className="mcp-scope-toggle">
               <button
                 className={`modal-btn${scope === "global" ? " primary" : ""}`}
+                aria-pressed={scope === "global"}
+                disabled={commandScope === "project"}
                 onClick={() => setScope("global")}
               >
                 Global
               </button>
               <button
                 className={`modal-btn${scope === "project" ? " primary" : ""}`}
+                aria-pressed={scope === "project"}
+                disabled={commandScope === "global"}
                 onClick={() => setScope("project")}
               >
                 Project

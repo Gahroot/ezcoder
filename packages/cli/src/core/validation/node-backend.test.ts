@@ -8,7 +8,8 @@ import type { JobRequest, JobStatus, NodeInfo } from "../fleet/protocol.js";
 import { loadBackends } from "./backends.js";
 import { defaultExec } from "./exec.js";
 import { NodeBackend, type NodeBackendDeps, type NodeJobClient } from "./node-backend.js";
-import { ValidationService } from "./service.js";
+import { subdirFromGitPrefix } from "./scope.js";
+import { describeJob, notificationFor, ValidationService } from "./service.js";
 import type { Exec, ValidationJob } from "./types.js";
 
 let tmp: string;
@@ -196,6 +197,7 @@ describe("node validation backend", () => {
       command: job.command,
       timeoutMinutes: job.timeoutMinutes,
     });
+    expect(sent.req.source).not.toHaveProperty("subdir");
     expect((await svc.get(job.id))!).toMatchObject({ state: "waiting", machine: "my-pc" });
     fleet.set(job.id, { state: "running" });
     await svc.tick();
@@ -204,6 +206,82 @@ describe("node validation backend", () => {
     await svc.tick();
     expect((await svc.get(job.id))!.state).toBe("failed");
     svc.stop();
+  });
+
+  it("dispatches and retries a package stage from the same repo-relative cwd", async () => {
+    const repo = makeRepo();
+    const subdir = "packages/my app";
+    const pkg = path.join(repo, subdir);
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkg, "package.json"),
+      JSON.stringify({ scripts: { test: "node --test" } }),
+    );
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "package");
+    const sha = git(repo, "rev-parse", "HEAD");
+    const fleet = new FakeFleet(["my-pc"]);
+    const svc = service(new NodeBackend({ kind: "node" }, fleet.deps()));
+    svc.autoStart = false;
+    const job = (await svc.enqueue(pkg)).jobs[0]!;
+    expect(job).toMatchObject({ project: pkg, subdir });
+    await svc.tick();
+    expect(fleet.jobs.get(job.id)?.req.source).toEqual({
+      git: "https://github.com/you/repo.git",
+      sha,
+      subdir,
+    });
+    expect(fleet.jobs.get(job.id)?.req.command).toBe(job.command);
+    fleet.set(job.id, { state: "passed" });
+    await svc.tick();
+    const result = (await svc.get(job.id))!;
+    expect(describeJob(result)).toContain(`in ${subdir}: passed`);
+    expect(notificationFor(result)?.text).toContain(`in ${subdir}`);
+    expect(await svc.gate(pkg)).toMatchObject({ ok: true, rows: [{ note: `in ${subdir}` }] });
+
+    // A result persisted before package scope support ran at the clone root.
+    await svc.store.update((jobs) => {
+      const legacy = jobs.find((j) => j.id === job.id)!;
+      delete legacy.subdir;
+      delete legacy.runSubdir;
+    });
+    expect(await svc.gate(pkg)).toMatchObject({
+      ok: false,
+      rows: [{ note: expect.stringContaining("did not run in this folder") }],
+    });
+    const replacement = await svc.enqueue(pkg);
+    expect(replacement.reused).toEqual([]);
+    const replacementId = replacement.jobs[0]!.id;
+    await svc.tick();
+    fleet.set(replacementId, { state: "failed", exitCode: 1 });
+    await svc.tick();
+    const retry = await svc.retry(replacementId);
+    await svc.tick();
+    expect(fleet.jobs.get(retry.id)?.req.source?.subdir).toBe(subdir);
+    svc.stop();
+  });
+
+  it("parses the root and Windows Git line endings without altering directory names", () => {
+    expect(subdirFromGitPrefix("\n")).toBeUndefined();
+    expect(subdirFromGitPrefix("\r\n")).toBeUndefined();
+    expect(subdirFromGitPrefix("packages/my app/\r\n")).toBe("packages/my app");
+  });
+
+  it.each([
+    "../outside",
+    "packages/../../outside",
+    "/outside",
+    "C:/outside",
+    "C:outside",
+    "..\\outside",
+    "\\\\server\\share",
+  ])("rejects unsafe scope %s before submitting", async (subdir) => {
+    const fleet = new FakeFleet(["my-pc"]);
+    const backend = new NodeBackend({ kind: "node" }, fleet.deps());
+    const job = { id: "unsafe", repo: "you/repo", subdir } as ValidationJob;
+    expect(() => subdirFromGitPrefix(`${subdir}/\n`)).toThrow(/repo-relative path/);
+    await expect(backend.dispatch(job)).rejects.toThrow(/repo-relative path/);
+    expect(fleet.jobs.size).toBe(0);
   });
 
   it("requeues a run the node lost on another node", async () => {

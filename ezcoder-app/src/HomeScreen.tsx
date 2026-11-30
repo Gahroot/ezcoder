@@ -7,6 +7,8 @@ import {
   GearSixIcon,
   TargetIcon,
 } from "@phosphor-icons/react";
+import { open as chooseDirectory } from "@tauri-apps/plugin-dialog";
+import { Modal } from "./Modal";
 import { getVersion } from "@tauri-apps/api/app";
 import { error as logError } from "@tauri-apps/plugin-log";
 import { AsciiLogo } from "./AsciiLogo";
@@ -21,6 +23,7 @@ import {
   openUrl,
   waitForReady,
   getSettings,
+  saveSettings,
   hasModelSource,
   openWhatsNewWindow,
   getProgress,
@@ -45,7 +48,7 @@ interface Props {
   onChat: () => void;
   onMotion: () => void;
   /** Opens full-screen Settings, optionally on a given tab. */
-  onSettings: (tab?: SettingsTabId) => void;
+  onSettings: (tab?: SettingsTabId, resume?: () => void) => void;
   /**
    * Bumped when something OUTSIDE this screen changed serve/auth state (the
    * macOS tray toggling Remote, or its Settings modal saving a projects
@@ -68,6 +71,9 @@ export function HomeScreen({
   refreshSignal = 0,
 }: Props): React.ReactElement {
   const [folderSet, setFolderSet] = useState(false);
+  const [defaultRoot, setDefaultRoot] = useState("");
+  const [pending, setPending] = useState<(() => void) | null>(null);
+  const [saving, setSaving] = useState(false);
   const [providerConnected, setProviderConnected] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressSnapshot | null>(null);
@@ -93,6 +99,7 @@ export function HomeScreen({
     // Prefer the explicit `configured` flag; fall back to a non-empty root so an
     // older sidecar (one that predates the flag) degrades to "set" instead of
     // dimming forever.
+    setDefaultRoot(settings?.projectsRoot ?? "");
     setFolderSet(settings?.configured ?? Boolean(settings?.projectsRoot));
     setProviderConnected(connected);
     // Keep the macOS tray's Remote label in step with the sidecar (it may have
@@ -124,14 +131,36 @@ export function HomeScreen({
       open();
       return;
     }
-    // Take the user to the missing prerequisite: the folder first (General),
-    // then a provider.
-    if (!folderSet) {
-      toast("Set a workspace folder first.", "warning");
-      onSettings("general");
-    } else if (!providerConnected) {
-      toast("Connect an AI provider first.", "warning");
-      onSettings("providers");
+    if (!folderSet) setPending(() => open);
+    else requestProvider(open);
+  }
+
+  function requestProvider(open: () => void): void {
+    toast("Connect an AI provider first.", "warning");
+    onSettings("providers", open);
+  }
+
+  async function configureFolder(browse: boolean): Promise<void> {
+    if (!pending || saving) return;
+    setSaving(true);
+    try {
+      const root = browse
+        ? await chooseDirectory({
+            directory: true,
+            multiple: false,
+            title: "Choose workspace folder",
+          })
+        : defaultRoot;
+      if (!root || typeof root !== "string") return;
+      await saveSettings(root);
+      setFolderSet(true);
+      setPending(null);
+      if (providerConnected) pending();
+      else requestProvider(pending);
+    } catch (e) {
+      toast(`Couldn't set workspace folder: ${String(e)}`, "error");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -149,6 +178,32 @@ export function HomeScreen({
 
   return (
     <div className="home" data-tauri-drag-region style={sceneStyle}>
+      {pending && (
+        <Modal
+          title="Set your workspace folder"
+          onClose={() => {
+            if (!saving) setPending(null);
+          }}
+        >
+          <p>New projects will be created inside this folder: {defaultRoot}</p>
+          <div className="modal-actions">
+            <button
+              className="modal-btn"
+              disabled={saving}
+              onClick={() => void configureFolder(true)}
+            >
+              Choose folder
+            </button>
+            <button
+              className="modal-btn primary"
+              disabled={saving || !defaultRoot}
+              onClick={() => void configureFolder(false)}
+            >
+              Use default
+            </button>
+          </div>
+        </Modal>
+      )}
       {backgroundOn && <HomeScenery hour={hour} />}
       {/* Above the banner: your rank and What's new. */}
       <div className="home-version-row">

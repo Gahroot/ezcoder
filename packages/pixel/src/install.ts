@@ -5,7 +5,10 @@ import {
   appendFileSync,
   mkdirSync,
   readdirSync,
+  renameSync,
+  unlinkSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -37,6 +40,7 @@ export interface InstallResult {
    * delete). Never leaves the user's machine — never inlined into source.
    */
   projectSecret: string;
+  ingestUrl: string;
   projectName: string;
   projectKind: ProjectKind;
   /** Resolved root of the user's project (the dir containing package.json /
@@ -95,7 +99,6 @@ export type PythonPackageManager = "uv" | "poetry" | "pipenv" | "pip";
 
 export async function install(opts: InstallOptions = {}): Promise<InstallResult> {
   const cwd = resolve(opts.cwd ?? process.cwd());
-  const ingestUrl = (opts.ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
   const fetchFn = opts.fetchFn ?? fetch;
   const home = opts.homeDir ?? homedir();
 
@@ -113,6 +116,44 @@ export async function install(opts: InstallOptions = {}): Promise<InstallResult>
   }
 
   const closestRoot = pickClosestRoot([nodeRoot, pythonRoot, goRoot, rubyRoot]);
+  const projectsPath = join(home, ".ezcoder", "projects.json");
+  const existingProject = closestRoot ? findMappingByPath(projectsPath, closestRoot) : null;
+  const requested = opts.ingestUrl === undefined ? undefined : normalizeIngestUrl(opts.ingestUrl);
+  const saved = existingProject?.ingestUrl
+    ? normalizeIngestUrl(existingProject.ingestUrl)
+    : undefined;
+  if (saved && requested && saved !== requested) {
+    throw new Error(
+      `Pixel is already registered with ${saved}. The existing registration was not changed.`,
+    );
+  }
+  if (existingProject?.secret && !saved) {
+    if (!requested) {
+      throw new Error(
+        "The existing Pixel registration has no saved backend. Re-run install with --ingest-url and the original backend URL.",
+      );
+    }
+    const res = await fetchFn(
+      `${requested}/api/projects/${encodeURIComponent(existingProject.id)}/errors`,
+      {
+        headers: { authorization: `Bearer ${existingProject.secret}` },
+        redirect: "error",
+      },
+    );
+    if (!res.ok)
+      throw new Error(
+        `Could not verify the existing Pixel project at that backend (${res.status}). The registration was not changed.`,
+      );
+    writeProjectsMapping(
+      projectsPath,
+      existingProject.id,
+      existingProject.name,
+      existingProject.path,
+      existingProject.secret,
+      requested,
+    );
+  }
+  const ingestUrl = saved ?? requested ?? DEFAULT_INGEST_URL;
 
   if (closestRoot === goRoot && goRoot) {
     return installGo({ projectRoot: goRoot, opts, ingestUrl, fetchFn, home });
@@ -164,6 +205,12 @@ export async function install(opts: InstallOptions = {}): Promise<InstallResult>
     ingestUrl,
   });
 
+  if (wired.entryWiring.kind === "no_entry_found" && ["node", "browser", "tauri"].includes(kind)) {
+    wired.warnings.push(
+      'Import the generated init file first in your entry, using a path relative to that entry. From a root-level ES module use `import "./ez-pixel.init.mjs";`; from `src/bootstrap.mjs` use `import "../ez-pixel.init.mjs";`.',
+    );
+  }
+
   // .env: write the key for runtimes that read it from process.env (Node servers,
   // Electron main, Next.js server, etc). Pure browser apps don't need it (key
   // is inlined into the init file).
@@ -171,12 +218,20 @@ export async function install(opts: InstallOptions = {}): Promise<InstallResult>
     writeEnvKey(envFilePath, "EZCODER_PIXEL_KEY", created.key);
   }
 
-  writeProjectsMapping(projectsJsonPath, created.id, projectName, nodeRoot, created.secret);
+  writeProjectsMapping(
+    projectsJsonPath,
+    created.id,
+    projectName,
+    nodeRoot,
+    created.secret,
+    ingestUrl,
+  );
 
   return {
     projectId: created.id,
     projectKey: created.key,
     projectSecret: created.secret,
+    ingestUrl,
     projectName,
     projectKind: kind,
     projectRoot: nodeRoot,
@@ -198,28 +253,50 @@ interface CreatedProject {
   secret: string;
 }
 
+type ProjectMapping = { name: string; path: string; secret?: string; ingestUrl?: string };
+
+export function normalizeIngestUrl(value: string): string {
+  const url = new URL(value);
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      "Pixel backend must be an HTTP(S) base URL without credentials, a query, or a fragment.",
+    );
+  }
+  return url.href.replace(/\/+$/, "");
+}
+
+function readProjectsMapping(path: string): Record<string, ProjectMapping> {
+  if (!existsSync(path)) return {};
+  try {
+    const map = JSON.parse(readFileSync(path, "utf8"));
+    if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("invalid registry");
+    return map as Record<string, ProjectMapping>;
+  } catch (cause) {
+    throw new Error(
+      `Cannot read the Pixel project registry at ${path}. Repair or back it up before retrying; it was not overwritten.`,
+      { cause },
+    );
+  }
+}
+
 function findMappingByPath(
   projectsJsonPath: string,
   projectRoot: string,
-): { id: string; name: string; path: string; secret?: string } | null {
-  if (!existsSync(projectsJsonPath)) return null;
-  let map: Record<string, { name: string; path: string; secret?: string }>;
-  try {
-    map = JSON.parse(readFileSync(projectsJsonPath, "utf8")) as typeof map;
-  } catch {
-    return null;
-  }
-  // If the same path appears in multiple entries (e.g. legacy entries from a
-  // pre-secret install plus a newer entry from a re-install), prefer the
-  // entry that has a secret — otherwise the install logic falls into the
-  // "no secret stored" branch and mints yet another fresh project.
-  let fallback: { id: string; name: string; path: string; secret?: string } | null = null;
-  for (const [id, entry] of Object.entries(map)) {
-    if (entry.path !== projectRoot) continue;
-    if (entry.secret) return { id, ...entry };
-    if (!fallback) fallback = { id, ...entry };
-  }
-  return fallback;
+): ({ id: string } & ProjectMapping) | null {
+  const matches = Object.entries(readProjectsMapping(projectsJsonPath)).filter(
+    ([, entry]) => entry?.path === projectRoot,
+  );
+  const match =
+    matches.find(([, entry]) => entry.secret && entry.ingestUrl) ??
+    matches.find(([, entry]) => entry.secret) ??
+    matches[0];
+  return match ? { id: match[0], ...match[1] } : null;
 }
 
 function readEnvKey(envPath: string, key: string): string | null {
@@ -1792,12 +1869,20 @@ func init() {
   );
 
   writeEnvKey(envFilePath, "EZCODER_PIXEL_KEY", created.key);
-  writeProjectsMapping(projectsJsonPath, created.id, projectName, projectRoot, created.secret);
+  writeProjectsMapping(
+    projectsJsonPath,
+    created.id,
+    projectName,
+    projectRoot,
+    created.secret,
+    ingestUrl,
+  );
 
   return {
     projectId: created.id,
     projectKey: created.key,
     projectSecret: created.secret,
+    ingestUrl,
     projectName,
     projectKind: "go",
     projectRoot,
@@ -1867,12 +1952,20 @@ EZPixel.init(
   );
 
   writeEnvKey(envFilePath, "EZCODER_PIXEL_KEY", created.key);
-  writeProjectsMapping(projectsJsonPath, created.id, projectName, projectRoot, created.secret);
+  writeProjectsMapping(
+    projectsJsonPath,
+    created.id,
+    projectName,
+    projectRoot,
+    created.secret,
+    ingestUrl,
+  );
 
   return {
     projectId: created.id,
     projectKey: created.key,
     projectSecret: created.secret,
+    ingestUrl,
     projectName,
     projectKind: "ruby",
     projectRoot,
@@ -1957,7 +2050,14 @@ async function installPython(ctx: PythonInstallContext): Promise<InstallResult> 
   writeFileSync(initFilePath, renderPythonInitFile(ingestUrl, created.key), "utf8");
 
   writeEnvKey(envFilePath, "EZCODER_PIXEL_KEY", created.key);
-  writeProjectsMapping(projectsJsonPath, created.id, projectName, projectRoot, created.secret);
+  writeProjectsMapping(
+    projectsJsonPath,
+    created.id,
+    projectName,
+    projectRoot,
+    created.secret,
+    ingestUrl,
+  );
 
   const entryWiring = wirePythonEntry(projectRoot, initFilePath);
 
@@ -1965,6 +2065,7 @@ async function installPython(ctx: PythonInstallContext): Promise<InstallResult> 
     projectId: created.id,
     projectKey: created.key,
     projectSecret: created.secret,
+    ingestUrl,
     projectName,
     projectKind: "python",
     projectRoot,
@@ -2117,18 +2218,19 @@ export function writeProjectsMapping(
   name: string,
   path: string,
   secret?: string,
+  ingestUrl?: string,
 ): void {
   mkdirSync(dirname(projectsJsonPath), { recursive: true });
-  let map: Record<string, { name: string; path: string; secret?: string }> = {};
-  if (existsSync(projectsJsonPath)) {
-    try {
-      map = JSON.parse(readFileSync(projectsJsonPath, "utf8")) as typeof map;
-    } catch {
-      // start fresh on corrupt file
-    }
-  }
-  const entry: { name: string; path: string; secret?: string } = { name, path };
+  const map = readProjectsMapping(projectsJsonPath);
+  const entry: ProjectMapping = { ...map[projectId], name, path };
   if (secret) entry.secret = secret;
+  if (ingestUrl) entry.ingestUrl = normalizeIngestUrl(ingestUrl);
   map[projectId] = entry;
-  writeFileSync(projectsJsonPath, `${JSON.stringify(map, null, 2)}\n`, "utf8");
+  const temp = `${projectsJsonPath}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(map, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    renameSync(temp, projectsJsonPath);
+  } finally {
+    if (existsSync(temp)) unlinkSync(temp);
+  }
 }

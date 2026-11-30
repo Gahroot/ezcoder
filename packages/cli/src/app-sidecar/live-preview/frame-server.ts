@@ -148,7 +148,10 @@ export function createFrameServer(opts: FrameServerOptions): FrameServer {
       );
       return;
     }
-    const route = ROUTES[url.pathname];
+    // Only the question-id suffix is dynamic. Dispatch to the frame's bound
+    // preview session below, never to a caller-supplied session id.
+    const askPath = /^\/api(\/ask\/ask-[1-9][0-9]*)$/.exec(url.pathname)?.[1];
+    const route = askPath ? { method: "POST" as const, to: askPath } : ROUTES[url.pathname];
     if (!route || route.method !== req.method) {
       send(res, 404, { error: `${url.pathname} isn't available in the live preview` });
       return;

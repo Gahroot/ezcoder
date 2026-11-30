@@ -5,16 +5,19 @@
  * (a post-turn compaction, an MCP server) before stopping them, they outlive
  * the app as orphans. Stopping them must be the first, synchronous step.
  */
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { useFakeHome } from "../test-support/fake-home.js";
 import { keepAliveWhileOwnerLives } from "../test-support/keep-alive.js";
 import type { ProcessManager } from "./process-manager.js";
+import type { Browser } from "playwright";
+import { BrowserManager } from "../tools/browser-session.js";
 
 interface DisposeInternals {
   processManager?: ProcessManager;
+  browserManager?: BrowserManager;
   postTurnCompaction?: Promise<void>;
 }
 
@@ -136,6 +139,62 @@ it("stops background commands before awaiting a slow teardown step", async () =>
 
   // Assert: the program itself (not just its shell) dies while dispose() is
   // still wedged.
+  expect(await waitForProcessGone(workerPid)).toBe(true);
+  expect(await waitForProcessGone(started.pid)).toBe(true);
+}, 40_000);
+
+it("closing a session stops its background commands and its headless browser", async () => {
+  // Arrange: a session with a running background command and an open browser.
+  const { AgentSession: Session } = await import("./agent-session.js");
+  const session = new Session({
+    provider: "anthropic",
+    model: "claude-test",
+    cwd: tmpProject,
+    transient: true,
+    systemPrompt: "test",
+  });
+  await session.initialize();
+  const internal = session as unknown as DisposeInternals;
+  manager = internal.processManager;
+  if (!manager) throw new Error("session has no process manager");
+  const fixture = path.join(tmpProject, "worker.cjs");
+  await fs.writeFile(
+    fixture,
+    `console.log('WORKER_READY ' + process.pid);\n${keepAliveWhileOwnerLives()}\n`,
+  );
+  const started = await manager.start(
+    `${JSON.stringify(process.execPath)} ${JSON.stringify(fixture)}`,
+    tmpProject,
+  );
+  const workerPid = await waitForWorkerPid(manager, started.id);
+  const close = vi.fn(async () => {});
+  const page = { isClosed: () => false };
+  const fakeBrowser = {
+    on: () => {},
+    close,
+    newContext: async () => ({
+      addInitScript: async () => {},
+      on: () => {},
+      newPage: async () => page,
+      pages: () => [page],
+    }),
+  } as unknown as Browser;
+  const browser = new BrowserManager({
+    loadChromium: async () => ({
+      launch: async () => fakeBrowser,
+      connect: () => Promise.reject(new Error("no remote browser")),
+    }),
+    registry: null,
+  });
+  await browser.page();
+  internal.browserManager = browser;
+
+  // Act: what DELETE /session/:id ends in.
+  await session.dispose();
+
+  // Assert
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(browser.isOpen).toBe(false);
   expect(await waitForProcessGone(workerPid)).toBe(true);
   expect(await waitForProcessGone(started.pid)).toBe(true);
 }, 40_000);

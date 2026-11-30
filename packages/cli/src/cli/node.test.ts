@@ -70,11 +70,32 @@ describe("ezcoder node commands", () => {
     expect((await run("--data-dir", dir, "pair")).trim()).toBe(
       "ezfleet://box@box.ts.net:1#old-token",
     );
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new Error("starting"))
+      .mockResolvedValueOnce(Response.json({ ezcoderNode: true, name: "box" }));
     const text = await run("--data-dir", dir, "pair", "--code");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledWith(
+      "http://127.0.0.1:1/v1/info",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          authorization: "Bearer old-token",
+          "x-ezcoder-protocol": "2",
+        }),
+      }),
+    );
     const code = /Pairing code: ([0-9A-Z]{4}-[0-9A-Z]{4})/.exec(text)?.[1];
     expect(code).toBeTruthy();
     expect(text).toMatch(/[▀▄█]/);
     expect(consumePairCode(dir, code!)).toBe(true);
+  });
+
+  it("does not mint a short code if the service refuses the readiness check", async () => {
+    const dir = nodeDir();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 401 }));
+    await expect(run("--data-dir", dir, "pair", "--code")).rejects.toThrow(/not ready.*401/);
+    expect(fs.existsSync(path.join(dir, "pair-code.json"))).toBe(false);
   });
 
   it("rotate-token replaces the token and prints the new pairing string", async () => {

@@ -89,6 +89,24 @@ the agent's prompt or tools.
   this computer is short of memory or overloaded (one always runs, so pinned
   local work never waits forever). `"protectLocal": false` in
   `~/.ezcoder/validation/backends.json` turns that off.
+- **Local memory gate.** Commands agents run through the bash tool (test
+  runners, scripts, dev servers) wait to start while this computer is short of
+  memory. Read-only commands (`ls`, `cat`, `git status`, …) never wait. Every
+  session in one EZ Coder process (all app windows share the daemon) shares one
+  queue: waiting commands start one at a time, first come first served, about
+  5 s apart so each one's memory use shows before the next starts. The wait
+  does not count against the command's timeout, and the agent sees "Waiting to
+  start: this machine is low on memory (…)". After 10 minutes the command is not
+  run and the agent is told to stop a background process, retry later or use
+  the fleet. In `~/.ezcoder/settings.json`: `"localMemoryGate": false` turns it
+  off; `"localMemoryReserveGb": N` sets how much memory to keep free (default
+  15% of memory, at least 2 GB and at most 6 GB).
+- **Shared test workers.** Each agent command gets `VITEST_MAX_WORKERS`,
+  `CARGO_BUILD_JOBS` and `PYTEST_XDIST_AUTO_NUM_WORKERS` (used by `pytest -n
+auto`) set to its share of the CPUs: the core count divided by the agent
+  commands running at once (background ones count until they exit), at least 1
+  and at most the core count minus 2. A variable you already set is never
+  overridden.
 - **Learning.** Every finished job and fleet-placed stage records how long it
   ran and, on 5.40+ nodes, the most memory it used
   (`~/.ezcoder/fleet/profiles.json`, `~/.ezcoder/validation/profiles.json`).
@@ -239,8 +257,10 @@ ezcoder fleet dev down
 
 `deploy` jobs only run when the project's required validation stages passed
 for the exact commit (`ezcoder validate gate`). This is checked when you queue
-the deploy and again right before dispatch. Deploys always run pushed commits,
-never patches. A project can turn the gate off for one job with `"gate": false`.
+the deploy and again right before dispatch. If no required stages apply, the
+job is blocked. Check `ezcoder validate status` and configure a required remote
+stage, or explicitly turn off the gate for that deploy job with `"gate": false`.
+Deploys always run pushed commits, never patches.
 
 Secrets are never sent from your machine. They live on the node
 (`ezcoder node secret set NAME`); only `deploy` jobs can name them, and only nodes

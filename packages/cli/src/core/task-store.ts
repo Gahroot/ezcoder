@@ -1,6 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -14,6 +21,7 @@ export interface TaskListItem {
   text?: string;
   details?: string;
   status: TaskStatus;
+  result?: { outcome: "completed" | "unfinished" | "failed"; answer: string };
   createdAt: string;
 }
 
@@ -71,6 +79,11 @@ function normalizeTask(raw: Partial<TaskListItem>): TaskListItem | null {
     prompt,
     ...(raw.text ? { text: raw.text } : {}),
     ...(raw.details ? { details: raw.details } : {}),
+    ...(raw.result &&
+    ["completed", "unfinished", "failed"].includes(raw.result.outcome) &&
+    typeof raw.result.answer === "string"
+      ? { result: raw.result }
+      : {}),
     status,
     createdAt,
   };
@@ -158,6 +171,55 @@ export function loadTasksSync(cwd: string): TaskListItem[] {
   return readTasksFromBaseSync(cwd, tasksBase()) ?? migrateLegacyTasksIfNeededSync(cwd) ?? [];
 }
 
+/** Append once for a retriable desktop add, without rewriting unreadable data or losing raw fields. */
+export function appendTaskSync(cwd: string, task: TaskListItem): TaskListItem[] {
+  function readStored(file: string): TaskListItem[] | null {
+    let contents: string;
+    try {
+      contents = readFileSync(file, "utf-8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    const data = JSON.parse(contents) as unknown;
+    if (!Array.isArray(data) || !data.every((row) => row && typeof row.id === "string" && row.id)) {
+      throw new Error("Invalid task list");
+    }
+    return data as TaskListItem[];
+  }
+
+  const file = tasksFilePath(cwd);
+  const legacy = legacyTasksBase();
+  const tasks = readStored(file) ?? (legacy ? readStored(tasksFilePath(cwd, legacy)) : null) ?? [];
+  if (tasks.some((row) => row.id === task.id)) return tasks.map((row) => normalizeTask(row)!);
+
+  const next = [...tasks, task];
+  mkdirSync(taskProjectDir(cwd), { recursive: true });
+  try {
+    writeFileSync(
+      metaFilePath(cwd),
+      JSON.stringify({ path: cwd, name: basename(cwd) }, null, 2) + "\n",
+      { flag: "wx" },
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  // Replace atomically only after the whole list was written; never truncate the last good list.
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { flag: "wx" });
+    renameSync(tmp, file);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      /* The temporary file may not exist. */
+    }
+    throw error;
+  }
+  return next.map((row) => normalizeTask(row)!);
+}
+
 export async function saveTasks(cwd: string, tasks: readonly TaskListItem[]): Promise<void> {
   await writeTasksToBase(cwd, tasks, tasksBase());
 }
@@ -174,7 +236,7 @@ export function saveTasksSync(cwd: string, tasks: readonly TaskListItem[]): void
  */
 export function pruneDoneTasksSync(cwd: string): TaskListItem[] {
   const tasks = loadTasksSync(cwd);
-  const remaining = tasks.filter((task) => task.status !== "done");
+  const remaining = tasks.filter((task) => task.status !== "done" || task.result !== undefined);
   if (remaining.length !== tasks.length) saveTasksSync(cwd, remaining);
   return remaining;
 }
@@ -193,7 +255,7 @@ export function markTaskInProgress(cwd: string, taskId: string): void {
   const tasks = loadTasksSync(cwd);
   if (tasks.length === 0) return;
   const updated = tasks.map((task) =>
-    task.id === taskId ? { ...task, status: "in-progress" as const } : task,
+    task.id === taskId ? { ...task, result: undefined, status: "in-progress" as const } : task,
   );
   saveTasksSync(cwd, updated);
 }

@@ -368,6 +368,7 @@ function WorkerEventRow({ item }: { item: WorkerEventItem }): React.ReactElement
           <Text color={headerColor} bold>
             {item.project}
           </Text>
+          <Text color={theme.textDim}>{`  ${item.cwd}`}</Text>
           <Text color={theme.text}>{`  turn ${item.turnIndex}`}</Text>
           {grade && (
             <>

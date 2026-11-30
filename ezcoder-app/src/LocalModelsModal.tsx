@@ -9,6 +9,8 @@ import {
   getLocalModels,
   removeLocalEndpoint,
   scanLocalModels,
+  switchModel,
+  waitForReady,
   type LocalEndpointRow,
   type LocalModelRow,
 } from "./agent";
@@ -76,14 +78,13 @@ function modelTooltip(model: LocalModelRow, endpoint: LocalEndpointRow): string 
  * llama.cpp, vLLM, PolyStrata, a self-hosted box or an OpenAI-compatible
  * gateway are each one "Add endpoint" away.
  *
- * Read-only by design: models are **chosen in the footer model selector** like
- * every other model, so there's exactly one selection surface in the app. This
- * screen answers "is Ollama up, and what can these models do" — capabilities
- * come from the server rather than from guesses, so a model that can't call
- * tools is flagged here instead of failing on the first prompt.
+ * A tool-capable model can be picked here before opening a workspace; the
+ * workspace's own saved model still takes precedence when it opens.
  */
 export function LocalModelsModal({ onClose }: Props): React.ReactElement {
   const [endpoints, setEndpoints] = useState<LocalEndpointRow[]>([]);
+  const [activeModel, setActiveModel] = useState<string>();
+  const [selecting, setSelecting] = useState(false);
   const [loading, setLoading] = useState(true);
   // The saved list couldn't be read; shown instead of "No models yet".
   const [loadError, setLoadError] = useState(false);
@@ -107,6 +108,7 @@ export function LocalModelsModal({ onClose }: Props): React.ReactElement {
         if (isCancelled()) return;
         listed = true;
         setEndpoints(state.endpoints);
+        setActiveModel(state.activeModel);
         setLoading(false);
         return scanLocalModels();
       })
@@ -190,6 +192,22 @@ export function LocalModelsModal({ onClose }: Props): React.ReactElement {
     }
   }
 
+  async function choose(model: LocalModelRow): Promise<void> {
+    if (selecting) return;
+    setSelecting(true);
+    try {
+      await waitForReady();
+      const result = await switchModel(model.id);
+      if ("error" in result) throw new Error(result.error);
+      setActiveModel(result.model);
+      toast(`Using ${model.rawId}.`, "success");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setSelecting(false);
+    }
+  }
+
   const totalModels = endpoints.reduce((total, e) => total + e.models.length, 0);
 
   return (
@@ -250,10 +268,6 @@ export function LocalModelsModal({ onClose }: Props): React.ReactElement {
               </div>
 
               {endpoint.models.map((model) => (
-                // Informational row, not a control: selection happens in the
-                // footer model selector. A row is too narrow for a chip per
-                // capability (they overflowed the modal), so one quiet context
-                // figure sits inline and the full detail is in the tooltip.
                 <div
                   key={model.id}
                   className="local-model-row"
@@ -264,6 +278,19 @@ export function LocalModelsModal({ onClose }: Props): React.ReactElement {
                   <span className="local-model-meta" style={{ color: theme.textDim }}>
                     {model.supportsTools ? contextLabel(model) : "no tool calling"}
                   </span>
+                  {endpoint.reachable && model.supportsTools && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      aria-label={
+                        model.id === activeModel ? `Using ${model.rawId}` : `Use ${model.rawId}`
+                      }
+                      disabled={selecting || model.id === activeModel}
+                      onClick={() => void choose(model)}
+                    >
+                      {model.id === activeModel ? "In use" : "Use"}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -340,8 +367,8 @@ export function LocalModelsModal({ onClose }: Props): React.ReactElement {
               settings, then pick the model again.{" "}
             </>
           )}
-          Pick a model from the model menu in a session. No tool calling = can’t run the agent. “?”
-          context = not known until the model loads.
+          Choose Use here, or pick a model from the model menu in a session. No tool calling = can’t
+          run the agent. “?” context = not known until the model loads.
         </div>
       )}
 

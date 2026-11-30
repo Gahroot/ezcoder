@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Box, Text, useInput, useStdout } from "ink";
-import { DEFAULT_INGEST_URL } from "@prestyj/pixel";
+import { deletePixelError } from "../../core/pixel-projects.js";
 import { fetchPixelEntries, type PixelEntry, type PixelFetchResult } from "../../core/pixel.js";
 import { renderScreen } from "../pixel.js";
 
@@ -23,6 +23,9 @@ export function PixelOverlay({ onClose, onFixOne, onFixAll, agentRunning, versio
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [status, setStatus] = useState("");
   const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deleting = useRef(false);
+  const deleteVersion = useRef(0);
+  const mounted = useRef(false);
 
   const showStatus = (msg: string) => {
     setStatus(msg);
@@ -33,22 +36,22 @@ export function PixelOverlay({ onClose, onFixOne, onFixAll, agentRunning, versio
   // Fetch on mount + every 2s so the pane reflects new errors / fix results.
   useEffect(() => {
     let cancelled = false;
+    mounted.current = true;
     const load = () => {
+      const version = deleteVersion.current;
       void fetchPixelEntries().then((d) => {
-        if (cancelled) return;
-        setData((prev) => {
-          // Avoid clobbering pending optimistic deletes
-          const prevJson = JSON.stringify(prev);
-          const nextJson = JSON.stringify(d);
-          return prevJson === nextJson ? prev : d;
-        });
+        // A poll begun before an acknowledged delete may carry the old row.
+        if (cancelled || version !== deleteVersion.current) return;
+        setData((prev) => (JSON.stringify(prev) === JSON.stringify(d) ? prev : d));
       });
     };
     load();
     const t = setInterval(load, 2000);
     return () => {
       cancelled = true;
+      mounted.current = false;
       clearInterval(t);
+      if (statusTimer.current) clearTimeout(statusTimer.current);
     };
   }, []);
 
@@ -97,16 +100,30 @@ export function PixelOverlay({ onClose, onFixOne, onFixAll, agentRunning, versio
       if (data.entries.length === 0) return;
       const e = data.entries[selectedIndex];
       if (!e) return;
-      // Optimistic local removal; fire-and-forget DELETE.
-      setData((prev) => ({
-        ...prev,
-        entries: prev.entries.filter((x) => x.errorId !== e.errorId),
-      }));
-      void fetch(`${DEFAULT_INGEST_URL.replace(/\/+$/, "")}/api/errors/${e.errorId}`, {
-        method: "DELETE",
-      }).catch(() => {
-        // Backend may be unreachable; the entry will reappear on next fetch.
-      });
+      if (deleting.current) return;
+      deleting.current = true;
+      showStatus("Deleting error…");
+      void deletePixelError(e)
+        .then(() => {
+          deleteVersion.current++;
+          if (!mounted.current) return;
+          setData((prev) => ({
+            ...prev,
+            entries: prev.entries.filter(
+              (row) => row.projectId !== e.projectId || row.errorId !== e.errorId,
+            ),
+          }));
+          showStatus("Error deleted");
+        })
+        .catch((err: unknown) => {
+          if (mounted.current)
+            showStatus(
+              `Couldn't delete error: ${err instanceof Error ? err.message : String(err)}`,
+            );
+        })
+        .finally(() => {
+          deleting.current = false;
+        });
       return;
     }
   });

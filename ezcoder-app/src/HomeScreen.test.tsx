@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { error as logError } from "@tauri-apps/plugin-log";
 import { getSettings, hasModelSource } from "./agent";
+import { saveSettings } from "./agent";
+import { open } from "@tauri-apps/plugin-dialog";
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 import { HomeScreen } from "./HomeScreen";
 
 vi.mock("@tauri-apps/plugin-log", () => ({ error: vi.fn(async () => undefined) }));
@@ -18,6 +21,7 @@ vi.mock("./toast", () => ({ toast: vi.fn() }));
 vi.mock("./agent", () => ({
   openUrl: vi.fn(),
   waitForReady: vi.fn(async () => undefined),
+  saveSettings: vi.fn(),
   getSettings: vi.fn(),
   hasModelSource: vi.fn(),
   openWhatsNewWindow: vi.fn(),
@@ -32,6 +36,30 @@ afterEach(() => {
 });
 
 describe("HomeScreen", () => {
+  it.each(["Use default", "Choose folder"])(
+    "continues straight to Chat after %s",
+    async (action) => {
+      vi.mocked(getSettings).mockResolvedValue({ projectsRoot: "/default", configured: false });
+      vi.mocked(hasModelSource).mockResolvedValue(true);
+      vi.mocked(open).mockResolvedValue("/chosen");
+      const onChat = vi.fn();
+      render(
+        <HomeScreen
+          onProjects={vi.fn()}
+          onGoals={vi.fn()}
+          onMotion={vi.fn()}
+          onChat={onChat}
+          onSettings={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+      await screen.findByText(/inside this folder: \/default/);
+      fireEvent.click(screen.getByRole("button", { name: action }));
+      await waitFor(() => expect(onChat).toHaveBeenCalledOnce());
+      expect(saveSettings).toHaveBeenCalledWith(action === "Use default" ? "/default" : "/chosen");
+    },
+  );
+
   it("logs a failed setup check instead of swallowing it", async () => {
     vi.mocked(getSettings).mockRejectedValue(new Error("settings unreadable"));
     vi.mocked(hasModelSource).mockResolvedValue(false);

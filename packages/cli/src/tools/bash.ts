@@ -46,6 +46,12 @@ import {
 import type { WakeRules } from "../core/process-manager.js";
 import { annotateSandboxDenial } from "../core/sandbox-feedback.js";
 import { collectVerificationReview } from "./verification-review.js";
+import {
+  notRunMessage,
+  waitingMessage,
+  type BashLocalPressure,
+  type CommandHandle,
+} from "../core/local-pressure.js";
 
 /** Tool env, plus the tweaks that only make sense inside the OS sandbox. */
 function sandboxAwareEnv(
@@ -118,6 +124,8 @@ export const BASH_INLINE_MAX_BYTES = 30_000;
 /** A sleep at least this long is a guess at when something finishes, not a
  *  settle pause before poking a service that is already up. */
 const GUESSED_WAIT_SECONDS = 10;
+/** How often a command held back by the local memory gate reports that it is waiting. */
+const GATE_REPORT_MS = 30_000;
 
 function isPlanModeRef(value: unknown): value is { current: boolean } {
   return (
@@ -207,6 +215,11 @@ export function createBashTool(
   defaultTimeoutMs: number = DEFAULT_TIMEOUT,
   /** Package release-age cooldown in days; 0 disables. Default 2. */
   getPackageCooldownDays: () => number = () => 2,
+  /**
+   * Local memory gate and test-worker share (core/local-pressure.ts). Only
+   * real sessions pass it (tools/index.ts); omitted, both are off.
+   */
+  localPressure?: BashLocalPressure,
 ): AgentTool<typeof BashParams> {
   const planModeRef = isPlanModeRef(planModeRefArg) ? planModeRefArg : undefined;
   const goalModeRef = isGoalModeRef(planModeRefArg)
@@ -354,6 +367,40 @@ export function createBashTool(
     const prepareLaunch = async (shell: ReturnType<typeof resolveShell>): Promise<SandboxLaunch> =>
       prepareSandboxLaunch(shell, cwd, sandboxPolicy);
 
+    // Local memory gate: anything that is not read-only waits while this
+    // machine is short of memory. The wait does not count against the timeout.
+    if (localPressure && !isReadOnlyCommand(command)) {
+      let reportedAt = -Infinity;
+      const gate = await localPressure.gate.acquire({
+        settings: localPressure.getSettings(),
+        signal: context.signal,
+        onWait: (status) => {
+          if (status.waitedMs - reportedAt < GATE_REPORT_MS) return;
+          reportedAt = status.waitedMs;
+          context.onUpdate?.({
+            type: "bash_progress",
+            output: `${waitingMessage(status)}\n`,
+            totalBytes: 0,
+          });
+        },
+      });
+      if (!gate.ok) {
+        return gate.reason === "aborted"
+          ? CANCELLED_BEFORE_START
+          : notRunMessage(gate.freeBytes, gate.waitedMs);
+      }
+    }
+    /** Count this command and size its test-worker share (none without a host gate). */
+    const startCounted = (
+      baseEnv: Record<string, string>,
+    ): { handle?: CommandHandle; env: Record<string, string> } => {
+      if (!localPressure) return { env: {} };
+      const handle = localPressure.gate.startCommand();
+      return { handle, env: localPressure.gate.workerEnv(baseEnv) };
+    };
+    const isBackgroundRunning = (id: string) => () =>
+      processManager.list().some((proc) => proc.id === id && proc.exitCode === null);
+
     // Persistent session mode — POSIX only; Windows-without-bash falls through
     // to the normal spawn path (cmd.exe fallback) below.
     if (persist && !run_in_background && !resolveShell(command, shellOpts).isCmdFallback) {
@@ -418,7 +465,18 @@ export function createBashTool(
         return `Error: OS sandbox unavailable; command was not run: ${(error as Error).message}`;
       }
       if (context.signal.aborted) return CANCELLED_BEFORE_START;
-      const result = await processManager.start(runCommand, cwd, launch, wakeRules, cooldownEnv);
+      const counted = startCounted({ ...getSafeToolEnv(), ...cooldownEnv });
+      let result: Awaited<ReturnType<ProcessManager["start"]>>;
+      try {
+        result = await processManager.start(runCommand, cwd, launch, wakeRules, {
+          ...cooldownEnv,
+          ...counted.env,
+        });
+      } catch (error) {
+        counted.handle?.release();
+        throw error;
+      }
+      counted.handle?.toBackground(isBackgroundRunning(result.id));
       const watchWarnings = backgroundWatchWarnings(command);
       return (
         `Background process started.\n` +
@@ -459,12 +517,25 @@ export function createBashTool(
     if (context.signal.aborted) return CANCELLED_BEFORE_START;
 
     const result = await new Promise<string>((resolve, reject) => {
-      const child = ops.spawn(launch.file, launch.args, {
-        cwd,
-        detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: sandboxAwareEnv(launch.sandboxed, cooldownEnv),
-      });
+      const baseEnv = sandboxAwareEnv(launch.sandboxed, cooldownEnv);
+      const counted = startCounted(baseEnv);
+      let child: ReturnType<typeof ops.spawn>;
+      try {
+        child = ops.spawn(launch.file, launch.args, {
+          cwd,
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: { ...baseEnv, ...counted.env },
+        });
+      } catch (error) {
+        counted.handle?.release();
+        throw error;
+      }
+      processManager.trackForeground(child.pid);
+      const finishForeground = () => {
+        processManager.untrackForeground(child.pid);
+        counted.handle?.release();
+      };
 
       const chunks: Buffer[] = [];
       let totalBytes = 0;
@@ -518,6 +589,8 @@ export function createBashTool(
           return false;
         }
         backgrounded = true;
+        processManager.untrackForeground(child.pid);
+        counted.handle?.toBackground(isBackgroundRunning(adopted.id));
         context.signal.removeEventListener("abort", onAbort);
         void (async () => {
           const soFar = await renderBashOutput(Buffer.concat(chunks).toString("utf-8"));
@@ -572,6 +645,7 @@ export function createBashTool(
         context.signal.removeEventListener("abort", onAbort);
         // The process manager owns an adopted command's exit.
         if (backgrounded) return;
+        finishForeground();
 
         const rawOutput = Buffer.concat(chunks).toString("utf-8");
         let output = await renderBashOutput(rawOutput);
@@ -616,6 +690,7 @@ export function createBashTool(
 
       child.on("error", (err) => {
         if (backgrounded) return;
+        finishForeground();
         clearTimeout(timer);
         clearTimeout(drainTimer);
         context.signal.removeEventListener("abort", onAbort);

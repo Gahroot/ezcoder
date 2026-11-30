@@ -17,7 +17,8 @@ import { activeChatErrorId, readChatError } from "./chat-error";
 import { withViewTransition } from "./view-transition";
 import {
   waitForReady,
-  retryWindowSession,
+  hasModelSource,
+  getSettings,
   getState,
   kickoffGoal,
   pauseGoal,
@@ -143,6 +144,7 @@ import { ExportChatButton } from "./ExportChatButton";
 import { PlanReviewModal } from "./PlanReviewModal";
 import { McpElicitModal } from "./McpElicitModal";
 import { ProjectPicker } from "./ProjectPicker";
+import { retryAgentStart } from "./window-session-recovery";
 import { ChatPicker } from "./ChatPicker";
 // The goal list and its New goal modal load on demand: they are only needed
 // once someone opens Goals.
@@ -162,6 +164,7 @@ import { Toaster } from "./Toaster";
 import { Confetti } from "./Confetti";
 import { ScorecardModal } from "./ScorecardModal";
 import { TitleUsageMeter } from "./TitleUsageMeter";
+import { MemoryChip } from "./MemoryChip";
 import { useWindowFocused } from "./useWindowFocused";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { formatWorkspaceTitle } from "./workspace-title";
@@ -520,6 +523,7 @@ function App(): React.ReactElement {
   const [restoreChecked, setRestoreChecked] = useState(false);
   // Every window starts from the mode-neutral home screen before choosing Code or Chat.
   const [entryView, setEntryView] = useState<EntryView>(initialEntryView(isSecondaryWindow));
+  const resumeAfterSettings = useRef<(() => void) | undefined>(undefined);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("general");
   // Re-open the matching session picker over an already-open workspace.
   const [showPicker, setShowPicker] = useState(false);
@@ -1400,7 +1404,7 @@ function App(): React.ReactElement {
 
   // Run every pending task sequentially (a fresh session each), in order.
   const handleRunAllTasks = useCallback(() => {
-    setShowTasks(false);
+    // Keep the rows visible as each task finishes in its own session.
     void runAllTasks();
   }, []);
 
@@ -1408,8 +1412,8 @@ function App(): React.ReactElement {
     void deleteTask(id).then(setProjectTasks);
   }, []);
 
-  const handleAddTask = useCallback((title: string, prompt: string) => {
-    void addTask(title, prompt).then(setProjectTasks);
+  const handleAddTask = useCallback(async (title: string, prompt: string, requestId: string) => {
+    setProjectTasks(await addTask(title, prompt, requestId));
   }, []);
 
   const handleUpdateTask = useCallback(
@@ -2676,8 +2680,9 @@ function App(): React.ReactElement {
                 setEntryView("motion");
               })
             }
-            onSettings={(tab) =>
+            onSettings={(tab, resume) =>
               withViewTransition(() => {
+                resumeAfterSettings.current = resume;
                 setSettingsTab(tab ?? "general");
                 setEntryView("settings");
               })
@@ -2687,13 +2692,18 @@ function App(): React.ReactElement {
         ) : entryView === "settings" ? (
           <SettingsScreen
             initialTab={settingsTab}
-            onClose={() =>
+            onClose={async () => {
+              const resume = resumeAfterSettings.current;
+              resumeAfterSettings.current = undefined;
+              if (resume && (await getSettings())?.configured && (await hasModelSource())) {
+                resume();
+                return;
+              }
               withViewTransition(() => {
                 setEntryView("home");
-                // Settings may have changed the folder or providers.
                 setHomeRefreshSignal((n) => n + 1);
-              })
-            }
+              });
+            }}
           />
         ) : entryView === "goals" ? (
           <Suspense fallback={null}>
@@ -2799,6 +2809,7 @@ function App(): React.ReactElement {
         stripExtras={
           <>
             <TitleUsageMeter currentProvider={state?.provider ?? ""} />
+            <MemoryChip />
             {windowTotal > 1 && windowIndex !== null && (
               <span
                 className={`window-index${isThisFocused ? "" : " dim"}`}
@@ -2979,18 +2990,7 @@ function App(): React.ReactElement {
                       <button
                         type="button"
                         className="btn btn-sm btn-ghost"
-                        onClick={() => {
-                          // Restart the failed start first so the re-hydrate
-                          // waits on a fresh attempt, not the recorded failure.
-                          void retryWindowSession()
-                            .catch((e: unknown) =>
-                              toast(
-                                `Couldn't restart the agent: ${e instanceof Error ? e.message : String(e)}`,
-                                "error",
-                              ),
-                            )
-                            .finally(() => setHydrateNonce((n) => n + 1));
-                        }}
+                        onClick={() => void retryAgentStart(() => setHydrateNonce((n) => n + 1))}
                       >
                         Try again
                       </button>

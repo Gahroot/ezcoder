@@ -235,8 +235,8 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
   },
   {
     value: "opencode",
-    label: "OpenCode",
-    description: "Kimi K3, GLM-5.3, GLM-5.3-Flash and more paid Console models",
+    label: "OpenCode Zen",
+    description: "Kimi K3, GLM-5.3, GLM-5.3-Flash and more paid Zen models",
     methods: ["apikey"],
     apiKeyLabel: "OpenCode",
     methodDetails: apiKeyDetails(

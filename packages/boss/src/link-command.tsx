@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { Box, Text, useApp, useInput, render } from "ink";
 import chalk from "chalk";
 import { discoverProjects, type DiscoveredProject, type ProjectSource } from "./discover.js";
-import { loadLinks, saveLinks, type LinkedProject } from "./links.js";
+import { loadLinks, saveLinks } from "./links.js";
+import { nameSelectedProjects } from "./project-names.js";
 import { BossBanner } from "./banner.js";
 import { COLORS, clearScreen } from "./branding.js";
 
@@ -124,7 +125,9 @@ function LinkScreen({ projects, initialSelected, onDone }: LinkScreenProps): Rea
                 {p.name}
               </Text>
               <Text color={COLORS.textDim}>{"  "}</Text>
-              <Text color={COLORS.textDim}>{p.lastActiveDisplay}</Text>
+              <Text color={COLORS.textDim}>
+                {p.path} {p.lastActiveDisplay}
+              </Text>
             </Box>
           );
         })}
@@ -157,6 +160,14 @@ function LinkApp({ projects, initialSelected, resolve }: LinkAppProps): React.Re
 export async function runLinkCommand(): Promise<void> {
   const projects = await discoverProjects();
   const links = await loadLinks();
+  // Discovery can lose a session source; never silently unlink its project.
+  const discovered = new Set(projects.map((p) => p.path));
+  for (const { name, cwd } of links.projects) {
+    if (!discovered.has(cwd)) {
+      projects.push({ name, path: cwd, lastActiveDisplay: "linked", lastActiveMs: 0, sources: [] });
+      discovered.add(cwd);
+    }
+  }
   const initialSelected = new Set(links.projects.map((p) => p.cwd));
 
   clearScreen();
@@ -173,11 +184,12 @@ export async function runLinkCommand(): Promise<void> {
     return;
   }
 
-  const linked: LinkedProject[] = result.selected
+  const selected = result.selected
     .map((path) => projects.find((p) => p.path === path))
     .filter((p): p is DiscoveredProject => Boolean(p))
     .map((p) => ({ name: p.name, cwd: p.path }));
 
+  const linked = nameSelectedProjects(selected, links.projects);
   await saveLinks({ projects: linked });
 
   process.stdout.write("\n");
@@ -191,7 +203,11 @@ export async function runLinkCommand(): Promise<void> {
     );
     for (const p of linked) {
       process.stdout.write(
-        "  " + chalk.hex(COLORS.primary)("·") + " " + chalk.hex(COLORS.text)(p.name) + "\n",
+        "  " +
+          chalk.hex(COLORS.primary)("·") +
+          " " +
+          chalk.hex(COLORS.text)(p.name) +
+          `  ${p.cwd}\n`,
       );
     }
     process.stdout.write("\n");

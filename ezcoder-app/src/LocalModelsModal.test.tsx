@@ -17,6 +17,7 @@ vi.mock("./agent", () => ({
   removeLocalEndpoint: vi.fn(),
   scanLocalModels: vi.fn(),
   switchModel: vi.fn(),
+  waitForReady: vi.fn(async () => {}),
 }));
 
 vi.mock("./toast", () => ({ toast: vi.fn() }));
@@ -147,27 +148,42 @@ describe("LocalModelsModal", () => {
     render(<LocalModelsModal onClose={vi.fn()} />);
 
     const row = (await screen.findByText("gemma3:4b")).closest(".local-model-row")!;
-    // Informational row, not a control — selection lives in the footer picker.
+    // A tool-less model is informational, not selectable.
     expect(row.tagName).toBe("DIV");
     expect(row.querySelector("button")).toBeNull();
     expect(row.getAttribute("title")).toContain("no tool calling");
     expect(screen.getByText("no tool calling")).toBeTruthy();
   });
 
-  it("never switches the model from this screen", async () => {
+  it("preserves the active choice until the user picks another eligible model here", async () => {
+    const state = { ...STATE, activeModel: "local/ollama/qwen3-coder:30b" };
+    getLocalModelsMock.mockResolvedValue(state);
+    scanLocalModelsMock.mockResolvedValue(state);
+    switchModelMock.mockResolvedValue({
+      provider: "local",
+      model: "local/ollama/mystery-gguf",
+      thinkingLevel: null,
+      supportedThinkingLevels: [],
+    });
     render(<LocalModelsModal onClose={vi.fn()} />);
 
     fireEvent.click((await screen.findByText("qwen3-coder:30b")).closest(".local-model-row")!);
-
+    expect(
+      (screen.getByRole("button", { name: "Using qwen3-coder:30b" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
     expect(switchModelMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use mystery-gguf" }));
+    expect(await screen.findByRole("button", { name: "Using mystery-gguf" })).toBeTruthy();
+    expect(switchModelMock).toHaveBeenCalledExactlyOnceWith("local/ollama/mystery-gguf");
   });
 
   it("keeps the hint short: where to pick a model, tool calling, unknown context", async () => {
     render(<LocalModelsModal onClose={vi.fn()} />);
     await screen.findByText("Ollama");
 
-    // The rows aren't clickable, so say where picking happens (users tried the rows).
-    expect(screen.getByText(/Pick a model from the model menu in a session/)).toBeTruthy();
+    // Models can still be picked from within a session after onboarding.
+    expect(screen.getByText(/pick a model from the model menu in a session/)).toBeTruthy();
     expect(screen.getByText(/No tool calling = can’t run the agent/)).toBeTruthy();
     expect(screen.queryByText(/small context/)).toBeNull();
   });

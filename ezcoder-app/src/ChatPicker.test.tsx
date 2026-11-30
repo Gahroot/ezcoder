@@ -6,6 +6,7 @@ import {
   listSessions,
   selectWorkspace,
   waitForReady,
+  retryWindowSession,
   type RecentSession,
 } from "./agent";
 import { ChatPicker } from "./ChatPicker";
@@ -17,6 +18,7 @@ vi.mock("./agent", () => ({
   listSessions: vi.fn(),
   selectWorkspace: vi.fn(),
   waitForReady: vi.fn(),
+  retryWindowSession: vi.fn(),
 }));
 vi.mock("./RadioButton", () => ({ RadioButton: () => <button>Radio</button> }));
 vi.mock("./WindowLayoutButton", () => ({
@@ -43,6 +45,29 @@ afterEach(() => {
 });
 
 describe("ChatPicker", () => {
+  it("restarts a failed window session before reloading", async () => {
+    getSettingsMock.mockResolvedValue({ projectsRoot: "/work", configured: true });
+    waitForReadyMock.mockRejectedValueOnce(new Error("Agent start failed")).mockResolvedValue();
+    listSessionsMock.mockResolvedValue([session]);
+    const result = session.preview;
+    const reads = listSessionsMock;
+    let finishRestart!: () => void;
+    vi.mocked(retryWindowSession).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRestart = resolve;
+        }),
+    );
+
+    render(<ChatPicker onChosen={vi.fn()} />);
+    expect(await screen.findByText("Agent start failed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retryWindowSession).toHaveBeenCalledTimes(1);
+    expect(reads).not.toHaveBeenCalled();
+    finishRestart();
+    expect(await screen.findByText(result)).toBeTruthy();
+  });
+
   it("loads sessions from projectsRoot and resumes them in chat mode", async () => {
     getSettingsMock.mockResolvedValue({ projectsRoot: "/workspaces", configured: true });
     waitForReadyMock.mockResolvedValue();
@@ -162,6 +187,7 @@ describe("ChatPicker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByText("Plan my week")).toBeTruthy();
+    expect(retryWindowSession).not.toHaveBeenCalled();
   });
 
   it("shows a clear prerequisite error when projectsRoot is unavailable", async () => {

@@ -58,6 +58,7 @@ import type { BlockedSkill, Skill } from "../core/skills.js";
 import type { GoalMode } from "../core/runtime-mode.js";
 import { createGoalsTool } from "./goals.js";
 import type { AgentNotificationQueue } from "../core/agent-notifications.js";
+import { getLocalPressureGate, type LocalPressureSettings } from "../core/local-pressure.js";
 
 // Canonical registry of built-in tool names. Defined in prompt-hints (a leaf
 // module) so `core/agents.ts` can validate `tools:` frontmatter without
@@ -157,6 +158,12 @@ export interface CreateToolsOptions {
   getSandboxPolicy?: () => SandboxPolicy;
   /** Package release-age cooldown in days (settings `packageCooldownDays`). */
   getPackageCooldownDays?: () => number;
+  /**
+   * Settings `localMemoryGate` / `localMemoryReserveGb`. Real sessions pass it
+   * to turn on the process-wide local memory gate and test-worker share for
+   * bash (core/local-pressure.ts); omitted, both stay off (unit tests).
+   */
+  getLocalPressureSettings?: () => LocalPressureSettings;
   /** Settings `bashPath` (see ResolveShellOpts); read once when tools are built. */
   getBashPath?: () => string | undefined;
   /**
@@ -321,6 +328,10 @@ export async function createTools(
       ops === localOperations ? opts?.getSandboxPolicy : undefined,
       undefined,
       opts?.getPackageCooldownDays,
+      // Local limits measure this machine, so remote operations skip them.
+      opts?.getLocalPressureSettings && ops === localOperations
+        ? { gate: getLocalPressureGate(), getSettings: opts.getLocalPressureSettings }
+        : undefined,
     ),
     createFindTool(cwd),
     createGrepTool(cwd, ops, { useExternalScanner: opts?.getUseExternalGrep }),

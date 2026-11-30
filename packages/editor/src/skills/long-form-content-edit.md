@@ -73,7 +73,11 @@ detect_silence(input)                    → frame-aligned KEEP ranges
 
 Use the KEEP ranges to remove dead air >1s. Don't kill all silence —
 breathing space matters for pacing. The default threshold usually leaves
-natural pauses intact.
+natural pauses intact. If `detect_silence` returns `keepRangesPath`, `head`
+and `tail` are previews, not the full edit. For a silence-only timeline,
+pass that path to `write_edl` as `keepRanges.path` with the source reel/track
+and the detected `fps` as `frameRate`. When combining it with other edits,
+use the ranges in the saved file, not the preview.
 
 ---
 

@@ -16,7 +16,9 @@ import {
   type SlashCommand,
 } from "./agent";
 import {
+  answerAskItem,
   askItemFor,
+  type AskAnswers,
   closeAsks,
   closeAsksNotIn,
   isAskUserPrompt,
@@ -1137,8 +1139,42 @@ export function useAgentEvents(deps: AgentEventsDeps): AgentEvents {
           // answers back (or the run ends and `run_end` closes the band). A
           // malformed frame is dropped rather than rendered as an empty band
           // the user could never answer.
-          if (isAskUserPrompt(d)) pushItem({ kind: "ask", id: nextId(), prompt: d });
+          if (isAskUserPrompt(d)) {
+            const item: Item = { kind: "ask", id: nextId(), prompt: d };
+            // A preview reconnect can see the current question in both the
+            // ready snapshot and replay. Let the replayed card take its spot.
+            setItems((prev) => [
+              ...prev.filter((it) => !(it.kind === "ask" && it.prompt.id === d.id)),
+              item,
+            ]);
+          }
           break;
+        case "ask_user_answered": {
+          if (
+            d.by !== "user" ||
+            typeof d.id !== "string" ||
+            !d.answers ||
+            typeof d.answers !== "object"
+          )
+            break;
+          const promptId = d.id;
+          const answers = d.answers as AskAnswers;
+          const id = nextId();
+          setItems((prev) => {
+            const card = prev.find(
+              (it) => it.kind === "ask" && it.prompt.id === promptId && !it.sent && !it.cancelled,
+            );
+            if (!card) return prev;
+            return answerAskItem(
+              prev,
+              card.id,
+              answers,
+              (it) => (it.kind === "ask" ? it.prompt.questions : []),
+              () => id,
+            ).items;
+          });
+          break;
+        }
         case "ask_user_deferred":
           // Soft deadline passed: the agent continued on its best guess, but the
           // band stays answerable — a later answer is sent to it as a message.

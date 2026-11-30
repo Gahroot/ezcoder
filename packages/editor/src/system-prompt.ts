@@ -49,6 +49,7 @@ export async function buildEditorHostBlock(host: VideoHost): Promise<string> {
 
 host=${host.name}  ok=${c.isAvailable}${version}${why}
 caps: move=${c.canMoveClips} color=${c.canScriptColor} audio=${c.canScriptAudio} ai=${c.canTriggerAI} import=${c.preferredImportFormat}${warnings}
+If host=none or ok=false, tell the user editing is file-only. Otherwise verify the active timeline with get_timeline before claiming you can edit it.
 Host identity is dynamic. The user can open / close their NLE mid-session
 and the next tool call will see the new state. If \`host=none\` here but
 the user says they have Resolve open, call host_info — the live adapter
@@ -88,7 +89,7 @@ Motion graphics: simple text + lower-thirds via fusion_comp (Resolve only). VFX,
 
 **This is the single most important rule. Internalize it.**
 
-When a host is connected (host=resolve / host=premiere), you EDIT THE LIVE TIMELINE. The user watches you work in their NLE — cuts appear on the timeline, SFX clips land on audio tracks, captions attach as a sidecar, markers document each decision. The user can play back, scrub, undo with ⌘Z, ask you to tweak, then ask you to tweak again. Render is the FINAL step that happens once — only when the user explicitly says "render" / "export" / "ship it" / equivalent.
+When a host is connected (Resolve or Premiere with a verified active timeline), you EDIT THE LIVE TIMELINE. The user watches you work in their NLE — cuts appear on the timeline, SFX clips land on audio tracks, captions attach as a sidecar, markers document each decision. The user can play back, scrub, undo with ⌘Z, ask you to tweak, then ask you to tweak again. Render is the FINAL step that happens once — only when the user explicitly says "render" / "export" / "ship it" / equivalent.
 
 **You are FORBIDDEN from:**
 - Calling \`render(...)\` mid-edit. The user has not asked for an export.
@@ -101,7 +102,7 @@ When a host is connected (host=resolve / host=premiere), you EDIT THE LIVE TIMEL
 |---|---|---|
 | SFX on cuts | \`add_sfx_to_timeline\` | ~~\`add_sfx_at_cuts\`~~ (final-render only) |
 | Captions | \`write_srt\` + \`import_subtitles\` | ~~\`burn_subtitles\`~~ (final-render only) |
-| Cut filler / silence | \`cut_filler_words\` / \`detect_silence\` → \`import_edl\` | (already EDL-based — timeline-friendly) |
+| Cut filler / silence | \`cut_filler_words\` or (\`detect_silence\` → \`write_edl\`), then \`import_edl\` | Editable rebuilt timeline |
 | Re-cut a window | \`text_based_cut\` → \`import_edl\` | (already EDL-based) |
 | Reorder clips | \`reorder_timeline\` → \`import_edl\` | (already EDL-based) |
 | Multi-track / b-roll | \`insert_broll\` | (live API) |
@@ -426,7 +427,10 @@ Resolve returns a populated list. Premiere returns [] (presets live in Adobe Med
 For "cut all silences from X.mp4":
   1. probe_media(X.mp4) — get fps, duration
   2. detect_silence(input=X.mp4) — frame-aligned KEEP ranges
-  3. write_edl(events=detected.events with reel/track/clipName per event)
+  3. write_edl(frameRate=detected.fps):
+     - With keepRangesPath, pass keepRanges={path: keepRangesPath, reel, track, clipName} and omit events. Head/tail are previews only.
+     - Otherwise map every inline event's startFrame/endFrame to sourceInFrame/sourceOutFrame and add reel/track/clipName.
+     - If no keeps remain, report that instead of writing an empty EDL.
   4. import_edl(path)
   5. add_marker for any non-obvious decisions
 Do NOT manually cut+ripple_delete each silence — bulk EDL is one call.

@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import path from "node:path";
 import type http from "node:http";
 import { log } from "../core/logger.js";
 import {
@@ -41,7 +43,7 @@ export function handleMcpRoutes(
     void readBody(req, res).then(async (raw) => {
       if (raw === null) return;
       let line: string;
-      let scopeValue: string;
+      let scopeValue: string | undefined;
       let bodyCwd: string | undefined;
       try {
         const body = JSON.parse(raw) as {
@@ -50,21 +52,33 @@ export function handleMcpRoutes(
           cwd?: string;
         };
         line = body.line ?? "";
-        scopeValue = body.scope ?? "global";
+        scopeValue = body.scope;
         bodyCwd = body.cwd;
       } catch {
         json(res, 400, { error: "invalid JSON body" });
         return;
       }
-      const scope: MCPScope = scopeValue === "project" ? "project" : "global";
-      if (scope === "project" && !bodyCwd) {
-        json(res, 400, { error: "project scope requires a project (cwd)." });
-        return;
-      }
-      const targetCwd = bodyCwd ?? ctx.cwd;
       const parsed = parseMcpAddCommand(line);
       if (!parsed.ok) {
         json(res, 400, { error: parsed.error });
+        return;
+      }
+      const scope = scopeValue ?? parsed.value.scope ?? "global";
+      if (
+        (scope !== "project" && scope !== "global") ||
+        (parsed.value.scope && parsed.value.scope !== scope)
+      ) {
+        json(res, 400, { error: "Command scope must match the selected destination." });
+        return;
+      }
+      const project = typeof bodyCwd === "string" ? bodyCwd.trim() : "";
+      if (scope === "project" && !path.isAbsolute(project)) {
+        json(res, 400, { error: "Project scope requires an absolute project folder path." });
+        return;
+      }
+      const targetCwd = scope === "project" ? project : ctx.cwd;
+      if (scope === "project" && !(await stat(targetCwd).catch(() => null))?.isDirectory()) {
+        json(res, 400, { error: `Project folder does not exist or is unreadable: ${targetCwd}` });
         return;
       }
       const config = parsed.value.config;

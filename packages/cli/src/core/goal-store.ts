@@ -665,14 +665,20 @@ async function writeGoalRunsFile(cwd: string, runs: readonly GoalRun[]): Promise
       );
       return;
     }
-    const sorted = sortNewestFirst([...runs]);
-    await atomicWriteJson(goalsPath, sorted);
-    await atomicWriteJson(join(dir, "meta.json"), {
-      path: normalizedCwd,
-      name: basename(normalizedCwd),
-    });
-    await Promise.all(sorted.map((run) => writeGoalProgressJournalFromRun(normalizedCwd, run)));
+    await persistGoalRunsFile(normalizedCwd, dir, runs);
   });
+}
+
+// Caller holds the project store lock.
+async function persistGoalRunsFile(
+  cwd: string,
+  dir: string,
+  runs: readonly GoalRun[],
+): Promise<void> {
+  const sorted = sortNewestFirst([...runs]);
+  await atomicWriteJson(join(dir, "goals.json"), sorted);
+  await atomicWriteJson(join(dir, "meta.json"), { path: cwd, name: basename(cwd) });
+  await Promise.all(sorted.map((run) => writeGoalProgressJournalFromRun(cwd, run)));
 }
 
 async function withGoalStoreLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
@@ -1011,6 +1017,63 @@ export async function appendGoalDecision(
     label: `Goal decision: ${decision.kind}`,
     content: parts.join("; "),
   });
+}
+
+/** Remove just the selected inactive run, never a stale overlay snapshot. */
+export async function archiveGoalRun(cwd: string, runId: string): Promise<boolean> {
+  const project = normalizeProjectPath(cwd);
+  const dir = projectDir(project);
+  return enqueueWrite(() =>
+    withGoalStoreLock(dir, async () => {
+      const runs = await readGoalRunsFile(project);
+      const run = runs.find((item) => item.id === runId);
+      if (!run || isActiveGoalRun(run)) return false;
+      await persistGoalRunsFile(
+        project,
+        dir,
+        runs.filter((item) => item.id !== runId),
+      );
+      return true;
+    }),
+  );
+}
+
+/** Store a standalone verifier result and its evidence together, without
+ * moving the Goal lifecycle or replacing any tasks from the caller's snapshot.
+ */
+export async function recordGoalVerifierResult(
+  cwd: string,
+  runId: string,
+  config: { command: string; machine?: string },
+  result: GoalVerificationResult,
+  makeEvidence: (updated: GoalRun) => GoalEvidenceInput,
+): Promise<GoalRun | null> {
+  const project = normalizeProjectPath(cwd);
+  const dir = projectDir(project);
+  return enqueueWrite(() =>
+    withGoalStoreLock(dir, async () => {
+      const runs = await readGoalRunsFile(project);
+      const index = runs.findIndex((item) => item.id === runId);
+      const run = runs[index];
+      if (
+        !run?.verifier ||
+        run.verifier.command !== config.command ||
+        run.verifier.machine !== config.machine ||
+        (run.verifier.lastResult && run.verifier.lastResult.checkedAt >= result.checkedAt)
+      ) {
+        return null;
+      }
+      const updated: GoalRun = {
+        ...run,
+        verifier: { ...run.verifier, lastResult: result },
+        updatedAt: nowIso(),
+      };
+      updated.evidence = [...run.evidence, createGoalEvidence(makeEvidence(updated))];
+      runs[index] = updated;
+      await persistGoalRunsFile(project, dir, runs);
+      return updated;
+    }),
+  );
 }
 
 export async function appendGoalEvidence(

@@ -81,6 +81,10 @@ export interface ValidationJob {
   id: string;
   /** Absolute project folder. */
   project: string;
+  /** Repo-relative working directory requested for remote validation; omitted at the root. */
+  subdir?: string;
+  /** Working directory sent to a node for the current dispatch, when non-root. */
+  runSubdir?: string;
   repo?: string;
   /** Full commit SHA the result belongs to. */
   sha: string;
@@ -207,7 +211,7 @@ export interface ValidationBackend {
   readonly runs: StageRun;
   readonly maxConcurrent: number;
   readonly capacity?: Resources;
-  dispatch(job: ValidationJob): Promise<{ runId?: string; url?: string }>;
+  dispatch(job: ValidationJob): Promise<{ runId?: string; url?: string; runSubdir?: string }>;
   poll(job: ValidationJob): Promise<BackendPollResult>;
   logs(job: ValidationJob, failedOnly: boolean): Promise<string>;
   cancel(job: ValidationJob): Promise<void>;

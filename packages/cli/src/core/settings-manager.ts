@@ -172,6 +172,11 @@ const SettingsSchema = z.object({
   /** Release-age cooldown (days) for every package install the agent runs:
    *  versions younger than this are skipped. 0 disables. */
   packageCooldownDays: z.number().min(0).max(365).default(2),
+  /** Hold agent bash commands (not read-only ones) back while this machine is
+   *  short of memory (core/local-pressure.ts). */
+  localMemoryGate: z.boolean().default(true),
+  /** GB of memory the gate keeps free. Unset: 15% of memory, 2 to 6 GB. */
+  localMemoryReserveGb: z.number().min(0).max(1024).optional(),
 });
 
 export type Settings = z.infer<typeof SettingsSchema>;
@@ -207,6 +212,7 @@ export const DEFAULT_SETTINGS: Settings = {
   codexResponsesLite: "auto",
   codexStrictTools: "auto",
   packageCooldownDays: 2,
+  localMemoryGate: true,
 };
 
 // ── Settings Manager ───────────────────────────────────────

@@ -17,7 +17,7 @@ const HELP = `ezcoder validate — asynchronous validation against exact commits
 
   run [stage…] [--ref R] [--force] [--wait]   queue stages for HEAD (or R); returns at once
   status                                     stages, running and recent jobs for this project
-  gate [--ref R] [--wait]                    exit 0 only if every required stage passed at the commit
+  gate [--ref R] [--wait]                    exit 0 only if required stages exist and all passed at the commit
   logs <id> [--full]                         failing (or whole) log of a job
   cancel <id> | retry <id>
   workers                                    each machine: online, platform, slots, cpu/mem, load
@@ -139,6 +139,7 @@ export async function runValidate(argv: string[] = process.argv.slice(2)): Promi
       }
       const g = await svc.gate(cwd, ref);
       out(`${g.ok ? "PASS" : "NOT READY"} at ${short(g.sha)}`);
+      if (g.message) out(`  ${g.message}`);
       for (const r of g.rows)
         out(`  ${r.stage}: ${r.state}${r.note ? ` (${r.note})` : ""}${r.url ? ` ${r.url}` : ""}`);
       if (!g.ok) process.exitCode = 1;

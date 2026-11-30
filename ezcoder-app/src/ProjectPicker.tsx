@@ -3,8 +3,7 @@ import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { XIcon } from "@phosphor-icons/react";
 import { theme } from "./theme";
 import {
-  waitForReady,
-  listProjects,
+  listProjectDiscovery,
   setProjectHidden,
   listSessions,
   selectProject,
@@ -28,6 +27,7 @@ import { WorktreeList } from "./WorktreeList";
 import { MetalButton } from "./MetalButton";
 import { useWindowFocused } from "./useWindowFocused";
 import { toast } from "./toast";
+import { AgentStartError, retryAgentStart, waitForPickerAgent } from "./window-session-recovery";
 
 /**
  * Does this row point at another tool's transcript rather than a EZ Coder
@@ -65,14 +65,16 @@ export function ProjectPicker({
   const [projects, setProjects] = useState<DiscoveredProject[]>([]);
   const [loading, setLoading] = useState(true);
   // Project discovery failed; shown instead of "No projects yet".
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [loadStartFailed, setLoadStartFailed] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [selected, setSelected] = useState<DiscoveredProject | null>(null);
   const [sessions, setSessions] = useState<RecentSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   // Listing the selected project's sessions failed; shown instead of
   // "No previous sessions".
-  const [sessionsError, setSessionsError] = useState(false);
+  const [sessionsError, setSessionsError] = useState("");
+  const [sessionsStartFailed, setSessionsStartFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [projectsRoot, setProjectsRoot] = useState("");
@@ -125,13 +127,16 @@ export function ProjectPicker({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setLoadError(false);
+    setLoadError("");
+    setLoadStartFailed(false);
     // The window's sidecar serves project discovery; wait for it before asking.
-    void waitForReady()
-      .then(() => listProjects())
-      .then((p) => {
+    void waitForPickerAgent()
+      .then(() => listProjectDiscovery())
+      .then(({ projects: p, unreadableRoots }) => {
         if (cancelled) return;
         setProjects(p);
+        if (unreadableRoots.length)
+          setLoadError(`Couldn't read project folders: ${unreadableRoots.join(", ")}`);
         setLoading(false);
         // Deep-link straight to the current project's sessions when asked.
         if (initialProjectPath) {
@@ -139,9 +144,12 @@ export function ProjectPicker({
           if (match) openProject(match);
         }
       })
-      .catch(() => {
+      .catch((reason: unknown) => {
         if (cancelled) return;
-        setLoadError(true);
+        setLoadStartFailed(reason instanceof AgentStartError);
+        setLoadError(
+          reason instanceof AgentStartError ? reason.message : "Couldn't load your projects.",
+        );
         setLoading(false);
       });
     return () => {
@@ -179,15 +187,22 @@ export function ProjectPicker({
     setSelected(project);
     setSessions([]);
     setResumeError(null);
-    setSessionsError(false);
+    setSessionsError("");
+    setSessionsStartFailed(false);
     setSessionsLoading(true);
-    void listSessions(project.path)
+    void waitForPickerAgent()
+      .then(() => listSessions(project.path))
       .then((s) => {
         setSessions(s);
         setSessionsLoading(false);
       })
-      .catch(() => {
-        setSessionsError(true);
+      .catch((reason: unknown) => {
+        setSessionsStartFailed(reason instanceof AgentStartError);
+        setSessionsError(
+          reason instanceof AgentStartError
+            ? reason.message
+            : "Couldn't load this project's sessions.",
+        );
         setSessionsLoading(false);
       });
   }
@@ -349,11 +364,25 @@ export function ProjectPicker({
           {loading && <ListSkeleton rows={6} />}
           {!loading && loadError && (
             <div className="picker-empty" role="alert">
-              <span style={{ color: theme.textMuted }}>Couldn't load your projects.</span>
+              <span style={{ color: theme.textMuted }}>{loadError}</span>
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                onClick={() => setReloadNonce((n) => n + 1)}
+                disabled={busy}
+                onClick={openExisting}
+              >
+                Choose folder
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => {
+                  const reload = () => setReloadNonce((n) => n + 1);
+                  if (loadStartFailed) {
+                    setLoading(true);
+                    void retryAgentStart(reload);
+                  } else reload();
+                }}
               >
                 Try again
               </button>
@@ -431,13 +460,18 @@ export function ProjectPicker({
               {resumeError}
             </div>
           )}
-          {sessionsError && (
+          {!sessionsLoading && sessionsError && (
             <div className="picker-error" role="alert">
-              <span>Couldn't load this project's sessions.</span>{" "}
+              <span>{sessionsError}</span>{" "}
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                onClick={() => openProject(selected)}
+                onClick={() => {
+                  if (sessionsStartFailed) {
+                    setSessionsLoading(true);
+                    void retryAgentStart(() => openProject(selected));
+                  } else openProject(selected);
+                }}
               >
                 Try again
               </button>

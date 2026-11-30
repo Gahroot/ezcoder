@@ -1,7 +1,7 @@
 # @prestyj/editor-premiere-panel
 
 <p align="center">
-  <strong>Adobe Premiere Pro extensions that let <a href="../ezeditor/README.md">ezeditor</a> drive Premiere.</strong>
+  <strong>Adobe Premiere Pro extensions that let <a href="../editor/README.md">ezeditor</a> drive Premiere.</strong>
 </p>
 
 <p align="center">
@@ -50,7 +50,7 @@ Then **once**, in Premiere Pro:
 4. Open **Window → UXP Plugins → EZ Editor**
 5. Click **Connect**
 
-That's it. Now run `ezeditor --host premiere` from another terminal.
+Now follow [Use](#use) below. The UXP panel retries while ezeditor starts.
 
 > **Why ezeditor hosts the WebSocket server (and the panel connects to it)**: UXP plugins can't open listening TCP sockets. So the ezeditor CLI binds a localhost WebSocket server on port 7437, and the UXP plugin dials out to it. (The CEP panel is the other way round — the panel is the HTTP server, ezeditor is the client.)
 
@@ -72,11 +72,14 @@ Then **restart Premiere Pro**, open `Window → Extensions → EZ Editor`. The p
 
 ## Use
 
+With a Premiere project and sequence open, launch EZ Editor in a terminal:
+
 ```bash
-ezeditor --host premiere    # ezeditor CLI talks to whichever panel is open
+ezeditor
 ```
 
-That's it. No further config.
+EZ Editor auto-detects Premiere. Once the panel is connected, type your request
+in the session, for example: `Show me the active Premiere timeline`.
 
 ---
 
@@ -189,7 +192,7 @@ Unsupported via either panel (use `write_edl + import_timeline` from ezeditor):
 **(CEP) Panel shows "bind failed":**
 - Port 7437 is in use. Set `EZEDITOR_PREMIERE_PORT=8000` (or any free port) in the env Premiere launches with.
 
-**`ezeditor --host premiere` says "panel not reachable":**
+**The `ezeditor` session says "panel not reachable":**
 - For UXP: panel must be open AND clicked **Connect**
 - For CEP: panel must be open (it only starts the HTTP server while the window is visible)
 

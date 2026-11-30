@@ -50,6 +50,11 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import fs from "node:fs";
 import readline from "node:readline/promises";
+import {
+  resolveActiveProvider,
+  resolveAuthenticatedStart,
+  type RequestedStart,
+} from "./core/resolve-start.js";
 import { renderApp } from "./ui/render.js";
 import { runJsonMode } from "./modes/json-mode.js";
 import { runSubagentWorkerMode } from "./modes/subagent-worker-mode.js";
@@ -71,8 +76,11 @@ import type { Message, Provider, ThinkingLevel } from "@prestyj/ai";
 import type { ThemeName } from "./ui/theme/theme.js";
 import { AuthStorage, readStoredBaseUrlSync } from "./core/auth-storage.js";
 import { SessionManager, type TurnMetricPayload } from "./core/session-manager.js";
+import { SettingsManager } from "./core/settings-manager.js";
 import { ensureAppDirs, getAppPaths, loadSavedSettings, projectScopeAllowed } from "./config.js";
 import { initLogger, log, closeLogger } from "./core/logger.js";
+import { sweepOrphanedProcesses } from "./core/process-registry.js";
+import { exitCodeForSignal } from "./core/shutdown.js";
 import { setStreamDiagnostic } from "@prestyj/agent";
 import { streamDiagLevel } from "./core/stream-diag-level.js";
 import { setProviderDiagnostic } from "@prestyj/ai";
@@ -98,11 +106,8 @@ import { findUserSessionPrompt } from "./core/session-preview.js";
 import {
   getAuthStorageKeys,
   getContextWindow,
-  getDefaultModel,
   getDefaultThinkingLevel,
-  getModel,
   getModelsForProvider,
-  isPaidModel,
 } from "./core/model-registry.js";
 import { MCPClientManager, getAllMcpServers, usesZaiMcpServers } from "./core/mcp/index.js";
 import { runPixel } from "./cli/pixel.js";
@@ -129,6 +134,7 @@ import { runFleet } from "./cli/fleet.js";
 import { runGoals } from "./cli/goals.js";
 import { runCloud } from "./cli/cloud.js";
 import { parseThinkingLevel } from "./cli/thinking-arg.js";
+import { loadRequestedResume } from "./cli/resume.js";
 
 function printHelp(): void {
   // Clear the visible viewport for a clean look without erasing scrollback.
@@ -274,7 +280,7 @@ function createCliSubcommandHandlers(): Record<CliSubcommandName, () => void> {
   };
 }
 
-function main(): void {
+export function main(): void | Promise<void> {
   if (process.argv.includes("--subagent-worker")) {
     void runSubagentWorkerMode().catch((error: unknown) => {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
@@ -444,9 +450,10 @@ function main(): void {
   const cwd = process.cwd();
   const continueRecent = subcommand === "continue";
 
-  runInkTUI({
+  return runInkTUI({
     provider,
     model,
+    requestedStart: { provider: values.provider, model: values.model },
     cwd,
     thinkingLevel,
     idealReviewEnabled: saved.idealReviewEnabled,
@@ -454,14 +461,10 @@ function main(): void {
     lspDiagnostics: saved.lspDiagnostics,
     allowOutsideWorkspaceWrites: saved.allowOutsideWorkspaceWrites,
     subagentMaxPerModel: saved.subagentMaxPerModel,
+    initialPrompt: positionals.join(" ").trim() || undefined,
     continueRecent,
-    resumeSessionPath: values.resume,
+    requestedResume: values.resume,
     theme: savedTheme,
-  }).catch((err) => {
-    log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
-    closeLogger();
-    process.stderr.write(formatUserError(err) + "\n");
-    process.exit(1);
   });
 }
 
@@ -470,9 +473,12 @@ function main(): void {
 async function runInkTUI(opts: {
   provider: Provider;
   model: string;
+  requestedStart?: RequestedStart;
   cwd: string;
   thinkingLevel?: ThinkingLevel;
+  initialPrompt?: string;
   continueRecent?: boolean;
+  requestedResume?: string;
   resumeSessionPath?: string;
   theme?: "auto" | ThemeName;
   initialOverlay?: "pixel";
@@ -486,10 +492,13 @@ async function runInkTUI(opts: {
 
   const { cwd } = opts;
 
-  // Resolve auth first so we can pick an active provider the user has
-  // actually logged in with — we must never default to a provider they
-  // haven't authenticated against.
   const paths = await ensureAppDirs();
+  const sessionManager = new SessionManager(paths.sessionsDir);
+  // An explicit --resume must resolve before auth, tools, or session creation.
+  const requestedSession =
+    opts.requestedResume !== undefined
+      ? await loadRequestedResume(sessionManager, opts.requestedResume, cwd)
+      : undefined;
   const savedSettings = loadSavedSettings(paths.settingsFile);
 
   // Wire stream stall diagnostics into the debug log
@@ -509,7 +518,7 @@ async function runInkTUI(opts: {
     provider: preferredProvider,
     model: preferredModel,
     loggedInProviders,
-  } = await resolveActiveProvider(authStorage, opts.provider, opts.model);
+  } = await resolveActiveProvider(authStorage, opts.provider, opts.model, opts.requestedStart);
 
   // Preload every logged-in provider's credentials for the model switcher.
   // Resolve each one BEFORE picking the active provider, so a dead OAuth
@@ -553,52 +562,22 @@ async function runInkTUI(opts: {
     if (!resolvedAny) expiredProviders.push(p);
   }
 
-  // The model a provider should actually boot with, given which storage keys
-  // resolved: prefer the provider's default model, but for a provider like
-  // Xiaomi that splits credentials across models, fall back to whichever
-  // model's specific storage key DID resolve, so a user with only one of the
-  // keys is not treated as logged out entirely. Never a paid model: a fallback
-  // the user didn't pick must not start spending real money.
   const resolvedKeyFor = (p: Provider, modelId: string): string | undefined =>
     getAuthStorageKeys(p, modelId).find((key) => credentialsByProvider[key]);
-  const modelResolves = (p: Provider, modelId: string): boolean =>
-    resolvedKeyFor(p, modelId) !== undefined;
-  const resolvableModelFor = (p: Provider): string | undefined => {
-    const def = getDefaultModel(p).id;
-    if (modelResolves(p, def)) return def;
-    return getModelsForProvider(p).find((m) => !isPaidModel(m.id) && modelResolves(p, m.id))?.id;
-  };
-
-  // Fall back if the preferred provider/model didn't resolve. The settings
-  // file is NOT updated — user might re-login to the preferred one later and
-  // expect to come back. This is a per-launch override.
-  let provider = preferredProvider;
-  let model = preferredModel;
-  if (!modelResolves(provider, model)) {
-    // Same provider, different model first, instead of bouncing to another
-    // provider when only one of its credential keys resolved.
-    const sameProviderModel = resolvableModelFor(provider);
-    if (sameProviderModel) {
-      model = sameProviderModel;
-    } else {
-      const fallback = loggedInProviders
-        .map((p) => ({ provider: p, model: resolvableModelFor(p) }))
-        .find((candidate) => candidate.model !== undefined);
-      if (!fallback?.model) {
-        throw new Error(
-          'All logged-in providers expired or failed to authenticate. Run "ezcoder login" to re-authenticate.',
-        );
-      }
-      console.warn(
-        chalk.yellow(
-          `⚠ ${displayName(preferredProvider)} session expired — switched to ${displayName(fallback.provider)} for this launch.\n` +
-            `  Run "ezcoder login" to re-authenticate ${displayName(preferredProvider)}.`,
-        ),
-      );
-      provider = fallback.provider;
-      model = fallback.model;
-    }
-  } else if (expiredProviders.length > 0) {
+  const { provider, model } = resolveAuthenticatedStart(
+    { provider: preferredProvider, model: preferredModel },
+    loggedInProviders,
+    (p, id) => resolvedKeyFor(p, id) !== undefined,
+    opts.requestedStart,
+  );
+  if (provider !== preferredProvider) {
+    console.warn(
+      chalk.yellow(
+        `⚠ ${displayName(preferredProvider)} session expired — switched to ${displayName(provider)} for this launch.\n` +
+          `  Run "ezcoder login" to re-authenticate ${displayName(preferredProvider)}.`,
+      ),
+    );
+  } else if (model === preferredModel && expiredProviders.length > 0) {
     console.warn(
       chalk.yellow(
         `⚠ Sessions expired: ${expiredProviders.map(displayName).join(", ")}. ` +
@@ -607,6 +586,17 @@ async function runInkTUI(opts: {
     );
   }
 
+  // Use the same resolved credentials as the first prompt. Resolve an implicit
+  // thinking default against the requested model, not the saved preference.
+  const cached = credentialsByProvider[resolvedKeyFor(provider, model)!]!;
+  const hasRequestedStart =
+    opts.requestedStart?.provider !== undefined || opts.requestedStart?.model !== undefined;
+  const thinkingLevel = hasRequestedStart
+    ? savedSettings.thinkingEnabled
+      ? (savedSettings.thinkingLevel ?? getDefaultThinkingLevel(model, { baseUrl: cached.baseUrl }))
+      : undefined
+    : opts.thinkingLevel;
+
   // Set model for token estimation accuracy (after provider is finalized)
   setEstimatorModel(model);
 
@@ -614,12 +604,12 @@ async function runInkTUI(opts: {
     version: CLI_VERSION,
     provider,
     model,
-    thinking: opts.thinkingLevel,
+    thinking: thinkingLevel,
   });
+  // Stop commands left running by an earlier CLI or app daemon that crashed or
+  // was force-quit. Fire-and-forget: it never delays startup.
+  void sweepOrphanedProcesses();
 
-  // Use the already-resolved credentials from the preload loop — no need
-  // to re-resolve and risk hitting the same dead refresh path again.
-  const cached = credentialsByProvider[resolvedKeyFor(provider, model)!]!;
   const creds = {
     accessToken: cached.accessToken,
     accountId: cached.accountId,
@@ -662,7 +652,15 @@ async function runInkTUI(opts: {
     checkpointRef.current?.recordPreMutation(filePath) ?? Promise.resolve();
   let activeProvider = provider;
   let activeModel = model;
-  let activeThinkingLevel = opts.thinkingLevel;
+  let activeThinkingLevel = thinkingLevel;
+
+  // Local memory gate + test-worker share for bash (core/local-pressure.ts).
+  const pressureSettings = new SettingsManager(paths.settingsFile);
+  await pressureSettings.load();
+  const getLocalPressureSettings = () => ({
+    enabled: pressureSettings.get("localMemoryGate"),
+    reserveGb: pressureSettings.get("localMemoryReserveGb"),
+  });
 
   const {
     tools,
@@ -694,6 +692,7 @@ async function runInkTUI(opts: {
     getModel: () => activeModel,
     getThinkingLevel: () => activeThinkingLevel,
     getMaxPerModel: () => opts.subagentMaxPerModel,
+    getLocalPressureSettings,
   });
 
   // The active LSP pool follows the active tool set — rebuilds (pixel chdir)
@@ -720,6 +719,7 @@ async function runInkTUI(opts: {
         planToolCallbacks.onExitPlan?.(planPath) ?? Promise.resolve("Plan review is unavailable."),
       getProvider: () => activeProvider,
       getModel: () => activeModel,
+      getLocalPressureSettings,
     });
     activeLspManager = rebuiltLspManager;
     return rebuilt;
@@ -764,7 +764,7 @@ async function runInkTUI(opts: {
     ),
     provider,
     model,
-    opts.thinkingLevel,
+    thinkingLevel,
     toolNames,
   );
 
@@ -778,12 +778,21 @@ async function runInkTUI(opts: {
     void browserManager?.shutdown();
     mcpManager.dispose().catch(() => {});
   });
+  // Node's default SIGTERM/SIGHUP action kills the process WITHOUT running
+  // "exit" handlers, so a closed terminal or `kill` would orphan every
+  // background command. Route both through a normal exit.
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+    try {
+      process.once(signal, () => process.exit(exitCodeForSignal(signal)));
+    } catch {
+      // Not deliverable on this platform.
+    }
+  }
 
   // Seed messages with system prompt
   const messages: Message[] = [{ role: "system" as const, content: systemPrompt }];
 
   // Session management — create or reuse session file
-  const sessionManager = new SessionManager(paths.sessionsDir);
   let sessionPath: string | undefined;
   let sessionId: string | undefined;
   let initialHistory: CompletedItem[] | undefined;
@@ -791,22 +800,27 @@ async function runInkTUI(opts: {
 
   // IDs and physical paths both resolve to the newest checkpoint in their
   // logical conversation before any restored messages are read.
-  const explicitResumePath = opts.resumeSessionPath
+  const pickerResumePath = opts.resumeSessionPath
     ? await sessionManager.resolveCanonicalSession(opts.resumeSessionPath, cwd)
     : null;
   const resumePath =
-    explicitResumePath ?? (opts.continueRecent ? await sessionManager.getMostRecent(cwd) : null);
+    requestedSession?.path ??
+    pickerResumePath ??
+    (opts.continueRecent ? await sessionManager.getMostRecent(cwd) : null);
 
   if (resumePath) {
     try {
-      let loaded = await sessionManager.load(resumePath);
+      let loaded = requestedSession ?? (await sessionManager.load(resumePath));
       let loadedMessages = sessionManager.getMessages(loaded.entries);
       turnMetrics = sessionManager.getTurnMetrics(loaded.entries);
 
-      if (loadedMessages.length > 0) {
-        messages.push(...loadedMessages);
+      // Even a header-only session is still the requested conversation.
+      if (requestedSession || loadedMessages.length > 0) {
         sessionPath = loaded.path;
         sessionId = loaded.header.id;
+      }
+      if (loadedMessages.length > 0) {
+        messages.push(...loadedMessages);
         log("INFO", "session", `Restored session`, {
           path: resumePath,
           messageCount: String(loadedMessages.length),
@@ -984,8 +998,9 @@ async function runInkTUI(opts: {
           id: `restore-info`,
         });
       }
-    } catch {
-      // Session file corrupt or missing — start fresh
+    } catch (error) {
+      if (requestedSession) throw error;
+      // A picker selection or `continue` can still start fresh.
     }
   }
 
@@ -1054,7 +1069,7 @@ async function runInkTUI(opts: {
     messages,
     version: CLI_VERSION,
     maxTokens: 16384,
-    thinking: opts.thinkingLevel,
+    thinking: thinkingLevel,
     apiKey: creds.accessToken,
     accountId: creds.accountId,
     projectId: creds.projectId,
@@ -1062,6 +1077,7 @@ async function runInkTUI(opts: {
     theme: opts.theme,
     loggedInProviders,
     credentialsByProvider,
+    initialPrompt: opts.initialPrompt,
     initialHistory,
     initialTurnMetrics: turnMetrics,
     sessionsDir: paths.sessionsDir,
@@ -1075,7 +1091,12 @@ async function runInkTUI(opts: {
     planModeRef,
     goalModeRef,
     skills,
-    checkpointStore: checkpointRef.current ?? undefined,
+    get checkpointStore() {
+      return checkpointRef.current ?? undefined;
+    },
+    onNewSession: (id, sessionCwd) => {
+      checkpointRef.current = new CheckpointStore({ sessionId: id, cwd: sessionCwd });
+    },
     initialOverlay: opts.initialOverlay,
     idealReviewEnabled: opts.idealReviewEnabled,
     autoApprovePlans: opts.autoApprovePlans,
@@ -1576,60 +1597,6 @@ async function runAgentHome(): Promise<void> {
 
 // ── Helpers ────────────────────────────────────────────────
 
-/**
- * Pick the provider/model to start with. If the preferred provider isn't
- * one the user is logged into, fall back to the first provider they ARE
- * logged into (in `allProviders` order). Throws if nothing is logged in.
- *
- * This prevents the CLI from crashing with "Not logged in" on startup just
- * because settings.json remembers a provider the user later logged out of.
- */
-async function resolveActiveProvider(
-  authStorage: AuthStorage,
-  preferred: Provider,
-  savedModel: string | undefined,
-): Promise<{ provider: Provider; model: string; loggedInProviders: Provider[] }> {
-  const allProviders: Provider[] = [
-    "anthropic",
-    "xiaomi",
-    "openai",
-    "gemini",
-    "glm",
-    "moonshot",
-    "minimax",
-    "deepseek",
-    "openrouter",
-    "opencode-go",
-    "opencode",
-    "sakana",
-    "xai",
-  ];
-  const loggedInProviders: Provider[] = [];
-  for (const p of allProviders) {
-    if (await authStorage.hasProviderAuth(p)) loggedInProviders.push(p);
-  }
-
-  if (loggedInProviders.length === 0) {
-    throw new Error('Not logged in to any provider. Run "ezcoder login" to authenticate.');
-  }
-
-  if (loggedInProviders.includes(preferred)) {
-    const savedModelInfo = savedModel ? getModel(savedModel) : undefined;
-    return {
-      provider: preferred,
-      model:
-        savedModelInfo?.provider === preferred ? savedModelInfo.id : getDefaultModel(preferred).id,
-      loggedInProviders,
-    };
-  }
-
-  // Preferred provider isn't authenticated — fall back to the first one
-  // that is, and use that provider's default model (the saved model
-  // belonged to a provider the user can no longer reach).
-  const provider = loggedInProviders[0]!;
-  return { provider, model: getDefaultModel(provider).id, loggedInProviders };
-}
-
 function extractText(content: string | Array<{ type: string; text?: string }>): string {
   if (typeof content === "string") return content;
   return content.flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("\n");
@@ -1812,5 +1779,10 @@ if (
   process.argv[1] &&
   fileURLToPath(import.meta.url) === fs.realpathSync(path.resolve(process.argv[1]))
 ) {
-  main();
+  main()?.catch((err) => {
+    log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
+    closeLogger();
+    process.stderr.write(formatUserError(err) + "\n");
+    process.exit(1);
+  });
 }

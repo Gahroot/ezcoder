@@ -124,12 +124,6 @@ export function BossTasksOverlay({
           // retried alongside fresh pending ones. Pending is preferred.
           const next = tasksStore.nextDispatchable(w.name);
           if (!next) continue;
-          // Reset blocked → pending so the dispatch path's in_progress flip
-          // lands on a clean state and not "blocked → in_progress" (which
-          // looks like a status going backwards in the overlay).
-          if (next.status === "blocked") {
-            await tasksStore.update(next.id, { status: "pending", notes: undefined });
-          }
           const res = await boss.dispatchTaskById(next.id);
           if (res.ok) dispatched.push({ project: w.name, title: next.title });
         }

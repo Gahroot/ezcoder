@@ -48,6 +48,17 @@ function get(url: string, agentDir: string): Promise<{ status: number; body: unk
 describe("GET /projects", () => {
   beforeEach(() => discoverProjects.mockClear());
 
+  it("includes unreadable roots in partial discovery responses", async () => {
+    discoverProjects.mockImplementationOnce(async (options) => {
+      (options.onUnreadableRoot as (root: string) => void)("/offline");
+      return [];
+    });
+    expect(await get("/projects", "/agent")).toEqual({
+      status: 200,
+      body: { projects: [], unreadableRoots: ["/offline"] },
+    });
+  });
+
   it("never lists Goal workspaces under Choose a project", async () => {
     const reply = await get("/projects", "/home/u/.ezcoder");
     expect(reply.status).toBe(200);

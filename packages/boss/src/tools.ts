@@ -147,7 +147,7 @@ export function createBossTools(deps: BossToolDeps): AgentTool[] {
         summary.toolsUsed.length > 0
           ? summary.toolsUsed.map((t) => `${t.ok ? "✓" : "✗"}${t.name}`).join(", ")
           : "(no tools used)";
-      return `Project: ${summary.project}
+      return `Project: ${summary.project} (${summary.cwd})
 Turn: ${summary.turnIndex}
 Status: ${summary.status}
 Tools used: ${tools}

@@ -91,7 +91,7 @@ export async function runPixel(deps: PixelCommandDeps): Promise<void> {
     console.log(
       chalk.bold(`${result.fixed} fixed · ${result.failed} failed · ${result.total} total`),
     );
-    if (result.failed > 0) process.exit(1);
+    if (result.failed > 0 || result.projectsChecked !== result.projectsTotal) process.exitCode = 1;
     return;
   }
 
@@ -102,7 +102,7 @@ export async function runPixel(deps: PixelCommandDeps): Promise<void> {
 
   if (sub === "list") {
     const { listAllErrors } = await import("../core/pixel.js");
-    await listAllErrors();
+    if (!(await listAllErrors())) process.exitCode = 1;
     return;
   }
 
@@ -118,7 +118,7 @@ export async function runPixel(deps: PixelCommandDeps): Promise<void> {
   // Non-TTY (CI, piped) → fall back to text list.
   if (!process.stdin.isTTY) {
     const { listAllErrors } = await import("../core/pixel.js");
-    await listAllErrors();
+    if (!(await listAllErrors())) process.exitCode = 1;
     return;
   }
 

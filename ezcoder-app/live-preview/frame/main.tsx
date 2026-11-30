@@ -21,12 +21,14 @@ import { LiveToolPanel, type LiveToolEntry } from "../../src/LiveToolPanel";
 import { PromptSendProvider } from "../../src/Markdown";
 import { TranscriptRow } from "../../src/TranscriptRow";
 import type { Item } from "../../src/transcript-item";
+import { mergeAskAnswers, type AskAnswers } from "../../src/ask-user";
 import { useAgentEvents } from "../../src/useAgentEvents";
 import { createLiveTextStore, LiveTextContext } from "../../src/live-text";
 import { createEntranceLifetime } from "../../src/transcript-motion";
 import { INITIAL_ACTIVITY, reduceTaskActivity, type TaskActivity } from "../../src/task-activity";
 import { usePromptEnhance } from "../../src/usePromptEnhance";
 import {
+  answerAskUser,
   cancel,
   getState,
   sendPrompt,
@@ -316,9 +318,53 @@ function LiveApp() {
     : [];
 
   const [sendError, setSendError] = useState<string | null>(null);
+  const answering = useRef(new Set<string>());
+  const typedAnswer = useRef<{ itemId: number; promptId: string; questionId: string } | null>(null);
+  const answerAsk = async (
+    itemId: number,
+    promptId: string,
+    delta: AskAnswers,
+  ): Promise<boolean> => {
+    const card = items.find((it) => it.kind === "ask" && it.id === itemId);
+    if (card?.kind !== "ask" || card.sent || card.cancelled || answering.current.has(promptId))
+      return false;
+    const { answers, complete } = mergeAskAnswers(card.answers, delta, card.prompt.questions);
+    setSendError(null);
+    if (!complete) {
+      setItems((prev) => prev.map((it) => (it.id === itemId ? { ...it, answers } : it)));
+      return true;
+    }
+    answering.current.add(promptId);
+    try {
+      // The session's ask_user_answered event commits the card; the normal
+      // tool/turn events paint the agent continuing, including after replay.
+      await answerAskUser(promptId, "answer", answers);
+      return true;
+    } catch (error) {
+      setSendError(
+        `Couldn't send your answer: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    } finally {
+      answering.current.delete(promptId);
+    }
+  };
   const submit = () => {
     const text = input.trim();
     if (!text || !config) return;
+    const typed = typedAnswer.current;
+    if (
+      typed &&
+      items.some((it) => it.kind === "ask" && it.id === typed.itemId && !it.sent && !it.cancelled)
+    ) {
+      void answerAsk(typed.itemId, typed.promptId, { [typed.questionId]: text }).then((ok) => {
+        if (!ok || typedAnswer.current !== typed) return;
+        typedAnswer.current = null;
+        setInput((current) => (current.trim() === text ? "" : current));
+      });
+      return;
+    }
+    typedAnswer.current = null;
     const element =
       picked && !pickMissing
         ? { selector: picked.selector, html: picked.html, tag: picked.tag, text: picked.text }
@@ -412,6 +458,14 @@ function LiveApp() {
       animateIn
       consumeEntrance={entrances.consume}
       onContentGrow={scrollToBottom}
+      onAskAnswer={(itemId, promptId, delta) => {
+        void answerAsk(itemId, promptId, delta);
+      }}
+      onAskType={(itemId, promptId, questionId, seed) => {
+        typedAnswer.current = { itemId, promptId, questionId };
+        if (seed) setInput((current) => current + seed);
+        focusInput();
+      }}
     />
   );
 

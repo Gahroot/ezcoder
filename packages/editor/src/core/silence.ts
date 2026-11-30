@@ -71,6 +71,16 @@ export function parseSilenceDetect(stderr: string, totalSec?: number): SilenceRa
   return ranges;
 }
 
+/** Align one range inward; a sub-frame range has no usable frame interval. */
+export function alignSilenceRange(
+  range: SilenceRange,
+  fps: number,
+): { startFrame: number; endFrame: number } | undefined {
+  const startFrame = Math.ceil(range.startSec * fps);
+  const endFrame = Math.floor(range.endSec * fps);
+  if (endFrame > startFrame) return { startFrame, endFrame };
+}
+
 /**
  * Convert silence ranges (in seconds) to frame-aligned ranges. Rounds INWARD
  * — start ceils, end floors — so the resulting cut never trims into speech.
@@ -81,9 +91,8 @@ export function silencesToFrameRanges(
 ): Array<{ startFrame: number; endFrame: number }> {
   const out: Array<{ startFrame: number; endFrame: number }> = [];
   for (const s of silences) {
-    const sf = Math.ceil(s.startSec * fps);
-    const ef = Math.floor(s.endSec * fps);
-    if (ef > sf) out.push({ startFrame: sf, endFrame: ef });
+    const frames = alignSilenceRange(s, fps);
+    if (frames) out.push(frames);
   }
   return out;
 }

@@ -40,12 +40,15 @@ session / shell ──enqueue──▶ ~/.ezcoder/validation/jobs.json  (durable
 - **Stale results can't apply to newer code.** Every job is bound to a full SHA;
   `gate` looks only at that SHA. A newer commit on the same branch supersedes
   older queued jobs and cancels running ones (`cancelSuperseded`). Late results
-  for a superseded job are ignored. Local stages that ran on uncommitted changes
-  (or while HEAD moved) are advisory and never satisfy a gate.
+  for a superseded job are ignored. Local stages (including fallback runs) test the live working copy, so even a
+  clean-looking pass is advisory. For a gate, configure the stage to run remotely
+  with a worker available and run `ezcoder validate run <stage> --ref <sha>`.
 - **Gates:** remote stages post GitHub commit statuses `ezcoder/<stage>`
   (pending → success/failure/error), usable as required checks in branch
-  protection. `ezcoder validate gate` exits non-zero unless every required stage
-  passed at the commit (use `--wait` in release scripts).
+  protection. `ezcoder validate gate` exits non-zero unless at least one required
+  stage applies and all required stages passed at the commit (use `--wait` in
+  release scripts). If none apply, check `ezcoder validate status` and configure
+  a required remote stage.
 - **Repairs:** a failure arrives as an urgent notification with the failing
   lines and the job id; the agent reads `validate logs <id>`, fixes, commits and
   runs again. Infrastructure problems (worker setup failed, commit not pushed,
@@ -60,6 +63,9 @@ Without a file, stages are detected: a compose test file with a `tests` service;
 `package.json` (`typecheck`/`check`/`lint` locally, `test` remotely in
 `node:22`); rspec, go, cargo or pytest in their official images. Remote stages
 on a repo that isn't on GitHub, or with no worker configured, run locally.
+When a fleet node runs a stage started in a monorepo package, it checks out the
+commit and runs in that same repo-relative folder. Other remote backends still
+use their existing working directory.
 
 `.ezcoder/validation.json`:
 

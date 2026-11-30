@@ -2,6 +2,7 @@ interface UiSlashCommandActions {
   openModelSelector: () => void;
   compactConversation: () => Promise<void>;
   quit: () => void;
+  newSession: () => Promise<void>;
   clearSession: () => void;
   openThemeSelector: () => void;
   toggleMarkdown: () => void;
@@ -24,6 +25,11 @@ export async function handleUiSlashCommand(
 
   if (trimmed === "/quit" || trimmed === "/q" || trimmed === "/exit") {
     actions.quit();
+    return true;
+  }
+
+  if (trimmed === "/new" || trimmed === "/n") {
+    await actions.newSession();
     return true;
   }
 

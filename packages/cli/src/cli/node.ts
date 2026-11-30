@@ -412,6 +412,22 @@ async function cmdPair(args: string[], dataDir: string): Promise<void> {
     out(pairing);
     return;
   }
+  // systemctl enable --now can return before the listener is accepting requests.
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const res = await localNodeFetch(cfg, "/v1/info", { timeoutMs: 2000 }).catch(() => undefined);
+    if (res?.ok) {
+      const info = (await res.json().catch(() => null)) as NodeInfo | null;
+      if (info?.ezcoderNode && info.name === cfg.name) break;
+    }
+    if (res || Date.now() >= deadline) {
+      throw new Error(
+        `Cannot issue a pairing code: ${cfg.name} is not ready${res ? ` (HTTP ${res.status})` : ""}. ` +
+          "Check `ezcoder node status` and start the login service or run `ezcoder node serve`.",
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
   const code = createPairCode(dataDir);
   out(`Pairing code: ${code}   (valid 10 minutes, works once)`);
   out(

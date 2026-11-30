@@ -89,7 +89,7 @@ export function createValidateTool(
                 (r) =>
                   `- ${r.stage}: ${r.state}${r.note ? ` (${r.note})` : ""}${r.jobId ? ` [${r.jobId}]` : ""}`,
               ),
-              ...(g.rows.length ? [] : ["(no required stages)"]),
+              ...(g.message ? [g.message] : []),
             ].join("\n");
           }
           case "logs":

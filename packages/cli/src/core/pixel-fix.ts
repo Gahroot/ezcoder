@@ -1,9 +1,13 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { readFileSync, existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import chalk from "chalk";
-import { DEFAULT_INGEST_URL } from "@prestyj/pixel";
+import {
+  pixelErrorUrl,
+  pixelProjectBackend,
+  pixelProjectHeaders,
+  readPixelProjects,
+  type PixelProject,
+  type PixelProjectOptions,
+} from "./pixel-projects.js";
 import { PIXEL_FIX_SYSTEM_PROMPT } from "./pixel-fix-agent.js";
 import { tryResolveStack } from "./source-maps.js";
 
@@ -36,22 +40,13 @@ export interface ErrorRow {
   branch: string | null;
 }
 
-interface ProjectMapping {
-  name: string;
-  path: string;
-  secret?: string;
-}
-
 export type SpawnFn = (
   command: string,
   args: readonly string[],
   options: SpawnOptions,
 ) => ChildProcess;
 
-export interface FixOptions {
-  ingestUrl?: string;
-  homeDir?: string;
-  fetchFn?: typeof fetch;
+export interface FixOptions extends PrepareOptions {
   spawnFn?: SpawnFn;
   ezcoderBin?: string;
   inheritStdio?: boolean;
@@ -67,12 +62,9 @@ export interface FixResult {
 }
 
 export async function fixError(errorId: string, opts: FixOptions = {}): Promise<FixResult> {
-  const ingestUrl = (opts.ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
   const fetchFn = opts.fetchFn ?? fetch;
-  const home = opts.homeDir ?? homedir();
 
-  const owner = await resolveErrorOwner(fetchFn, ingestUrl, errorId, home);
-  const { error, project, secret } = owner;
+  const { error, project, secret, ingestUrl } = await resolveErrorOwner(errorId, opts);
 
   const branch = `fix/pixel-${error.id}`;
   await patchError(fetchFn, ingestUrl, error.id, { status: "in_progress", branch }, secret);
@@ -118,39 +110,58 @@ export async function runQueue(opts: QueueOptions = {}): Promise<{
   fixed: number;
   failed: number;
   total: number;
+  projectsChecked: number;
+  projectsTotal: number;
 }> {
-  const ingestUrl = (opts.ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
   const fetchFn = opts.fetchFn ?? fetch;
-  const home = opts.homeDir ?? homedir();
   const log = opts.onProgress ?? ((msg: string) => console.log(msg));
+  const projects = Object.entries(readPixelProjects(opts.homeDir));
+  let projectsChecked = 0;
+  const projectsTotal = projects.length;
 
-  const projectsPath = join(home, ".ezcoder", "projects.json");
-  if (!existsSync(projectsPath)) {
+  if (projectsTotal === 0) {
     log(chalk.dim("No projects registered. Run `ezcoder pixel install` first."));
-    return { fixed: 0, failed: 0, total: 0 };
+    return { fixed: 0, failed: 0, total: 0, projectsChecked, projectsTotal };
   }
-  const projects = JSON.parse(readFileSync(projectsPath, "utf8")) as Record<string, ProjectMapping>;
 
-  const queue: Array<{ projectName: string; errorId: string }> = [];
-  for (const [projectId, project] of Object.entries(projects)) {
-    if (!project.secret) continue; // legacy entry: cannot list, must re-install
+  const queue: Array<{ projectId: string; projectName: string; errorId: string }> = [];
+  for (const [projectId, project] of projects) {
     try {
-      const res = await fetchFn(`${ingestUrl}/api/projects/${projectId}/errors?status=open`, {
-        headers: { authorization: `Bearer ${project.secret}` },
-      });
-      if (!res.ok) continue;
+      if (!project?.secret) throw new Error("missing project management access");
+      const ingestUrl = pixelProjectBackend(project, opts.ingestUrl);
+      const res = await fetchFn(
+        `${ingestUrl}/api/projects/${encodeURIComponent(projectId)}/errors?status=open`,
+        {
+          headers: pixelProjectHeaders(project.secret),
+          redirect: "error",
+        },
+      );
+      if (!res.ok) throw new Error(`failed to fetch (${res.status})`);
       const body = (await res.json()) as { errors: Array<{ id: string }> };
-      for (const e of body.errors) {
-        queue.push({ projectName: project.name, errorId: e.id });
-      }
-    } catch {
-      // skip unreachable project
+      if (!Array.isArray(body.errors)) throw new Error("invalid error list from backend");
+      projectsChecked++;
+      for (const e of body.errors)
+        queue.push({ projectId, projectName: project.name, errorId: e.id });
+    } catch (err) {
+      log(
+        chalk.yellow(
+          `⚠ ${project?.name ?? projectId}: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
     }
   }
 
+  if (projectsChecked !== projectsTotal) {
+    log(
+      chalk.yellow(
+        `${projectsChecked} of ${projectsTotal} projects checked; status unknown for the rest.`,
+      ),
+    );
+  }
   if (queue.length === 0) {
-    log(chalk.hex("#4ade80")("No open errors. Queue is clean."));
-    return { fixed: 0, failed: 0, total: 0 };
+    if (projectsChecked === projectsTotal)
+      log(chalk.hex("#4ade80")("No open errors. Queue is clean."));
+    return { fixed: 0, failed: 0, total: 0, projectsChecked, projectsTotal };
   }
 
   log(chalk.bold(`Fixing ${queue.length} ${queue.length === 1 ? "error" : "errors"}...`));
@@ -161,7 +172,7 @@ export async function runQueue(opts: QueueOptions = {}): Promise<{
   for (const item of queue) {
     log(chalk.hex("#a78bfa").bold(`▸ ${item.projectName}`) + chalk.dim(`  ${item.errorId}`));
     try {
-      const result = await fixError(item.errorId, opts);
+      const result = await fixError(item.errorId, { ...opts, projectId: item.projectId });
       if (result.outcome === "awaiting_review") {
         log(chalk.hex("#4ade80")(`  ✓ ${result.reason}`));
         fixed++;
@@ -176,7 +187,7 @@ export async function runQueue(opts: QueueOptions = {}): Promise<{
     log("");
   }
 
-  return { fixed, failed, total: queue.length };
+  return { fixed, failed, total: queue.length, projectsChecked, projectsTotal };
 }
 
 /**
@@ -187,28 +198,24 @@ export async function runQueue(opts: QueueOptions = {}): Promise<{
 export interface PreparedPixelFix {
   errorId: string;
   projectId: string;
+  ingestUrl: string;
   projectName: string;
   projectPath: string;
   branch: string;
   prompt: string;
 }
 
-export interface PrepareOptions {
-  ingestUrl?: string;
-  homeDir?: string;
-  fetchFn?: typeof fetch;
+export interface PrepareOptions extends PixelProjectOptions {
+  projectId?: string;
 }
 
 export async function preparePixelFix(
   errorId: string,
   opts: PrepareOptions = {},
 ): Promise<PreparedPixelFix> {
-  const ingestUrl = (opts.ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
   const fetchFn = opts.fetchFn ?? fetch;
-  const home = opts.homeDir ?? homedir();
 
-  const owner = await resolveErrorOwner(fetchFn, ingestUrl, errorId, home);
-  const { error, project, secret } = owner;
+  const { error, project, secret, ingestUrl } = await resolveErrorOwner(errorId, opts);
   const branch = `fix/pixel-${error.id}`;
 
   await patchError(fetchFn, ingestUrl, error.id, { status: "in_progress", branch }, secret);
@@ -216,6 +223,7 @@ export async function preparePixelFix(
   return {
     errorId: error.id,
     projectId: error.project_id,
+    ingestUrl,
     projectName: project.name,
     projectPath: project.path,
     branch,
@@ -232,9 +240,7 @@ export async function finalizePixelFix(
   prep: PreparedPixelFix,
   opts: FinalizeOptions = {},
 ): Promise<{ outcome: "awaiting_review" | "failed"; reason: string }> {
-  const ingestUrl = (opts.ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
   const fetchFn = opts.fetchFn ?? fetch;
-  const home = opts.homeDir ?? homedir();
   const observed = await observeOutcome(prep.projectPath, prep.branch, opts.spawnFn ?? spawn);
 
   let outcome: "awaiting_review" | "failed";
@@ -253,7 +259,13 @@ export async function finalizePixelFix(
     reason = `Branch ${prep.branch} created with ${observed.commitCount} commit(s) — ready for review`;
   }
 
-  const secret = lookupProjectSecret(home, prep.projectId);
+  const projects = readPixelProjects(opts.homeDir);
+  const project = Object.hasOwn(projects, prep.projectId) ? projects[prep.projectId] : undefined;
+  if (!project?.secret) throw new Error("The Pixel project's management access is missing");
+  const ingestUrl = pixelProjectBackend(project, opts.ingestUrl);
+  if (ingestUrl !== prep.ingestUrl)
+    throw new Error("The Pixel project's backend changed during the fix");
+  const secret = project.secret;
   await patchError(
     fetchFn,
     ingestUrl,
@@ -322,68 +334,54 @@ export function buildAgentPrompt(error: ErrorRow, branch: string, projectDir?: s
   return lines.join("\n");
 }
 
-/**
- * Walks ~/.ezcoder/projects.json trying each project's bearer secret against
- * GET /api/errors/:id until one returns 200. Wrong secrets get 403/404 from
- * the server, so this scan exits as soon as the rightful owner is found.
- *
- * Bounded by the number of registered projects on this machine (typically
- * single digits) so cost is negligible per fix.
- */
+/** Resolve a bare ID across registered projects, or use the known owner from a list result. */
 async function resolveErrorOwner(
-  fetchFn: typeof fetch,
-  ingestUrl: string,
   errorId: string,
-  home: string,
-): Promise<{ error: ErrorRow; project: ProjectMapping; secret: string }> {
-  const projectsPath = join(home, ".ezcoder", "projects.json");
-  if (!existsSync(projectsPath)) {
-    throw new Error(
-      `No projects mapping at ${projectsPath} — run \`ezcoder pixel install\` in the project first.`,
-    );
+  opts: PrepareOptions,
+): Promise<{ error: ErrorRow; project: PixelProject; secret: string; ingestUrl: string }> {
+  const projects = readPixelProjects(opts.homeDir);
+  const fetchFn = opts.fetchFn ?? fetch;
+  const ids = Object.keys(projects).filter((id) => !opts.projectId || id === opts.projectId);
+  if (!ids.length && !Object.keys(projects).length) {
+    throw new Error("No projects mapping — run `ezcoder pixel install` in the project first.");
   }
-  const projects = JSON.parse(readFileSync(projectsPath, "utf8")) as Record<string, ProjectMapping>;
-  const ownersWithSecret = Object.entries(projects).filter(([, p]) => Boolean(p.secret));
-  if (ownersWithSecret.length === 0) {
-    throw new Error(
-      "No managed projects on this machine — run `ezcoder pixel install` in the project to refresh management access.",
-    );
-  }
-  for (const [, project] of ownersWithSecret) {
-    const res = await fetchFn(`${ingestUrl}/api/errors/${errorId}`, {
-      headers: { authorization: `Bearer ${project.secret}` },
-    });
-    if (res.ok) {
+  const failures: string[] = [];
+  const owners: Array<{
+    error: ErrorRow;
+    project: PixelProject;
+    secret: string;
+    ingestUrl: string;
+  }> = [];
+  for (const id of ids) {
+    const project = projects[id];
+    const secret = project?.secret;
+    try {
+      if (!secret) throw new Error("missing project management access");
+      const ingestUrl = pixelProjectBackend(project, opts.ingestUrl);
+      const res = await fetchFn(pixelErrorUrl(ingestUrl, errorId), {
+        headers: pixelProjectHeaders(secret),
+        redirect: "error",
+      });
+      if ([403, 404].includes(res.status)) continue;
+      if (!res.ok) throw new Error(`failed to fetch (${res.status})`);
       const error = (await res.json()) as ErrorRow;
-      return { error, project, secret: project.secret! };
+      if (error.project_id !== id || error.id !== errorId)
+        throw new Error("backend returned a different error or project");
+      owners.push({ error, project, secret, ingestUrl });
+    } catch (err) {
+      failures.push(`${project?.name ?? id}: ${err instanceof Error ? err.message : String(err)}`);
     }
-    // 401/403/404 → not this project; keep scanning.
   }
-  throw new Error(
-    `Error ${errorId} was not found in any registered project. Ensure the project is installed (\`ezcoder pixel install\`).`,
-  );
-}
-
-function lookupProjectSecret(home: string, projectId: string): string {
-  const projectsPath = join(home, ".ezcoder", "projects.json");
-  if (!existsSync(projectsPath)) {
+  if (owners.length > 1)
     throw new Error(
-      `No projects mapping at ${projectsPath} — run \`ezcoder pixel install\` in the project first.`,
+      "The error ID matches multiple projects; select it from the Pixel overlay instead.",
     );
-  }
-  const projects = JSON.parse(readFileSync(projectsPath, "utf8")) as Record<string, ProjectMapping>;
-  const project = projects[projectId];
-  if (!project) {
-    throw new Error(
-      `No local mapping for project ${projectId} in ${projectsPath}. Run \`ezcoder pixel install\` in the project's directory.`,
-    );
-  }
-  if (!project.secret) {
-    throw new Error(
-      `Project ${projectId} is missing its bearer secret in ${projectsPath} — re-run \`ezcoder pixel install\` to refresh.`,
-    );
-  }
-  return project.secret;
+  if (owners[0]) return owners[0];
+  const suffix = failures.length ? ` Could not check: ${failures.join("; ")}.` : "";
+  const hint = ids.some((id) => projects[id]?.secret)
+    ? ""
+    : " No managed projects matched; re-run `ezcoder pixel install` to refresh access.";
+  throw new Error(`Error ${errorId} was not found in any registered project.${suffix}${hint}`);
 }
 
 async function patchError(
@@ -393,8 +391,9 @@ async function patchError(
   body: { status: string; branch?: string },
   secret: string,
 ): Promise<void> {
-  const res = await fetchFn(`${ingestUrl}/api/errors/${errorId}`, {
+  const res = await fetchFn(pixelErrorUrl(ingestUrl, errorId), {
     method: "PATCH",
+    redirect: "error",
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${secret}`,

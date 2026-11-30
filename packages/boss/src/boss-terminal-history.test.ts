@@ -117,6 +117,7 @@ describe("boss terminal history", () => {
         kind: "worker_event",
         id: "w1",
         project: "app",
+        cwd: "/client/app",
         status: "idle",
         finalText: "Changed: src/app.ts Verified: pnpm test Status: DONE",
         toolsUsed: [{ name: "edit", ok: true }],
@@ -129,7 +130,9 @@ describe("boss terminal history", () => {
 
     const output = stripAnsi(writes.join(""));
     expect(output).toContain("Starting.");
-    expect(output).toMatch(new RegExp("Starting\\.\\n\\n [⏺●] app {2}turn 1 {2}· {2}DONE"));
+    expect(output).toMatch(
+      new RegExp("Starting\\.\\n\\n [⏺●] app {2}/client/app {2}turn 1 {2}· {2}DONE"),
+    );
     expect(output).not.toContain("  ⎿  ");
     expect(output).not.toContain("Changed:");
   });

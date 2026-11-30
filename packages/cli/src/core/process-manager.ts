@@ -9,6 +9,7 @@ import { killProcessTree } from "../utils/process.js";
 import { getSafeToolEnv } from "../tools/safe-env.js";
 import { resolveShell, type ShellResolution } from "./shell.js";
 import type { AgentNotificationQueue } from "./agent-notifications.js";
+import { defaultProcessRegistry, type ProcessRegistry } from "./process-registry.js";
 
 export interface BackgroundProcess {
   id: string;
@@ -299,6 +300,12 @@ export interface ProcessManagerOps {
    * `pnpm test` (12 packages in parallel) while passing when run alone.
    */
   watchIntervalMs?: number;
+  /**
+   * Host-wide orphan registry (see process-registry.ts). Defaults to the
+   * shared `~/.ezcoder/processes/<hostPid>.json` writer, which is disabled on
+   * Windows and under vitest. Pass `null` to opt out.
+   */
+  registry?: ProcessRegistry | null;
 }
 
 function stopProcessTree(pid: number, ops: ProcessManagerOps = {}): void {
@@ -329,7 +336,11 @@ export class ProcessManager {
   /** Timestamp of the last retention sweep; 0 means "never swept". */
   private lastPruneAt = 0;
 
-  constructor(private readonly ops: ProcessManagerOps = {}) {}
+  private readonly registry: ProcessRegistry | null;
+
+  constructor(private readonly ops: ProcessManagerOps = {}) {
+    this.registry = ops.registry === undefined ? defaultProcessRegistry() : ops.registry;
+  }
 
   private get bgDir(): string {
     return this.ops.bgDir ?? BG_DIR;
@@ -485,6 +496,7 @@ export class ProcessManager {
     const { id, pid, logFile } = proc;
     this.processes.set(id, proc);
     this.children.set(id, child);
+    if (pid > 0) this.registry?.add(pid, proc.command);
 
     // A child that fails to spawn emits 'error', and an 'error' with no listener
     // is thrown as an uncaught exception that takes the whole CLI down. 'close'
@@ -496,6 +508,7 @@ export class ProcessManager {
     child.on("close", (code) => {
       proc.exitCode = code ?? 1;
       this.children.delete(id);
+      if (!this.foregroundPids.has(pid)) this.registry?.remove(pid);
       this.disposeWatcher(id);
       // Refresh unconditionally: the gate needs a final size even when no
       // notification queue is wired and notifyExit is a no-op.
@@ -1080,6 +1093,37 @@ export class ProcessManager {
     return Array.from(this.processes.values());
   }
 
+  /** PIDs of foreground agent commands running right now (bash tool). */
+  private foregroundPids = new Set<number>();
+
+  /** Record a foreground command's PID so resource views and cleanup see it. */
+  trackForeground(pid: number | undefined, command = "(foreground command)"): void {
+    if (!pid || pid <= 0) return;
+    this.foregroundPids.add(pid);
+    this.registry?.add(pid, command);
+  }
+
+  /** The foreground command ended (or was adopted as a background process). */
+  untrackForeground(pid: number | undefined): void {
+    if (!pid || !this.foregroundPids.delete(pid)) return;
+    // Adopted as a background process: that record now owns the registry entry.
+    const adopted = [...this.processes.values()].some((p) => p.pid === pid && p.exitCode === null);
+    if (!adopted) this.registry?.remove(pid);
+  }
+
+  /**
+   * Root PIDs of every live command this session started: running background
+   * processes plus foreground commands. Each is a process-group leader
+   * (spawned detached), so its tree covers everything the command launched.
+   */
+  allPids(): number[] {
+    const pids = new Set<number>(this.foregroundPids);
+    for (const proc of this.processes.values()) {
+      if (proc.exitCode === null && proc.pid > 0) pids.add(proc.pid);
+    }
+    return [...pids];
+  }
+
   shutdownAll(): void {
     for (const [id, proc] of this.processes) {
       if (this.children.has(id)) {
@@ -1087,8 +1131,16 @@ export class ProcessManager {
         stopProcessTree(proc.pid, this.ops);
         proc.exitCode = proc.exitCode ?? 1;
         this.children.delete(id);
+        this.registry?.remove(proc.pid);
       }
       this.disposeWatcher(id);
     }
+    // Foreground commands are process-group leaders too: a session torn down
+    // mid-command would otherwise leave them running with nobody to stop them.
+    for (const pid of this.foregroundPids) {
+      stopProcessTree(pid, this.ops);
+      this.registry?.remove(pid);
+    }
+    this.foregroundPids.clear();
   }
 }

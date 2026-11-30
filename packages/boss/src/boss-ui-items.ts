@@ -71,6 +71,7 @@ export interface BossWorkerEventItem {
   kind: "worker_event";
   id: string;
   project: string;
+  cwd: string;
   status: WorkerStatus;
   finalText: string;
   toolsUsed: { name: string; ok: boolean }[];

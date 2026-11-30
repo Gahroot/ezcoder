@@ -113,3 +113,20 @@ describe("resolveStartOrFallback", () => {
     expect(res.model).toBe("mimo-v2.6-pro-ultraspeed");
   });
 });
+
+describe("Hugging Face as the only login", () => {
+  it("starts both CLI and desktop with the Hugging Face default", async () => {
+    const { resolveActiveProvider } = await import("./resolve-start.js");
+    const { ALL_PROVIDERS } = await import("../app-sidecar/app-settings.js");
+    const lookup = auth("huggingface");
+    const expected = { provider: "huggingface", model: getDefaultModel("huggingface").id };
+    expect(await resolveActiveProvider(lookup, "anthropic", undefined)).toEqual({
+      ...expected,
+      loggedInProviders: ["huggingface"],
+    });
+    expect(await resolveStartOrFallback(lookup, ALL_PROVIDERS, "anthropic", undefined)).toEqual({
+      ...expected,
+      loggedIn: true,
+    });
+  });
+});

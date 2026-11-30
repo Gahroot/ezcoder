@@ -6,7 +6,6 @@ import {
   getSettings,
   listSessions,
   selectWorkspace,
-  waitForReady,
   type ChatAgentId,
   type RecentSession,
 } from "./agent";
@@ -18,6 +17,7 @@ import { RadioButton } from "./RadioButton";
 import { WindowLayoutButton } from "./WindowLayoutButton";
 import { MetalButton } from "./MetalButton";
 import { useWindowFocused } from "./useWindowFocused";
+import { AgentStartError, retryAgentStart, waitForPickerAgent } from "./window-session-recovery";
 
 interface Props {
   onChosen: (cwd: string) => void;
@@ -58,6 +58,7 @@ export function ChatPicker({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [startFailed, setStartFailed] = useState(false);
   // Bumped by "Try again" to re-run the session load.
   const [reloadNonce, setReloadNonce] = useState(0);
   // Opening a chat failed; shown above the list so the click isn't silent.
@@ -83,6 +84,7 @@ export function ChatPicker({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setStartFailed(false);
     void getSettings()
       .then(async (settings) => {
         const projects = settings?.projectsRoot.trim() ?? "";
@@ -90,7 +92,7 @@ export function ChatPicker({
         const root =
           mode === "motion" ? motionWorkspacePath(projects) : chatWorkspacePath(projects);
         if (!cancelled) setProjectsRoot(root);
-        await waitForReady();
+        await waitForPickerAgent();
         return listSessions(root, mode === "motion" ? "motion" : "all");
       })
       .then((recent) => {
@@ -98,6 +100,7 @@ export function ChatPicker({
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
+          setStartFailed(reason instanceof AgentStartError);
           setError(reason instanceof Error ? reason.message : copy.loadError);
         }
       })
@@ -157,7 +160,13 @@ export function ChatPicker({
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                onClick={() => setReloadNonce((n) => n + 1)}
+                onClick={() => {
+                  const reload = () => setReloadNonce((n) => n + 1);
+                  if (startFailed) {
+                    setLoading(true);
+                    void retryAgentStart(reload);
+                  } else reload();
+                }}
               >
                 Try again
               </button>

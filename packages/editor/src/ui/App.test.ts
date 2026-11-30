@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAgentError, parseModelSelection } from "./App.js";
+import { composeStatusLabel, formatAgentError, parseModelSelection } from "./App.js";
 
 describe("parseModelSelection", () => {
   it("parses shared ModelSelector provider:model values", () => {
@@ -24,5 +24,25 @@ describe("formatAgentError", () => {
   it("turns run errors into recoverable UI text", () => {
     expect(formatAgentError(new Error("permission_error"))).toContain("Agent request failed");
     expect(formatAgentError(new Error("permission_error"))).toContain("/model");
+  });
+});
+
+describe("editor host status", () => {
+  const host = { name: "resolve", displayName: "DaVinci Resolve", available: true };
+  it("distinguishes file-only, process detection, and a verified timeline", () => {
+    expect(composeStatusLabel({ ...host, name: "none" }, null)).toMatch(/file-only/i);
+    expect(composeStatusLabel({ ...host, available: false }, null)).toMatch(
+      /file-only.*scripting unavailable/i,
+    );
+    expect(composeStatusLabel(host, null)).toContain("No verified timeline");
+    expect(
+      composeStatusLabel(host, {
+        name: "Rough cut",
+        fps: 24,
+        durationFrames: 48,
+        clips: 1,
+        markers: 0,
+      }),
+    ).toContain("Rough cut (24 · 2s · 1 clip)");
   });
 });

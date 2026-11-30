@@ -93,7 +93,12 @@ export function loadBackends(
   nodeDeps?: Partial<NodeBackendDeps>,
   cloud: CloudBackendOptions = {},
   opts: { fleetDir?: string } = {},
-): { backends: ValidationBackend[]; maxConcurrent?: number; problems: string[] } {
+): {
+  backends: ValidationBackend[];
+  maxConcurrent?: number;
+  problems: string[];
+  refreshFleet(): void;
+} {
   const file = readBackendsFile(dir);
   const problems: string[] = [];
   const backends: ValidationBackend[] = [
@@ -128,10 +133,17 @@ export function loadBackends(
   }
   // Every paired node, unless an explicit node entry already took the "fleet" id.
   // On by default once a node is paired; `"fleetNodes": false` turns it off.
-  const useFleet = file.fleetNodes ?? fleetNodesPaired(opts.fleetDir ?? siblingFleetDir(dir));
-  if (useFleet && !backends.some((b) => b.id === "fleet")) {
-    backends.push(new NodeBackend({ kind: "node", id: "fleet" }, nodeDeps));
+  const explicitFleet = backends.some((b) => b.id === "fleet");
+  const fleetDir = opts.fleetDir ?? siblingFleetDir(dir);
+  const fleet = new NodeBackend({ kind: "node", id: "fleet" }, nodeDeps);
+  function refreshFleet(settings = readBackendsFile(dir)): void {
+    if (explicitFleet) return;
+    const useFleet = settings.fleetNodes ?? fleetNodesPaired(fleetDir);
+    const index = backends.indexOf(fleet);
+    if (useFleet && index < 0) backends.push(fleet);
+    if (!useFleet && index >= 0) backends.splice(index, 1);
   }
+  refreshFleet(file);
   // Zero config: cloud overflow whenever the user is signed in (checked lazily).
   const cloudSettings = cloud.settings ?? readCloudSettings();
   if (file.cloud !== false && cloudValidationEnabled(cloudSettings)) {
@@ -152,6 +164,7 @@ export function loadBackends(
     backends,
     ...(file.maxConcurrent !== undefined ? { maxConcurrent: Math.max(1, file.maxConcurrent) } : {}),
     problems,
+    refreshFleet,
   };
 }
 

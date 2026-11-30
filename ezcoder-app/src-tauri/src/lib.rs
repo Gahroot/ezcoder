@@ -176,6 +176,7 @@ pub fn run() {
             commands::agent::agent_keep_awake_get,
             commands::agent::agent_keep_awake_set,
             commands::agent::agent_usage,
+            commands::agent_admin::agent_resources,
             commands::agent::agent_prompt,
             commands::agent::agent_cancel,
             commands::agent::agent_nolan_prompt,

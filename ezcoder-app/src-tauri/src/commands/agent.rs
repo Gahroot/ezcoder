@@ -404,32 +404,35 @@ pub(crate) async fn agent_auth_oauth_start(
     webview: WebviewWindow,
     client: State<'_, reqwest::Client>,
     provider: String,
+    attempt_id: String,
 ) -> Result<serde_json::Value, String> {
     let port = port_for(&webview).ok_or("daemon not ready")?;
     let ez_sid = session_for(&webview).ok_or("session not ready")?;
     let res = client
         .post(format!("{}/auth/oauth/start", sidecar_base(port)))
         .header("x-ez-session", &ez_sid)
-        .json(&serde_json::json!({ "provider": provider }))
+        .json(&serde_json::json!({ "provider": provider, "attemptId": attempt_id }))
         .send()
         .await
         .map_err(|e| e.to_string())?;
     sidecar_json(res).await
 }
 
-/// Proxy: submit a pasted OAuth code to an in-flight login.
+/// Proxy: submit a pasted OAuth code or cancel the matching Anthropic attempt.
 #[tauri::command]
 pub(crate) async fn agent_auth_oauth_code(
     webview: WebviewWindow,
     client: State<'_, reqwest::Client>,
-    code: String,
+    attempt_id: String,
+    code: Option<String>,
+    cancel: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let port = port_for(&webview).ok_or("daemon not ready")?;
     let ez_sid = session_for(&webview).ok_or("session not ready")?;
     let res = client
         .post(format!("{}/auth/oauth/code", sidecar_base(port)))
         .header("x-ez-session", &ez_sid)
-        .json(&serde_json::json!({ "code": code }))
+        .json(&serde_json::json!({ "attemptId": attempt_id, "code": code, "cancel": cancel }))
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -727,19 +730,22 @@ pub(crate) async fn agent_add_task(
     client: State<'_, reqwest::Client>,
     title: String,
     prompt: Option<String>,
+    request_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let port = port_for(&webview).ok_or("daemon not ready")?;
     let ez_sid = session_for(&webview).ok_or("session not ready")?;
     let res = client
         .post(format!("{}/tasks/add", sidecar_base(port)))
         .header("x-ez-session", &ez_sid)
-        .json(&serde_json::json!({ "title": title, "prompt": prompt }))
+        .json(&serde_json::json!({
+            "title": title,
+            "prompt": prompt,
+            "requestId": request_id,
+        }))
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    res.json::<serde_json::Value>()
-        .await
-        .map_err(|e| e.to_string())
+    sidecar_json(res).await
 }
 
 /// Proxy: update a task's `status`, `title`, and/or `prompt` by id. Any field

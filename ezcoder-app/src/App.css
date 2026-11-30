@@ -11500,6 +11500,58 @@ select {
 .title-usage-meter[aria-disabled="true"] {
   cursor: default;
 }
+
+/* Header chip: this window's session memory (MemoryChip.tsx). Pill like the
+   footer's task buttons, sized like the usage meter beside it. */
+.memory-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--sans);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--t-fast),
+    border-color var(--t-fast),
+    color var(--t-fast);
+}
+.memory-chip:hover,
+.memory-chip[data-open] {
+  background: var(--surface-1);
+  color: var(--text-secondary);
+}
+/* Under 15% of the machine's memory free. */
+.memory-chip.is-low {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+.memory-chip-icon {
+  flex: 0 0 auto;
+}
+.memory-menu {
+  width: 340px;
+}
+.memory-this {
+  color: var(--text-muted);
+}
+.memory-amount {
+  flex: none;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.pop-count.memory-low {
+  color: var(--warning);
+}
 .title-usage-window {
   /* Sized in characters so the longest label ("week") fits at any font size. */
   width: 4ch;

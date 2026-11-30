@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { Message } from "@prestyj/ai";
 import { createAutopilotRunner, type AutopilotRunnerContext } from "./autopilot-runner.js";
 import type { AskUserPrompt } from "../core/ask-user.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import path from "node:path";
+import { loadTasksSync, saveTasksSync, type TaskListItem } from "../core/task-store.js";
 
 const prompt: AskUserPrompt = {
   id: "ask-1",
@@ -100,4 +103,45 @@ describe("answerAskWithNolan", () => {
     await runner.answerAskWithNolan(prompt, () => true);
     expect(ctx.syncNolanAutoModel).toHaveBeenCalledWith("anthropic", "m");
   });
+});
+
+describe("RF-029 task runner", () => {
+  it.each(["already complete", "completed during setup"])(
+    "does not redispatch a task %s",
+    async (when) => {
+      const cwd = await mkdtemp(path.join(process.cwd(), ".task-runner-"));
+      vi.stubEnv("EZCODER_TASKS_BASE", path.join(cwd, "tasks"));
+      try {
+        const finished: TaskListItem = {
+          id: "completed-task",
+          title: "Finished",
+          prompt: "Finished",
+          status: "done",
+          result: { outcome: "completed", answer: "Keep this result" },
+          createdAt: "2024-01-01T00:00:00.000Z",
+        };
+        const alreadyDone = when === "already complete";
+        saveTasksSync(cwd, [alreadyDone ? finished : { ...finished, status: "pending" }]);
+        const newSession = vi.fn(async () => {
+          saveTasksSync(cwd, [finished]);
+        });
+        const runAgent = vi.fn();
+        const broadcast = vi.fn();
+        const runner = createAutopilotRunner({
+          cwd,
+          session: { newSession },
+          runAgent,
+          broadcast,
+        } as unknown as AutopilotRunnerContext);
+        expect(await runner.runTaskById("completed")).toBe(false);
+        expect(newSession).toHaveBeenCalledTimes(alreadyDone ? 0 : 1);
+        expect(runAgent).not.toHaveBeenCalled();
+        expect(broadcast).not.toHaveBeenCalled();
+        expect(loadTasksSync(cwd)).toEqual([finished]);
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(cwd, { recursive: true, force: true });
+      }
+    },
+  );
 });

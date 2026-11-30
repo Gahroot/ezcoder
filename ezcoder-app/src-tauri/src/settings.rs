@@ -131,6 +131,7 @@ pub(crate) fn app_settings_save(projects_root: String) -> Result<serde_json::Val
     if trimmed.is_empty() {
         return Err("projectsRoot is required".to_string());
     }
+    std::fs::create_dir_all(trimmed).map_err(|e| format!("Cannot create {trimmed}: {e}"))?;
     // Merge so a previously-chosen targetMonitor isn't wiped by saving the folder.
     write_app_settings(serde_json::json!({ "projectsRoot": trimmed }))?;
     Ok(serde_json::json!({ "projectsRoot": trimmed }))

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import {
   getSettings,
   importTranscript,
-  listProjects,
+  listProjectDiscovery,
   listSessions,
   selectProject,
   projectOpenWindows,
@@ -13,6 +13,7 @@ import {
   removeWorktree,
   setProjectHidden,
   waitForReady,
+  retryWindowSession,
   type DiscoveredProject,
   type RecentSession,
 } from "./agent";
@@ -23,7 +24,7 @@ vi.mock("./agent", () => ({
   focusWindowByOffset: vi.fn(),
   getSettings: vi.fn(),
   importTranscript: vi.fn(),
-  listProjects: vi.fn(),
+  listProjectDiscovery: vi.fn(),
   listSessions: vi.fn(),
   selectProject: vi.fn(),
   projectOpenWindows: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("./agent", () => ({
   removeWorktree: vi.fn(),
   setProjectHidden: vi.fn(),
   waitForReady: vi.fn(),
+  retryWindowSession: vi.fn(),
 }));
 vi.mock("./RadioButton", () => ({ RadioButton: () => <button>Radio</button> }));
 vi.mock("./WindowLayoutButton", () => ({ WindowLayoutButton: () => <button>Windows</button> }));
@@ -39,7 +41,7 @@ vi.mock("./NewProjectModal", () => ({ NewProjectModal: () => null }));
 
 const getSettingsMock = vi.mocked(getSettings);
 const importTranscriptMock = vi.mocked(importTranscript);
-const listProjectsMock = vi.mocked(listProjects);
+const listProjectDiscoveryMock = vi.mocked(listProjectDiscovery);
 const listSessionsMock = vi.mocked(listSessions);
 const selectProjectMock = vi.mocked(selectProject);
 const projectOpenWindowsMock = vi.mocked(projectOpenWindows);
@@ -77,7 +79,7 @@ const FOREIGN_SESSION: RecentSession = {
 async function renderSessionList(sessions: RecentSession[]): Promise<void> {
   getSettingsMock.mockResolvedValue({ projectsRoot: "/Users/dev", configured: true });
   waitForReadyMock.mockResolvedValue();
-  listProjectsMock.mockResolvedValue([PROJECT]);
+  listProjectDiscoveryMock.mockResolvedValue({ projects: [PROJECT], unreadableRoots: [] });
   listSessionsMock.mockResolvedValue(sessions);
   selectProjectMock.mockResolvedValue();
   // No other window holds this project, so opening proceeds without a prompt.
@@ -109,7 +111,7 @@ const OTHER_PROJECT: DiscoveredProject = {
 async function renderProjectList(projects: DiscoveredProject[]): Promise<void> {
   getSettingsMock.mockResolvedValue({ projectsRoot: "/Users/dev", configured: true });
   waitForReadyMock.mockResolvedValue();
-  listProjectsMock.mockResolvedValue(projects);
+  listProjectDiscoveryMock.mockResolvedValue({ projects, unreadableRoots: [] });
 
   render(<ProjectPicker onChosen={vi.fn()} />);
   await screen.findByText(projects[0]!.name);
@@ -143,10 +145,51 @@ describe("ProjectPicker hide", () => {
 });
 
 describe("ProjectPicker load failures", () => {
+  it("restarts a failed window session before reloading", async () => {
+    getSettingsMock.mockResolvedValue({ projectsRoot: "/work", configured: true });
+    waitForReadyMock.mockRejectedValueOnce(new Error("Agent start failed")).mockResolvedValue();
+    listProjectDiscoveryMock.mockResolvedValue({ projects: [PROJECT], unreadableRoots: [] });
+    const result = PROJECT.name;
+    const reads = listProjectDiscoveryMock;
+    let finishRestart!: () => void;
+    vi.mocked(retryWindowSession).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRestart = resolve;
+        }),
+    );
+
+    render(<ProjectPicker onChosen={vi.fn()} />);
+    expect(await screen.findByText("Agent start failed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retryWindowSession).toHaveBeenCalledTimes(1);
+    expect(reads).not.toHaveBeenCalled();
+    finishRestart();
+    expect(await screen.findByText(result)).toBeTruthy();
+  });
+
+  it("keeps readable projects beside the failing path and retries", async () => {
+    getSettingsMock.mockResolvedValue({ projectsRoot: "/work", configured: true });
+    waitForReadyMock.mockResolvedValue();
+    listProjectDiscoveryMock
+      .mockResolvedValueOnce({ projects: [PROJECT], unreadableRoots: ["/unreadable"] })
+      .mockResolvedValue({ projects: [], unreadableRoots: [] });
+    render(<ProjectPicker onChosen={vi.fn()} />);
+    expect(await screen.findByText(/Couldn't read project folders: \/unreadable/)).toBeTruthy();
+    expect(screen.getByText(PROJECT.name)).toBeTruthy();
+    expect(screen.queryByText("No projects yet.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Choose folder" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No projects yet.")).toBeTruthy();
+    expect(retryWindowSession).not.toHaveBeenCalled();
+  });
+
   it("says the project list failed to load and retries, not 'No projects yet'", async () => {
     getSettingsMock.mockResolvedValue({ projectsRoot: "/Users/dev", configured: true });
     waitForReadyMock.mockResolvedValue();
-    listProjectsMock.mockRejectedValueOnce(new Error("daemon down")).mockResolvedValue([PROJECT]);
+    listProjectDiscoveryMock
+      .mockRejectedValueOnce(new Error("daemon down"))
+      .mockResolvedValue({ projects: [PROJECT], unreadableRoots: [] });
 
     render(<ProjectPicker onChosen={vi.fn()} />);
 
@@ -162,7 +205,7 @@ describe("ProjectPicker load failures", () => {
   it("says a project's sessions failed to load instead of an endless skeleton", async () => {
     getSettingsMock.mockResolvedValue({ projectsRoot: "/Users/dev", configured: true });
     waitForReadyMock.mockResolvedValue();
-    listProjectsMock.mockResolvedValue([PROJECT]);
+    listProjectDiscoveryMock.mockResolvedValue({ projects: [PROJECT], unreadableRoots: [] });
     listSessionsMock.mockRejectedValueOnce(new Error("daemon down"));
 
     render(<ProjectPicker onChosen={vi.fn()} initialProjectPath={PROJECT.path} />);

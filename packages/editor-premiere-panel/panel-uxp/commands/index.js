@@ -336,43 +336,60 @@ async function import_timeline(params) {
 async function insert_clip_on_track(params) {
   const { project, sequence } = await getActiveSequence();
   const trackIndex = Math.max(1, params.track || 1) - 1;
+  // Match the ExtendScript bridge: mediaKind selects the track family and
+  // existing callers that omit it still target video.
+  const audio = String(params.mediaKind || "video").toLowerCase() === TRACK_TYPE.AUDIO;
+  const trackKind = audio ? TRACK_TYPE.AUDIO : TRACK_TYPE.VIDEO;
+  const trackLabel = (audio ? "A" : "V") + (trackIndex + 1);
+  const count = audio ? await sequence.getAudioTrackCount() : await sequence.getVideoTrackCount();
+  const missingTrack = `${audio ? "Audio" : "Video"} track ${trackLabel} does not exist on active sequence.`;
+  if (trackIndex >= count) throw new Error(missingTrack);
+  const track = audio
+    ? await sequence.getAudioTrack(trackIndex)
+    : await sequence.getVideoTrack(trackIndex);
+  if (!track) throw new Error(missingTrack);
 
-  await ppro.Project.importFiles(project, [params.mediaPath], { addToActiveSequence: false });
+  const root = await project.getRootItem();
+  if (!(await project.importFiles([params.mediaPath], true, root, false))) {
+    throw new Error("Could not import media: " + params.mediaPath);
+  }
   const item = await findProjectItemByName(project, basename(params.mediaPath));
   if (!item) throw new Error("Imported item not found: " + params.mediaPath);
 
-  const track = await sequence.getVideoTrack(trackIndex);
-  if (!track) throw new Error("Video track " + (trackIndex + 1) + " does not exist.");
-
   const recordTicks = await framesToTicks(params.recordFrame || 0, sequence);
+  const editor = await ppro.SequenceEditor.getEditor(sequence);
+  const tickTime = ppro.TickTime.createWithTicks(String(recordTicks));
 
-  withTransaction(project, () => {
-    const tickTime = ppro.TickTime.createWithTicks(String(recordTicks));
-    return [track.createInsertProjectItemAction(item, tickTime)];
-  });
+  withTransaction(project, () => [
+    // UXP takes separate video/audio indices. An audio-only SFX has no video
+    // component; pass the requested index only as its audio destination.
+    editor.createInsertProjectItemAction(
+      item,
+      tickTime,
+      audio ? 0 : trackIndex,
+      audio ? trackIndex : 0,
+      true, // limit shifts to the input tracks
+    ),
+  ]);
 
   const clips = await track.getTrackItems(1, false);
-  // Find the clip that starts at recordTicks (close enough \u2014 it's the one we just inserted).
-  let inserted = clips[clips.length - 1];
-  for (const c of clips) {
-    const t = parseInt((await c.getStartTime()).ticks, 10);
-    if (Math.abs(t - recordTicks) <= 1) {
-      inserted = c;
-      break;
-    }
+  for (let i = clips.length - 1; i >= 0; i--) {
+    const inserted = clips[i];
+    const startTicks = parseInt((await inserted.getStartTime()).ticks, 10);
+    if (Math.abs(startTicks - recordTicks) > 1) continue;
+    const projectItem = await inserted.getProjectItem();
+    if (!projectItem || projectItem.name !== item.name) continue;
+    const endTicks = parseInt((await inserted.getEndTime()).ticks, 10);
+    return {
+      id: projectItem.name + ":" + trackIndex + ":" + i,
+      track: trackIndex + 1,
+      trackKind,
+      startFrame: await ticksToFrames(startTicks, sequence),
+      endFrame: await ticksToFrames(endTicks, sequence),
+      name: projectItem.name,
+    };
   }
-  const startTicks = parseInt((await inserted.getStartTime()).ticks, 10);
-  const endTicks = parseInt((await inserted.getEndTime()).ticks, 10);
-  const projectItem = await inserted.getProjectItem();
-
-  return {
-    id: (projectItem ? projectItem.name : "clip") + ":" + trackIndex + ":" + (clips.length - 1),
-    track: trackIndex + 1,
-    trackKind: "video",
-    startFrame: await ticksToFrames(startTicks, sequence),
-    endFrame: await ticksToFrames(endTicks, sequence),
-    name: projectItem ? projectItem.name : params.mediaPath,
-  };
+  throw new Error(`Inserted clip not found on ${trackLabel} at frame ${params.recordFrame || 0}.`);
 }
 
 // ── Dispatcher ──────────────────────────────────────────────

@@ -774,3 +774,19 @@ pub(crate) fn urlencoding(s: &str) -> String {
     }
     out
 }
+
+/// Proxy: memory per window session (header chip). Daemon-level: lists every
+/// session; the window's own session id marks which one is "this window".
+#[tauri::command]
+pub(crate) async fn agent_resources(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let mut req = client.get(format!("{}/resources", sidecar_base(port)));
+    if let Some(ez_sid) = session_for(&webview) {
+        req = req.header("x-ez-session", ez_sid);
+    }
+    let res = req.send().await.map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}

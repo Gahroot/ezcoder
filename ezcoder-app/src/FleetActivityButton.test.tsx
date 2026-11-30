@@ -36,11 +36,11 @@ const ACTIVITY: FleetActivity = {
     },
     {
       id: "fj3",
-      name: "old",
+      name: "recent test",
       kind: "test",
       state: "passed",
       node: "gpu-box",
-      updatedAt: "2026-11-27T09:00:00.000Z",
+      updatedAt: "2026-11-27T09:55:00.000Z",
     },
   ],
   services: [
@@ -57,20 +57,44 @@ const ACTIVITY: FleetActivity = {
 };
 
 describe("FleetActivityButton", () => {
-  it("is hidden while nothing runs on other machines", () => {
-    render(<FleetActivityButton activity={{ jobs: [ACTIVITY.jobs[2]!], services: [] }} />);
+  it("is hidden without live work or recent completions", () => {
+    render(<FleetActivityButton activity={{ jobs: [], services: [] }} />);
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("lists live jobs and services with their state and machine", () => {
+  it("lists recent completions without including them in the live count", () => {
     render(<FleetActivityButton activity={ACTIVITY} />);
     fireEvent.click(screen.getByRole("button", { name: "3 on other machines" }));
     const dialog = screen.getByRole("dialog", { name: "On other machines" });
-    expect(dialog.textContent).toContain("2 jobs \u00b7 1 service");
+    expect(dialog.textContent).toContain("3 live \u00b7 1 recent");
     expect(dialog.textContent).toContain("Running on gpu-box");
     expect(dialog.textContent).toContain("Waiting for a machine");
-    expect(dialog.textContent).not.toContain("old");
+    expect(dialog.textContent).toContain("Passed on gpu-box");
     expect(dialog.textContent).not.toContain("gone");
+  });
+
+  it("keeps the last job and its log accessible when it finishes", async () => {
+    const job = ACTIVITY.jobs[0]!;
+    const { rerender } = render(<FleetActivityButton activity={{ jobs: [job], services: [] }} />);
+    fireEvent.click(screen.getByRole("button", { name: "1 on other machines" }));
+
+    rerender(
+      <FleetActivityButton activity={{ jobs: [{ ...job, state: "failed" }], services: [] }} />,
+    );
+    expect(screen.getByRole("button", { name: "Recent fleet results" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "On other machines" }).textContent).toContain(
+      "0 live \u00b7 1 recent",
+    );
+    expect(screen.getByText("Failed on gpu-box")).toBeTruthy();
+    logMock.mockResolvedValueOnce("test failed");
+    fireEvent.click(screen.getByRole("button", { name: "View log of e2e" }));
+    expect((await screen.findByLabelText("Log")).textContent).toBe("test failed");
+    expect(logMock).toHaveBeenLastCalledWith("job", job.id, 200);
+
+    // The backend ages the job out, but an already open log stays visible.
+    rerender(<FleetActivityButton activity={{ jobs: [], services: [] }} />);
+    expect(screen.queryByRole("button", { name: "Recent fleet results" })).toBeNull();
+    expect(screen.getByLabelText("Log").textContent).toBe("test failed");
   });
 
   it("opens the last lines of a job's or service's log", async () => {

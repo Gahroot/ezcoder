@@ -13,6 +13,7 @@ import {
 import { fleetInFlightByNode } from "../fleet/node-load.js";
 import type { JobRequest, JobStatus, NodeInfo } from "../fleet/protocol.js";
 import { defaultFleetDir } from "../fleet/store.js";
+import { validateSubdir } from "./scope.js";
 import type {
   BackendHealth,
   BackendPollResult,
@@ -144,17 +145,22 @@ export class NodeBackend implements ValidationBackend {
     );
   }
 
-  async dispatch(job: ValidationJob): Promise<{ runId?: string; url?: string }> {
+  async dispatch(job: ValidationJob): Promise<{ runId: string; runSubdir?: string }> {
     if (!job.repo) {
       throw new Error("project has no GitHub repo (origin remote); nodes clone the commit from it");
     }
+    const subdir = job.subdir === undefined ? undefined : validateSubdir(job.subdir);
     const node = await this.nodeFor(job);
     const resources: Resources | undefined = job.resources;
     const req: JobRequest = {
       id: job.id,
       kind: "validate",
       project: job.repo,
-      source: { git: githubCloneUrl(job.repo), sha: job.sha },
+      source: {
+        git: githubCloneUrl(job.repo),
+        sha: job.sha,
+        ...(subdir ? { subdir } : {}),
+      },
       command: job.command,
       timeoutMinutes: job.timeoutMinutes,
       ...(resources && { resources }),
@@ -163,7 +169,7 @@ export class NodeBackend implements ValidationBackend {
     await client.submitJob(req);
     // Slots changed: don't place the next job on stale info.
     clearNodeInfoCache(node);
-    return { runId: `${node}:${job.id}` };
+    return { runId: `${node}:${job.id}`, ...(subdir ? { runSubdir: subdir } : {}) };
   }
 
   async poll(job: ValidationJob): Promise<BackendPollResult> {

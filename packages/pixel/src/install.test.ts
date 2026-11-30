@@ -204,14 +204,12 @@ describe("writeProjectsMapping", () => {
       proj_b: { name: "beta", path: "/b" },
     });
   });
-  it("recovers from corrupt JSON by overwriting", () => {
+  it("does not overwrite a corrupt registry", () => {
     const path = join(dir, ".ezcoder", "projects.json");
     writeProjectsMapping(path, "proj_a", "alpha", "/a");
     writeFileSync(path, "{ not json", "utf8");
-    writeProjectsMapping(path, "proj_b", "beta", "/b");
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
-      proj_b: { name: "beta", path: "/b" },
-    });
+    expect(() => writeProjectsMapping(path, "proj_b", "beta", "/b")).toThrow(/not overwritten/);
+    expect(readFileSync(path, "utf8")).toBe("{ not json");
   });
 });
 
@@ -984,6 +982,35 @@ export default function RootLayout({
     }
   });
 
+  it("registers a custom backend and keeps using it for future installs", async () => {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "custom-backend" }));
+    const { home, cleanup } = setupHome();
+    try {
+      const ingestUrl = "https://pixel.example.test";
+      const calls: string[] = [];
+      const fetchFn: typeof fetch = async (url) => {
+        calls.push(String(url));
+        return Response.json(
+          { id: "proj_custom", key: "pk_custom", secret: "fixture" },
+          { status: 201 },
+        );
+      };
+      const opts = { cwd: dir, homeDir: home, skipPackageInstall: true, fetchFn };
+      const first = await install({ ...opts, ingestUrl: ingestUrl + "/" });
+      expect(JSON.parse(readFileSync(first.projectsJsonPath, "utf8"))).toMatchObject({
+        proj_custom: { ingestUrl, path: dir },
+      });
+      const next = await install(opts);
+      expect(next).toMatchObject({ ingestUrl, projectId: "proj_custom", reused: true });
+      await expect(install({ ...opts, ingestUrl: "https://wrong.test" })).rejects.toThrow(
+        /registration was not changed/,
+      );
+      expect(calls).toEqual([`${ingestUrl}/api/projects`]);
+    } finally {
+      cleanup();
+    }
+  });
+
   it("findMappingByPath prefers an entry with a secret over a legacy entry at the same path", async () => {
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "myapp" }));
     const { home, cleanup } = setupHome();
@@ -999,6 +1026,7 @@ export default function RootLayout({
             name: "myapp",
             path: dir,
             secret: "sk_live_existing_secret_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ingestUrl: "https://pixel.example.test",
           },
         }),
       );
@@ -1018,6 +1046,7 @@ export default function RootLayout({
       expect(createCalls).toBe(0); // No new project minted.
       expect(result.reused).toBe(true);
       expect(result.projectId).toBe("proj_real");
+      expect(result.ingestUrl).toBe("https://pixel.example.test");
       expect(result.projectSecret).toContain("existing_secret");
     } finally {
       cleanup();
@@ -1334,4 +1363,22 @@ describe("findFirstJsxElementByName", () => {
     const ast = parseLayout(layout);
     expect(findFirstJsxElementByName(ast, "body")).toBeNull();
   });
+});
+
+it("leaves an unknown Node entry untouched and explains relative imports", async () => {
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+  mkdirSync(join(dir, "src"));
+  const entry = join(dir, "src/bootstrap.mjs");
+  writeFileSync(entry, "export {};\n");
+  const result = await install({
+    cwd: dir,
+    homeDir: dir,
+    skipPackageInstall: true,
+    fetchFn: fakeFetch({ id: "proj_test", key: "pk_test" }),
+  });
+  expect(result.entryWiring.kind).toBe("no_entry_found");
+  expect(readFileSync(entry, "utf8")).toBe("export {};\n");
+  expect(result.warnings.join(" ")).toContain(
+    'from `src/bootstrap.mjs` use `import "../ez-pixel.init.mjs";`',
+  );
 });

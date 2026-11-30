@@ -62,6 +62,7 @@ export interface RenderAppConfig {
     string,
     { accessToken: string; accountId?: string; projectId?: string; baseUrl?: string }
   >;
+  initialPrompt?: string;
   initialHistory?: CompletedItem[];
   initialTurnMetrics?: TurnMetricPayload[];
   sessionsDir?: string;
@@ -75,6 +76,7 @@ export interface RenderAppConfig {
   planModeRef?: { current: boolean };
   goalModeRef?: { current: GoalMode };
   skills?: Skill[];
+  onNewSession?: (id: string, cwd: string) => void;
   checkpointStore?: CheckpointStore;
   initialOverlay?: "pixel";
   rebuildToolsForCwd?: (cwd: string) => Promise<AgentTool[]>;
@@ -116,6 +118,7 @@ export interface RuntimeState {
 type OverlayKind = "model" | "skills" | "plan" | "theme" | "pixel" | null;
 
 export interface SessionStore {
+  initialPrompt?: string;
   messages: Message[];
   history: CompletedItem[];
   turnMetrics?: TurnMetricPayload[];
@@ -425,6 +428,7 @@ export async function renderApp(config: RenderAppConfig): Promise<void> {
   // without losing the conversation.
   const sessionStore: SessionStore = {
     messages: config.messages,
+    initialPrompt: config.initialPrompt,
     history: config.initialHistory ?? [{ kind: "banner", id: "banner" }],
     turnMetrics: config.initialTurnMetrics ?? [],
     liveItems: [],
@@ -621,6 +625,7 @@ export async function renderApp(config: RenderAppConfig): Promise<void> {
             planModeRef: config.planModeRef,
             goalModeRef: config.goalModeRef,
             skills: config.skills,
+            onNewSession: config.onNewSession,
             checkpointStore: config.checkpointStore,
             initialOverlay: config.initialOverlay,
             rebuildToolsForCwd: config.rebuildToolsForCwd,

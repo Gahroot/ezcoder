@@ -1741,6 +1741,26 @@ describe("models_change", () => {
       ]);
     });
 
+    it("replays one card per question and collapses only the acknowledged question", () => {
+      const { hook, getItems } = setup();
+      const handle = hook.result.current.handleEvent;
+      const prompt = { id: "ask-1", questions: [question] };
+      act(() => {
+        handle(
+          ev("ready", { openAsks: [prompt.id], openAskPrompts: [{ prompt, deferred: false }] }),
+        );
+        handle(ev("ask_user", prompt));
+        handle(ev("ask_user_answered", { id: "ask-2", answers: { flag: "No" }, by: "user" }));
+      });
+      expect(getItems()).toEqual([expect.objectContaining({ kind: "ask", prompt })]);
+      act(() => {
+        handle(ev("ask_user_answered", { id: "ask-1", answers: { flag: "Yes" }, by: "user" }));
+      });
+      expect(getItems()).toEqual([
+        expect.objectContaining({ kind: "ask", prompt, sent: true, answers: { flag: "Yes" } }),
+      ]);
+    });
+
     it("drops a malformed frame instead of rendering an unanswerable band", () => {
       const { hook, getItems } = setup();
       act(() => {

@@ -1,13 +1,11 @@
-import { resolve as resolvePath } from "node:path";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 import { z } from "zod";
 import type { AgentTool } from "@prestyj/agent";
 import { compact, err, summarizeList } from "../core/format.js";
 import { checkFfmpeg, probeMedia, runFfmpeg } from "../core/media/ffmpeg.js";
-import {
-  keepRangesFromSilences,
-  parseSilenceDetect,
-  silencesToFrameRanges,
-} from "../core/silence.js";
+import { alignSilenceRange, keepRangesFromSilences, parseSilenceDetect } from "../core/silence.js";
 
 const DetectSilenceParams = z.object({
   input: z.string().describe("Media file (video or audio). ffmpeg reads the audio stream."),
@@ -29,8 +27,8 @@ const DetectSilenceParams = z.object({
     .boolean()
     .optional()
     .describe(
-      "If true (default), return KEEP ranges (the inverse) plus frame-aligned versions — " +
-        "feed straight into write_edl. If false, return raw silence ranges only.",
+      "If true (default), return frame-aligned KEEP ranges for write_edl (inline or by path). " +
+        "If false, return raw silence ranges only.",
     ),
   frameRate: z
     .number()
@@ -44,9 +42,10 @@ export function createDetectSilenceTool(cwd: string): AgentTool<typeof DetectSil
     name: "detect_silence",
     description:
       "Find silent regions in an audio/video file via ffmpeg silencedetect. " +
-      "Default returns KEEP ranges (the parts to keep, with optional padding) plus frame-aligned " +
-      "versions ready for write_edl. " +
-      "Workflow: probe_media → detect_silence → write_edl(events=keeps) → import_edl.",
+      "Default returns frame-aligned KEEP ranges (the parts to keep, with optional padding). " +
+      "For long lists, head/tail are previews only: pass keepRangesPath to write_edl as " +
+      "keepRanges.path to use every range. For inline events, map startFrame/endFrame to " +
+      "sourceInFrame/sourceOutFrame and supply reel/track. Then call import_edl.",
     parameters: DetectSilenceParams,
     async execute(
       {
@@ -101,25 +100,30 @@ export function createDetectSilenceTool(cwd: string): AgentTool<typeof DetectSil
       }
 
       const keeps = keepRangesFromSilences(silences, totalSec, paddingSec);
-      const keepFrames = silencesToFrameRanges(keeps, fps);
-
-      // Pair keep seconds with their frame-aligned versions for direct EDL use.
-      const events = keeps.map((k, i) => ({
-        startSec: k.startSec,
-        endSec: k.endSec,
-        startFrame: keepFrames[i]?.startFrame ?? 0,
-        endFrame: keepFrames[i]?.endFrame ?? 0,
-      }));
+      const events = keeps.flatMap((keep) => {
+        const frames = alignSilenceRange(keep, fps);
+        return frames ? [{ startSec: keep.startSec, endSec: keep.endSec, ...frames }] : [];
+      });
       const summary = summarizeList(events, 30);
-
-      return compact({
+      const stats = {
         totalSec,
         fps,
         silences: silences.length,
         keeps: summary.total,
         omitted: summary.omitted,
-        ...(summary.omitted > 0 ? { head: summary.head, tail: summary.tail } : { events }),
-      });
+      };
+      if (summary.omitted === 0) return compact({ ...stats, events });
+
+      try {
+        const keepRangesPath = join(mkdtempSync(join(tmpdir(), "ezeditor-silence-")), "keeps.json");
+        writeFileSync(keepRangesPath, JSON.stringify({ fps, events }), "utf8");
+        return compact({ ...stats, keepRangesPath, head: summary.head, tail: summary.tail });
+      } catch (e) {
+        return err(
+          `cannot save full keep ranges: ${(e as Error).message}`,
+          "check temp directory permissions and free space",
+        );
+      }
     },
   };
 }

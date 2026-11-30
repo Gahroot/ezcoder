@@ -86,9 +86,9 @@ export function FleetLogModal({
 }
 
 /**
- * Footer indicator for work running on other machines (D3): fleet jobs and
- * services of this project, live, each with its machine and a View log button.
- * Hidden while nothing runs there.
+ * Footer indicator for this project's live fleet activity and recent jobs.
+ * The sidecar already expires finished jobs; keep their results and log links
+ * visible until then, but don't count them as live work.
  */
 export function FleetActivityButton({
   activity: injected,
@@ -110,12 +110,14 @@ export function FleetActivityButton({
   const headingId = useId();
   const popoverId = useId();
 
-  const jobs = activity.jobs.filter(isLiveFleetJob);
+  const liveJobs = activity.jobs.filter(isLiveFleetJob);
+  const recentJobs = activity.jobs.filter((job) => !isLiveFleetJob(job));
   const services = activity.services.filter((s) => s.state === "starting" || s.state === "running");
-  const count = jobs.length + services.length;
+  const liveCount = liveJobs.length + services.length;
+  const visible = liveCount > 0 || recentJobs.length > 0;
   useEffect(() => {
-    if (count === 0) setOpen(false);
-  }, [count]);
+    if (!visible) setOpen(false);
+  }, [visible]);
 
   const row = (
     key: string,
@@ -143,9 +145,18 @@ export function FleetActivityButton({
     </li>
   );
 
+  const jobRow = (j: FleetActivityJob, index: number): React.ReactElement =>
+    row(
+      `job-${j.id}`,
+      j.name,
+      `${JOB_STATE[j.state] ?? j.state}${j.node ? ` on ${j.node}` : ""}`,
+      { kind: "job", id: j.id, name: j.name },
+      index,
+    );
+
   return (
     <>
-      {count > 0 && (
+      {visible && (
         <span className="bgtasks">
           <button
             ref={anchorRef}
@@ -158,13 +169,13 @@ export function FleetActivityButton({
             onClick={() => setOpen((o) => !o)}
           >
             <DesktopTowerIcon className="bgtasks-icon" size={13} weight="bold" aria-hidden="true" />
-            {count} on other machines
+            {liveCount > 0 ? `${liveCount} on other machines` : "Recent fleet results"}
           </button>
         </span>
       )}
       {createPortal(
         <FloatingSurface>
-          {open && count > 0 && (
+          {open && visible && (
             <div
               ref={popoverRef}
               id={popoverId}
@@ -179,9 +190,8 @@ export function FleetActivityButton({
                   On other machines
                 </h2>
                 <span className="pop-count">
-                  {jobs.length} job{jobs.length === 1 ? "" : "s"}
-                  {services.length > 0 &&
-                    ` \u00b7 ${services.length} service${services.length === 1 ? "" : "s"}`}
+                  {liveCount} live
+                  {recentJobs.length > 0 && ` \u00b7 ${recentJobs.length} recent`}
                 </span>
               </header>
               <div
@@ -192,24 +202,17 @@ export function FleetActivityButton({
                 onScroll={onScroll}
               >
                 <ul className="pop-list">
-                  {jobs.map((j, i) =>
-                    row(
-                      `job-${j.id}`,
-                      j.name,
-                      `${JOB_STATE[j.state] ?? j.state}${j.node ? ` on ${j.node}` : ""}`,
-                      { kind: "job", id: j.id, name: j.name },
-                      i,
-                    ),
-                  )}
+                  {liveJobs.map(jobRow)}
                   {services.map((s, i) =>
                     row(
                       `svc-${s.id}`,
                       s.name,
                       `${SERVICE_STATE[s.state] ?? s.state} on ${s.node}`,
                       { kind: "service", id: s.id, name: s.name },
-                      jobs.length + i,
+                      liveJobs.length + i,
                     ),
                   )}
+                  {recentJobs.map((j, i) => jobRow(j, liveCount + i))}
                 </ul>
               </div>
             </div>

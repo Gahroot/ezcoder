@@ -7,6 +7,7 @@ const ok = (body: unknown) =>
 describe("frame invoke shim", () => {
   it("allows only the commands the frame uses", () => {
     expect(Object.keys(FRAME_COMMANDS).sort()).toEqual([
+      "agent_ask_user",
       "agent_cancel",
       "agent_enhance_prompt",
       "agent_git_overview",
@@ -57,6 +58,26 @@ describe("frame invoke shim", () => {
       meta: { livePreview: { url: "u", element: null } },
     });
     expect(await frameInvoke("sidecar_port", {}, fetchImpl)).toBe(1);
+  });
+
+  it("sends question answers to the frame route without a caller-selected session", async () => {
+    const fetchImpl = ok({ ok: true });
+    await frameInvoke(
+      "agent_ask_user",
+      {
+        id: "ask-42",
+        action: "answer",
+        answers: { paths: ["src", "test"] },
+        session: "other",
+      },
+      fetchImpl,
+    );
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith("/api/ask/ask-42", {
+      method: "POST",
+      headers: { "x-ez-live": "1", "content-type": "application/json" },
+      body: JSON.stringify({ action: "answer", answers: { paths: ["src", "test"] } }),
+      credentials: "omit",
+    });
   });
 
   it("rejects with the server's message, like Tauri's string errors", async () => {

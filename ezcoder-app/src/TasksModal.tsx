@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { XIcon } from "@phosphor-icons/react";
 import { theme } from "./theme";
 import { Modal } from "./Modal";
@@ -22,7 +22,7 @@ interface Props {
   error?: boolean;
   /** Retry a failed/empty load. */
   onRetry?: () => void;
-  onAdd: (title: string, prompt: string) => void;
+  onAdd: (title: string, prompt: string, requestId: string) => Promise<void>;
   onUpdate: (
     id: string,
     patch: { status?: ProjectTask["status"]; title?: string; prompt?: string },
@@ -61,24 +61,45 @@ export function TasksModal({
   onDelete,
   onClose,
 }: Props): React.ReactElement {
-  const pending = tasks.filter((t) => t.status !== "done");
+  const pending = tasks.filter((t) => t.status === "pending");
   const hasPending = pending.length > 0;
   const isEmpty = tasks.length === 0;
 
+  const [answerId, setAnswerId] = useState<string | null>(null);
+  const selected = tasks.find((task) => task.id === answerId);
   const [adding, setAdding] = useState(false);
   const [addTitle, setAddTitle] = useState("");
   const [addPrompt, setAddPrompt] = useState("");
+  const [addPending, setAddPending] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const addRequest = useRef<{ id: string; title: string; prompt: string } | null>(null);
+  const addInFlight = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editPrompt, setEditPrompt] = useState("");
 
-  function submitAdd(): void {
+  async function submitAdd(): Promise<void> {
     const title = addTitle.trim();
-    if (!title) return;
-    onAdd(title, addPrompt.trim() || title);
-    setAddTitle("");
-    setAddPrompt("");
-    setAdding(false);
+    if (!title || addInFlight.current) return;
+    const prompt = addPrompt.trim() || title;
+    const last = addRequest.current;
+    const id = last?.title === title && last.prompt === prompt ? last.id : crypto.randomUUID();
+    addRequest.current = { id, title, prompt };
+    addInFlight.current = true;
+    setAddPending(true);
+    setAddError(null);
+    try {
+      await onAdd(title, prompt, id);
+      addRequest.current = null;
+      setAddTitle("");
+      setAddPrompt("");
+      setAdding(false);
+    } catch (error) {
+      setAddError(error instanceof Error ? error.message : String(error));
+    } finally {
+      addInFlight.current = false;
+      setAddPending(false);
+    }
   }
 
   function startEdit(task: ProjectTask): void {
@@ -97,8 +118,26 @@ export function TasksModal({
     setEditingId(null);
   }
 
+  if (selected?.result) {
+    return (
+      <Modal title={selected.title} onClose={() => setAnswerId(null)}>
+        <div style={{ whiteSpace: "pre-wrap", overflow: "auto" }}>
+          {selected.result.answer || "No answer was produced."}
+        </div>
+        <button className="btn btn-sm btn-ghost" onClick={() => setAnswerId(null)}>
+          Back to tasks
+        </button>
+      </Modal>
+    );
+  }
+
   return (
-    <Modal title="Tasks" onClose={onClose}>
+    <Modal
+      title="Tasks"
+      onClose={() => {
+        if (!addInFlight.current) onClose();
+      }}
+    >
       {isEmpty && loading ? (
         <div className="tasks-empty" style={{ color: theme.textMuted }}>
           Loading tasks…
@@ -172,8 +211,13 @@ export function TasksModal({
                       {task.title}
                     </span>
                     <span className="tasks-status" style={{ color: status.color }}>
-                      {status.label}
+                      {task.result?.outcome ?? status.label}
                     </span>
+                    {task.result?.answer && (
+                      <button className="btn btn-sm btn-ghost" onClick={() => setAnswerId(task.id)}>
+                        View answer
+                      </button>
+                    )}
                     <button
                       className="btn btn-sm btn-ghost tasks-edit-one"
                       title="Edit title / prompt"
@@ -204,59 +248,69 @@ export function TasksModal({
               })}
             </div>
           )}
-
-          {adding ? (
-            <div className="tasks-edit tasks-add">
-              <input
-                className="tasks-input"
-                value={addTitle}
-                placeholder="Task title"
-                autoFocus
-                onChange={(e) => setAddTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submitAdd();
-                }}
-              />
-              <textarea
-                className="tasks-textarea"
-                value={addPrompt}
-                placeholder="Prompt sent to the agent (defaults to the title)"
-                rows={3}
-                onChange={(e) => setAddPrompt(e.target.value)}
-              />
-              <div className="tasks-edit-actions">
-                <button
-                  className="btn btn-sm btn-primary"
-                  disabled={!addTitle.trim()}
-                  onClick={submitAdd}
-                >
-                  Add task
-                </button>
-                <button className="btn btn-sm btn-ghost" onClick={() => setAdding(false)}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="tasks-actions">
-              <button className="btn btn-sm btn-ghost" onClick={() => setAdding(true)}>
-                + Add task
-              </button>
-              <button
-                className="btn btn-sm btn-primary"
-                disabled={running || !hasPending}
-                title={
-                  hasPending
-                    ? "Run all pending tasks, one fresh session each"
-                    : "No pending tasks to run"
-                }
-                onClick={onRunAll}
-              >
-                {`Run all (${pending.length})`}
-              </button>
+        </>
+      )}
+      {adding ? (
+        <div className="tasks-edit tasks-add">
+          <input
+            className="tasks-input"
+            value={addTitle}
+            disabled={addPending}
+            placeholder="Task title"
+            autoFocus
+            onChange={(e) => setAddTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submitAdd();
+            }}
+          />
+          <textarea
+            className="tasks-textarea"
+            value={addPrompt}
+            disabled={addPending}
+            placeholder="Prompt sent to the agent (defaults to the title)"
+            rows={3}
+            onChange={(e) => setAddPrompt(e.target.value)}
+          />
+          {addError !== null && (
+            <div className="modal-error" role="alert">
+              Couldn't confirm the task was added: {addError} Your draft is still here.
             </div>
           )}
-        </>
+          <div className="tasks-edit-actions">
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={!addTitle.trim() || addPending}
+              onClick={() => void submitAdd()}
+            >
+              {addPending ? "Adding…" : addError !== null ? "Retry add" : "Add task"}
+            </button>
+            <button
+              className="btn btn-sm btn-ghost"
+              disabled={addPending}
+              onClick={() => setAdding(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="tasks-actions">
+          <button className="btn btn-sm btn-ghost" onClick={() => setAdding(true)}>
+            + Add task
+          </button>
+          <button
+            className="btn btn-sm btn-primary"
+            disabled={running || !hasPending}
+            title={
+              hasPending
+                ? "Run all pending tasks, one fresh session each"
+                : "No pending tasks to run"
+            }
+            onClick={onRunAll}
+          >
+            {`Run all (${pending.length})`}
+          </button>
+        </div>
       )}
     </Modal>
   );

@@ -36,6 +36,16 @@ describe.skipIf(process.platform === "win32")(
         expect(r.stdout).toContain("[dry-run] npm install -g @prestyj/cli@latest");
         expect(r.stdout).toContain("[dry-run] ezcoder node init --name box --labels gpu");
         expect(r.stdout).toContain("[dry-run] ezcoder node install");
+        if (name === "bootstrap-node-linux.sh") {
+          expect(r.stdout).toContain(
+            [
+              "[dry-run] ezcoder node install",
+              "[dry-run] systemctl --user daemon-reload",
+              "[dry-run] systemctl --user enable --now ezcoder-node",
+              "[dry-run] ezcoder node pair --code",
+            ].join("\n"),
+          );
+        }
       });
 
       it(`${name} rejects unknown options`, () => {

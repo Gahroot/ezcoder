@@ -1220,6 +1220,14 @@ export class SessionManager {
     return this.resolveCanonicalSession(sessionId);
   }
 
+  /** Inspect a physical checkpoint without loading messages or thawing an archive. */
+  async getSessionLocation(
+    sessionPath: string,
+  ): Promise<Pick<SessionSummary, "id" | "cwd"> | null> {
+    const summary = await this.readSessionSummary(sessionPath);
+    return summary ? { id: summary.id, cwd: summary.cwd } : null;
+  }
+
   private async storageDirectories(): Promise<string[]> {
     let entries;
     try {

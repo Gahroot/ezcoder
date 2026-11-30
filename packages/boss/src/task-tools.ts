@@ -18,12 +18,7 @@ export interface TaskToolDeps {
    * a worker prompt and update task state on completion. Mirrors the
    * fire-and-forget contract of plain prompt_worker.
    */
-  dispatchTaskByDescription: (
-    project: string,
-    description: string,
-    fresh: boolean,
-    taskId: string,
-  ) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  dispatchTaskById: (taskId: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
 }
 
 const addTaskParams = z.object({
@@ -74,7 +69,7 @@ function formatTask(t: BossTask): string {
 }
 
 export function createTaskTools(deps: TaskToolDeps): AgentTool[] {
-  const { workers, dispatchTaskByDescription } = deps;
+  const { workers, dispatchTaskById } = deps;
 
   const addTask: AgentTool<typeof addTaskParams> = {
     name: "add_task",
@@ -180,18 +175,10 @@ export function createTaskTools(deps: TaskToolDeps): AgentTool[] {
           skipped.push(`${project}: no pending tasks`);
           continue;
         }
-        await tasksStore.update(next.id, { status: "in_progress" });
-        const result = await dispatchTaskByDescription(
-          project,
-          next.description,
-          next.fresh === true,
-          next.id,
-        );
+        const result = await dispatchTaskById(next.id);
         if (result.ok) {
           dispatched.push(`${project}: [${next.id}] ${next.title}`);
         } else {
-          // Roll back to pending if dispatch failed.
-          await tasksStore.update(next.id, { status: "pending" });
           skipped.push(`${project}: ${result.reason}`);
         }
       }

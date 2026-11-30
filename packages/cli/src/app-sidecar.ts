@@ -65,7 +65,6 @@ import {
   dualAuthProvider,
   discoverLocalModels,
   findProbedModel,
-  isLocalModelId,
   formatLocalModelId,
   parseLocalModelId,
   probeEndpoint,
@@ -81,7 +80,6 @@ import {
 } from "./core/local-endpoint-store.js";
 import { loadOpenRouterCatalog } from "./core/openrouter-catalog-store.js";
 import { openCodeCatalogs } from "./core/opencode-catalog-store.js";
-import type { OAuthLoginCallbacks } from "./core/oauth/types.js";
 import {
   AUTH_PROVIDERS,
   authPriorityNote,
@@ -112,6 +110,7 @@ import { getSupportedThinkingLevels, isThinkingLevelSupported } from "./core/thi
 import { PROMPT_COMMANDS } from "./core/prompt-commands.js";
 import { loadTasksSync, pruneDoneTasksSync } from "./core/task-store.js";
 import { initLogger, log } from "./core/logger.js";
+import { sweepOrphanedProcesses } from "./core/process-registry.js";
 import { installTerminationHandlers } from "./core/shutdown.js";
 import { stopRadio } from "./core/radio.js";
 import { reapOrphanedRadioPlayers } from "./core/radio-players.js";
@@ -147,6 +146,7 @@ import { type ProgressManager, createProgressManager } from "./app-sidecar/progr
 import { type TrophyManager, createTrophyManager } from "./app-sidecar/trophy-manager.js";
 import { localTrophyDate } from "./core/trophies/engine.js";
 import { handleSessionRoutes } from "./app-sidecar/session-routes.js";
+import { chooseStartupLocalModel } from "./app-sidecar/local-model-selection.js";
 import { handleGoalRoutes } from "./app-sidecar/goal-routes.js";
 import { readGitState, resolveGitCwd } from "./app-sidecar/git-target.js";
 import {
@@ -167,8 +167,13 @@ import { handleHistoryRoutes } from "./app-sidecar/history-routes.js";
 import { handlePromptRoutes } from "./app-sidecar/prompt-routes.js";
 import { handleTaskRoutes } from "./app-sidecar/task-routes.js";
 import { handleFleetRoutes } from "./app-sidecar/fleet-routes.js";
+import { handleResourceRoutes } from "./app-sidecar/resource-routes.js";
 import { handleRunControlRoutes } from "./app-sidecar/run-control-routes.js";
-import { handleAuthRoutes } from "./app-sidecar/auth-routes.js";
+import {
+  cancelAnthropicOAuth,
+  handleAuthRoutes,
+  type OAuthAttempt,
+} from "./app-sidecar/auth-routes.js";
 import { handleIntegrationRoutes } from "./app-sidecar/integration-routes.js";
 import { handleMcpRoutes } from "./app-sidecar/mcp-routes.js";
 import { finishShellRun, handleShellRoutes } from "./app-sidecar/shell-routes.js";
@@ -283,6 +288,9 @@ async function main(): Promise<void> {
       pathReady = true;
     });
 
+  // Stop commands left running by an earlier daemon or CLI that crashed or was
+  // force-quit (dev servers, test runners, headless browsers). Fire-and-forget.
+  void sweepOrphanedProcesses();
   // Sweep recoverable full tool outputs (~/.ezcoder/tool-output/) older than 48h.
   // Fire-and-forget: cleanup must never delay or break startup.
   void cleanupToolOutputs().catch(() => {});
@@ -640,6 +648,9 @@ async function main(): Promise<void> {
       return;
     }
 
+    // Memory per window session (header chip): lists every session, so daemon-level.
+    if (handleResourceRoutes(sessions, req, res, url, method)) return;
+
     // ── Per-session delegation ───────────────────────────────────────────
     const id = sessionIdFromReq(req, url);
     const ctx = id ? sessions.get(id) : undefined;
@@ -805,7 +816,9 @@ async function createSession(
   const { provider, model, loggedIn } = await resolveStartOrFallback(
     auth,
     ALL_PROVIDERS,
-    preferred,
+    // Never accept getDefaultModel("local") here: another window may have
+    // registered models, and its first entry isn't a selection for this one.
+    preferred === "local" ? "anthropic" : preferred,
     savedModel,
   );
   if (!loggedIn) {
@@ -1184,9 +1197,8 @@ async function createSession(
   log("INFO", "app-sidecar", "session ready", { provider, model, mode, chatAgent, cwd });
 
   // ── Local models (Ollama, plus user-added custom endpoints) ──
-  // Probing endpoints must never delay readiness, so this runs in the
-  // background (same shape as backgroundMcpConnect) and pushes a models_change
-  // frame when it lands.
+  // Discovery stays in the background unless startup needs it to choose the
+  // initial model (saved local preference or no cloud login).
   let localProbes: LocalEndpointProbe[] = [];
 
   // Context Ollama served each model with, learned when it was last loaded
@@ -1269,6 +1281,7 @@ async function createSession(
 
   /** Endpoint rows + models, in the shape the Local models UI renders. */
   function localStatePayload(): {
+    activeModel?: string;
     endpoints: {
       id: string;
       label: string;
@@ -1290,7 +1303,9 @@ async function createSession(
       }[];
     }[];
   } {
+    const active = session.getState();
     return {
+      ...(active.provider === "local" ? { activeModel: active.model } : {}),
       endpoints: localProbes.map((probe) => ({
         id: probe.endpoint.id,
         label: probe.endpoint.label,
@@ -1445,49 +1460,23 @@ async function createSession(
     };
   }
 
-  // Startup resolves the model before discovery runs, so a saved local model
-  // isn't registered yet and boot falls back. Switch to it once the scan finds it,
-  // unless the user has already picked something else or a run has started.
-  async function restoreSavedLocalModel(): Promise<void> {
-    if (preferred !== "local" || !savedModel || parseLocalModelId(savedModel) === undefined) return;
-    const stillBootModel = (): boolean => !running && session.getState().model === model;
-    if (savedModel === model || !stillBootModel() || !getModel(savedModel)) return;
-    const blocker = await localModelBlocker(savedModel);
-    if (blocker) {
-      log("WARN", "app-sidecar", "saved local model not restored", { model: savedModel, blocker });
-      return;
-    }
-    if (!stillBootModel()) return;
-    await session.switchModel("local", savedModel);
-    log("INFO", "app-sidecar", "restored saved local model", { model: savedModel });
-  }
-
+  const savedLocalModel = preferred === "local" ? savedModel : undefined;
   const initialLocalScan = scanLocalModels(false)
-    .then(async () => {
-      await restoreSavedLocalModel();
+    .then(async (probes) => {
+      const selection = chooseStartupLocalModel(probes, savedLocalModel, loggedIn);
+      // Sessions which can pick a local model are not published until this
+      // resolves. Neither /state nor a first prompt can see the fallback.
+      if (selection) await session.switchModel("local", selection);
       clampLocalThinking();
       broadcast("extras", footerExtras());
     })
     .then(() => broadcast("models_change", { local: localStatePayload() }))
     .catch((err: unknown) => {
-      // A discovery failure is never fatal — the user simply has no local
-      // models. Log it; don't push an error row into the transcript.
+      // Discovery failure is never fatal — the login and project UI must open.
       log("WARN", "app-sidecar", "local model scan failed", {
         error: err instanceof Error ? err.message : String(err),
       });
     });
-  // A run that starts before the scan would run on the fallback model; a goal's
-  // kickoff fires as its window opens and lost that race (#133). Never rejects.
-  let savedLocalModelPending: Promise<void> | null =
-    preferred === "local" &&
-    savedModel !== undefined &&
-    savedModel !== model &&
-    isLocalModelId(savedModel)
-      ? initialLocalScan
-      : null;
-  void initialLocalScan.finally(() => {
-    savedLocalModelPending = null;
-  });
 
   // tool_call_end carries no tool name (only the id), so remember each call's
   // name from tool_call_start to log a useful line on completion. Mirrors the
@@ -2067,9 +2056,8 @@ async function createSession(
     label: string,
     run: () => Promise<void>,
     reviewPending: () => boolean = () => false,
+    onOutcome?: (outcome: RunOutcome) => void,
   ): Promise<void> {
-    // Only at boot: afterwards runAgent stays synchronous up to its first await.
-    if (savedLocalModelPending) await savedLocalModelPending;
     const ownsGeneration = !runLifecycle.running;
     const generation = ownsGeneration
       ? runLifecycle.begin(abortOwnedWork).generation
@@ -2096,6 +2084,7 @@ async function createSession(
       }
     } finally {
       const cancelled = runLifecycle.isCancellationRequested(generation);
+      onOutcome?.(cancelled ? "aborted" : runSucceeded ? "completed" : "failed");
       // A plain reply has no real end (the user keeps building), so checks are
       // left to the commit and unchecked edits are not "Unverified". Only an
       // Autopilot cycle, which does end, reports unchecked work. A check that
@@ -2213,7 +2202,9 @@ async function createSession(
       // The agent may have marked project tasks done during the run — prune the
       // completed ones so they drop out of the Tasks modal automatically (users
       // never have to delete finished tasks by hand).
-      broadcast("tasks_list", { tasks: pruneDoneTasksSync(cwd) });
+      broadcast("tasks_list", {
+        tasks: taskRunActive ? loadTasksSync(cwd) : pruneDoneTasksSync(cwd),
+      });
       broadcast("queued", {
         count: session.getQueuedCount(),
         messages: session.listQueuedMessages(),
@@ -2450,25 +2441,7 @@ async function createSession(
     session.onBackgroundAlert(() => idleWake?.trigger());
   }
 
-  // ── Provider auth (login) bridge ───────────────────────────
-  // OAuth login functions are interactive (open a URL, sometimes prompt for a
-  // pasted code). We run one at a time and surface every step over SSE so the
-  // webview can open the URL and collect a code via a modal. `pendingCode`
-  // resolves when the webview POSTs /auth/oauth/code.
-  let oauthInFlight = false;
-  let pendingCode: ((code: string) => void) | null = null;
-
-  function authCallbacks(): OAuthLoginCallbacks {
-    return {
-      onOpenUrl: (url) => broadcast("auth_url", { url }),
-      onStatus: (message) => broadcast("auth_status", { message }),
-      onPromptCode: (message) =>
-        new Promise<string>((resolve) => {
-          pendingCode = resolve;
-          broadcast("auth_need_code", { message });
-        }),
-    };
-  }
+  let oauthAttempt: OAuthAttempt | null = null;
 
   async function authStatusPayload(): Promise<{
     providers: (AuthProviderMeta & {
@@ -2864,20 +2837,13 @@ async function createSession(
     planProgressPayload,
     authStatusPayload,
     broadcastAll,
-    get oauthInFlight() {
-      return oauthInFlight;
+    get oauthAttempt() {
+      return oauthAttempt;
     },
-    set oauthInFlight(v) {
-      oauthInFlight = v;
+    set oauthAttempt(v) {
+      oauthAttempt = v;
     },
     oauthInFlightProviders,
-    authCallbacks,
-    get pendingCode() {
-      return pendingCode;
-    },
-    set pendingCode(v) {
-      pendingCode = v;
-    },
     elicitations,
     localStatePayload,
     scanLocalModels,
@@ -2928,7 +2894,11 @@ async function createSession(
     // started. Otherwise they keep streaming tokens and running tools on a
     // session that is being torn down.
     abortOwnedWork();
-    shell.stopAll();
+    cancelAnthropicOAuth(routeCtx);
+    // Before any await: agent commands (dev servers, test runners) live in
+    // their own process groups, and a slow step below (Telegram stop, a wedged
+    // Nolan session) must not leave them running after the window is gone.
+    stopBackgroundProcesses();
     idleWake?.dispose();
     cancelHfPull();
     releaseRunAwake?.();
@@ -2957,6 +2927,8 @@ async function createSession(
     nolanSession?.stopBackgroundProcesses();
     nolanAutoSession?.stopBackgroundProcesses();
   }
+
+  if (!loggedIn || savedLocalModel) await initialLocalScan;
 
   return {
     id: opts.id,

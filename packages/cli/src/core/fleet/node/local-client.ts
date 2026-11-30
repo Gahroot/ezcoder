@@ -1,7 +1,8 @@
 // The node CLI talking to its own running `node serve` (status, update,
 // rotate-token): finds the address it listens on and speaks http, or https
 // pinned to the node's own certificate.
-import { pinnedFetch, pinnedTlsAgent } from "../client.js";
+import { FLEET_PROTOCOL, PROTOCOL_HEADER, VERSION_HEADER } from "../protocol.js";
+import { controllerVersion, pinnedFetch, pinnedTlsAgent } from "../client.js";
 import { configFingerprint, detectTailscale, isWildcardBind } from "./config.js";
 import type { NodeConfig } from "./context.js";
 
@@ -24,6 +25,8 @@ export async function localNodeFetch(
   return doFetch((await localNodeUrl(cfg)) + p, {
     method: init.method ?? "GET",
     headers: {
+      [PROTOCOL_HEADER]: String(FLEET_PROTOCOL),
+      [VERSION_HEADER]: controllerVersion(),
       authorization: `Bearer ${init.token ?? cfg.token}`,
       ...(init.body !== undefined && { "content-type": "application/json" }),
     },

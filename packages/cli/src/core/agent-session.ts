@@ -1130,6 +1130,10 @@ export class AgentSession {
         additionalRoots: this.additionalRoots,
       }),
       getPackageCooldownDays: () => this.settingsManager.get("packageCooldownDays"),
+      getLocalPressureSettings: () => ({
+        enabled: this.settingsManager.get("localMemoryGate"),
+        reserveGb: this.settingsManager.get("localMemoryReserveGb"),
+      }),
       getBashPath: () => this.settingsManager.get("bashPath"),
       getNetworkPolicy: () => ({
         mode: this.settingsManager.get("networkMode"),
@@ -4616,6 +4620,20 @@ export class AgentSession {
   /** This session's sub-agents (workers), newest-state, including ones restored after a restart. */
   listSubAgents(): SubAgentSnapshot[] {
     return this.subAgentManager?.list() ?? [];
+  }
+
+  /**
+   * Root pids of every local process this session started: its agent commands
+   * (background and foreground, each a process-group leader), its browser, and
+   * its sub-agent workers (whose own commands are their descendants). Memory
+   * per session is the RSS of these trees (core/session-resources.ts).
+   */
+  resourceRootPids(): number[] {
+    const pids = new Set<number>(this.processManager?.allPids() ?? []);
+    const browser = this.browserManager?.browserPid;
+    if (browser) pids.add(browser);
+    for (const pid of this.subAgentManager?.workerPids() ?? []) pids.add(pid);
+    return [...pids];
   }
 
   /** Snapshot of background processes (bash run_in_background), newest-state. */

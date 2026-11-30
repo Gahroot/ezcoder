@@ -1,22 +1,17 @@
-import { readFileSync, existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import chalk from "chalk";
 import {
-  DEFAULT_INGEST_URL,
   install,
   isInstallProbeFingerprint,
   verifyInstall,
   type VerifyOutcome,
 } from "@prestyj/pixel";
 
-interface ProjectMapping {
-  name: string;
-  path: string;
-  /** Bearer secret for /api/* calls. Missing on legacy entries — those projects
-   *  can't be queried until they're re-installed. */
-  secret?: string;
-}
+import {
+  pixelProjectBackend,
+  pixelProjectHeaders,
+  readPixelProjects,
+  type PixelProjectOptions,
+} from "./pixel-projects.js";
 
 interface ErrorRow {
   id: string;
@@ -29,12 +24,6 @@ interface ErrorRow {
   recurrence_count: number;
   last_seen_at: number;
   branch: string | null;
-}
-
-interface ListOptions {
-  ingestUrl?: string;
-  homeDir?: string;
-  fetchFn?: typeof fetch;
 }
 
 export interface PixelEntry {
@@ -59,29 +48,25 @@ export interface PixelFetchResult {
    *  secret — they need to be re-installed before they can be managed. */
   unmanaged: string[];
   hasProjects: boolean;
+  backendUnknown?: string[];
+  registryError?: string;
 }
 
-export async function fetchPixelEntries(opts: ListOptions = {}): Promise<PixelFetchResult> {
-  const home = opts.homeDir ?? homedir();
-  const path = join(home, ".ezcoder", "projects.json");
+export async function fetchPixelEntries(opts: PixelProjectOptions = {}): Promise<PixelFetchResult> {
   const fetchFn = opts.fetchFn ?? fetch;
-
-  if (!existsSync(path)) return { entries: [], unreachable: [], unmanaged: [], hasProjects: false };
-
-  let map: Record<string, ProjectMapping>;
+  const empty = { entries: [], unreachable: [], unmanaged: [], hasProjects: false };
+  let map: ReturnType<typeof readPixelProjects>;
   try {
-    map = JSON.parse(readFileSync(path, "utf8")) as Record<string, ProjectMapping>;
-  } catch {
-    return { entries: [], unreachable: [], unmanaged: [], hasProjects: false };
+    map = readPixelProjects(opts.homeDir);
+  } catch (err) {
+    return { ...empty, registryError: err instanceof Error ? err.message : String(err) };
   }
-
   const projectIds = Object.keys(map);
-  if (projectIds.length === 0)
-    return { entries: [], unreachable: [], unmanaged: [], hasProjects: false };
+  if (projectIds.length === 0) return empty;
 
-  const ingestUrl = (opts.ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
   const entries: PixelEntry[] = [];
   const unreachable: string[] = [];
+  const backendUnknown: string[] = [];
   const unmanaged: string[] = [];
 
   for (const id of projectIds) {
@@ -91,9 +76,17 @@ export async function fetchPixelEntries(opts: ListOptions = {}): Promise<PixelFe
       unmanaged.push(project.name);
       continue;
     }
+    let ingestUrl: string;
     try {
-      const res = await fetchFn(`${ingestUrl}/api/projects/${id}/errors`, {
-        headers: { authorization: `Bearer ${project.secret}` },
+      ingestUrl = pixelProjectBackend(project, opts.ingestUrl);
+    } catch {
+      backendUnknown.push(project.name);
+      continue;
+    }
+    try {
+      const res = await fetchFn(`${ingestUrl}/api/projects/${encodeURIComponent(id)}/errors`, {
+        headers: pixelProjectHeaders(project.secret),
+        redirect: "error",
       });
       if (!res.ok) {
         unreachable.push(project.name);
@@ -150,7 +143,7 @@ export async function fetchPixelEntries(opts: ListOptions = {}): Promise<PixelFe
     sorted.push(...group);
   }
 
-  return { entries: sorted, unreachable, unmanaged, hasProjects: true };
+  return { entries: sorted, unreachable, unmanaged, backendUnknown, hasProjects: true };
 }
 
 function deriveLocation(stack: string | null, projectPath?: string): string {
@@ -186,33 +179,22 @@ function relativizeFile(file: string, projectPath?: string): string {
   return f;
 }
 
-export async function listAllErrors(opts: ListOptions = {}): Promise<void> {
-  const home = opts.homeDir ?? homedir();
-  const path = join(home, ".ezcoder", "projects.json");
+export async function listAllErrors(opts: PixelProjectOptions = {}): Promise<boolean> {
   const fetchFn = opts.fetchFn ?? fetch;
-
-  if (!existsSync(path)) {
-    printNoProjects();
-    return;
-  }
-
-  let map: Record<string, ProjectMapping>;
+  let map: ReturnType<typeof readPixelProjects>;
   try {
-    map = JSON.parse(readFileSync(path, "utf8")) as Record<string, ProjectMapping>;
-  } catch {
-    console.error(chalk.red(`✗ ${path} is not valid JSON.`));
-    process.exitCode = 1;
-    return;
+    map = readPixelProjects(opts.homeDir);
+  } catch (err) {
+    console.error(chalk.red(`✗ ${err instanceof Error ? err.message : String(err)}`));
+    return false;
   }
-
   const projectIds = Object.keys(map);
   if (projectIds.length === 0) {
     printNoProjects();
-    return;
+    return true;
   }
 
-  const ingestUrl = (opts.ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
-
+  let checked = 0;
   let totalOpen = 0;
   let totalAwaiting = 0;
   let totalInProgress = 0;
@@ -221,7 +203,6 @@ export async function listAllErrors(opts: ListOptions = {}): Promise<void> {
   for (const id of projectIds) {
     const project = map[id];
     if (!project) continue;
-    const url = `${ingestUrl}/api/projects/${id}/errors`;
 
     if (!project.secret) {
       console.log(
@@ -234,8 +215,10 @@ export async function listAllErrors(opts: ListOptions = {}): Promise<void> {
 
     let body: { errors: ErrorRow[] };
     try {
+      const url = `${pixelProjectBackend(project, opts.ingestUrl)}/api/projects/${encodeURIComponent(id)}/errors`;
       const res = await fetchFn(url, {
-        headers: { authorization: `Bearer ${project.secret}` },
+        headers: pixelProjectHeaders(project.secret),
+        redirect: "error",
       });
       if (!res.ok) {
         console.log(
@@ -244,6 +227,8 @@ export async function listAllErrors(opts: ListOptions = {}): Promise<void> {
         continue;
       }
       body = (await res.json()) as { errors: ErrorRow[] };
+      if (!Array.isArray(body.errors)) throw new Error("Invalid error list from backend");
+      checked++;
     } catch (err) {
       console.log(
         chalk.red(`✗ ${project.name}: ${err instanceof Error ? err.message : String(err)}`),
@@ -281,7 +266,18 @@ export async function listAllErrors(opts: ListOptions = {}): Promise<void> {
     }
   }
 
-  printSummary(totalOpen, totalInProgress, totalAwaiting, totalFailed, projectIds.length);
+  const complete = checked === projectIds.length;
+  if (!complete) {
+    console.log(
+      chalk.yellow(
+        `${checked} of ${projectIds.length} projects checked; status unknown for the rest.`,
+      ),
+    );
+  }
+  if (complete || totalOpen + totalInProgress + totalAwaiting + totalFailed > 0) {
+    printSummary(totalOpen, totalInProgress, totalAwaiting, totalFailed, checked);
+  }
+  return complete;
 }
 
 function printError(err: ErrorRow): void {
@@ -304,6 +300,9 @@ function printError(err: ErrorRow): void {
   );
   if (message) console.log("    " + chalk.hex("#cbd5e1")(message));
   console.log("    " + chalk.dim(loc));
+  if (err.status === "open" || err.status === "failed") {
+    console.log("    " + chalk.hex("#60a5fa")(`ezcoder pixel fix ${err.id}`));
+  }
   if (err.branch) console.log("    " + chalk.dim(`branch: ${err.branch}`));
 }
 
@@ -391,7 +390,11 @@ export async function runPixelInstall(opts: InstallCliOptions): Promise<void> {
   console.log(
     chalk
       .hex("#4ade80")
-      .bold(result.reused ? "Pixel re-wired (existing project)." : "Pixel installed."),
+      .bold(
+        result.reused
+          ? "Pixel setup files refreshed (existing project)."
+          : "Pixel setup files written.",
+      ),
   );
   console.log(
     chalk.dim(`  Project:   `) + result.projectName + chalk.dim(`  (${result.projectId})`),
@@ -411,8 +414,6 @@ export async function runPixelInstall(opts: InstallCliOptions): Promise<void> {
       break;
     case "no_entry_found":
       console.log(chalk.hex("#fbbf24")(`  ⚠  Could not auto-detect your entry file.`));
-      console.log(chalk.dim(`     Add to the TOP of your entry: `));
-      console.log("       " + chalk.hex("#60a5fa")(`import "./ez-pixel.init.mjs";`));
       break;
     case "skipped":
       console.log(chalk.hex("#fbbf24")(`  ⚠  Entry wiring skipped: ${result.entryWiring.reason}`));
@@ -434,15 +435,11 @@ export async function runPixelInstall(opts: InstallCliOptions): Promise<void> {
   }
   console.log("");
 
-  await runVerification(result, opts.ingestUrl);
+  await runVerification(result, result.ingestUrl);
   console.log("");
 }
 
-/**
- * Fires a synthetic event end-to-end and waits for it to round-trip through
- * D1. Catches the silent-failure modes that wiring alone can't (stale env,
- * sandboxed renderer, missing dotenv, broken `node_modules`, etc.).
- */
+/** Check backend delivery independently of application wiring. */
 async function runVerification(
   result: {
     projectId: string;
@@ -451,7 +448,7 @@ async function runVerification(
     projectKind: string;
     projectRoot: string;
   },
-  ingestUrl: string | undefined,
+  ingestUrl: string,
 ): Promise<void> {
   if (!canVerify(result.projectKind)) {
     // Non-JS kinds (python/go/ruby) have their own SDKs; verification path
@@ -459,15 +456,14 @@ async function runVerification(
     console.log(chalk.dim("  Verification skipped — not implemented for ") + result.projectKind);
     return;
   }
-  console.log(chalk.dim("  Verifying install…"));
-  const ingest = (ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
+  console.log(chalk.dim("  Checking backend ingest…"));
   let outcome: VerifyOutcome;
   try {
     outcome = await verifyInstall({
       projectId: result.projectId,
       projectKey: result.projectKey,
       projectSecret: result.projectSecret,
-      ingestUrl: ingest,
+      ingestUrl,
       projectRoot: result.projectRoot,
       // React Native's runtime isn't Node, so don't try to spawn a Node child
       // there — but still attempt direct ingest so we at least confirm the
@@ -486,17 +482,22 @@ async function runVerification(
   if (outcome.kind === "ok") {
     const via = outcome.method === "child_process" ? "via spawned probe" : "via direct ingest";
     console.log(
-      chalk.hex("#4ade80")(`  ✓ Pixel verified end-to-end`) +
+      chalk.hex("#4ade80")(`  ✓ Backend received the installer probe`) +
         chalk.dim(` (${outcome.latencyMs}ms ${via})`),
     );
+    console.log(
+      chalk.dim(
+        "    App event capture is not verified. Run your app, trigger a test error, then check ezcoder pixel list.",
+      ),
+    );
   } else {
-    console.log(chalk.hex("#ef4444")(`  ✗ Verification failed: ${outcome.reason}`));
+    console.log(chalk.hex("#ef4444")(`  ✗ Backend probe failed: ${outcome.reason}`));
     if (outcome.hint) {
       console.log(chalk.dim(`    hint: ${outcome.hint}`));
     }
     console.log(
       chalk.dim(
-        `    The install files are written, but no event arrived at the backend. Inspect the project's runtime to see why.`,
+        `    The installer could not confirm a backend round trip. App event capture was not tested.`,
       ),
     );
   }

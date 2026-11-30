@@ -18,11 +18,21 @@ export interface PlatformSetup {
 }
 
 const INSTALL = "npm i -g @prestyj/cli";
-const COMMON: readonly SetupStep[] = [
-  { label: "Set it up as a machine for EZ Coder", command: "ezcoder node init" },
-  { label: "Keep it running, also after a restart", command: "ezcoder node install" },
-  { label: "Get a code to type in here", command: "ezcoder node pair --code" },
-];
+function setupSteps(systemd: boolean): SetupStep[] {
+  return [
+    { label: "Set it up as a machine for EZ Coder", command: "ezcoder node init" },
+    { label: "Keep it running, also after a restart", command: "ezcoder node install" },
+    ...(systemd
+      ? [
+          {
+            label: "Start the login service",
+            command: "systemctl --user daemon-reload && systemctl --user enable --now ezcoder-node",
+          },
+        ]
+      : []),
+    { label: "Get a code to type in here", command: "ezcoder node pair --code" },
+  ];
+}
 
 export const PLATFORM_SETUP: readonly PlatformSetup[] = [
   {
@@ -30,20 +40,20 @@ export const PLATFORM_SETUP: readonly PlatformSetup[] = [
     label: "Linux",
     needs:
       "Node.js 22 or newer, git, and Tailscale signed in to the same account as this computer.",
-    steps: [{ label: "Install EZ Coder", command: INSTALL }, ...COMMON],
+    steps: [{ label: "Install EZ Coder", command: INSTALL }, ...setupSteps(true)],
   },
   {
     id: "wsl2",
     label: "Windows (WSL2)",
     needs:
-      "Windows runs it inside Ubuntu on WSL2. In PowerShell run `wsl --install -d Ubuntu`, open Ubuntu, then install Node.js 22 or newer, git and Tailscale there.",
-    steps: [{ label: "Install EZ Coder (in Ubuntu)", command: INSTALL }, ...COMMON],
+      "Windows runs it inside Ubuntu on WSL2. In PowerShell run `wsl --install -d Ubuntu`, open Ubuntu with systemd enabled, then install Node.js 22 or newer, git and Tailscale there.",
+    steps: [{ label: "Install EZ Coder (in Ubuntu)", command: INSTALL }, ...setupSteps(true)],
   },
   {
     id: "macos",
     label: "macOS",
     needs: "Node.js 22 or newer, git, and the Tailscale app signed in to the same account.",
-    steps: [{ label: "Install EZ Coder", command: INSTALL }, ...COMMON],
+    steps: [{ label: "Install EZ Coder", command: INSTALL }, ...setupSteps(false)],
   },
 ];
 

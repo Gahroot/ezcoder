@@ -23,53 +23,66 @@ function slugify(input: string): string {
 export function NewProjectModal({ projectsRoot, onClose, onCreated }: Props): React.ReactElement {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [createdPath, setCreatedPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const slug = slugify(name);
-  const canCreate = slug.length > 0 && !busy;
+  const canOpen = !busy && (createdPath !== null || slug.length > 0);
 
-  async function create(): Promise<void> {
-    if (!canCreate) return;
+  async function open(): Promise<void> {
+    if (!canOpen) return;
     setBusy(true);
     setError(null);
     try {
-      const cwd = await createProject(slug);
+      // Folder creation has already committed once it returns a path. Retrying
+      // the agent open must never recalculate that path or recreate the folder.
+      const cwd = createdPath ?? (await createProject(slug));
+      setCreatedPath(cwd);
       await selectProject(cwd);
       onCreated(cwd);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal title="New project" onClose={onClose}>
+    <Modal
+      title="New project"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
       <input
         className="modal-input"
         style={{ color: theme.text, background: theme.inputBackground }}
         value={name}
+        disabled={busy || createdPath !== null}
         placeholder="my-project"
         autoFocus
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") void create();
+          if (e.key === "Enter") void open();
         }}
       />
       <div className="modal-hint" style={{ color: theme.textDim }}>
-        Creates{" "}
+        {createdPath ? "Created " : "Creates "}
         <span style={{ color: theme.textMuted }}>
-          {projectsRoot}/{slug || "\u2026"}
+          {createdPath ?? `${projectsRoot}/${slug || "\u2026"}`}
         </span>
       </div>
       {error && (
-        <div className="modal-error" style={{ color: theme.error }}>
-          {error}
+        <div className="modal-error" role="alert" style={{ color: theme.error }}>
+          {createdPath ? `The folder was created, but the agent couldn’t open it: ${error}` : error}
         </div>
       )}
       <div className="modal-actions">
-        <ModalDismissButton onClick={onClose}>Cancel</ModalDismissButton>
-        <button className="modal-btn primary" disabled={!canCreate} onClick={() => void create()}>
-          {busy ? "Creating\u2026" : "Create"}
+        <ModalDismissButton onClick={onClose} disabled={busy}>
+          {createdPath ? "Close" : "Cancel"}
+        </ModalDismissButton>
+        <button className="modal-btn primary" disabled={!canOpen} onClick={() => void open()}>
+          {createdPath ? (busy ? "Opening…" : "Retry open") : busy ? "Creating…" : "Create"}
         </button>
       </div>
     </Modal>

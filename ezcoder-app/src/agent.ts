@@ -237,6 +237,7 @@ export interface CacheExpiryStatus {
 
 /** A project task from the ~/.ezcoder-tasks store (the agent's `tasks` tool). */
 export interface ProjectTask {
+  result?: { outcome: "completed" | "unfinished" | "failed"; answer: string };
   id: string;
   title: string;
   prompt: string;
@@ -279,14 +280,21 @@ export async function runAllTasks(): Promise<void> {
 }
 
 /** Add a task (title + optional prompt). Returns the full updated list. */
-export async function addTask(title: string, prompt?: string): Promise<ProjectTask[]> {
-  try {
-    const res = await invoke<{ tasks: ProjectTask[] }>("agent_add_task", { title, prompt });
-    return res.tasks ?? [];
-  } catch (e) {
-    await logError(`agent_add_task failed: ${String(e)}`);
-    return [];
+export async function addTask(
+  title: string,
+  prompt: string,
+  requestId: string,
+): Promise<ProjectTask[]> {
+  await waitForReady();
+  const res = await invoke<{ tasks?: ProjectTask[] }>("agent_add_task", {
+    title,
+    prompt,
+    requestId,
+  });
+  if (!Array.isArray(res?.tasks) || !res.tasks.some((task) => task?.id === requestId)) {
+    throw new Error("The agent did not acknowledge the new task.");
   }
+  return res.tasks;
 }
 
 /**
@@ -620,6 +628,41 @@ export async function getSubscriptionUsage(
 ): Promise<SubscriptionUsageProviderSnapshot> {
   await waitForReady();
   return invoke<SubscriptionUsageProviderSnapshot>("agent_usage", { provider });
+}
+
+/** One process in a session's tree (`GET /resources`). */
+export interface ResourceProcess {
+  name: string;
+  memoryGb: number;
+}
+
+/** One window session's memory: its agent commands, browser and sub-agents. */
+export interface ResourceSession {
+  id: string;
+  project: string;
+  cwd: string;
+  /** Null when per-process memory can't be read on this machine. */
+  memoryGb: number | null;
+  processCount: number;
+  /** The window that asked. */
+  current: boolean;
+  /** Heaviest first, at most three. */
+  top: ResourceProcess[];
+}
+
+export interface ResourcesSnapshot {
+  available: boolean;
+  machine: { totalGb: number; availableGb: number; availablePercent: number; low: boolean };
+  daemon: { pid: number; memoryGb: number };
+  currentSessionId: string | null;
+  /** Heaviest first. */
+  sessions: ResourceSession[];
+}
+
+/** Memory per session across every window, plus the machine's free memory. */
+export async function getResources(): Promise<ResourcesSnapshot> {
+  await waitForReady();
+  return invoke<ResourcesSnapshot>("agent_resources");
 }
 
 /**
@@ -1283,10 +1326,21 @@ export async function authStatus(): Promise<AuthProvider[]> {
   return (await readAuthStatus()).providers ?? [];
 }
 
-/** True when the agent has something to run on: a connected provider or a local endpoint. */
+/** Ready for onboarding: a cloud login or a reachable local model that can call tools. */
 export async function hasModelSource(): Promise<boolean> {
   const status = await readAuthStatus();
-  return status.localConnected === true || (status.providers ?? []).some((p) => p.connected);
+  if ((status.providers ?? []).some((p) => p.connected)) return true;
+  // A configured endpoint or an advertised /models entry isn't proof of tool
+  // capability. Let the sidecar decide, including for newly started Ollama.
+  try {
+    const eligible = ({ endpoints }: LocalModelsState): boolean =>
+      endpoints.some(
+        (endpoint) => endpoint.reachable && endpoint.models.some((m) => m.supportsTools),
+      );
+    return eligible(await getLocalModels()) || eligible(await scanLocalModels());
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1336,15 +1390,21 @@ export async function openRouterCatalog(
  * login hub the sidecar may still be booting, and invoking early throws the
  * "sidecar not ready" error users hit when clicking Continue.
  */
-export async function authOAuthStart(provider: string): Promise<void> {
+export async function authOAuthStart(provider: string, attemptId: string): Promise<void> {
   await waitForReady();
-  await invoke("agent_auth_oauth_start", { provider });
+  await invoke("agent_auth_oauth_start", { provider, attemptId });
 }
 
-/** Submit a pasted OAuth code to an in-flight login. Sidecar-proxied like start. */
-export async function authOAuthCode(code: string): Promise<void> {
+/** Submit a pasted OAuth code to this attempt, not a newer login in the same window. */
+export async function authOAuthCode(attemptId: string, code: string): Promise<void> {
   await waitForReady();
-  await invoke("agent_auth_oauth_code", { code });
+  await invoke("agent_auth_oauth_code", { attemptId, code });
+}
+
+/** Release a pending Anthropic login before allowing the UI to start its replacement. */
+export async function authOAuthCancel(attemptId: string): Promise<void> {
+  await waitForReady();
+  await invoke("agent_auth_oauth_code", { attemptId, cancel: true });
 }
 
 /** How the user answered an MCP server's request for input. */
@@ -1825,10 +1885,19 @@ export async function removeWorktree(
  * Throws on failure, so a failed load is never mistaken for "no projects".
  */
 export async function listProjects(): Promise<DiscoveredProject[]> {
+  return (await listProjectDiscovery()).projects;
+}
+
+export async function listProjectDiscovery(): Promise<{
+  projects: DiscoveredProject[];
+  unreadableRoots: string[];
+}> {
   try {
     await waitForReady();
-    const res = await invoke<{ projects: DiscoveredProject[] }>("agent_projects");
-    return res.projects ?? [];
+    const res = await invoke<{ projects: DiscoveredProject[]; unreadableRoots?: string[] }>(
+      "agent_projects",
+    );
+    return { projects: res.projects, unreadableRoots: res.unreadableRoots ?? [] };
   } catch (e) {
     await logError(`agent_projects failed: ${String(e)}`);
     throw e;
@@ -2310,6 +2379,7 @@ export interface LocalEndpointRow {
 }
 
 export interface LocalModelsState {
+  activeModel?: string;
   endpoints: LocalEndpointRow[];
 }
 
@@ -2320,7 +2390,7 @@ export interface LocalModelsState {
  */
 function unwrapLocalState(res: LocalModelsState & { error?: string }): LocalModelsState {
   if (res.error) throw new Error(res.error);
-  return { endpoints: res.endpoints ?? [] };
+  return { activeModel: res.activeModel, endpoints: res.endpoints ?? [] };
 }
 
 /** Last scan's endpoints + models. Cheap — does not probe. Throws on failure. */

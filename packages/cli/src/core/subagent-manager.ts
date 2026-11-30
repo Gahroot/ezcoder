@@ -945,6 +945,16 @@ export class SubAgentManager {
     return worker.machine ? candidate : this.assertChildSessionPath(candidate);
   }
 
+  /** Pids of the live local worker processes (remote workers have none here). */
+  workerPids(): number[] {
+    const pids: number[] = [];
+    for (const worker of this.workers.values()) {
+      const pid = worker.process.pid;
+      if (pid && pid > 0 && worker.process.exitCode === null) pids.push(pid);
+    }
+    return pids;
+  }
+
   private spawnWorkerProcess(cwd: string): SubAgentWorkerProcess {
     return spawn(
       process.execPath,

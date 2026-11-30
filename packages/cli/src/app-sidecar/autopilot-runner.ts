@@ -25,7 +25,7 @@ import type { RunOutcome } from "../core/session-manager.js";
 import { autopilotMarkerCopySeed } from "../core/session-history.js";
 import {
   loadTasksSync,
-  pruneDoneTasksSync,
+  saveTasksSync,
   getNextPendingTask,
   markTaskInProgress,
   type TaskListItem,
@@ -75,6 +75,7 @@ export interface AutopilotRunnerContext {
     label: string,
     run: () => Promise<void>,
     reviewPending?: () => boolean,
+    onOutcome?: (outcome: RunOutcome) => void,
   ) => Promise<void>;
   nolanAutoSession: AgentSession | null;
   readonly reenterPlanModeForRevision: () => Promise<void>;
@@ -452,18 +453,43 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
 
   async function runTaskById(taskId: string): Promise<boolean> {
     const task = loadTasksSync(ctx.cwd).find((t) => t.id === taskId || t.id.startsWith(taskId));
-    if (!task) return false;
+    if (!task || task.status === "done" || ctx.taskRunActive) return false;
     ctx.taskRunActive = true;
     try {
       return await runTaskByIdInner(task);
+    } catch (error) {
+      // Setup failed: there is no answer in the new session. Never link the
+      // previous task's transcript to this row.
+      if (loadTasksSync(ctx.cwd).some((item) => item.id === task.id && item.status !== "done")) {
+        recordTaskResult(task.id, "failed", "");
+      }
+      throw error;
     } finally {
       ctx.taskRunActive = false;
     }
   }
 
+  function recordTaskResult(id: string, runOutcome: RunOutcome, answer: string): void {
+    const tasks = loadTasksSync(ctx.cwd);
+    const task = tasks.find((item) => item.id === id);
+    if (!task) return;
+    const outcome =
+      runOutcome === "failed"
+        ? "failed"
+        : runOutcome === "completed" && task.status === "done"
+          ? "completed"
+          : "unfinished";
+    task.result = { outcome, answer };
+    saveTasksSync(ctx.cwd, tasks);
+    ctx.broadcast("tasks_list", { tasks });
+  }
+
   async function runTaskByIdInner(task: TaskListItem): Promise<boolean> {
     // Fresh session per task so one task's context never bleeds into the next.
     await ctx.session.newSession();
+    // The task can be completed or removed while session setup is awaiting I/O.
+    const current = loadTasksSync(ctx.cwd).find((item) => item.id === task.id);
+    if (!current || current.status === "done") return false;
     ctx.deactivateApprovedPlan();
     ctx.injectedAutopilotPrompts = [];
     ctx.clearPendingPlan();
@@ -477,12 +503,22 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
     const completionHint =
       `\n\n---\nWhen you have fully completed this task, call the tasks tool to mark it done:\n` +
       `tasks({ action: "done", id: "${shortId}" })`;
-    await ctx.runAgent(task.title, () =>
-      ctx.session.prompt(task.prompt + completionHint, AUTOMATION_PROVENANCE),
+    let outcome: RunOutcome = "failed";
+    await ctx.runAgent(
+      task.title,
+      () => ctx.session.prompt(task.prompt + completionHint, AUTOMATION_PROVENANCE),
+      undefined,
+      (value) => {
+        outcome = value;
+      },
     );
-    // The agent typically marks the task done via the tasks tool during the run;
-    // prune completed tasks and push the refreshed list so the modal drops them.
-    ctx.broadcast("tasks_list", { tasks: pruneDoneTasksSync(ctx.cwd) });
+    // A final tool-only turn (e.g. tasks.done) can follow the written review.
+    let answer = "";
+    for (const message of ctx.session.getMessages().slice().reverse()) {
+      answer = lastAssistantText([message]);
+      if (answer.trim()) break;
+    }
+    recordTaskResult(task.id, outcome, answer);
     return true;
   }
 

@@ -7,6 +7,8 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
 import {
   buildAgentPrompt,
   fixError,
+  preparePixelFix,
+  runQueue,
   type ErrorRow,
   type SpawnFn,
   type FixOptions,
@@ -27,7 +29,9 @@ function setupProjectMapping(
   mkdirSync(join(home, ".ezcoder"), { recursive: true });
   writeFileSync(
     join(home, ".ezcoder", "projects.json"),
-    JSON.stringify({ [projectId]: { name, path, secret } }),
+    JSON.stringify({
+      [projectId]: { name, path, secret, ingestUrl: "https://pixel.example.test" },
+    }),
   );
 }
 
@@ -196,8 +200,8 @@ describe("fixError — orchestration", () => {
     // Status PATCH sequence: in_progress, then awaiting_review
     const patchBodies = fetchCalls.filter((c) => c.method === "PATCH").map((c) => c.url);
     expect(patchBodies).toEqual([
-      "https://pixel-server.ngrout70.workers.dev/api/errors/err_abc123",
-      "https://pixel-server.ngrout70.workers.dev/api/errors/err_abc123",
+      "https://pixel.example.test/api/errors/err_abc123",
+      "https://pixel.example.test/api/errors/err_abc123",
     ]);
   });
 
@@ -395,3 +399,59 @@ describe("fixError — wiring", () => {
 
 // Silence vitest unused import warning
 void vi;
+
+it("does not call an unreachable queue clean", async () => {
+  setupProjectMapping("proj_p1", "demo-app", "/tmp/demo-app");
+  const onProgress = vi.fn();
+  const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+  expect(await runQueue({ homeDir: home, fetchFn, onProgress })).toMatchObject({
+    projectsChecked: 0,
+    projectsTotal: 1,
+    total: 0,
+  });
+  expect(onProgress.mock.calls.flat().join(" ")).toContain(
+    "0 of 1 projects checked; status unknown",
+  );
+  expect(onProgress.mock.calls.flat().join(" ")).not.toContain("clean");
+});
+
+it("keeps a Pixel fix on the selected project's backend", async () => {
+  mkdirSync(join(home, ".ezcoder"), { recursive: true });
+  writeFileSync(
+    join(home, ".ezcoder", "projects.json"),
+    JSON.stringify({
+      proj_other: {
+        name: "other",
+        path: "/other",
+        secret: "fixture-1",
+        ingestUrl: "https://other.test",
+      },
+      proj_p1: {
+        name: "demo",
+        path: "/demo",
+        secret: "fixture-2",
+        ingestUrl: "https://self-hosted.test",
+      },
+    }),
+  );
+  const fetchFn = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(baseError))
+    .mockResolvedValueOnce(Response.json({}));
+  const result = await preparePixelFix("err_abc123", {
+    homeDir: home,
+    fetchFn,
+    projectId: "proj_p1",
+  });
+  expect(result.ingestUrl).toBe("https://self-hosted.test");
+  expect(fetchFn.mock.calls).toEqual([
+    [
+      "https://self-hosted.test/api/errors/err_abc123",
+      expect.objectContaining({ headers: { authorization: "Bearer fixture-2" } }),
+    ],
+    [
+      "https://self-hosted.test/api/errors/err_abc123",
+      expect.objectContaining({ method: "PATCH" }),
+    ],
+  ]);
+});

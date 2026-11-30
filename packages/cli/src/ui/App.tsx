@@ -130,6 +130,7 @@ import {
   goalHasBlockingPrerequisites,
   loadGoalRuns,
   reconcileActiveGoalRuns,
+  recordGoalVerifierResult,
   updateGoalTask,
   upsertGoalRun,
 } from "../core/goal-store.js";
@@ -435,6 +436,7 @@ export interface AppProps {
   goalModeRef?: { current: GoalMode };
   skills?: Skill[];
   /** Per-session file checkpoint store backing the /rewind command. */
+  onNewSession?: (id: string, cwd: string) => void;
   checkpointStore?: CheckpointStore;
   initialOverlay?: "pixel";
   rebuildToolsForCwd?: (cwd: string) => Promise<AgentTool[]>;
@@ -514,6 +516,7 @@ export interface AppProps {
    * overlay close would lose the chat.
    */
   sessionStore?: {
+    initialPrompt?: string;
     messages: Message[];
     history: CompletedItem[];
     turnMetrics?: TurnMetricPayload[];
@@ -688,7 +691,7 @@ export function App(props: AppProps) {
   const taskRunningRef = useRef(props.sessionStore?.taskRunning ?? false);
   const runAllPixelRef = useRef(props.sessionStore?.runAllPixel ?? false);
   const currentPixelFixRef = useRef<PreparedPixelFix | null>(null);
-  const startPixelFixRef = useRef<(errorId: string) => void>(() => {});
+  const startPixelFixRef = useRef<(errorId: string, projectId?: string) => void>(() => {});
   const cwdRef = useRef(props.cwd);
   const [displayedCwd, setDisplayedCwd] = useState(props.cwd);
   // /rewind overlay: holds the checkpoint list while the picker is open.
@@ -728,6 +731,7 @@ export function App(props: AppProps) {
   );
   const runningGoalIdsRef = useRef<Set<string>>(new Set());
   const activeVerifierRunIdsRef = useRef<Set<string>>(new Set());
+  const manualVerifierRunIdsRef = useRef<Set<string>>(new Set());
   const goalContinuationFlightsRef = useRef<Set<string>>(new Set());
   const goalContinuationRecentChoicesRef = useRef<Map<string, number>>(new Map());
   const startGoalRunRef = useRef<(run: GoalRun) => void>(() => {});
@@ -2031,7 +2035,7 @@ export function App(props: AppProps) {
                     const data = await fetchPixelEntries();
                     const next = data.entries.find((e) => e.status === "open");
                     if (next) {
-                      startPixelFixRef.current(next.errorId);
+                      startPixelFixRef.current(next.errorId, next.projectId);
                     } else {
                       setRunAllPixel(false);
                       log("INFO", "pixel", "Run-all complete — no more open errors");
@@ -2736,6 +2740,33 @@ export function App(props: AppProps) {
             if (compactionAbortRef.current === ac) compactionAbortRef.current = null;
           },
           quit: showSessionSummaryAndExit,
+          newSession: async () => {
+            try {
+              if (agentLoop.isRunning)
+                throw new Error("Stop the current turn before starting a new session.");
+              const sm = sessionManagerRef.current;
+              if (!sm || !sessionStore || !props.resetUI)
+                throw new Error("Session storage unavailable.");
+              const cwd = cwdRef.current;
+              const prompt = await rebuildSystemPrompt({ clearApprovedPlan: true });
+              const session = await sm.create(cwd, currentProvider, currentModel);
+              await props.subAgentManager?.resetParentSession(session.id);
+              sessionStore.sessionId = session.id;
+              sessionStore.sessionStats = createSessionStats({ sessionId: session.id });
+              props.onNewSession?.(session.id, cwd);
+              props.resetUI({
+                wipeSession: true,
+                sessionPath: session.path,
+                messages: [{ role: "system", content: prompt }],
+                history: [
+                  { kind: "banner", id: "banner" },
+                  { kind: "info", text: "New session created.", id: getId() },
+                ],
+              });
+            } catch (err) {
+              setLiveItems((prev) => [...prev, toErrorItem(err, getId())]);
+            }
+          },
           clearSession: () => {
             if (props.resetUI) {
               void (async () => {
@@ -2940,6 +2971,10 @@ export function App(props: AppProps) {
       agentLoop,
       compactConversation,
       currentModel,
+      currentProvider,
+      sessionStore,
+      props.onNewSession,
+      props.subAgentManager,
       finalizeSubmittedUserItem,
       liveItems,
       props.cwd,
@@ -2952,6 +2987,16 @@ export function App(props: AppProps) {
       replaceSystemPrompt,
     ],
   );
+
+  useEffect(() => {
+    // Consume before awaiting: the store survives Ink remounts and effect replays.
+    if (!sessionStore?.initialPrompt) return;
+    const prompt = sessionStore.initialPrompt;
+    sessionStore.initialPrompt = undefined;
+    void handleSubmit(prompt).catch((err) =>
+      setLiveItems((prev) => [...prev, toErrorItem(err, getId())]),
+    );
+  }, [sessionStore, handleSubmit, getId]);
 
   const handleDoubleExit = useDoublePress(setExitPending, showSessionSummaryAndExit);
 
@@ -3209,6 +3254,7 @@ export function App(props: AppProps) {
       // Session actions (most frequent)
       { name: "model", aliases: ["m"], description: "Switch model", sectionTitle: "built-in" },
       { name: "compact", aliases: ["c"], description: "Compact context", sectionTitle: "built-in" },
+      { name: "new", aliases: ["n"], description: "Start a new session", sectionTitle: "built-in" },
       { name: "clear", aliases: [], description: "Clear session", sectionTitle: "built-in" },
       { name: "theme", aliases: ["t"], description: "Switch theme", sectionTitle: "built-in" },
       {
@@ -3917,32 +3963,74 @@ export function App(props: AppProps) {
   };
   startGoalRunRef.current = handleRunGoal;
 
-  const handleVerifyGoal = (run: GoalRun) => {
-    if (!run.verifier?.command) {
-      appendGoalProgress({
-        kind: "goal_progress",
-        phase: "terminal",
-        title: `Goal verifier missing: ${run.title}`,
-        detail: "Define a verifier command before running verification.",
-        status: "blocked",
-      });
-      return;
-    }
+  const handleVerifyGoal = ({ id }: GoalRun) => {
+    const cwd = props.cwd;
+    const manual = manualVerifierRunIdsRef.current;
+    if (manual.has(id) || activeVerifierRunIdsRef.current.has(id)) return;
+    manual.add(id);
     void (async () => {
-      const verifying = await upsertGoalRun(props.cwd, {
-        ...run,
-        status: "ready",
-        tasks: run.tasks.map((task) =>
-          task.status === "pending" || task.status === "failed"
-            ? { ...task, status: "done" }
-            : task,
-        ),
-        verifier: {
-          ...run.verifier!,
-          lastResult: undefined,
-        },
-      });
-      continueGoalRun(verifying);
+      const label = `Goal ${goalNumberForRun(id)} verifier`;
+      try {
+        const run = (await loadGoalRuns(cwd)).find((item) => item.id === id);
+        if (!run) return;
+        const { command, machine } = run.verifier ?? {};
+        if (!command?.trim()) {
+          appendGoalProgress({
+            kind: "goal_progress",
+            phase: "terminal",
+            title: `Goal verifier missing: ${run.title}`,
+            detail: "Define a verifier command before running verification.",
+            status: "blocked",
+          });
+          return;
+        }
+        appendGoalProgress({
+          kind: "goal_progress",
+          phase: "verifier_started",
+          title: `${label} started`,
+          detail: command,
+          status: "running",
+        });
+        const { verification } = await runGoalVerifierCommand({ cwd, runId: id, command, machine });
+        const status = verification.status === "pass" ? "pass" : "fail";
+        const recorded = await recordGoalVerifierResult(
+          cwd,
+          id,
+          { command, machine },
+          verification,
+          (latest) => ({
+            kind: "log",
+            label: "Verifier result",
+            content: formatGoalVerifierCompletionEvent(
+              latest,
+              status,
+              verification.command ?? command,
+              verification.exitCode ?? (status === "pass" ? 0 : 1),
+              verification.summary,
+            ),
+            path: verification.outputPath,
+          }),
+        );
+        appendGoalProgress({
+          kind: "goal_progress",
+          phase: "verifier_finished",
+          title: `${label} ${status}`,
+          detail: recorded
+            ? verification.summary
+            : `${verification.summary} (result not saved; Goal or verifier changed)`,
+          status,
+        });
+      } catch (error) {
+        appendGoalProgress({
+          kind: "goal_progress",
+          phase: "verifier_finished",
+          title: `${label} failed`,
+          detail: error instanceof Error ? error.message : String(error),
+          status: "failed",
+        });
+      } finally {
+        manual.delete(id);
+      }
     })();
   };
 
@@ -3997,17 +4085,19 @@ export function App(props: AppProps) {
     setOverlay(null);
   };
 
-  const handlePixelFixOne = (entry: { errorId: string }) => {
+  const handlePixelFixOne = (entry: { errorId: string; projectId: string }) => {
     setOverlay(null);
-    startPixelFix(entry.errorId);
+    startPixelFix(entry.errorId, entry.projectId);
   };
 
-  const handlePixelFixAll = (entries: Array<{ errorId: string; status: string }>) => {
+  const handlePixelFixAll = (
+    entries: Array<{ errorId: string; projectId: string; status: string }>,
+  ) => {
     const first = entries.find((entry) => entry.status === "open") ?? entries[0];
     if (!first) return;
     setOverlay(null);
     setRunAllPixel(true);
-    startPixelFix(first.errorId);
+    startPixelFix(first.errorId, first.projectId);
   };
 
   const handleApprovePlan = (planPath: string) => {

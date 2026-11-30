@@ -16,6 +16,7 @@ export interface DiscoverProjectsOptions {
   projectsRoot?: string;
   /** Extra folders explicitly added as project roots. */
   extraRoots?: readonly string[];
+  onUnreadableRoot?: (root: string) => void;
   /** Project paths the user dismissed from the picker. */
   hiddenPaths?: readonly string[];
   /**
@@ -50,6 +51,7 @@ export async function discoverProjects(
   const fromSessions = [...ez, ...cc, ...cx];
   const folders = await discoverFolderProjects(
     resolveProjectRoots(options.projectsRoot, options.extraRoots, fromSessions),
+    options.onUnreadableRoot,
   );
 
   const byPath = new Map<string, DiscoveredProject>();
@@ -392,13 +394,17 @@ function resolveExistingPath(dir: string): string {
  * stands in for "last active" — imprecise, but these rows are session-less by
  * definition and merging keeps real session recency where it exists.
  */
-async function discoverFolderProjects(roots: string[]): Promise<DiscoveredProject[]> {
+async function discoverFolderProjects(
+  roots: string[],
+  onUnreadableRoot?: (root: string) => void,
+): Promise<DiscoveredProject[]> {
   const candidates: { name: string; path: string }[] = [];
   for (const root of roots) {
     let entries;
     try {
       entries = await fs.readdir(root, { withFileTypes: true });
     } catch {
+      onUnreadableRoot?.(root);
       continue;
     }
     for (const entry of entries) {

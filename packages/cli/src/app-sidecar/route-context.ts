@@ -1,3 +1,4 @@
+import type { OAuthAttempt } from "./auth-routes.js";
 import type { JiwaStore } from "../chat-agents/jiwa.js";
 import type { MemoryStore } from "../chat-agents/memory.js";
 import type { AgentSession, McpServerChange } from "../core/agent-session.js";
@@ -19,13 +20,7 @@ import type { TrophyManager } from "./trophy-manager.js";
 import type { ShellRunner } from "./shell-runs.js";
 import type { HfPullState, SseClient, WorkspaceMode } from "./session-types.js";
 import type { Provider } from "@prestyj/ai";
-import type {
-  AppPaths,
-  AuthStorage,
-  LocalEndpointKind,
-  LocalEndpointProbe,
-  OAuthLoginCallbacks,
-} from "@prestyj/core";
+import type { AppPaths, AuthStorage, LocalEndpointKind, LocalEndpointProbe } from "@prestyj/core";
 
 /** Closure state of one `createSession` context that the per-session route
  *  handlers read and write. Built in `createSession`; `let` bindings are
@@ -138,12 +133,11 @@ export interface SessionRouteContext {
     localConnected: boolean;
   }>;
   readonly broadcastAll: (type: string, data: unknown) => void;
-  oauthInFlight: boolean;
+  oauthAttempt: OAuthAttempt | null;
   readonly oauthInFlightProviders: Set<string>;
-  readonly authCallbacks: () => OAuthLoginCallbacks;
-  pendingCode: ((code: string) => void) | null;
   readonly elicitations: ElicitationBridge;
   readonly localStatePayload: () => {
+    activeModel?: string;
     endpoints: {
       id: string;
       label: string;

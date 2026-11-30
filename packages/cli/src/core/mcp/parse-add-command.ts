@@ -1,5 +1,5 @@
 import type { MCPServerConfig } from "./types.js";
-import { fromStoredEntry, parseStoredEntry, type MCPScope } from "./store.js";
+import { fromStoredEntry, parseStoredEntry, type MCPScope } from "./stored-entry.js";
 
 /** Zero-dep discriminated-union result for expected parse failures. */
 export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };

@@ -74,7 +74,7 @@ function member(name: string, description: string, tools: string[], role: string
 export const GOAL_TEAM: readonly AgentDefinition[] = [
   member(
     "builder",
-    "Makes changes: writes and edits files, runs commands. For any task that produces or changes something.",
+    "Makes changes: writes and edits files, runs commands, makes images (generate_image). For any task that produces or changes something.",
     [
       "read",
       "write",
