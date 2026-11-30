@@ -17,6 +17,18 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.101.0",
+    date: "2026-11-30",
+    items: [
+      "`GLM-5.4` is here and it's your new GLM default. It sees images on its own, so it skips the extra vision servers and gets to work faster. `GLM-5.3` is still there with simpler thinking levels.",
+      "Long sessions got cheaper and quicker. I stopped three things that quietly threw away your prompt cache mid-conversation, so more of every long chat stays cached.",
+      'The app no longer gets stuck waiting on a request that never answers, and I stay on track after you answer a question or a long chat gets summarized. Fewer spinners, fewer "wait, where was I" moments.',
+      "The `browser` tool sets itself up. The first time it needs Chromium, I download it for you instead of stopping with install steps.",
+      "`EZ Goals` workers can now make images with `generate_image` instead of hacking together their own scripts.",
+      "Updating a machine with `ezcoder fleet update` now waits until it's back online on the new version, and on Linux it gets past admin-rights install errors on its own when it's allowed to.",
+    ],
+  },
+  {
     version: "0.100.0",
     date: "2026-11-29",
     items: [
