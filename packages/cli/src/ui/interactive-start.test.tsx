@@ -33,7 +33,8 @@ describe("interactive submission", () => {
   });
   afterEach(async () => {
     vi.unstubAllEnvs();
-    await rm(cwd, { recursive: true, force: true });
+    // Windows can hold the folder briefly after the app unmounts; retry the delete.
+    await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   function mount(store: NonNullable<AppProps["sessionStore"]>, extra: Partial<AppProps> = {}) {
     const stdin = Object.assign(new PassThrough(), {
