@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.102.1",
+    date: "2026-11-30",
+    items: [
+      "Tightened up this release so the terminal version of EZ Coder starts cleanly for everyone who installs it from npm. Everything from `0.102.0` is still here.",
+    ],
+  },
+  {
     version: "0.102.0",
     date: "2026-11-30",
     items: [
