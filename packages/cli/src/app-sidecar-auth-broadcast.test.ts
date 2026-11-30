@@ -456,7 +456,7 @@ describe("OAuth login across windows", () => {
     const stream = await openEventStream(session);
     const started = await request("POST", "/auth/oauth/start", {
       session,
-      body: { provider: "anthropic" },
+      body: { provider: "anthropic", attemptId: "attempt-anthropic-1" },
     });
     expect(started.status).toBe(202);
     // The flow opens a browser URL, then blocks on the pasted code.
@@ -488,7 +488,7 @@ describe("OAuth login across windows", () => {
     // guard cannot see across windows; the daemon-wide one must.
     const second = await request("POST", "/auth/oauth/start", {
       session: windowB,
-      body: { provider: "anthropic" },
+      body: { provider: "anthropic", attemptId: "attempt-anthropic-2" },
     });
     expect(second.status).toBe(409);
     expect(String(second.json.error)).toContain("another window");
@@ -503,7 +503,7 @@ describe("OAuth login across windows", () => {
     // one window must not block connecting OpenAI in another.
     const other = await request("POST", "/auth/oauth/start", {
       session: windowB,
-      body: { provider: "openai" },
+      body: { provider: "openai", attemptId: "attempt-openai-1" },
     });
     expect(other.status).toBe(202);
   }, 90_000);
@@ -517,7 +517,7 @@ describe("OAuth login across windows", () => {
     // A malformed code fails the state check locally — no network needed.
     const sent = await request("POST", "/auth/oauth/code", {
       session: windowA,
-      body: { code: "bogus#mismatch" },
+      body: { code: "bogus#mismatch", attemptId: "attempt-anthropic-1" },
     });
     expect(sent.status).toBe(200);
     await waitFor(() => streamA.types.includes("auth_error"));
@@ -534,7 +534,7 @@ describe("OAuth login across windows", () => {
 
     await request("POST", "/auth/oauth/code", {
       session: windowA,
-      body: { code: "bogus#mismatch" },
+      body: { code: "bogus#mismatch", attemptId: "attempt-anthropic-1" },
     });
     await waitFor(() => streamA.types.includes("auth_error"));
 
@@ -542,7 +542,7 @@ describe("OAuth login across windows", () => {
     // would be permanently unloggable until the app restarts.
     const retry = await request("POST", "/auth/oauth/start", {
       session: windowB,
-      body: { provider: "anthropic" },
+      body: { provider: "anthropic", attemptId: "attempt-anthropic-3" },
     });
     expect(retry.status).toBe(202);
   }, 90_000);

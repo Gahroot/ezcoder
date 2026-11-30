@@ -972,7 +972,10 @@ mod tests {
             assert_eq!(connected.len(), 1);
             assert_eq!(connected[0]["value"], provider);
             assert_eq!(connected[0]["label"], label);
-            assert_eq!(connected[0]["connectedMethods"], serde_json::json!(["apikey"]));
+            assert_eq!(
+                connected[0]["connectedMethods"],
+                serde_json::json!(["apikey"])
+            );
 
             let both = apply_apikey(Some(&first), other, None, 0, "other").unwrap();
             let remaining = apply_logout(Some(&both), provider, None).unwrap();
