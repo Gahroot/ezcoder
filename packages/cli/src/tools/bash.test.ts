@@ -807,7 +807,19 @@ describe("auto-background on the default budget", () => {
   it("returns normally when the command finishes inside the budget", async () => {
     const manager = new ProcessManager({ bgDir: path.join(tmpHome, "bg") });
     const out = String(
-      await makeTool(manager).execute(
+      // Its own roomy budget: a slow CI runner can take longer than 400ms just
+      // to start node, which would background this quick command.
+      await createBashTool(
+        tmpHome,
+        manager,
+        localOperations,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        10_000,
+      ).execute(
         { command: `node -e "console.log('quick')"` },
         { signal: new AbortController().signal, toolCallId: "quick" },
       ),
