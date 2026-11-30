@@ -1,5 +1,17 @@
 # @prestyj/cli
 
+## 5.42.0
+
+### Minor Changes
+
+- Add local memory limits for agent commands (wait when the machine is low on memory, share test workers between sessions), clean up leftover agent processes after a crash, show memory per session in the desktop app, give helper agents the image tool, and fix startup, sign-in, validation, Goals, Pixel and editor issues.
+
+### Patch Changes
+
+- @prestyj/ai@5.42.0
+- @prestyj/agent@5.42.0
+- @prestyj/core@5.42.0
+
 ## 5.41.0
 
 ### Minor Changes
