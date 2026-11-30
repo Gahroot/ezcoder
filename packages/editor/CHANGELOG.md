@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.44
+
+### Patch Changes
+
+- Updated dependencies [fff36fc]
+- Updated dependencies [97cb19d]
+  - @prestyj/cli@5.41.0
+  - @prestyj/ai@5.41.0
+  - @prestyj/agent@5.41.0
+
 ## 0.8.43
 
 ### Patch Changes
