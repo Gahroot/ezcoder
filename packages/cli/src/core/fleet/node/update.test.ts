@@ -146,3 +146,35 @@ describe("node update", () => {
     }
   });
 });
+
+it.each([
+  ["linux", "EACCES /usr/lib/node_modules/@prestyj/cli", true],
+  ["linux", "EACCES /home/groot/.npm/cache", false],
+  ["linux", "E404 /usr/lib/node_modules/@prestyj/cli", false],
+  ["win32", "EACCES /usr/lib/node_modules/@prestyj/cli", false],
+] as const)("restricts admin retry: %s %s", async (platform, stderr, retry) => {
+  let elevated = false;
+  const exec: NodeExec = async (cmd, args, opts) => {
+    if (args[0] === "view") return { code: 0, stdout: "5.40.1", stderr: "" };
+    if (args[0] === "prefix") return { code: 0, stdout: "/usr", stderr: "" };
+    if (cmd === "/usr/bin/sudo") {
+      expect(args.slice(0, 4)).toEqual(["-n", "-H", "--", "/usr/bin/npm"]);
+      expect(args.at(-1)).toBe("@prestyj/cli@5.40.1");
+      expect(opts?.cwd).toBe("/");
+      elevated = true;
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr };
+  };
+  const update = installUpdate({
+    request: {},
+    platform,
+    activeWork: () => 0,
+    currentVersion: "1.0.0",
+    exec,
+    underService: () => true,
+  });
+  if (retry) await expect(update).resolves.toMatchObject({ restarting: true });
+  else await expect(update).rejects.toBeInstanceOf(UpdateError);
+  expect(elevated).toBe(retry);
+});

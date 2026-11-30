@@ -160,7 +160,12 @@ ezcoder fleet update gpu-box        # the same, from the main machine
 ```
 
 The node installs the CLI with npm, then restarts its login service. It refuses
-while jobs or agents run, unless you pass `--force`.
+while jobs or agents run, unless you pass `--force`. The controller waits for the
+node to report the requested version. On Linux (including WSL2), if npm cannot
+write `/usr/lib/node_modules`, the node retries the install using non-interactive
+sudo if its existing permissions allow it. No password is requested or stored.
+Older nodes need one update to a release containing this fallback before they
+can use it. A manually started node still needs a manual restart.
 
 ### Restarts and cleanup
 

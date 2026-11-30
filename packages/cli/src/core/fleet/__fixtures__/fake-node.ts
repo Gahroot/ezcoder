@@ -179,11 +179,11 @@ export async function startFakeNode(
       if (p === "/v1/update" && req.method === "POST") {
         const r = JSON.parse(body || "{}") as UpdateRequest;
         node.updates.push(r);
-        return json(res, 202, {
-          from: node.info.version,
-          to: r.version ?? "9.9.9",
-          restarting: true,
-        });
+        const from = node.info.version;
+        const to = r.version ?? "9.9.9";
+        // Comes back from its restart already on the new version.
+        node.info.version = to;
+        return json(res, 202, { from, to, restarting: true });
       }
       if (p === "/v1/auth" && req.method === "POST") {
         const r = JSON.parse(body) as { force?: boolean };

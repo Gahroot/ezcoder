@@ -25,6 +25,7 @@ export interface UpdateOptions {
   activeWork: () => number;
   exec?: NodeExec;
   npm?: string;
+  platform?: NodeJS.Platform;
   currentVersion?: string;
   /** True when a service manager will start the node again after it exits. */
   underService?: () => boolean;
@@ -65,7 +66,7 @@ export async function installUpdate(o: UpdateOptions): Promise<UpdateResponse> {
     throw new UpdateError(500, "npm is not installed on this node, so it can't update itself");
   }
   const to = view.stdout.trim().split(/\s+/).pop() ?? "";
-  if (view.code !== 0 || !to) {
+  if (view.code !== 0 || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(to)) {
     throw new UpdateError(
       400,
       `npm has no ${CLI_PACKAGE}@${wanted}: ${(view.stderr || view.stdout).trim().slice(-300)}`,
@@ -82,6 +83,35 @@ export async function installUpdate(o: UpdateOptions): Promise<UpdateResponse> {
       const prefix = (
         await exec(npm, ["prefix", "-g"], { timeoutMs: 30_000 }).catch(() => undefined)
       )?.stdout.trim();
+      // Only repair the distro-managed Linux installation. Never elevate a PATH-resolved
+      // npm binary, use project npm settings, or prompt the node owner for a password.
+      if (
+        (o.platform ?? process.platform) === "linux" &&
+        prefix === "/usr" &&
+        /\/usr\/lib\/node_modules(?:\/|\s|$)/.test(output)
+      ) {
+        const result = await exec(
+          "/usr/bin/sudo",
+          [
+            "-n",
+            "-H",
+            "--",
+            "/usr/bin/npm",
+            "install",
+            "-g",
+            "--prefix=/usr",
+            "--registry=https://registry.npmjs.org",
+            `${CLI_PACKAGE}@${to}`,
+          ],
+          { cwd: "/", env: { PATH: "/usr/bin:/bin" }, timeoutMs: 600_000 },
+        );
+        if (result.code === 0)
+          return { from, to, restarting: (o.underService ?? runningUnderService)() };
+        throw new UpdateError(
+          500,
+          `Non-interactive admin update failed: ${result.stderr.trim().slice(-300)}. ${permissionMessage(to, prefix)}`,
+        );
+      }
       throw new UpdateError(500, permissionMessage(to, prefix));
     }
     throw new UpdateError(

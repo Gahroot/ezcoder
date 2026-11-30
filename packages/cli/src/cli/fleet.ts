@@ -5,6 +5,7 @@ import { Writable } from "node:stream";
 import readline from "node:readline";
 import { getAppPaths } from "@prestyj/core";
 import { FleetClientError } from "../core/fleet/client.js";
+import { verifyUpdate } from "../core/fleet/verify-update.js";
 import { discoverNodes } from "../core/fleet/discovery.js";
 import {
   addMachine,
@@ -205,12 +206,14 @@ export async function runFleet(
       if (!name) throw new Error("usage: ezcoder fleet update <node> [--version V] [--force]");
       const node = await svc.registry.get(name);
       if (!node) throw new Error(`no paired node "${name}"`);
-      const r = await svc
-        .client(node)
-        .update({ ...(version ? { version } : {}), ...(force ? { force: true } : {}) });
-      out(
-        `${name}: updating EZ Coder ${r.from} -> ${r.to}${r.restarting ? "; it restarts when done" : ""}.`,
-      );
+      const client = svc.client(node);
+      const r = await client.update({
+        ...(version ? { version } : {}),
+        ...(force ? { force: true } : {}),
+      });
+      if (r.restarting) out(`${name}: installed ${r.to}; waiting for the node to restart.`);
+      await verifyUpdate(name, r, () => client.info());
+      out(`${name}: online and running EZ Coder ${r.to}.`);
       return;
     }
     case "run": {

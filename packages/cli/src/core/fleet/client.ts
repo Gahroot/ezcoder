@@ -547,7 +547,10 @@ export class FleetClient {
 
   /** S7: ask the node to install another CLI version (default latest) and restart. */
   update(req: UpdateRequest = {}): Promise<UpdateResponse> {
-    return this.json<UpdateResponse>("POST", "/v1/update", { body: req, timeoutMs: 600_000 });
+    return this.json<UpdateResponse>("POST", "/v1/update", {
+      body: req,
+      timeoutMs: 21 * 60_000 + 30_000,
+    });
   }
 
   /** S9: trade a short pairing code (no token needed) for the full pairing string. */

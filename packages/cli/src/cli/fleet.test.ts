@@ -168,7 +168,8 @@ describe("fleet nodes (S7, capacity)", () => {
     await addMachine(n.pairing(), { svc: s, client: { timeoutMs: 1500 } });
     await fleet(["update", "pc", "--version", "1.2.3", "--force"], s);
     expect(n.updates).toEqual([{ version: "1.2.3", force: true }]);
-    expect(output()).toContain("updating EZ Coder 0.0.0-test -> 1.2.3");
+    expect(output()).toContain("pc: installed 1.2.3; waiting for the node to restart.");
+    expect(output()).toContain("pc: online and running EZ Coder 1.2.3.");
   });
 });
 
