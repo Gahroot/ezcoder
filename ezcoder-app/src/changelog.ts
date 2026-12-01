@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.125.2",
+    date: "2026-12-01",
+    items: [
+      "No more screen flicker with lots of windows open. Only the window you're working in animates its farm now; the others hold a still picture and update once a second, so you still see who's working where.",
+    ],
+  },
+  {
     version: "0.125.1",
     date: "2026-12-01",
     items: [
