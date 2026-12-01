@@ -18,7 +18,13 @@ import { FleetService } from "../core/fleet/service.js";
 import { startFakeNode, type FakeNode } from "../core/fleet/__fixtures__/fake-node.js";
 import type { NodeInfo } from "../core/fleet/protocol.js";
 import type { Exec } from "../core/validation/types.js";
-import { readPairingInput, runFleet } from "./fleet.js";
+import {
+  ensureFleetDaemon,
+  FLEET_DAEMON_CHILD_ENV,
+  fleetDaemonEntry,
+  readPairingInput,
+  runFleet,
+} from "./fleet.js";
 
 const TOKEN = "q".repeat(32);
 let tmp: string;
@@ -255,5 +261,56 @@ describe("discovery (S3)", () => {
     });
     const found = await discoverNodes({ exec, dir: fleetDir, port, timeoutMs: 1000 });
     expect(found[0]!.incompatible).toMatch(/update the node/);
+  });
+});
+
+describe("fleet daemon entry (a script calling runFleet must not fork itself)", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "ez-daemon-entry-"));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("uses the CLI entry, also through the npm bin symlink", () => {
+    const cli = path.join(dir, "dist", "cli.js");
+    fs.mkdirSync(path.dirname(cli));
+    fs.writeFileSync(cli, "");
+    expect(fleetDaemonEntry(cli, null)).toBe(fs.realpathSync(cli));
+    if (process.platform !== "win32") {
+      const bin = path.join(dir, "ezcoder");
+      fs.symlinkSync(cli, bin);
+      expect(fleetDaemonEntry(bin, null)).toBe(fs.realpathSync(cli));
+    }
+  });
+
+  it("never re-runs a user script as the daemon: falls back to the CLI beside the module, or none", () => {
+    const script = path.join(dir, "ez-submit.mjs");
+    fs.writeFileSync(script, "");
+    expect(fleetDaemonEntry(script, null)).toBeNull();
+    const cli = path.join(dir, "cli.js");
+    fs.writeFileSync(cli, "");
+    expect(fleetDaemonEntry(script, cli)).toBe(fs.realpathSync(cli));
+    expect(fleetDaemonEntry(script, path.join(dir, "missing", "cli.js"))).toBeNull();
+  });
+
+  it("starts nothing without a CLI entry, or from inside a daemon it started", async () => {
+    let asked = 0;
+    const svc = {
+      leaderAlive: async () => {
+        asked++;
+        return false;
+      },
+    } as unknown as FleetService;
+    expect(await ensureFleetDaemon(svc, { entry: null, env: {} })).toBe(false);
+    expect(asked).toBe(1);
+    expect(
+      await ensureFleetDaemon(svc, {
+        entry: path.join(dir, "cli.js"),
+        env: { [FLEET_DAEMON_CHILD_ENV]: "1" },
+      }),
+    ).toBe(false);
+    expect(asked).toBe(1);
   });
 });

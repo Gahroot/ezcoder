@@ -1,6 +1,9 @@
 // `ezcoder fleet …`: the fleet controller from a shell, plus the background
 // daemon that keeps fleet jobs moving when no EZCODER session is open.
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Writable } from "node:stream";
 import readline from "node:readline";
 import { getAppPaths } from "@prestyj/core";
@@ -68,15 +71,55 @@ function bool(args: string[], name: string): boolean {
   return true;
 }
 
+/** Set on the daemon process we start, so it (or anything it runs) never starts another. */
+export const FLEET_DAEMON_CHILD_ENV = "EZCODER_FLEET_DAEMON_CHILD";
+
+/** The CLI entry beside this module (dist/cli.js); null when not running from a build. */
+function moduleCliEntry(): string | null {
+  try {
+    return fileURLToPath(new URL("../cli.js", import.meta.url));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The ezcoder CLI entry to start `fleet daemon` with. Only the CLI itself
+ * (`cli.js`/`cli.ts`, also through the npm `ezcoder` symlink) qualifies: when
+ * a script imports the fleet code and calls `runFleet`, `process.argv[1]` is
+ * that script, and re-running it as "the daemon" queues its job again and
+ * forks again, about once a second, without end.
+ */
+export function fleetDaemonEntry(
+  argv1: string | undefined = process.argv[1],
+  fallback: string | null = moduleCliEntry(),
+): string | null {
+  for (const candidate of [argv1, fallback]) {
+    if (!candidate) continue;
+    try {
+      const real = fs.realpathSync(candidate);
+      if (/^cli\.[cm]?[jt]s$/.test(path.basename(real))) return real;
+    } catch {
+      // Missing or unreadable: try the next candidate.
+    }
+  }
+  return null;
+}
+
 /** Start `fleet daemon` in the background unless some EZCODER process already leads. */
-export async function ensureFleetDaemon(svc: FleetService): Promise<boolean> {
+export async function ensureFleetDaemon(
+  svc: FleetService,
+  opts: { entry?: string | null; env?: NodeJS.ProcessEnv } = {},
+): Promise<boolean> {
+  const env = opts.env ?? process.env;
+  if (env[FLEET_DAEMON_CHILD_ENV]) return false;
   if (await svc.leaderAlive()) return false;
-  const entry = process.argv[1];
+  const entry = opts.entry === undefined ? fleetDaemonEntry() : opts.entry;
   if (!entry) return false;
   const child = spawn(process.execPath, [entry, "fleet", "daemon"], {
     detached: true,
     stdio: "ignore",
-    env: process.env,
+    env: { ...env, [FLEET_DAEMON_CHILD_ENV]: "1" },
   });
   child.unref();
   return true;
