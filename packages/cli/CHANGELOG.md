@@ -1,5 +1,14 @@
 # @prestyj/cli
 
+## 5.42.3
+
+### Patch Changes
+
+- Fix a fleet runaway: when a script imported the fleet code and queued a job, EZ Coder started the background fleet process by re-running that script, which queued the job again and started another copy about once a second. The fleet now only starts its background process from the `ezcoder` command itself, and never from inside one it started.
+  - @prestyj/ai@5.42.3
+  - @prestyj/agent@5.42.3
+  - @prestyj/core@5.42.3
+
 ## 5.42.2
 
 ### Patch Changes
