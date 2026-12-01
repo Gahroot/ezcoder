@@ -64,18 +64,39 @@ import { TILE } from "./goal-map-ground";
 import type { LiveToolEntry } from "./LiveToolPanel";
 import { useMotionLevel, type MotionLevel } from "./window-motion";
 
+/** How often a farm that holds still redraws, so new work still shows up. */
+export const STILL_FARM_REPAINT_MS = 1000;
+
 /**
- * How the farm moves for the window's motion level. Only a hidden window
- * stops it; reduced motion holds the fire, water and animals still. A window
- * that's visible but not focused moves exactly as a focused one: the farm is
- * meant to be glanced at beside other work, so nothing slows down, rests, or
- * walks on the spot.
+ * How the farm moves for the window's motion level.
+ *
+ * - `full` (the window you're in): everything moves.
+ * - `still` (visible, not focused): a still picture, redrawn once a second so
+ *   workers still appear at their new spots. With 4-6 tiled windows each
+ *   repainting a canvas at 10-30fps at its own rate, macOS's window server
+ *   flickered the whole display; only the window you're looking at animates.
+ *   Workers jump to where they're going (`instant`), so nobody walks on the
+ *   spot.
+ * - `off` (hidden): nothing runs.
+ *
+ * Reduced motion holds the picture still in every window.
  */
 export function farmMotion(
   level: MotionLevel,
   reduced: boolean,
-): { readonly runs: boolean; readonly ambientStill: boolean } {
-  return { runs: level !== "off", ambientStill: reduced };
+): {
+  readonly runs: boolean;
+  readonly ambientStill: boolean;
+  readonly instant: boolean;
+  readonly repaintMs: number | null;
+} {
+  const still = reduced || level === "still";
+  return {
+    runs: level !== "off",
+    ambientStill: still,
+    instant: still,
+    repaintMs: !still ? null : reduced ? 600 : STILL_FARM_REPAINT_MS,
+  };
 }
 
 /**
@@ -554,25 +575,24 @@ export function GoalWorld({
     if (world) syncFarm(world, agents, performance.now());
   }, [agents]);
 
-  // One frame loop, and only while the window is in view. A hidden window
-  // draws nothing. Reduced motion is a still picture (everyone where they are
-  // working, the fire and water at rest). A window that's visible but not
-  // focused runs the farm exactly as a focused one does: it's something to
-  // glance at beside other work, so nothing slows, rests or walks on the spot.
+  // One frame loop, and only in the window you're in. A hidden window draws
+  // nothing. A window that's visible but not focused, or any window with
+  // reduced motion, is a still picture redrawn now and then (everyone where
+  // they are working, the fire and water at rest): see `farmMotion`.
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
-    const { runs, ambientStill } = farmMotion(motionLevel, reduced);
+    const { runs, ambientStill, instant, repaintMs } = farmMotion(motionLevel, reduced);
     if (!runs) return;
     const paint = (now: number): void => {
       const world = worldRef.current;
       const background = backgroundRef.current;
       if (!world || !background) return;
-      stepFarm(world, now, reduced);
-      // A change of light or weather fades over a few seconds (at once with reduced motion).
+      stepFarm(world, now, instant);
+      // A change of light or weather fades over a few seconds (at once when held still).
       const was = fadeRef.current;
-      const t = was && !reduced ? (now - was.start) / LOOK_FADE_MS : 1;
+      const t = was && !instant ? (now - was.start) / LOOK_FADE_MS : 1;
       if (t >= 1) fadeRef.current = null;
       scratchRef.current ??= document.createElement("canvas");
       const play = playRef.current;
@@ -602,9 +622,9 @@ export function GoalWorld({
         : null;
       setHoverName((was) => (was === name ? was : name));
     };
-    if (reduced) {
+    if (repaintMs !== null) {
       paint(performance.now());
-      const id = window.setInterval(() => paint(performance.now()), 600);
+      const id = window.setInterval(() => paint(performance.now()), repaintMs);
       return () => window.clearInterval(id);
     }
     // ~30fps while someone walks (focused or not); ~20fps while rain or

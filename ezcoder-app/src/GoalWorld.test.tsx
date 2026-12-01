@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { GoalWorld, describeWorld, farmMotion, farmScale, fitFarm } from "./GoalWorld";
+import {
+  GoalWorld,
+  STILL_FARM_REPAINT_MS,
+  describeWorld,
+  farmMotion,
+  farmScale,
+  fitFarm,
+} from "./GoalWorld";
 import { FARM_CORE } from "./goal-farm-map";
 import { TILE } from "./goal-map-ground";
 import { COORDINATOR_KEY } from "./goal-world-agents";
@@ -42,13 +49,30 @@ describe("GoalWorld", () => {
     expect(farmScale(coreW * 2, coreH * 2)).toBe(2);
   });
 
-  it("keeps the farm moving at full speed when the window isn't focused", () => {
-    // Regression: an unfocused window dropped to ~12fps with the fire, water
-    // and animals at rest, so hens walked on the spot.
-    expect(farmMotion("still", false)).toEqual(farmMotion("full", false));
-    expect(farmMotion("still", false)).toEqual({ runs: true, ambientStill: false });
+  it("animates only the focused window; others hold a still picture redrawn once a second", () => {
+    // Regression: 4-6 tiled windows each repainting a farm at 10-30fps made
+    // macOS flicker the whole display until one window went full screen.
+    expect(farmMotion("full", false)).toEqual({
+      runs: true,
+      ambientStill: false,
+      instant: false,
+      repaintMs: null,
+    });
+    // Unfocused: still, and workers jump to their spots (never walk on the spot).
+    expect(farmMotion("still", false)).toEqual({
+      runs: true,
+      ambientStill: true,
+      instant: true,
+      repaintMs: STILL_FARM_REPAINT_MS,
+    });
+    expect(STILL_FARM_REPAINT_MS).toBeGreaterThanOrEqual(1000);
     expect(farmMotion("off", false).runs).toBe(false);
-    expect(farmMotion("full", true).ambientStill).toBe(true);
+    // Reduced motion holds still everywhere, as before.
+    expect(farmMotion("full", true)).toMatchObject({
+      ambientStill: true,
+      instant: true,
+      repaintMs: 600,
+    });
   });
 
   it("builds a map that covers the stage edge to edge, keeping the farmstead below the header", () => {

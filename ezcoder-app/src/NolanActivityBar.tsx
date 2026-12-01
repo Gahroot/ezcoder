@@ -50,10 +50,13 @@ export function NolanActivityBar({
   const motion = useMotionLevel();
 
   // Hidden windows skip the ticks and catch up the moment they're shown.
+  // Windows you're not in tick once a second (the clock shows whole seconds):
+  // several tiled windows repainting 4 times a second each added to the
+  // window server's load.
   useEffect(() => {
     if (motion === "off") return;
     setNow(Date.now());
-    const tick = setInterval(() => setNow(Date.now()), 250);
+    const tick = setInterval(() => setNow(Date.now()), motion === "full" ? 250 : 1000);
     return () => {
       clearInterval(tick);
     };
