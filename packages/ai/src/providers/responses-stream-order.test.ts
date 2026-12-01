@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { consumeResponsesEvents } from "./responses-stream.js";
+import { consumeResponsesEvents, toResponsesInput } from "./responses-stream.js";
 
 describe("consumeResponsesEvents parallel tool order", () => {
   it("keeps server output order when parallel calls finish out of order", async () => {
@@ -47,5 +47,40 @@ describe("consumeResponsesEvents parallel tool order", () => {
         ? []
         : content.flatMap((p) => (p.type === "tool_call" ? [p.id] : []));
     expect(ids).toEqual(["call_1|fc_1", "call_2|fc_2"]);
+  });
+});
+
+describe("consumeResponsesEvents message phase", () => {
+  async function consume(phase: string | undefined) {
+    async function* events(): AsyncGenerator<Record<string, unknown>> {
+      const item = { type: "message", id: "msg_1", ...(phase ? { phase } : {}) };
+      yield { type: "response.output_item.added", item };
+      yield { type: "response.output_text.delta", item_id: "msg_1", content_index: 0, delta: "Hi" };
+      yield { type: "response.output_item.done", item };
+      yield { type: "response.completed", response: { usage: {} } };
+    }
+    const gen = consumeResponsesEvents(events(), {
+      provider: "openai",
+      label: "t",
+      diagPrefix: "t",
+      thinking: false,
+    });
+    let step = await gen.next();
+    while (!step.done) step = await gen.next();
+    return step.value.message;
+  }
+
+  it("keeps the GPT message phase and replays it on the next request", async () => {
+    const message = await consume("commentary");
+    expect(message.content).toEqual([{ type: "text", text: "Hi", phase: "commentary" }]);
+    const { input } = toResponsesInput([message], { keepReasoning: () => true });
+    expect(input).toEqual([expect.objectContaining({ role: "assistant", phase: "commentary" })]);
+  });
+
+  it("adds no phase when the server sends none", async () => {
+    const message = await consume(undefined);
+    expect(message.content).toEqual([{ type: "text", text: "Hi" }]);
+    const { input } = toResponsesInput([message], { keepReasoning: () => true });
+    expect(input[0]).not.toHaveProperty("phase");
   });
 });

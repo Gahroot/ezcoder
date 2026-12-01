@@ -190,7 +190,8 @@ module EZAgent
 
     def request_options(state)
       opts = {
-        provider: @provider, model: @model, messages: state.messages,
+        provider: @provider, model: @model,
+        messages: GptGuidance.apply(state.messages, @provider, @model),
         api_key: state.creds[:api_key], base_url: state.creds[:base_url],
         account_id: state.creds[:account_id], project_id: state.creds[:project_id],
         cancellation: state.cancellation

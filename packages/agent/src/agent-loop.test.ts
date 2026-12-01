@@ -2937,6 +2937,64 @@ describe("agentLoop truncation handling", () => {
     expect(assistantTexts).toEqual(["first half", "second half"]);
   });
 
+  it("continues when GPT ends a reply on a commentary note, then stops on its final answer", async () => {
+    const result = (text: string, phase: "commentary" | "final_answer") => ({
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: "text_delta" as const, text };
+      },
+      response: Promise.resolve({
+        message: { role: "assistant" as const, content: [{ type: "text" as const, text, phase }] },
+        stopReason: "end_turn",
+        usage: { inputTokens: 1, outputTokens: 1 },
+      }),
+    });
+    mockStream
+      .mockReturnValueOnce(
+        result("Progress: read the files.", "commentary") as unknown as ReturnType<typeof stream>,
+      )
+      .mockReturnValueOnce(result("Done.", "final_answer") as unknown as ReturnType<typeof stream>);
+
+    const messages: Message[] = [
+      { role: "system", content: "sys" },
+      { role: "user", content: "go" },
+    ];
+    const { result: loop } = await collectLoop(messages, {
+      provider: "openai",
+      model: "gpt-6.2-sol",
+    });
+
+    expect(loop.totalTurns).toBe(2);
+    expect(messages.find((m) => m.provenance?.kind === "continuation")).toMatchObject({
+      role: "user",
+      provenance: { source: "runtime", visibility: "hidden" },
+    });
+    const sentSystem = mockStream.mock.calls[0]?.[0].messages[0];
+    expect(sentSystem?.content).toContain("## Persistence");
+    expect(messages[0]).toEqual({ role: "system", content: "sys" });
+  });
+
+  it("stops after two commentary continuations in a row", async () => {
+    mockStream.mockImplementation(
+      () =>
+        ({
+          [Symbol.asyncIterator]: async function* () {},
+          response: Promise.resolve({
+            message: {
+              role: "assistant" as const,
+              content: [{ type: "text" as const, text: "update", phase: "commentary" as const }],
+            },
+            stopReason: "end_turn",
+            usage: { inputTokens: 1, outputTokens: 1 },
+          }),
+        }) as unknown as ReturnType<typeof stream>,
+    );
+    const { result: loop } = await collectLoop([{ role: "user", content: "go" }], {
+      provider: "openai",
+      model: "gpt-6.2-sol",
+    });
+    expect(loop.totalTurns).toBe(3);
+  });
+
   it("stops continuing after two max_tokens continuations and warns", async () => {
     mockStream.mockReturnValue(
       mockStopResult("partial", "max_tokens") as unknown as ReturnType<typeof stream>,

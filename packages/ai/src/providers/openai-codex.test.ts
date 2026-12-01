@@ -1501,6 +1501,78 @@ describe("streamOpenAICodex", () => {
     });
   });
 
+  it.each(["commentary", "final_answer"] as const)(
+    "sends phase %s back on the prior assistant message in the next request",
+    async (phase) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          createSseResponse([
+            { type: "response.output_item.added", item: { type: "message", id: "msg_1", phase } },
+            {
+              type: "response.output_text.delta",
+              item_id: "msg_1",
+              content_index: 0,
+              delta: "Working on it.",
+            },
+            { type: "response.output_item.done", item: { type: "message", id: "msg_1", phase } },
+            {
+              type: "response.completed",
+              response: { usage: { input_tokens: 1, output_tokens: 1 } },
+            },
+          ]),
+        ),
+      );
+      const first = streamOpenAICodex({
+        provider: "openai",
+        model: "gpt-5.5",
+        messages: [{ role: "user", content: "hi" }],
+        apiKey: "token",
+        accountId: "acct",
+      });
+      for await (const _event of first) {
+        // consume
+      }
+      const firstResponse = await first.response;
+
+      let capturedBody: { input: Array<Record<string, unknown>> } | undefined;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init: RequestInit) => {
+          capturedBody = JSON.parse(init.body as string) as typeof capturedBody;
+          return createSseResponse([
+            {
+              type: "response.completed",
+              response: { usage: { input_tokens: 1, output_tokens: 1 } },
+            },
+          ]);
+        }),
+      );
+      const second = streamOpenAICodex({
+        provider: "openai",
+        model: "gpt-5.5",
+        messages: [
+          { role: "user", content: "hi" },
+          firstResponse.message,
+          { role: "user", content: "next" },
+        ],
+        apiKey: "token",
+        accountId: "acct",
+      });
+      for await (const _event of second) {
+        // consume
+      }
+
+      expect(capturedBody?.input[1]).toEqual({
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Working on it.", annotations: [] }],
+        status: "completed",
+        phase,
+      });
+    },
+  );
+
   it("preserves per-call reasoning order for interleaved parallel tool calls", async () => {
     // reasoning A → call A → reasoning B → call B. Each reasoning item must keep
     // its position immediately before the function_call it reasoned about.

@@ -37,6 +37,12 @@ export type CacheRetention = "none" | "short" | "long";
 export interface TextContent {
   type: "text";
   text: string;
+  /**
+   * OpenAI Responses message phase. GPT tags progress notes "commentary" and
+   * the closing reply "final_answer"; it must be replayed or the model reads
+   * its own progress notes as finished answers and stops early.
+   */
+  phase?: "commentary" | "final_answer";
 }
 
 export interface ThinkingContent {

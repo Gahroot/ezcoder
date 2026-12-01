@@ -28,6 +28,11 @@ import type {
   ToolExecuteResult,
   StructuredToolResult,
 } from "./types.js";
+import {
+  COMMENTARY_CONTINUATION_PROMPT,
+  endsOnCommentary,
+  withGptGuidance,
+} from "./gpt-guidance.js";
 import { firstEventHedgeDelayMs, hedgedStream } from "./hedged-stream.js";
 import { isLocalBackendUrl } from "./local-backend.js";
 import { argumentHints, unknownToolMessage } from "./tool-call-hints.js";
@@ -775,6 +780,10 @@ export async function* agentLoop(
     "text above is what was already delivered to the user. Continue exactly " +
     "from where it stopped — do not repeat or restart it.]";
   let maxTokensContinuations = 0;
+  // GPT sometimes ends a reply on a progress note with no tool call; nudge it
+  // on, but only a few times in a row so a stuck model still stops.
+  const MAX_COMMENTARY_CONTINUATIONS = 2;
+  let commentaryContinuations = 0;
   // Non-streaming fallback usage, aggregated per session (see "stream_call").
   let providerCalls = 0;
   let nonStreamingCalls = 0;
@@ -1152,7 +1161,11 @@ export async function* agentLoop(
             : null;
         const hedgeStartedAt = Date.now();
         // The hedge must send the identical request; snapshot the history.
-        const requestMessages = hedgeAfterMs === null ? messages : messages.slice();
+        const requestMessages = withGptGuidance(
+          hedgeAfterMs === null ? messages : messages.slice(),
+          options.provider,
+          options.model,
+        );
         const result = hedgedStream({
           signal: streamController.signal,
           hedgeAfterMs,
@@ -2124,6 +2137,29 @@ export async function* agentLoop(
             continue;
           }
         }
+        if (
+          !emptyExhausted &&
+          response.stopReason === "end_turn" &&
+          endsOnCommentary(response.message) &&
+          commentaryContinuations < MAX_COMMENTARY_CONTINUATIONS
+        ) {
+          commentaryContinuations++;
+          diag("commentary_continuation", {
+            attempt: commentaryContinuations,
+            provider: options.provider,
+            model: options.model,
+          });
+          messages.push({
+            role: "user" as const,
+            content: COMMENTARY_CONTINUATION_PROMPT,
+            provenance: {
+              source: "runtime" as const,
+              kind: "continuation" as const,
+              visibility: "hidden" as const,
+            },
+          });
+          continue;
+        }
         yield {
           type: "agent_done" as const,
           totalTurns: turn,
@@ -2135,6 +2171,7 @@ export async function* agentLoop(
           totalUsage: { ...totalUsage },
         };
       }
+      commentaryContinuations = 0;
       const toolCalls: ToolCall[] = [];
       const toolResults: ToolResult[] = [];
 

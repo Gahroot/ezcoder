@@ -6,6 +6,7 @@ import type {
   StopReason,
   StreamEvent,
   StreamResponse,
+  TextContent,
   ToolCall,
 } from "../types.js";
 import { ProviderError } from "../errors.js";
@@ -53,6 +54,12 @@ function outputTextKey(itemId: string | undefined, contentIndex: number | undefi
   return `${itemId ?? ""}:${contentIndex ?? 0}`;
 }
 
+function messagePhase(item: unknown): "commentary" | "final_answer" | undefined {
+  const it = item as { type?: unknown; phase?: unknown } | null | undefined;
+  if (it?.type !== "message") return undefined;
+  return it.phase === "commentary" || it.phase === "final_answer" ? it.phase : undefined;
+}
+
 function isVisibleOutputItem(itemType: string | undefined): boolean {
   return itemType === "message";
 }
@@ -63,6 +70,8 @@ export async function* consumeResponsesEvents(
 ): AsyncGenerator<StreamEvent, StreamResponse> {
   const contentParts: ContentPart[] = [];
   let textAccum = "";
+  // Phase of the latest message item; the merged text part carries it.
+  let textPhase: "commentary" | "final_answer" | undefined;
   const toolCalls = new Map<string, { id: string; name: string; argsJson: string }>();
   // Tool calls whose arguments the server marked final (function_call_arguments.done
   // or output_item.done). Only these are safe to hand to the agent loop, which
@@ -247,6 +256,7 @@ export async function* consumeResponsesEvents(
       if (itemId && itemType) {
         outputItemTypes.set(itemId, itemType);
       }
+      textPhase = messagePhase(item) ?? textPhase;
       if (itemType === "reasoning") {
         yield ctx.thinking
           ? { type: "thinking_delta", text: "" }
@@ -315,6 +325,7 @@ export async function* consumeResponsesEvents(
     // finalize tool calls, recording both in stream arrival order.
     if (type === "response.output_item.done") {
       const item = event.item as Record<string, unknown>;
+      textPhase = messagePhase(item) ?? textPhase;
       if (item?.type === "reasoning") {
         const encrypted = item.encrypted_content as string | undefined;
         const reasoningId = item.id as string | undefined;
@@ -390,6 +401,7 @@ export async function* consumeResponsesEvents(
           const item = raw as { id?: unknown; type?: unknown } | null;
           if (typeof item?.id !== "string" || typeof item.type !== "string") continue;
           if (!outputItemTypes.has(item.id)) outputItemTypes.set(item.id, item.type);
+          textPhase = messagePhase(item) ?? textPhase;
         }
         const pending = [...pendingOutputTextByPart.entries()].sort(
           ([, a], [, b]) => a.contentIndex - b.contentIndex,
@@ -472,6 +484,8 @@ export async function* consumeResponsesEvents(
     const entry = sortedTools[k];
     if (entry) orderedItems[slot] = entry;
   });
+  const textPart = (text: string): ContentPart =>
+    textPhase ? { type: "text", text, phase: textPhase } : { type: "text", text };
   const seenTool = new Set<string>();
   let textInserted = false;
   for (const entry of orderedItems) {
@@ -480,7 +494,7 @@ export async function* consumeResponsesEvents(
       continue;
     }
     if (textAccum && !textInserted) {
-      contentParts.push({ type: "text", text: textAccum });
+      contentParts.push(textPart(textAccum));
       textInserted = true;
     }
     const tc = toolCalls.get(entry.id);
@@ -495,7 +509,7 @@ export async function* consumeResponsesEvents(
     contentParts.push(toolCall);
   }
   if (textAccum && !textInserted) {
-    contentParts.push({ type: "text", text: textAccum });
+    contentParts.push(textPart(textAccum));
   }
 
   // Tool calls finished by function_call_arguments.done alone (no
@@ -591,7 +605,7 @@ export function toResponsesInput(
   },
 ): { system: string | undefined; input: unknown[] } {
   const mapId = options.mapId ?? ((id: string) => id);
-  const assistantText = (text: string): unknown =>
+  const assistantText = (text: string, phase?: TextContent["phase"]): unknown =>
     options.minimalAssistantItems
       ? { role: "assistant", content: text }
       : {
@@ -599,6 +613,7 @@ export function toResponsesInput(
           role: "assistant",
           content: [{ type: "output_text", text, annotations: [] }],
           status: "completed",
+          ...(phase ? { phase } : {}),
         };
   let system: string | undefined;
   const input: unknown[] = [];
@@ -643,7 +658,7 @@ export function toResponsesInput(
           // request).
           input.push(part.data);
         } else if (part.type === "text") {
-          input.push(assistantText(part.text));
+          input.push(assistantText(part.text, part.phase));
         } else if (part.type === "tool_call") {
           const native = part.id.includes("|");
           const [callId, itemId] = native ? part.id.split("|", 2) : [part.id, part.id];
