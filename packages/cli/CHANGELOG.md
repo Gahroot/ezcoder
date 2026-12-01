@@ -1,5 +1,14 @@
 # @prestyj/cli
 
+## 5.42.2
+
+### Patch Changes
+
+- Fix GPT models stopping early after a status update: replay Responses message phase, continue past commentary-only replies, and add a persistence instruction.
+  - @prestyj/ai@5.42.2
+  - @prestyj/agent@5.42.2
+  - @prestyj/core@5.42.2
+
 ## 5.42.1
 
 ### Patch Changes
