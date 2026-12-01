@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.125.1",
+    date: "2026-12-01",
+    items: [
+      "Fixed a fleet hiccup that could flood a paired machine with copies of the same job. Jobs now get queued once, every time, no matter what kicks them off.",
+    ],
+  },
+  {
     version: "0.125.0",
     date: "2026-12-01",
     items: [
