@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "ezcoder-app"
-version = "0.102.2"
+version = "0.125.0"
 dependencies = [
  "base64 0.23.1",
  "futures-util",

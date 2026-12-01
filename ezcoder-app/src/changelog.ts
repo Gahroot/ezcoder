@@ -17,7 +17,7 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    version: "0.102.2",
+    version: "0.125.0",
     date: "2026-12-01",
     items: [
       "GPT models no longer stop halfway with a quick status update. I made them keep working until the job is actually done, so `GPT` agents finish what they start across every EZ Coder mode.",
