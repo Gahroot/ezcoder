@@ -16,6 +16,7 @@ import { SoundButton } from "./SoundButton";
 import { HomeBackgroundButton } from "./HomeBackgroundButton";
 import { KeepAwakeButton } from "./KeepAwakeButton";
 import { SettingsSection } from "./settings-section";
+import { LayoutSection } from "./LayoutSection";
 
 interface Props {
   onClose: () => void;
@@ -147,6 +148,7 @@ export function SettingsModal({ onClose, onSaved }: Props): React.ReactElement {
               <KeepAwakeButton />
             </div>
           </SettingsSection>
+          <LayoutSection />
         </div>
         <div className="settings-col">
           <SettingsSection

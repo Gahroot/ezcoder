@@ -19,6 +19,17 @@
 #   8. Resets the fork-owned desktop UI (FORK_OWNED_UI_PATHS) to our version
 #   9. Commits the rename + branding fixup
 #
+# Preferred workflow since v0.133 (--snapshot):
+#   1. git worktree add --detach ../ez-snap upstream/main
+#   2. copy this script there and run it with --snapshot (renames + rebrands,
+#      moves upstream's desktop UI to ezcoder-app/src/studio)
+#   3. commit that tree with the PREVIOUS snapshot as parent
+#      (git commit-tree $(git write-tree) -p <previous snapshot> -m "Rebranded upstream vX")
+#   4. in main: git merge --no-ff <new snapshot>; resolve; commit.
+#   Studio (src/studio) then merges 3-way with our edits; the classic UI
+#   (everything else in ezcoder-app/src) is never touched by upstream.
+#   Previous snapshots: 1fbb738a (v0.109), the second parent of the v0.133 merge.
+#
 # Fork-owned desktop UI — upstream NEVER changes it:
 #   The ezcoder-app frontend (layout, components, styles and their CSS guard
 #   tests) is ours. Upstream redesigns are not merged in: conflicts there are
@@ -50,10 +61,12 @@ cd "$REPO_ROOT"
 DRY_RUN=false
 NORMALIZE_ONLY=false
 REBRAND_ONLY=false
+SNAPSHOT=false
 case "${1:-}" in
   --dry-run) DRY_RUN=true ;;
   --normalize-only) NORMALIZE_ONLY=true ;;
   --rebrand-only) REBRAND_ONLY=true ;;
+  --snapshot) SNAPSHOT=true ;;
 esac
 
 readonly RED='\033[0;31m'
@@ -197,6 +210,16 @@ replace_in_tracked_text_files() {
   while IFS= read -r file; do
     [[ -f "$file" ]] || continue
     sed "${SED_INPLACE[@]}" \
+      -e 's|@kenkaiiii/gg-engine|@prestyj/engine|g' \
+      -e 's|@kenkaiiii/gg-protocol|@prestyj/protocol|g' \
+      -e 's|packages/gg-engine|packages/engine|g' \
+      -e 's|packages/gg-protocol|packages/protocol|g' \
+      -e 's|\.\./gg-engine/|../engine/|g' \
+      -e 's|\.\./gg-protocol/|../protocol/|g' \
+      -e 's|\.\./gg-core/|../core/|g' \
+      -e 's|\.\./gg-ai/|../ai/|g' \
+      -e 's|\.\./gg-agent/|../agent/|g' \
+      -e 's|\.\./ggcoder/|../cli/|g' \
       -e 's|@kenkaiiii/gg-core|@prestyj/core|g' \
       -e 's|@kenkaiiii/gg-ai|@prestyj/ai|g' \
       -e 's|@kenkaiiii/gg-agent|@prestyj/agent|g' \
@@ -326,6 +349,8 @@ replace_legacy_product_tokens() {
       -e 's|gg-agent-plugin|ezcoder-agent-plugin|g' \
       -e 's|gg-agents-|ezcoder-agents-|g' \
       -e 's|crash-gg-agent-shim|crash-ezcoder-agent-shim|g' \
+      -e 's|gg-engine|@prestyj/engine|g' \
+      -e 's|gg-protocol|@prestyj/protocol|g' \
       -e 's|gg-ai|@prestyj/ai|g' \
       -e 's|gg-agent|@prestyj/agent|g' \
       -e 's|gg-core|@prestyj/core|g' \
@@ -412,73 +437,12 @@ fix_bin() {
   fi
 }
 
-main() {
-  if $REBRAND_ONLY; then
-    replace_in_tracked_text_files
-    replace_legacy_product_tokens
-    rebrand_ken_mentor
-    restore_fork_owned_ui "$(fork_ui_ref)"
-    ok "Manual merge rebranded without committing"
-    return
-  fi
-
-  if $NORMALIZE_ONLY; then
-    replace_legacy_product_tokens
-    ok "Legacy product tokens normalized"
-    return
-  fi
-
-  ensure_upstream
-
-  info "Fetching upstream..."
-  git fetch upstream
-
-  local upstream_commit base commit_count
-  upstream_commit=$(git rev-parse upstream/main)
-  base=$(git merge-base HEAD upstream/main)
-  commit_count=$(git rev-list --count "$base".."$upstream_commit" || echo 0)
-  info "Upstream has $commit_count new commit(s)"
-
-  if $DRY_RUN; then
-    info "[dry-run] Would merge $commit_count commits from upstream/main"
-    info "[dry-run] Would rename upstream packages and rebrand GG→EZ"
-    if [[ "$commit_count" != "0" ]]; then
-      git log --oneline "$base".."$upstream_commit"
-      list_skipped_upstream_ui "$base" "$upstream_commit"
-    fi
-    exit 0
-  fi
-
-  if [[ "$upstream_commit" != "$base" ]]; then
-    if ! git diff --quiet || ! git diff --cached --quiet; then
-      err "You have uncommitted changes. Please commit or stash them first."
-      exit 1
-    fi
-
-    list_skipped_upstream_ui "$base" "$upstream_commit"
-
-    info "Merging upstream/main..."
-    if ! git merge upstream/main --no-edit -m "Merge upstream/main (gg-framework)"; then
-      info "Settling conflicts in fork-owned desktop UI to our side..."
-      if resolve_fork_owned_ui_conflicts; then
-        git commit --no-edit
-        ok "Only fork-owned UI conflicted; merge committed with our UI."
-      else
-        warn ""
-        warn "Merge conflicts detected outside the fork-owned UI:"
-        git diff --name-only --diff-filter=U
-        warn "Resolve them, then run: git merge --continue"
-        warn "After that, re-run this script to apply directory renames + branding."
-        exit 1
-      fi
-    fi
-  else
-    ok "Already up to date with upstream. Running rebrand pass anyway."
-  fi
-
+rename_and_rebrand() {
   info "Renaming directories..."
   rename_if_exists "packages/gg-core" "packages/core"
   rename_if_exists "packages/gg-ai" "packages/ai"
+  rename_if_exists "packages/gg-engine" "packages/engine"
+  rename_if_exists "packages/gg-protocol" "packages/protocol"
   rename_if_exists "packages/gg-agent" "packages/agent"
   rename_if_exists "packages/ggcoder-eyes" "packages/eyes"
   rename_if_exists "packages/ggcoder" "packages/cli"
@@ -544,6 +508,97 @@ main() {
   rename_file_if_exists "ezcoder-app/src/GgFace.tsx" "ezcoder-app/src/EzFace.tsx"
   rename_file_if_exists "ezcoder-app/src/gg-face.ts" "ezcoder-app/src/ez-face.ts"
   rename_file_if_exists "ezcoder-app/src/gg-face.test.ts" "ezcoder-app/src/ez-face.test.ts"
+
+}
+
+main() {
+  if $REBRAND_ONLY; then
+    replace_in_tracked_text_files
+    replace_legacy_product_tokens
+    rebrand_ken_mentor
+    restore_fork_owned_ui "$(fork_ui_ref)"
+    ok "Manual merge rebranded without committing"
+    return
+  fi
+
+  if $NORMALIZE_ONLY; then
+    replace_legacy_product_tokens
+    ok "Legacy product tokens normalized"
+    return
+  fi
+
+  if $SNAPSHOT; then
+    # Rebrand a checkout of upstream itself (no merge, UI not restored, no
+    # commit): builds the "Rebranded upstream vX" snapshot that main merges.
+    rename_and_rebrand
+    # Upstream's desktop UI becomes our optional Studio layout: it lives at
+    # ezcoder-app/src/studio, and the other fork-owned UI paths are left out
+    # of the snapshot, so merging snapshots 3-way-merges Studio with our
+    # edits to it while the classic UI stays ours.
+    if [[ -d ezcoder-app/src ]]; then
+      mv ezcoder-app/src ezcoder-app/.studio-src
+      mkdir -p ezcoder-app/src
+      mv ezcoder-app/.studio-src ezcoder-app/src/studio
+    fi
+    local owned
+    for owned in "${FORK_OWNED_UI_PATHS[@]}"; do
+      [[ "$owned" == ezcoder-app/src ]] && continue
+      rm -rf -- "$owned"
+    done
+    git add -A
+    ok "Snapshot rebranded, upstream UI at ezcoder-app/src/studio (not committed)"
+    return
+  fi
+
+  ensure_upstream
+
+  info "Fetching upstream..."
+  git fetch upstream
+
+  local upstream_commit base commit_count
+  upstream_commit=$(git rev-parse upstream/main)
+  base=$(git merge-base HEAD upstream/main)
+  commit_count=$(git rev-list --count "$base".."$upstream_commit" || echo 0)
+  info "Upstream has $commit_count new commit(s)"
+
+  if $DRY_RUN; then
+    info "[dry-run] Would merge $commit_count commits from upstream/main"
+    info "[dry-run] Would rename upstream packages and rebrand GG→EZ"
+    if [[ "$commit_count" != "0" ]]; then
+      git log --oneline "$base".."$upstream_commit"
+      list_skipped_upstream_ui "$base" "$upstream_commit"
+    fi
+    exit 0
+  fi
+
+  if [[ "$upstream_commit" != "$base" ]]; then
+    if ! git diff --quiet || ! git diff --cached --quiet; then
+      err "You have uncommitted changes. Please commit or stash them first."
+      exit 1
+    fi
+
+    list_skipped_upstream_ui "$base" "$upstream_commit"
+
+    info "Merging upstream/main..."
+    if ! git merge upstream/main --no-edit -m "Merge upstream/main (gg-framework)"; then
+      info "Settling conflicts in fork-owned desktop UI to our side..."
+      if resolve_fork_owned_ui_conflicts; then
+        git commit --no-edit
+        ok "Only fork-owned UI conflicted; merge committed with our UI."
+      else
+        warn ""
+        warn "Merge conflicts detected outside the fork-owned UI:"
+        git diff --name-only --diff-filter=U
+        warn "Resolve them, then run: git merge --continue"
+        warn "After that, re-run this script to apply directory renames + branding."
+        exit 1
+      fi
+    fi
+  else
+    ok "Already up to date with upstream. Running rebrand pass anyway."
+  fi
+
+  rename_and_rebrand
 
   info "Keeping the fork-owned desktop UI..."
   restore_fork_owned_ui "$(fork_ui_ref)"

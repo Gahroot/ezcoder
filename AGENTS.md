@@ -6,7 +6,7 @@ boundaries, app architecture, workflows, gotchas).
 ## Commands
 
 - Install: `pnpm install`
-- Build all: `pnpm build` (build order matters: @prestyj/ai → @prestyj/agent → ezcoder)
+- Build all: `pnpm build` (build order matters: @prestyj/ai → agent → core → protocol → engine → cli)
 - Typecheck: `pnpm check`
 - Lint: `pnpm lint` (fix: `pnpm lint:fix`)
 - Test all: `pnpm test` (single package: `pnpm --filter @prestyj/cli test`)

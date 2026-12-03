@@ -1,4 +1,4 @@
-// Moved to @prestyj/core. Shim keeps `../core/telegram.js` imports working.
+// Moved to @prestyj/engine. Shim keeps `../core/telegram.js` imports working.
 export {
   TelegramBot,
   type TelegramConfig,
@@ -6,4 +6,4 @@ export {
   type InlineButton,
   type TelegramMessage,
   type TelegramVoiceMessage,
-} from "@prestyj/core";
+} from "@prestyj/engine/internal/core/telegram.js";

@@ -1,11 +1,11 @@
 import React from "react";
 import type { DOMElement } from "ink";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import type { ContextWindowOptions } from "../../core/model-registry.js";
-import type { TaskListItem } from "../../core/task-store.js";
-import type { GoalRun } from "../../core/goal-store.js";
+import type { ContextWindowOptions } from "@prestyj/core";
+import type { TaskListItem } from "@prestyj/engine/internal/core/task-store.js";
+import type { GoalRun } from "@prestyj/engine/internal/core/goal-store.js";
 import type { SlashCommandInfo } from "./SlashCommandMenu.js";
-import type { ImageAttachment } from "../../utils/image.js";
+import type { ImageAttachment } from "@prestyj/engine/internal/utils/image.js";
 import type { CompletedItem } from "../app-items.js";
 import type { FooterStatusLayoutDecision } from "./BackgroundTasksBar.js";
 import type { ThemeName, useTheme } from "../theme/theme.js";
@@ -21,7 +21,7 @@ import { GoalStatusBar, type GoalStatusEntry } from "./GoalStatusBar.js";
 import { FooterStatusRow } from "./FooterStatusRow.js";
 import type { LiveToolEntry } from "./LiveToolPanel.js";
 import type { ActivityPhase, RetryInfo } from "../hooks/useAgentLoop.js";
-import type { BackgroundProcess } from "../../core/process-manager.js";
+import type { BackgroundProcess } from "@prestyj/engine/internal/core/process-manager.js";
 
 interface ChatInputControls {
   onSubmit: (value: string, images: ImageAttachment[], paste?: PasteInfo) => void;

@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Box, Text, useInput, useStdout } from "ink";
-import { deletePixelError } from "../../core/pixel-projects.js";
-import { fetchPixelEntries, type PixelEntry, type PixelFetchResult } from "../../core/pixel.js";
+import { deletePixelError } from "@prestyj/engine/internal/core/pixel-projects.js";
+import {
+  fetchPixelEntries,
+  type PixelEntry,
+  type PixelFetchResult,
+} from "@prestyj/engine/internal/core/pixel.js";
 import { renderScreen } from "../pixel.js";
 
 interface Props {

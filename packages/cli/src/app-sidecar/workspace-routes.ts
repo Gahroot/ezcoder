@@ -2,18 +2,26 @@ import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { sessionToMarkdown, defaultExportFilename } from "../core/session-export.js";
-import { discoverProjects } from "../core/project-discovery.js";
+import {
+  sessionToMarkdown,
+  defaultExportFilename,
+} from "@prestyj/engine/internal/core/session-export.js";
+import { discoverProjects } from "@prestyj/engine/internal/core/project-discovery.js";
 import {
   createWorktree,
   removeWorktree,
   sweepWorktrees,
   worktreeStatuses,
-} from "../core/worktree.js";
-import { prepareWorktree } from "../core/worktree-setup.js";
-import { goalsRoot } from "../core/goals-store.js";
-import { listSidecarSessions } from "../app-sidecar-sessions.js";
-import { log } from "../core/logger.js";
+} from "@prestyj/engine/internal/core/worktree.js";
+import { prepareWorktree } from "@prestyj/engine/internal/core/worktree-setup.js";
+import { listWorktrees } from "./worktrees.js";
+import { goalsRoot } from "@prestyj/engine/internal/core/goals-store.js";
+import { CHAT_FOLDER_NAME } from "../chat-agents/shared.js";
+import { listSidecarSessions, pageProjectSessions } from "../app-sidecar-sessions.js";
+import { log } from "@prestyj/core";
+
+/** EZ Motion's video workspace inside the projects root (ezcoder-app's motion-workspace.ts). */
+const MOTION_FOLDER_NAME = "EZ Motion";
 import { readBody, json } from "./http.js";
 import { parseToolDetail } from "./history.js";
 import { searchProjectFiles } from "./file-search.js";
@@ -171,7 +179,7 @@ export function handleWorkspaceRoutes(
     return true;
   }
 
-  // "Add folder" / "Remove folder" in the More panel: another folder GG can
+  // "Add folder" / "Remove folder" in the More panel: another folder EZ Coder can
   // work in, in Code and Chat windows. The model hears from the environment note.
   if (method === "POST" && (url === "/workspace/add-dir" || url === "/workspace/remove-dir")) {
     void readBody(req, res).then(async (raw) => {
@@ -252,8 +260,20 @@ export function handleWorkspaceRoutes(
           onUnreadableRoot: (root) => unreadableRoots.push(root),
           hiddenPaths: hiddenProjects,
           // Goal workspaces have their own list; they are not coding projects.
-          // Scratch sessions in the OS temp folders aren't projects.
-          excludeRoots: [goalsRoot(ctx.paths.agentDir), ...tempRoots()],
+          // EZ Coder-made worktrees are listed under their project, not as projects.
+          // Chat's and Motion's folders have their own lists too, however
+          // they were found (a scan skips them by name; old sessions don't).
+          excludeRoots: [
+            goalsRoot(ctx.paths.agentDir),
+            path.join(ctx.paths.agentDir, "worktrees"),
+            ...(projectsRoot
+              ? [
+                  path.join(projectsRoot, CHAT_FOLDER_NAME),
+                  path.join(projectsRoot, MOTION_FOLDER_NAME),
+                ]
+              : []),
+            ...tempRoots(),
+          ],
         }),
       )
       .then((projects) => json(res, 200, { projects, unreadableRoots }))
@@ -276,7 +296,36 @@ export function handleWorkspaceRoutes(
     // An omitted chatAgent means coding history; chat callers identify one
     // agent or request the combined, recency-sorted "all" listing; the
     // reserved value "motion" lists Motion sessions.
-    void listSidecarSessions(target, requestedAgent, ctx.paths.sessionsDir)
+    // A project's EZ Coder-made worktrees are not projects of their own: their
+    // conversations (moved there from the branch picker) are listed here.
+    const worktrees = requestedAgent
+      ? Promise.resolve([])
+      : listWorktrees(target, path.join(ctx.paths.agentDir, "worktrees"))
+          .then((list) => (list?.worktrees ?? []).filter((w) => w.managed).map((w) => w.path))
+          .catch(() => []);
+    const params = new URL(url, `http://${ctx.host}`).searchParams;
+    const limit = params.get("limit");
+    const query = params.get("q");
+    // A sidebar page (`limit`, optionally a search `q`): coding sessions with `hasMore`.
+    if (!requestedAgent && (limit || query)) {
+      void worktrees
+        .then((cwds) =>
+          pageProjectSessions(
+            target,
+            ctx.paths.sessionsDir,
+            { limit: Number(limit) || 20, query: query ?? undefined },
+            undefined,
+            cwds,
+          ),
+        )
+        .then((page) => json(res, 200, page))
+        .catch(() => json(res, 200, { sessions: [], hasMore: false }));
+      return true;
+    }
+    void worktrees
+      .then((cwds) =>
+        listSidecarSessions(target, requestedAgent, ctx.paths.sessionsDir, undefined, cwds),
+      )
       .then((sessions) => json(res, 200, { sessions }))
       .catch(() => json(res, 200, { sessions: [] }));
     return true;

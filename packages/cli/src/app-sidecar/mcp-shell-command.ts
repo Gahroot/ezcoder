@@ -1,6 +1,6 @@
 import { environmentSecrets, redactText } from "@prestyj/ai";
-import type { McpServerChange } from "../core/agent-session.js";
-import { log } from "../core/logger.js";
+import type { McpServerChange } from "@prestyj/engine/internal/core/agent-session.js";
+import { log } from "@prestyj/core";
 import {
   addServer,
   getServer,
@@ -11,8 +11,8 @@ import {
   McpOAuthStore,
   type MCPScope,
   type MCPServerConfig,
-} from "../core/mcp/index.js";
-import { splitMcpCommandLine } from "../core/mcp/parse-add-command.js";
+} from "@prestyj/engine/internal/core/mcp/index.js";
+import { splitMcpCommandLine } from "@prestyj/engine/internal/core/mcp/parse-add-command.js";
 import { buildMcpRows, mcpRowSummary, probeMcp, type McpWireRow } from "./mcp-rows.js";
 import {
   STDERR_END,

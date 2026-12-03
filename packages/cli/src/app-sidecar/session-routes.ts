@@ -1,9 +1,12 @@
 import type http from "node:http";
-import { getModel } from "../core/model-registry.js";
-import { goalNeedsKickoff, goalPhase, goalWasInterrupted } from "../core/goals-store.js";
-import { goalRunningElsewhere } from "../core/goal-run-marker.js";
+import { getModel, getSupportedThinkingLevels } from "@prestyj/core";
+import {
+  goalNeedsKickoff,
+  goalPhase,
+  goalWasInterrupted,
+} from "@prestyj/engine/internal/core/goals-store.js";
+import { goalRunningElsewhere } from "@prestyj/engine/internal/core/goal-run-marker.js";
 import { goalCritterPick } from "../goals-agent/goals-agent.js";
-import { getSupportedThinkingLevels } from "../core/thinking-level.js";
 import { json } from "./http.js";
 import type { SseClient } from "./session-types.js";
 import type { SessionRouteContext } from "./route-context.js";
@@ -36,6 +39,20 @@ function goalStatePayload(ctx: SessionRouteContext) {
   };
 }
 
+/**
+ * What the app otherwise learns only from live events: a window that switches
+ * back to a session (or reconnects) would show 0% context, no plan steps and
+ * no queued messages until the next turn.
+ */
+export function resumeExtras(ctx: SessionRouteContext) {
+  return {
+    contextTokens: ctx.session.getContextUsage().used,
+    planProgress: ctx.planProgressPayload(),
+    runProgress: ctx.runProgress(),
+    queued: { count: ctx.session.getQueuedCount(), messages: ctx.session.listQueuedMessages() },
+  };
+}
+
 export function handleSessionRoutes(
   ctx: SessionRouteContext,
   req: http.IncomingMessage,
@@ -63,6 +80,7 @@ export function handleSessionRoutes(
       // The user's own commands still waiting to reach the agent with their
       // next message (a reopened window shows them as pending).
       pendingShellRuns: ctx.session.getPendingUserShellRunIds(),
+      ...resumeExtras(ctx),
       running: ctx.running,
       runState: ctx.runLifecycle.state,
       ready: true,
@@ -70,7 +88,6 @@ export function handleSessionRoutes(
       supportedThinkingLevels: getSupportedThinkingLevels(st.provider, st.model),
       supportsVideo: getModel(st.model)?.supportsVideo ?? false,
       autopilot: ctx.autopilot,
-      cacheExpiry: ctx.session.getCacheExpiryStatus(),
       ...ctx.nolanStatePayload(),
       ...ctx.footerExtras(),
     });
@@ -169,6 +186,7 @@ export function handleSessionRoutes(
           // The user's own commands still waiting to reach the agent with their
           // next message (a reopened window shows them as pending).
           pendingShellRuns: ctx.session.getPendingUserShellRunIds(),
+          ...resumeExtras(ctx),
           running: ctx.running,
           reviewPending: ctx.autopilotActive,
           // A reconnecting window (reload/reopen) re-opens the review box for

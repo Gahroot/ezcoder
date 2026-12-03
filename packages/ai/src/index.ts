@@ -132,9 +132,18 @@ export {
 export type { ToolCallNameRule } from "./providers/transform.js";
 export { continuesTurn, opensTurn } from "./utils/turn-continuation.js";
 
-// Codex model family served with the Responses-Lite request shape
+// Codex model family served with the Responses-Lite request shape (GPT-6 /
+// gpt-5.6: reasoning floor, low verbosity)
 export { CODEX_CLIENT_VERSION, usesResponsesLite } from "./providers/openai-codex.js";
-export { EZ_CODER_USER_AGENT } from "./user-agent.js";
+
+// App identity (name + User-Agent) for apps built on @prestyj/ai
+export {
+  configureAppIdentity,
+  EZ_CODER_USER_AGENT,
+  getAppIdentity,
+  resetAppIdentity,
+} from "./app-identity.js";
+export type { AppIdentity } from "./app-identity.js";
 
 // Cache pre-warming (Anthropic — fires a max_tokens:1 warm-up to prime the KV cache)
 export { prewarmAnthropicCache } from "./providers/anthropic.js";

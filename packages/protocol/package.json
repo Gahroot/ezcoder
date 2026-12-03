@@ -1,0 +1,48 @@
+{
+  "name": "@prestyj/protocol",
+  "version": "5.42.3",
+  "type": "module",
+  "description": "TypeScript types for the HTTP contract between the EZ Coder desktop app and its engine sidecar. Types only, no runtime code.",
+  "author": "Nolan Grout",
+  "keywords": [
+    "ezcoder",
+    "protocol",
+    "types",
+    "typescript"
+  ],
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Gahroot/ezcoder.git",
+    "directory": "packages/protocol"
+  },
+  "homepage": "https://github.com/Gahroot/ezcoder/tree/main/packages/protocol#readme",
+  "bugs": {
+    "url": "https://github.com/Gahroot/ezcoder/issues"
+  },
+  "exports": {
+    ".": {
+      "@kenkaiiii/source": "./src/index.ts",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
+  "scripts": {
+    "clean": "node --eval \"fs.rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm clean && tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

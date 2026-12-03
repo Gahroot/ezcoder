@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { GoalRun } from "../core/goal-store.js";
-import type { GoalWorkerCompletion } from "../core/goal-worker.js";
+import type { GoalRun } from "@prestyj/engine/internal/core/goal-store.js";
+import type { GoalWorkerCompletion } from "@prestyj/engine/internal/core/goal-worker.js";
 import {
   GOAL_EVENT_PAYLOAD_PREFIX,
   GOAL_VERIFIER_EVENT_PREFIX,

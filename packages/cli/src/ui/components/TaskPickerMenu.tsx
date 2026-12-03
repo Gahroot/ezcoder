@@ -1,7 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import { useTheme } from "../theme/theme.js";
-import type { TaskListItem } from "../../core/task-store.js";
+import type { TaskListItem } from "@prestyj/engine/internal/core/task-store.js";
 
 interface TaskPickerMenuProps {
   tasks: readonly TaskListItem[];

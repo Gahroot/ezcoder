@@ -1,6 +1,6 @@
 import type { Message } from "@prestyj/ai";
-import { buildLanguageUpdateMessage } from "../core/env-delta.js";
-import type { LanguageId } from "../core/language-detector.js";
+import { buildLanguageUpdateMessage } from "@prestyj/engine/internal/core/env-delta.js";
+import type { LanguageId } from "@prestyj/engine/internal/core/language-detector.js";
 
 export type LanguagePackUpdate =
   { kind: "rebuild" } | { kind: "append"; message: Message } | { kind: "defer" } | { kind: "none" };

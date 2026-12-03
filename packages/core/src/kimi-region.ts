@@ -1,4 +1,4 @@
-import { EZ_CODER_USER_AGENT } from "@prestyj/ai";
+import { getAppIdentity } from "@prestyj/ai";
 
 /**
  * Kimi Code plan keys come from the Kimi Code Console and work on the host
@@ -20,7 +20,7 @@ async function probeHost(
 ): Promise<ProbeResult> {
   try {
     const res = await fetchImpl(`${baseUrl}/models`, {
-      headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": EZ_CODER_USER_AGENT },
+      headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": getAppIdentity().userAgent },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.ok) return "authorized";

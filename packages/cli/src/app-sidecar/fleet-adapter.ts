@@ -4,10 +4,10 @@
 // FleetClient.doctor; activity and logs through FleetService. This file turns
 // their answers into the app's shapes and plain-words errors.
 import { getAppPaths } from "@prestyj/core";
-import { FleetClientError } from "../core/fleet/client.js";
-import type { FoundNode } from "../core/fleet/discovery.js";
-import * as Machines from "../core/fleet/machines.js";
-import { cliVersion } from "../core/fleet/node/info.js";
+import { FleetClientError } from "@prestyj/engine/internal/core/fleet/client.js";
+import type { FoundNode } from "@prestyj/engine/internal/core/fleet/discovery.js";
+import * as Machines from "@prestyj/engine/internal/core/fleet/machines.js";
+import { cliVersion } from "@prestyj/engine/internal/core/fleet/node/info.js";
 import {
   FLEET_MIN_PROTOCOL,
   FLEET_PROTOCOL,
@@ -15,10 +15,14 @@ import {
   type DoctorReport,
   type NodeInfo,
   type NodePlatform,
-} from "../core/fleet/protocol.js";
-import { parsePairing, type FleetNode } from "../core/fleet/registry.js";
-import { FleetService } from "../core/fleet/service.js";
-import { isFleetTerminal, type FleetJob, type FleetServiceRecord } from "../core/fleet/types.js";
+} from "@prestyj/engine/internal/core/fleet/protocol.js";
+import { parsePairing, type FleetNode } from "@prestyj/engine/internal/core/fleet/registry.js";
+import { FleetService } from "@prestyj/engine/internal/core/fleet/service.js";
+import {
+  isFleetTerminal,
+  type FleetJob,
+  type FleetServiceRecord,
+} from "@prestyj/engine/internal/core/fleet/types.js";
 
 // ── Wire shapes the app reads ──────────────────────────────
 

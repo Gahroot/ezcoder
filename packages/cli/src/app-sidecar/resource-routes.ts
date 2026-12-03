@@ -4,14 +4,14 @@
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { availableMemoryBytes } from "../core/fleet/node/info.js";
-import { log } from "../core/logger.js";
+import { availableMemoryBytes } from "@prestyj/engine/internal/core/fleet/node/info.js";
+import { log } from "@prestyj/engine/internal/core/logger.js";
 import {
   PROCESS_TABLE_TTL_MS,
   ProcessTableCache,
   measureProcessTrees,
   type ProcessRow,
-} from "../core/session-resources.js";
+} from "@prestyj/engine/internal/core/session-resources.js";
 import { daemonJson } from "./http.js";
 import type { SessionContext } from "./session-types.js";
 

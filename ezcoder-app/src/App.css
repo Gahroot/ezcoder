@@ -5183,6 +5183,7 @@ select {
 .nolan-dialogue-more[data-on] {
   opacity: 1;
   animation: nolan-more-bob 900ms steps(2, jump-none) infinite;
+  animation-play-state: var(--loop-play-state, running);
 }
 @keyframes nolan-more-bob {
   50% {
@@ -5409,6 +5410,7 @@ select {
 }
 .nolan-status[data-icon="think"] .nolan-status-badge::after {
   animation: nolan-status-breathe var(--dur-breathe) var(--ease-in-out) infinite;
+  animation-play-state: var(--loop-play-state, running);
 }
 @keyframes nolan-status-breathe {
   50% {
@@ -5418,6 +5420,7 @@ select {
 .nolan-status[data-icon="edit"] .nolan-status-badge svg {
   transform-origin: 20% 80%;
   animation: nolan-status-scribble 0.9s var(--ease-in-out) infinite;
+  animation-play-state: var(--loop-play-state, running);
 }
 @keyframes nolan-status-scribble {
   30% {
@@ -5429,6 +5432,7 @@ select {
 }
 .nolan-status[data-icon="search"] .nolan-status-badge svg {
   animation: nolan-status-scan 1.6s var(--ease-in-out) infinite;
+  animation-play-state: var(--loop-play-state, running);
 }
 @keyframes nolan-status-scan {
   25% {
@@ -5443,6 +5447,7 @@ select {
 }
 .nolan-status[data-icon="wait"] .nolan-status-badge svg {
   animation: nolan-status-turn 2.6s var(--ease-in-out) infinite;
+  animation-play-state: var(--loop-play-state, running);
 }
 @keyframes nolan-status-turn {
   0%,
@@ -5510,6 +5515,7 @@ select {
   background: currentColor;
   opacity: 0.3;
   animation: nolan-status-dot 1.2s var(--ease-in-out) infinite;
+  animation-play-state: var(--loop-play-state, running);
 }
 .nolan-status-dots i:nth-child(2) {
   animation-delay: 0.2s;
@@ -5597,6 +5603,7 @@ select {
   width: 40%;
   background: linear-gradient(90deg, transparent, var(--status-ink), transparent);
   animation: nolan-status-sweep 1.3s var(--ease-in-out) infinite;
+  animation-play-state: var(--loop-play-state, running);
 }
 .nolan-status[data-bar="run"] .nolan-status-bar {
   opacity: 1;

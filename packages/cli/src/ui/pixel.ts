@@ -1,6 +1,10 @@
 import chalk from "chalk";
-import { deletePixelError } from "../core/pixel-projects.js";
-import { fetchPixelEntries, type PixelEntry, type PixelFetchResult } from "../core/pixel.js";
+import { deletePixelError } from "@prestyj/engine/internal/core/pixel-projects.js";
+import {
+  fetchPixelEntries,
+  type PixelEntry,
+  type PixelFetchResult,
+} from "@prestyj/engine/internal/core/pixel.js";
 import { renderLogoBlock } from "../cli/shared.js";
 
 const PRIMARY = "#a78bfa";

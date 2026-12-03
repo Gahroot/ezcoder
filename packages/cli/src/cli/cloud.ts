@@ -13,13 +13,13 @@ import {
   type CloudSettings,
   type CloudState,
   type CloudUse,
-} from "../core/cloud/config.js";
+} from "@prestyj/engine/internal/core/cloud/config.js";
 import {
   CLOUD_LABELS,
   isCloudProviderId,
   type CloudAvailability,
   type CloudProviderId,
-} from "../core/cloud/types.js";
+} from "@prestyj/engine/internal/core/cloud/types.js";
 
 const USES: readonly CloudUse[] = ["validation", "jobs", "agents"];
 
@@ -144,8 +144,8 @@ function openInBrowser(url: string): void {
 }
 
 async function defaultCodexDeps(): Promise<CodexSetupDeps> {
-  const { CodexCloudProvider } = await import("../core/cloud/codex.js");
-  const { runGit, githubRepoFromUrl } = await import("../core/cloud/git.js");
+  const { CodexCloudProvider } = await import("@prestyj/engine/internal/core/cloud/codex.js");
+  const { runGit, githubRepoFromUrl } = await import("@prestyj/engine/internal/core/cloud/git.js");
   const codex = new CodexCloudProvider();
   return {
     connected: () => codex.githubConnected(),
@@ -162,7 +162,7 @@ async function defaultCodexDeps(): Promise<CodexSetupDeps> {
 
 /** Connect GitHub (the one approval only the user can give), then the environment. */
 export async function setupCodex(deps: CodexSetupDeps, out: (s: string) => void): Promise<void> {
-  const { CODEX_CONNECT_URL } = await import("../core/cloud/codex.js");
+  const { CODEX_CONNECT_URL } = await import("@prestyj/engine/internal/core/cloud/codex.js");
   const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   if (!(await deps.connected())) {
     out("Codex needs GitHub access, which only you can approve (one click on github.com).");
@@ -223,7 +223,8 @@ export async function runCloud(
       const availability =
         deps.availability ??
         (async (s: CloudSettings) => {
-          const { cloudAvailability } = await import("../core/cloud/registry.js");
+          const { cloudAvailability } =
+            await import("@prestyj/engine/internal/core/cloud/registry.js");
           // Detect every provider regardless of `use`, so status shows the account.
           return cloudAvailability(
             "jobs",
@@ -304,7 +305,8 @@ export async function runCloud(
       const setup =
         deps.setupClaude ??
         (async () => {
-          const { ClaudeCloudProvider } = await import("../core/cloud/claude.js");
+          const { ClaudeCloudProvider } =
+            await import("@prestyj/engine/internal/core/cloud/claude.js");
           return new ClaudeCloudProvider().createDefaultEnvironment();
         });
       const env = await setup();

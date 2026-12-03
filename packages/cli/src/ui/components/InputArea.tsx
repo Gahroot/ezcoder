@@ -4,13 +4,17 @@ import type { EventEmitter } from "events";
 import { useTheme } from "../theme/theme.js";
 import { useFocusedAnimation, deriveFrame } from "./AnimationContext.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
-import type { ImageAttachment } from "../../utils/image.js";
-import { extractMediaPaths, readMediaFile, getClipboardImage } from "../../utils/image.js";
+import type { ImageAttachment } from "@prestyj/engine/internal/utils/image.js";
+import {
+  extractMediaPaths,
+  readMediaFile,
+  getClipboardImage,
+} from "@prestyj/engine/internal/utils/image.js";
 import { SlashCommandMenu, filterCommands, type SlashCommandInfo } from "./SlashCommandMenu.js";
 import { TaskPickerMenu } from "./TaskPickerMenu.js";
 import { stripTerminalFocusSequences } from "../utils/terminal-input.js";
-import type { TaskListItem } from "../../core/task-store.js";
-import { log } from "../../core/logger.js";
+import type { TaskListItem } from "@prestyj/engine/internal/core/task-store.js";
+import { log } from "@prestyj/core";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {

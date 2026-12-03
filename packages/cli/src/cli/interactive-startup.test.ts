@@ -2,20 +2,22 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../cli.js";
-import { getAppPaths } from "../config.js";
-import { AuthStorage } from "../core/auth-storage.js";
-import { getDefaultModel } from "../core/model-registry.js";
-import { SessionManager } from "../core/session-manager.js";
+import { getAppPaths } from "@prestyj/engine/internal/config.js";
+import { AuthStorage } from "@prestyj/core";
+import { getDefaultModel } from "@prestyj/core";
+import { SessionManager } from "@prestyj/engine/internal/core/session-manager.js";
 import { renderApp } from "../ui/render.js";
 import { renderSessionSelector } from "../ui/sessions.js";
 import { formatUserError } from "../utils/error-handler.js";
 import type * as ModShared from "./shared.js";
-import type * as ModIndex from "../core/mcp/index.js";
-import type * as ModOverflow from "../tools/overflow.js";
-import type * as ModCheckpointStore from "../core/checkpoint-store.js";
-import type * as ModInternalDiagnostics from "../core/internal-diagnostics.js";
+import type * as ModIndex from "@prestyj/engine/internal/core/mcp/index.js";
+import type * as ModOverflow from "@prestyj/engine/internal/tools/overflow.js";
+import type * as ModCheckpointStore from "@prestyj/engine/internal/core/checkpoint-store.js";
+import type * as ModInternalDiagnostics from "@prestyj/engine/internal/core/internal-diagnostics.js";
 
-vi.mock("../core/auto-update.js", () => ({ checkAndAutoUpdate: () => undefined }));
+vi.mock("@prestyj/engine/internal/core/auto-update.js", () => ({
+  checkAndAutoUpdate: () => undefined,
+}));
 vi.mock("./shared.js", async (load) => ({
   ...(await load<typeof ModShared>()),
   requireInteractiveTTY: () => {},
@@ -23,23 +25,25 @@ vi.mock("./shared.js", async (load) => ({
 }));
 vi.mock("../ui/render.js", () => ({ renderApp: vi.fn(async () => {}) }));
 vi.mock("../ui/sessions.js", () => ({ renderSessionSelector: vi.fn() }));
-vi.mock("../system-prompt.js", () => ({ buildSystemPrompt: async () => "fixture system prompt" }));
-vi.mock("../core/mcp/index.js", async (load) => ({
+vi.mock("@prestyj/engine/internal/system-prompt.js", () => ({
+  buildSystemPrompt: async () => "fixture system prompt",
+}));
+vi.mock("@prestyj/engine/internal/core/mcp/index.js", async (load) => ({
   ...(await load<typeof ModIndex>()),
   getAllMcpServers: async () => [],
 }));
-vi.mock("../tools/index.js", () => ({
+vi.mock("@prestyj/engine/internal/tools/index.js", () => ({
   createTools: async () => ({ tools: [], processManager: { shutdownAll: () => {} } }),
 }));
-vi.mock("../tools/overflow.js", async (load) => ({
+vi.mock("@prestyj/engine/internal/tools/overflow.js", async (load) => ({
   ...(await load<typeof ModOverflow>()),
   cleanupToolOutputs: async () => {},
 }));
-vi.mock("../core/checkpoint-store.js", async (load) => ({
+vi.mock("@prestyj/engine/internal/core/checkpoint-store.js", async (load) => ({
   ...(await load<typeof ModCheckpointStore>()),
   pruneCheckpointSessions: async () => ({ removed: 0 }),
 }));
-vi.mock("../core/internal-diagnostics.js", async (load) => ({
+vi.mock("@prestyj/engine/internal/core/internal-diagnostics.js", async (load) => ({
   ...(await load<typeof ModInternalDiagnostics>()),
   pruneDiagnosticsRecords: async () => ({ removed: 0, freedBytes: 0 }),
 }));

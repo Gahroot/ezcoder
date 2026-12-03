@@ -1217,7 +1217,7 @@ export function isPaidModel(modelId: string): boolean {
  * `mimo-v2.6-pro`); every unpaid id is returned unchanged. A paid tier must be
  * picked on purpose for the one session the user is watching, so everything
  * that would otherwise carry it silently (saved defaults, restored sessions,
- * Nolan following GG, sub-agents, goal workers) runs through this instead.
+ * Nolan following EZ, sub-agents, goal workers) runs through this instead.
  *
  * Fails closed: when the standard model is missing, unregistered or itself
  * paid, it falls back to the provider's default, then the global default —

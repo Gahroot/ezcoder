@@ -1,7 +1,7 @@
 import path from "node:path";
-import { stripExtendedLengthPrefix } from "../core/encode-cwd.js";
-import { shellQuote } from "../core/persistent-shell.js";
-import type { SessionManager } from "../core/session-manager.js";
+import { stripExtendedLengthPrefix } from "@prestyj/engine/internal/core/encode-cwd.js";
+import { shellQuote } from "@prestyj/engine/internal/core/persistent-shell.js";
+import type { SessionManager } from "@prestyj/engine/internal/core/session-manager.js";
 import { CliStartupError } from "../utils/error-handler.js";
 
 /** Explicit CLI resume must never fall back to `continue` or a new session. */

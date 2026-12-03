@@ -8,10 +8,13 @@ import {
 } from "react";
 import type { Message, Provider } from "@prestyj/ai";
 import type { AgentTool } from "@prestyj/agent";
-import { log } from "../../core/logger.js";
-import { detectLanguages, type LanguageId } from "../../core/language-detector.js";
-import type { PreparedPixelFix } from "../../core/pixel-fix.js";
-import type { SessionManager } from "../../core/session-manager.js";
+import { log } from "@prestyj/engine/internal/core/logger.js";
+import {
+  detectLanguages,
+  type LanguageId,
+} from "@prestyj/engine/internal/core/language-detector.js";
+import type { PreparedPixelFix } from "@prestyj/engine/internal/core/pixel-fix.js";
+import type { SessionManager } from "@prestyj/engine/internal/core/session-manager.js";
 import type { UseAgentLoopReturn } from "./useAgentLoop.js";
 import type { RebuildSystemPromptOptions } from "./useModeState.js";
 import type { CompletedItem, TaskItem } from "../app-items.js";
@@ -100,7 +103,7 @@ export function usePixelFixFlow({
     (errorId: string, projectId?: string) => {
       void (async () => {
         try {
-          const { preparePixelFix } = await import("../../core/pixel-fix.js");
+          const { preparePixelFix } = await import("@prestyj/engine/internal/core/pixel-fix.js");
           const prep = await preparePixelFix(errorId, { projectId });
           currentPixelFixRef.current = prep;
 

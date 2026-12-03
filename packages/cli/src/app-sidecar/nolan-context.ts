@@ -1,6 +1,6 @@
-import type { AgentSession } from "../core/agent-session.js";
-import { buildNolanDigest } from "../core/nolan-context.js";
-import type { WorkflowCommandSpec } from "../core/autopilot-gate.js";
+import type { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
+import { buildNolanDigest } from "@prestyj/engine/internal/core/nolan-context.js";
+import type { WorkflowCommandSpec } from "@prestyj/engine/internal/core/autopilot-gate.js";
 
 /** Nolan's read-only tool allow-list. Excludes every mutating tool (write/edit/
  *  bash/tasks/subagent/generate_image/enter_plan/exit_plan/task_*) so the mentor

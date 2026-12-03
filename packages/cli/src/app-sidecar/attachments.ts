@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { shrinkToFit, validateVisionImage } from "../utils/image.js";
+import { shrinkToFit, validateVisionImage } from "@prestyj/engine/internal/utils/image.js";
 
 // ── Chat attachments (images / videos / files dropped into the input) ──────
 // The webview sends base64 payloads; we persist each under .ezcoder/uploads/ so the

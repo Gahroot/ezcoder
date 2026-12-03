@@ -3,7 +3,7 @@ import {
   goalHasBlockingPrerequisites,
   type GoalRun,
   type GoalTask,
-} from "../core/goal-store.js";
+} from "@prestyj/engine/internal/core/goal-store.js";
 
 export interface GoalSummaryRow {
   label: string;

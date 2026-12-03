@@ -1,7 +1,13 @@
 import chalk from "chalk";
 
-/** An actionable startup error: keep its details rather than guessing from keywords. */
-export class CliStartupError extends Error {}
+import { CliStartupError } from "@prestyj/engine/internal/core/resolve-start.js";
+
+/**
+ * An actionable startup error: keep its details rather than guessing from
+ * keywords. One class for both packages: the engine's resolve-start throws it,
+ * and the `instanceof` check below must match it (a second class never would).
+ */
+export { CliStartupError };
 
 /**
  * Convert raw errors into clean, user-friendly one-liners.

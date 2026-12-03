@@ -5,6 +5,7 @@ import {
   VideoUnsupportedError,
   type FormattedError,
 } from "./errors.js";
+import { getAppIdentity } from "./app-identity.js";
 import { parseFastModeRejection } from "./fast-mode.js";
 
 /** Display meaning is separate from retry policy: a hard stop is not always a plan limit. */
@@ -24,6 +25,8 @@ export type ChatErrorReason =
 
 export interface FormattedChatError extends FormattedError {
   reason: ChatErrorReason;
+  /** The app offers a Manage usage button for this account's usage settings. */
+  manageUsage?: "chatgpt";
 }
 
 function causeCode(error: unknown): string {
@@ -70,7 +73,7 @@ export function formatChatError(error: unknown): FormattedChatError {
   if (/requires a newer version of codex/.test(text)) {
     return present(
       "update",
-      "EZ Coder needs an update",
+      `${getAppIdentity().name} needs an update`,
       "Update the app, or choose another model.",
     );
   }
@@ -83,6 +86,25 @@ export function formatChatError(error: unknown): FormattedChatError {
       fastRejection.kind === "billing" ? "billing" : "model_access",
       fastRejection.headline,
       fastRejection.guidance,
+    );
+  }
+  // OpenAI: the limit can be one the user set for this app in ChatGPT settings,
+  // not an empty plan, so send them there instead of telling them to wait.
+  if (code === "subscription_sharing_usage_limit_exceeded") {
+    return {
+      ...present(
+        "usage_limit",
+        "ChatGPT usage limit reached",
+        `This can be your plan’s limit or the one ChatGPT sets for ${getAppIdentity().name}. Check or raise it in Manage usage.`,
+      ),
+      manageUsage: "chatgpt",
+    };
+  }
+  if (code === "subscription_sharing_usage_unavailable") {
+    return present(
+      "provider",
+      "ChatGPT couldn’t check your plan usage",
+      "Try again in a moment, or add an OpenAI API key to keep going.",
     );
   }
   // Check billing and entitlement BEFORE the canonical hard-stop token stamped by adapters.

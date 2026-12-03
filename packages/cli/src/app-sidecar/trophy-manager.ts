@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { log } from "../core/logger.js";
+import { log } from "@prestyj/core";
 import {
   applyDelta,
   buildTrophySnapshot,
@@ -8,15 +8,15 @@ import {
   runDelta,
   type TrophyPromptFacts,
   type TrophyRunFacts,
-} from "../core/trophies/engine.js";
-import { loadTrophies, updateTrophies } from "../core/trophies/store.js";
+} from "@prestyj/engine/internal/core/trophies/engine.js";
+import { loadTrophies, updateTrophies } from "@prestyj/engine/internal/core/trophies/store.js";
 import type {
   TrophyCounter,
   TrophyDelta,
   TrophyFile,
   TrophyProgressFacts,
   TrophySnapshot,
-} from "../core/trophies/types.js";
+} from "@prestyj/engine/internal/core/trophies/types.js";
 
 // ── Trophies ────────────────────────────────────────────────────────────
 // Daemon-level, like progress: one file (~/.ezcoder/trophies.json), writes under a

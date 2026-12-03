@@ -2,33 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import type { NolanModelPref } from "../core/nolan-model.js";
-import { SettingsManager, type Settings } from "../core/settings-manager.js";
-import { log } from "../core/logger.js";
-import { atomicWrite } from "../core/session-storage.js";
-import { withFileLock, withoutPaidTier } from "@prestyj/core";
+import type { NolanModelPref } from "@prestyj/engine/internal/core/nolan-model.js";
+import { SettingsManager, type Settings } from "@prestyj/engine/internal/core/settings-manager.js";
+import { log, withFileLock, withoutPaidTier } from "@prestyj/core";
+import { atomicWrite } from "@prestyj/engine/internal/core/session-storage.js";
 
-export const ALL_PROVIDERS: Provider[] = [
-  // US
-  "anthropic",
-  "openai",
-  "gemini",
-  "xai",
-  // China
-  "moonshot",
-  "glm",
-  "minimax",
-  "xiaomi",
-  "deepseek",
-  // Open-community gateway, before the provider-agnostic one
-  "huggingface",
-  // OpenCode Console: the Go subscription, then pay-as-you-go
-  "opencode-go",
-  "opencode",
-  // Japan, then provider-agnostic gateway last
-  "sakana",
-  "openrouter",
-];
+export { ALL_PROVIDERS } from "@prestyj/engine/internal/core/all-providers.js";
 
 // ── ezcoder-app settings (~/.ezcoder/ezcoder-app.json) ────────────────────
 // App-specific, separate from the shared ezcoder settings file so the desktop
@@ -63,7 +42,7 @@ export interface AppSettings {
   shellTrusted?: string[];
 }
 
-export function stringArray(value: unknown): string[] | undefined {
+function stringArray(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out = value.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
   return out.length > 0 ? out : undefined;
@@ -73,7 +52,7 @@ export function appSettingsFile(): string {
   return path.join(os.homedir(), ".ezcoder", "ezcoder-app.json");
 }
 
-export function defaultProjectsRoot(): string {
+function defaultProjectsRoot(): string {
   return path.join(os.homedir(), "ez-projects");
 }
 
@@ -114,7 +93,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
   }
 }
 
-export async function saveAppSettings(settings: AppSettings): Promise<void> {
+async function saveAppSettings(settings: AppSettings): Promise<void> {
   await fs.mkdir(path.dirname(appSettingsFile()), { recursive: true });
   await atomicWrite(appSettingsFile(), JSON.stringify(settings, null, 2));
 }

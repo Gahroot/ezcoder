@@ -25,6 +25,10 @@ export interface ApiKeyVariant {
   key: string;
   /** Display label, e.g. "Token Plan" or "API Credits". */
   label: string;
+  /** `plan` bills the user's subscription; `payg` bills per token. */
+  kind: "plan" | "payg";
+  /** What the user spends with this key, e.g. "Your Kimi Code plan." */
+  billing: string;
   /** Base URL stored alongside this variant's credential. */
   baseUrl?: string;
 }
@@ -112,7 +116,13 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
     apiKeyBaseUrl: GEMINI_API_KEY_BASE_URL,
     // Stored under its own key so it never overwrites the `gemini` OAuth login.
     apiKeyVariants: [
-      { key: GEMINI_API_KEY, label: "Google AI Studio", baseUrl: GEMINI_API_KEY_BASE_URL },
+      {
+        key: GEMINI_API_KEY,
+        label: "Google AI Studio",
+        kind: "payg",
+        billing: "Pay per token, from Google AI Studio.",
+        baseUrl: GEMINI_API_KEY_BASE_URL,
+      },
     ],
     methodDetails: {
       oauth: {
@@ -185,6 +195,7 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
     description: "MiniMax M3.1 Flash, M3",
     methods: ["apikey"],
     apiKeyLabel: "MiniMax",
+    methodDetails: apiKeyDetails("MiniMax API key", "An M Plan key, or a pay-per-token key.", ""),
   },
   {
     value: "xiaomi",
@@ -198,14 +209,22 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
       {
         key: "xiaomi",
         label: "Token Plan",
+        kind: "plan",
+        billing: "Your MiMo Token Plan.",
         baseUrl: "https://token-plan-sgp.xiaomimimo.com/v1",
       },
       {
         key: XIAOMI_CREDITS_KEY,
         label: "API Credits",
+        kind: "payg",
+        billing: "Pay per token, from MiMo API Credits.",
         baseUrl: "https://api.xiaomimimo.com/v1",
       },
     ],
+    methodDetails: apiKeyDetails(
+      "Xiaomi MiMo API key",
+      "A Token Plan key, or a pay-per-token API Credits key.",
+    ),
   },
   {
     value: "deepseek",
@@ -213,6 +232,7 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
     description: "DeepSeek V4 Pro, V4.1 Flash",
     methods: ["apikey"],
     apiKeyLabel: "DeepSeek",
+    methodDetails: apiKeyDetails("DeepSeek API key", "Pay per token, from platform.deepseek.com."),
   },
   {
     value: "sakana",
@@ -220,6 +240,7 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
     description: "Fugu, Fugu Max, Fugu Ultra",
     methods: ["apikey"],
     apiKeyLabel: "Sakana",
+    methodDetails: apiKeyDetails("Sakana API key", "Pay per token, from your Sakana account."),
   },
   {
     value: "opencode-go",
@@ -229,20 +250,20 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
     apiKeyLabel: "OpenCode",
     methodDetails: apiKeyDetails(
       "OpenCode API key",
-      "Uses your OpenCode Go subscription.",
-      "Create a personal API key in the OpenCode Console, in a workspace subscribed to Go.",
+      "Your OpenCode Go subscription.",
+      "Use a key from a Go workspace.",
     ),
   },
   {
     value: "opencode",
-    label: "OpenCode Zen",
-    description: "Kimi K3, GLM-5.3, GLM-5.3-Flash and more paid Zen models",
+    label: "OpenCode",
+    description: "Kimi K3, GLM-5.3, GLM-5.3-Flash and more paid Console models",
     methods: ["apikey"],
     apiKeyLabel: "OpenCode",
     methodDetails: apiKeyDetails(
       "OpenCode API key",
-      "Pay-per-token from your OpenCode Console credits.",
-      "Free-tier models only run inside OpenCode, so they are not listed here.",
+      "Pay per token, from OpenCode credits.",
+      "Free models only run inside OpenCode.",
     ),
   },
   {
@@ -251,6 +272,7 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
     description: "Qwen3.8 Max · multi-provider gateway",
     methods: ["apikey"],
     apiKeyLabel: "OpenRouter",
+    methodDetails: apiKeyDetails("OpenRouter API key", "Pay per token, from OpenRouter credits."),
   },
   {
     value: "huggingface",
@@ -258,8 +280,21 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
     description: "Kimi K2.7 Code, DeepSeek V4.1 Flash, GPT-OSS 120B",
     methods: ["apikey"],
     apiKeyLabel: "Hugging Face",
+    methodDetails: apiKeyDetails("Hugging Face token", "Pay per token, from Hugging Face credits."),
   },
 ];
+
+/**
+ * Which key a model needs, when only some of its provider's key variants run
+ * it (e.g. "Needs an API Credits key"). Undefined when any variant does.
+ */
+export function requiredKeyLabel(provider: string, storageKeys: string[]): string | undefined {
+  const variants = ALL_AUTH_PROVIDERS.find((p) => p.value === provider)?.apiKeyVariants ?? [];
+  const needed = variants.filter((v) => storageKeys.includes(v.key));
+  if (needed.length === 0 || needed.length === variants.length) return undefined;
+  const names = needed.map((v) => v.label).join(" or ");
+  return `Needs ${/^[aeiou]/i.test(names) ? "an" : "a"} ${names} key`;
+}
 
 /** Every provider a user can connect right now, in login-screen order. */
 export const AUTH_PROVIDERS: AuthProviderMeta[] = ALL_AUTH_PROVIDERS.filter(
@@ -288,13 +323,13 @@ export function describeAuthMethods(provider: string): AuthMethodMeta[] {
       ? {
           method,
           label: `Sign in with ${meta.label}`,
-          billing: "Uses your existing plan with this provider.",
+          billing: "Your plan with this provider.",
           when: "",
         }
       : {
           method,
           label: `${meta.apiKeyLabel ?? meta.label} API key`,
-          billing: "Pay-per-token on this provider's API credits.",
+          billing: "Pay per token.",
           when: "",
         };
   });
@@ -315,6 +350,14 @@ export function authPriorityNote(provider: string): string | undefined {
     return "Uses the Gemini API key first when one is set; otherwise the Google sign-in.";
   }
   const dual = dualAuthProvider(provider);
-  if (!dual) return undefined;
-  return `Uses ${dual.oauthLabel} first; the ${dual.apiKeyLabel} takes over when it runs out, then switches back.`;
+  if (dual) {
+    return `Uses ${dual.oauthLabel} first; the ${dual.apiKeyLabel} takes over when it runs out, then switches back.`;
+  }
+  const variants = getAuthProvider(provider)?.apiKeyVariants;
+  const plan = variants?.find((v) => v.kind === "plan");
+  const payg = variants?.find((v) => v.kind === "payg");
+  if (plan && payg) {
+    return `Uses the ${plan.label} key first, then falls back to the ${payg.label} key.`;
+  }
+  return undefined;
 }

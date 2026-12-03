@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 import { Writable } from "node:stream";
 import readline from "node:readline";
 import { getAppPaths } from "@prestyj/core";
-import { FleetClientError } from "../core/fleet/client.js";
-import { verifyUpdate } from "../core/fleet/verify-update.js";
-import { discoverNodes } from "../core/fleet/discovery.js";
+import { FleetClientError } from "@prestyj/engine/internal/core/fleet/client.js";
+import { verifyUpdate } from "@prestyj/engine/internal/core/fleet/verify-update.js";
+import { discoverNodes } from "@prestyj/engine/internal/core/fleet/discovery.js";
 import {
   addMachine,
   fleetCapacity,
@@ -19,18 +19,18 @@ import {
   shareableCredentials,
   shareAuth,
   type AddMachineOptions,
-} from "../core/fleet/machines.js";
-import { FLEET_CONFIG_FILE } from "../core/fleet/project-config.js";
+} from "@prestyj/engine/internal/core/fleet/machines.js";
+import { FLEET_CONFIG_FILE } from "@prestyj/engine/internal/core/fleet/project-config.js";
 import {
   describeFleetJob,
   describeFleetService,
   describeNode,
   FleetService,
   short,
-} from "../core/fleet/service.js";
-import { formatExpected } from "../core/fleet/profiles.js";
-import { formatFleetReport, parseSince } from "../core/fleet/report.js";
-import { isFleetTerminal } from "../core/fleet/types.js";
+} from "@prestyj/engine/internal/core/fleet/service.js";
+import { formatExpected } from "@prestyj/engine/internal/core/fleet/profiles.js";
+import { formatFleetReport, parseSince } from "@prestyj/engine/internal/core/fleet/report.js";
+import { isFleetTerminal } from "@prestyj/engine/internal/core/fleet/types.js";
 
 const HELP = `ezcoder fleet — send jobs and services to your other machines (nodes)
 

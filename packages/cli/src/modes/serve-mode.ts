@@ -1,21 +1,28 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import { AgentSession, paidModelRefusal } from "../core/agent-session.js";
+import { AgentSession, paidModelRefusal } from "@prestyj/engine/internal/core/agent-session.js";
 import { isAbortError } from "@prestyj/agent";
-import { TelegramBot, type TelegramMessage, type TelegramVoiceMessage } from "../core/telegram.js";
-import { transcribeVoice, isModelLoaded, setProgressCallback } from "../core/voice-transcriber.js";
+import {
+  TelegramBot,
+  type TelegramMessage,
+  type TelegramVoiceMessage,
+} from "@prestyj/engine/internal/core/telegram.js";
+import {
+  transcribeVoice,
+  isModelLoaded,
+  setProgressCallback,
+} from "@prestyj/engine/internal/core/voice-transcriber.js";
 import chalk from "chalk";
 import { formatUserError } from "../utils/error-handler.js";
-import { log, closeLogger } from "../core/logger.js";
-import { installTerminationHandlers } from "../core/shutdown.js";
-import { getAppPaths } from "../config.js";
-import { MODELS, getContextWindow, getListedModels } from "../core/model-registry.js";
-import { estimateConversationTokens } from "../core/compaction/token-estimator.js";
-import { PROMPT_COMMANDS } from "../core/prompt-commands.js";
-import { loadCustomCommands } from "../core/custom-commands.js";
+import { log, closeLogger, MODELS, getContextWindow, getListedModels } from "@prestyj/core";
+import { installTerminationHandlers } from "@prestyj/engine/internal/core/shutdown.js";
+import { getAppPaths } from "@prestyj/engine/internal/config.js";
+import { estimateConversationTokens } from "@prestyj/engine/internal/core/compaction/token-estimator.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import { loadCustomCommands } from "@prestyj/engine/internal/core/custom-commands.js";
 import { renderLogoBlock } from "../cli/shared.js";
-import { verifyBotToken } from "../core/telegram-config.js";
+import { verifyBotToken } from "@prestyj/engine/internal/core/telegram-config.js";
 
 export interface ServeModeOptions {
   provider: Provider;

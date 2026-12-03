@@ -1,6 +1,6 @@
 import React from "react";
 import { Box, Text } from "ink";
-import type { GoalRun } from "../../core/goal-store.js";
+import type { GoalRun } from "@prestyj/engine/internal/core/goal-store.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { useTheme } from "../theme/theme.js";
 import { useAnimationTick, useAnimationActive } from "./AnimationContext.js";

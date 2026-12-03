@@ -1,9 +1,10 @@
 import path from "node:path";
 import { createInterface } from "node:readline";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import { AgentSession } from "../core/agent-session.js";
-import { log } from "../core/logger.js";
-import { isModelUnavailableError } from "../core/model-unavailable.js";
+import { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
+import { parentCheckoutSharers } from "@prestyj/engine/internal/core/shared-checkout-guard.js";
+import { log } from "@prestyj/core";
+import { isModelUnavailableError } from "@prestyj/engine/internal/core/model-unavailable.js";
 import {
   boundSubAgentOutput,
   promptSubAgent,
@@ -11,16 +12,16 @@ import {
   SUB_AGENT_TIMEOUT_MS,
   SUB_AGENT_TIMEOUT_RECOVERY_MS,
   subAgentThinkingLevel,
-} from "../tools/subagent-shared.js";
-import { writeTurnRecord } from "../core/subagent-turn-record.js";
-import { ReceiptRecorder } from "../core/subagent-receipt.js";
+} from "@prestyj/engine/internal/tools/subagent-shared.js";
+import { writeTurnRecord } from "@prestyj/engine/internal/core/subagent-turn-record.js";
+import { ReceiptRecorder } from "@prestyj/engine/internal/core/subagent-receipt.js";
 import {
   formatCheckResults,
   parseAcceptanceChecks,
   summarizeCheckResults,
   verifyAcceptanceChecks,
   type AcceptanceCheck,
-} from "../core/acceptance-checks.js";
+} from "@prestyj/engine/internal/core/acceptance-checks.js";
 
 const TIMEOUT_RECOVERY_PROMPT = `Your execution time limit was reached and the active operation was stopped.
 You have one final 60-second recovery turn. Do not call any tools. Immediately return the best concise answer you can from the evidence already in this conversation, in the format your task asked for. Clearly state what remains incomplete or unverified.`;
@@ -297,6 +298,9 @@ export async function runSubagentWorkerMode(): Promise<void> {
     } = options;
     const next = new AgentSession({
       ...sessionOptions,
+      // A worker must never switch the branch of the checkout it shares with
+      // its parent: that would move the parent, its siblings and every window.
+      getCheckoutSharers: parentCheckoutSharers([options.cwd, ...additionalRoots]),
       maxTurns: 50,
       maxTurnExtensions: SUB_AGENT_MAX_TURN_EXTENSIONS,
       transient: false,

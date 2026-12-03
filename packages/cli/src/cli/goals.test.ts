@@ -2,11 +2,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeRepo } from "../core/fleet/__fixtures__/test-node.js";
-import { FLEET_PROTOCOL, type GoalHostStatus } from "../core/fleet/protocol.js";
-import * as remoteSource from "../core/fleet/remote-agent.js";
-import { hostGoalOnNode } from "../core/goal-fleet.js";
-import { getGoalRun, loadGoalRuns, projectDir, upsertGoalRun } from "../core/goal-store.js";
+import { makeRepo } from "@prestyj/engine/internal/core/fleet/__fixtures__/test-node.js";
+import {
+  FLEET_PROTOCOL,
+  type GoalHostStatus,
+} from "@prestyj/engine/internal/core/fleet/protocol.js";
+import * as remoteSource from "@prestyj/engine/internal/core/fleet/remote-agent.js";
+import { hostGoalOnNode } from "@prestyj/engine/internal/core/goal-fleet.js";
+import {
+  getGoalRun,
+  loadGoalRuns,
+  projectDir,
+  upsertGoalRun,
+} from "@prestyj/engine/internal/core/goal-store.js";
 import { runGoals } from "./goals.js";
 
 let root: string;

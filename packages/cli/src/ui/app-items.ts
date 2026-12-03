@@ -1,6 +1,6 @@
 import type { PasteInfo } from "./components/InputArea.js";
 import type { SubAgentInfo } from "./components/SubAgentPanel.js";
-import type { LanguageId } from "../core/language-detector.js";
+import type { LanguageId } from "@prestyj/engine/internal/core/language-detector.js";
 import type { SessionSummary } from "./session-summary.js";
 import type { GoalSummaryRow, GoalSummarySection } from "./goal-summary.js";
 

@@ -12,6 +12,24 @@
       body {
         background: #0f1115;
       }
+      html.layout-studio,
+      html.layout-studio body {
+        background: #27282b;
+      }
+      /* Studio's launch splash (studio/BootSplash.tsx) covers the app until its
+         first page is ready; main.tsx adds #boot and data-booting for Studio only. */
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      html[data-booting] body > :not(#boot) {
+        opacity: 0;
+        pointer-events: none;
+      }
     </style>
   </head>
 

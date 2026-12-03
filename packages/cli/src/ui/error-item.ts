@@ -1,5 +1,5 @@
 import { formatError } from "@prestyj/ai";
-import { log } from "../core/logger.js";
+import { log } from "@prestyj/core";
 import type { ErrorItem } from "./app-items.js";
 
 /** Where ezcoder bugs should be reported. Surfaced in the guidance line. */
@@ -14,7 +14,7 @@ export function toErrorItem(err: unknown, id: string, contextPrefix?: string): E
   const f = formatError(err);
   const headline = contextPrefix ? `${contextPrefix} — ${f.headline}` : f.headline;
   const guidance =
-    f.source === "ezcoder"
+    f.source === "app"
       ? `This looks like an EZ Coder bug — please send it to the dev at ${EZCODER_BUG_REPORT_URL}.`
       : f.guidance;
 

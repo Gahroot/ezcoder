@@ -3,13 +3,13 @@ import { Readable } from "node:stream";
 import os from "node:os";
 import { describe, expect, it, vi } from "vitest";
 import { handleMcpRoutes } from "./mcp-routes.js";
-import type * as Mcp from "../core/mcp/index.js";
-import { addServer } from "../core/mcp/index.js";
+import type * as Mcp from "@prestyj/engine/internal/core/mcp/index.js";
+import { addServer } from "@prestyj/engine/internal/core/mcp/index.js";
 import { probeMcp } from "./mcp-rows.js";
 import type { SessionRouteContext } from "./route-context.js";
 
 vi.mock("./mcp-rows.js", () => ({ probeMcp: vi.fn(async () => ({ ok: true, toolCount: 0 })) }));
-vi.mock("../core/mcp/index.js", async (orig) => ({
+vi.mock("@prestyj/engine/internal/core/mcp/index.js", async (orig) => ({
   ...(await orig<typeof Mcp>()),
   addServer: vi.fn(async () => ({ ok: true })),
 }));

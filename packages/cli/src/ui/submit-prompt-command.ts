@@ -1,15 +1,17 @@
 import type React from "react";
-import type { ImageAttachment } from "../utils/image.js";
-import { getModel } from "../core/model-registry.js";
-import { PROMPT_COMMANDS, getPromptCommand } from "../core/prompt-commands.js";
-import type { CustomCommand } from "../core/custom-commands.js";
-import { log } from "../core/logger.js";
+import type { ImageAttachment } from "@prestyj/engine/internal/utils/image.js";
+import { getModel, log } from "@prestyj/core";
+import {
+  PROMPT_COMMANDS,
+  getPromptCommand,
+} from "@prestyj/engine/internal/core/prompt-commands.js";
+import type { CustomCommand } from "@prestyj/engine/internal/core/custom-commands.js";
 import { buildUserContentWithAttachments, routePromptCommandInput } from "./prompt-routing.js";
 import type { CompletedItem, UserItem } from "./app-items.js";
 import type { UserContent } from "./hooks/useAgentLoop.js";
 import { toErrorItem } from "./error-item.js";
 import type { Message } from "@prestyj/ai";
-import type { GoalMode } from "../core/runtime-mode.js";
+import type { GoalMode } from "@prestyj/engine/internal/core/runtime-mode.js";
 
 const GOAL_PLANNER_OUTPUT_MAX_CHARS = 2400;
 

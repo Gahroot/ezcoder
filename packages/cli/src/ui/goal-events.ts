@@ -1,10 +1,13 @@
-import { DEFAULT_GOAL_VERIFIER_FIX_LIMIT } from "../core/goal-controller.js";
+import { DEFAULT_GOAL_VERIFIER_FIX_LIMIT } from "@prestyj/engine/internal/core/goal-controller.js";
 import {
   formatGoalBlockingPrerequisites,
   goalHasBlockingPrerequisites,
   type GoalRun,
-} from "../core/goal-store.js";
-import type { GoalWorkerCompletion, GoalWorkerToolUse } from "../core/goal-worker.js";
+} from "@prestyj/engine/internal/core/goal-store.js";
+import type {
+  GoalWorkerCompletion,
+  GoalWorkerToolUse,
+} from "@prestyj/engine/internal/core/goal-worker.js";
 
 export const GOAL_WORKER_EVENT_PREFIX = "[event:goal_worker_complete]";
 export const GOAL_VERIFIER_EVENT_PREFIX = "[event:goal_verifier_complete]";

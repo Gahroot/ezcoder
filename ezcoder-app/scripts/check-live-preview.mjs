@@ -102,9 +102,13 @@ function fakeSession(cwd) {
           prompts.push(body);
           json(res, { ok: true });
           const el = body.meta?.livePreview?.element;
+          const images = (body.attachments ?? [])
+            .filter((a) => a.kind === "image")
+            .map((a) => `data:${a.mediaType};base64,${a.data}`);
           broadcast("live_preview_prompt", {
             text: body.text,
             element: el ? `<${el.tag}> ${el.text}` : null,
+            ...(images.length > 0 ? { images } : {}),
             queued: false,
           });
           broadcast("run_start", { text: body.text });
@@ -229,9 +233,16 @@ try {
   await chat.getByRole("button", { name: "Minimise EZ Coder chat" }).click();
   await chat.getByRole("button", { name: "Open EZ Coder chat" }).waitFor();
   await page.waitForFunction((src) => (0, eval)(`(${src})`)()?.h < 120, VISIBLE.toString());
+  // A reload keeps it minimised, even where the browser drops the frame's own storage.
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("__ez_live_open")), "0");
+  await chat.locator("body").evaluate(() => sessionStorage.removeItem("ez-live-ui"));
+  await page.reload();
+  await chat.getByRole("button", { name: "Open EZ Coder chat" }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(800);
+  assert.equal(await chat.locator(".dock:not([hidden])").count(), 0, "still minimised");
   await chat.getByRole("button", { name: "Open EZ Coder chat" }).click();
   await input.waitFor();
-  step("minimise leaves a small pill, and it reopens");
+  step("minimise leaves a small pill that survives a reload, and it reopens");
 
   // ── A modal dialog: the chat moves inside it and stays usable ──
   await input.fill("draft kept");
@@ -377,6 +388,23 @@ try {
   await chat.getByText("Make the heading blue").waitFor({ timeout: 15000 });
   await chat.getByText("Done, the heading is blue now.").waitFor();
   step("a reload replays the conversation");
+
+  // ── Another tab: a chat of its own ──
+  const page2 = await context.newPage();
+  page2.on("pageerror", (e) => errors.push(`page 2: ${e.message}`));
+  await page2.goto(status.url);
+  const chat2 = page2.frameLocator('iframe[title="EZ Coder chat"]');
+  await chat2.locator("textarea").waitFor({ timeout: 15000 });
+  await page2.waitForTimeout(600);
+  assert.equal(await chat2.getByText("Make the heading blue").count(), 0, "tab 2 starts empty");
+  await chat2.locator("textarea").fill("Only in the second tab");
+  await chat2.locator("textarea").press("Enter");
+  await chat2.getByText("Only in the second tab").waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(await chat.getByText("Only in the second tab").count(), 0, "tab 1 never sees it");
+  await chat.getByText("Make the heading blue").waitFor();
+  await page2.close();
+  step("each browser tab has its own chat");
 
   // Let the entrance fades settle so the capture shows the resting chat.
   await page.waitForTimeout(800);

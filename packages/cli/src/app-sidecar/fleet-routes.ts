@@ -1,7 +1,7 @@
 // Machines panel and fleet activity for the desktop app (PRD 8.5, D1–D5).
 // Every call goes through fleet-adapter.ts, the app's only door into core/fleet.
 import type http from "node:http";
-import { log } from "../core/logger.js";
+import { log } from "@prestyj/engine/internal/core/logger.js";
 import { fleetAdapter, FleetUserError, type FleetAdapter } from "./fleet-adapter.js";
 import { json, readBody } from "./http.js";
 import type { SessionRouteContext } from "./route-context.js";

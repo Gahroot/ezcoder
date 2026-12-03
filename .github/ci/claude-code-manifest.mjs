@@ -25,17 +25,17 @@ const PLATFORMS = [
 ];
 
 function pinnedSdkVersion() {
-  const pkg = JSON.parse(readFileSync(join(ROOT, "packages/cli/package.json"), "utf8"));
+  const pkg = JSON.parse(readFileSync(join(ROOT, "packages/engine/package.json"), "utf8"));
   const version = pkg.dependencies?.[SDK];
   if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error(`${SDK} must be pinned to an exact version in packages/cli/package.json`);
+    throw new Error(`${SDK} must be pinned to an exact version in packages/engine/package.json`);
   }
   return version;
 }
 
 function installedClaudeCodeVersion() {
   // The SDK's exports map hides package.json; resolve the entry and walk up.
-  const require = createRequire(join(ROOT, "packages/cli/package.json"));
+  const require = createRequire(join(ROOT, "packages/engine/package.json"));
   const sdkDir = dirname(require.resolve(SDK));
   return JSON.parse(readFileSync(join(sdkDir, "manifest.json"), "utf8")).version;
 }

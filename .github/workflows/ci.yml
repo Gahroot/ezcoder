@@ -19,9 +19,10 @@ concurrency:
 # typecheck + test + bin-smoke on macOS, Linux, and Windows so we catch
 # platform-specific regressions before they hit npm.
 #
-# Keep the editor package out of the framework matrix. Pixel must be built:
-# the CLI imports its workspace declarations, which do not exist on a clean
-# checkout until the Pixel build finishes.
+# The framework release spine is @prestyj/ai, @prestyj/agent, @prestyj/core, @prestyj/protocol,
+# @prestyj/engine and ezcoder. Keep the editor package out of the framework
+# matrix. Pixel must be built: the CLI imports its workspace declarations,
+# which do not exist on a clean checkout until the Pixel build finishes.
 
 jobs:
   test:
@@ -33,7 +34,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [22.x]
+        node: [24.x]
     steps:
       - uses: actions/checkout@v7
 
@@ -102,6 +103,8 @@ jobs:
           pnpm --filter @prestyj/agent build
           pnpm --filter @prestyj/core build
           pnpm --filter @prestyj/pixel build
+          pnpm --filter @prestyj/protocol build
+          pnpm --filter @prestyj/engine build
           pnpm --filter @prestyj/cli build
           pnpm --filter @prestyj/boss build
 
@@ -113,7 +116,10 @@ jobs:
           # --only: a positional arg is ignored by the script, which then checks
           # every artifact — including the sidecar this job never builds (that
           # one is reported in the `app` job, which bundles it).
+          node .github/ci/size-gate.mjs --only dist:@prestyj/engine
           node .github/ci/size-gate.mjs --only dist:ezcoder
+          # Fixed cost of every request: the cached system-prompt prefix.
+          node .github/ci/size-gate.mjs --only prompt:prefix
           node .github/ci/startup-gate.mjs
           node .github/ci/sidecar-startup-gate.mjs
 
@@ -133,6 +139,8 @@ jobs:
           pnpm --filter @prestyj/ai check
           pnpm --filter @prestyj/agent check
           pnpm --filter @prestyj/core check
+          pnpm --filter @prestyj/protocol check
+          pnpm --filter @prestyj/engine check
           pnpm --filter @prestyj/cli check
           pnpm --filter @prestyj/boss check
 
@@ -207,6 +215,11 @@ jobs:
           pnpm --filter @prestyj/agent test
           pnpm --filter @prestyj/core test
           if [[ "$RUNNER_OS" == "Windows" ]]; then
+            pnpm --filter @prestyj/engine exec vitest run --maxWorkers=2
+          else
+            pnpm --filter @prestyj/engine test
+          fi
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
             pnpm --filter @prestyj/cli exec vitest run --maxWorkers=2
           else
             pnpm --filter @prestyj/cli test
@@ -243,7 +256,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22.x
+          node-version: 24.x
           cache: pnpm
 
       - uses: dtolnay/rust-toolchain@stable
@@ -276,6 +289,8 @@ jobs:
           pnpm --filter @prestyj/agent build
           pnpm --filter @prestyj/core build
           pnpm --filter @prestyj/pixel build
+          pnpm --filter @prestyj/protocol build
+          pnpm --filter @prestyj/engine build
           pnpm --filter @prestyj/cli build
 
       - name: Stage node runtime + bundle sidecar
@@ -288,14 +303,18 @@ jobs:
         run: node ezcoder-app/scripts/smoke-sidecar.mjs
         shell: bash
 
-      # OS-independent slice of the sidecar bundle (app-sidecar.mjs + skills;
-      # node_modules carries platform-conditional binaries so one baseline
-      # cannot hold across the matrix).
+      # app-sidecar.mjs + skills share one baseline; the copied node_modules
+      # carries native binaries, so size-gate baselines it per OS/arch.
       - name: Sidecar size report
-        run: node .github/ci/size-gate.mjs --only sidecar
+        run: |
+          node .github/ci/size-gate.mjs --only sidecar
+          node .github/ci/size-gate.mjs --only sidecar:deps
         shell: bash
 
-      - name: Frontend build + initial JavaScript size report
+      # Blocking: the initial JavaScript is what every window loads before it
+      # can render. Past baseline + max(2%, 10KB) the step fails; re-baseline
+      # with `--update --only frontend:initial` only for intended growth.
+      - name: Frontend build + initial JavaScript size gate
         shell: bash
         run: |
           pnpm --filter ezcoder-app build

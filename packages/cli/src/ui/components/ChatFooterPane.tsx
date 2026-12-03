@@ -1,6 +1,6 @@
 import React from "react";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import type { ContextWindowOptions } from "../../core/model-registry.js";
+import type { ContextWindowOptions } from "@prestyj/core";
 import type { ThemeName } from "../theme/theme.js";
 import { Footer } from "./Footer.js";
 import { ModelSelector } from "./ModelSelector.js";

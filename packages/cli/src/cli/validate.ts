@@ -3,15 +3,21 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { readBackendsFile, writeBackendsFile } from "../core/validation/backends.js";
-import { detectStages, VALIDATION_CONFIG_FILE } from "../core/validation/config.js";
+import {
+  readBackendsFile,
+  writeBackendsFile,
+} from "@prestyj/engine/internal/core/validation/backends.js";
+import {
+  detectStages,
+  VALIDATION_CONFIG_FILE,
+} from "@prestyj/engine/internal/core/validation/config.js";
 import {
   describeJob,
   describeWorker,
   short,
   ValidationService,
-} from "../core/validation/service.js";
-import { isTerminal } from "../core/validation/types.js";
+} from "@prestyj/engine/internal/core/validation/service.js";
+import { isTerminal } from "@prestyj/engine/internal/core/validation/types.js";
 
 const HELP = `ezcoder validate — asynchronous validation against exact commits
 

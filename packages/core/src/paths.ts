@@ -24,12 +24,19 @@ export interface AppPaths {
   trophiesFile: string;
   /** On-demand Claude Code binaries for "Sign in with Claude", one dir per version. */
   claudeCodeDir: string;
-  /** EZ Coder's own Claude Code login (CLAUDE_CONFIG_DIR), separate from the user's. */
+  /** The app's own Claude Code login (CLAUDE_CONFIG_DIR), separate from the user's. */
   claudeCodeConfigDir: string;
 }
 
+let dataDirOverride: string | undefined;
+
+/** Store app data in `dir` instead of `~/.ezcoder`. Pass `undefined` to restore the default. */
+export function configureAppDataDir(dir: string | undefined): void {
+  dataDirOverride = dir === undefined ? undefined : path.resolve(dir);
+}
+
 export function getAppPaths(): AppPaths {
-  const agentDir = path.join(os.homedir(), ".ezcoder");
+  const agentDir = dataDirOverride ?? path.join(os.homedir(), ".ezcoder");
   return {
     agentDir,
     sessionsDir: path.join(agentDir, "sessions"),

@@ -1,6 +1,6 @@
 # ezcoder
 
-pnpm monorepo (ESM, TypeScript) for an AI coding-agent toolchain published under the `@prestyj/*` npm scope. Foundation is `@prestyj/ai`; everything LLM-facing builds up `ai → agent → cli → (editor, boss)`. The `pixel-*` family is a separate multi-language error-tracking product. Repo is maintained at `Gahroot/ezcoder`.
+pnpm monorepo (ESM, TypeScript) for an AI coding-agent toolchain published under the `@prestyj/*` npm scope. Foundation is `@prestyj/ai`; everything LLM-facing builds up `ai → agent → core → protocol → engine → cli → (editor, boss)`. Licence: AGPL-3.0-only (fork of KenKaiii/gg-framework; see NOTICE). Node.js 24+. The `pixel-*` family is a separate multi-language error-tracking product. Repo is maintained at `Gahroot/ezcoder`.
 
 Workspace globs (`pnpm-workspace.yaml`): `packages/*`, `ezcoder-app`.
 
@@ -10,7 +10,10 @@ Workspace globs (`pnpm-workspace.yaml`): `packages/*`, `ezcoder-app`.
 |---|---|---|---|
 | `ai/` | `@prestyj/ai` | — | Unified LLM streaming over Anthropic + OpenAI SDKs (`stream`, `providerRegistry`, `src/providers/`) |
 | `agent/` | `@prestyj/agent` | — | Agentic loop + tool execution (`Agent`, `AgentStream`, `agentLoop`) |
-| `cli/` | `@prestyj/cli` | `ezcoder` | Main interactive coding-agent TUI (Ink/React). Largest package |
+| `core/` | `@prestyj/core` | — | Model registry, OAuth sign-ins, auth storage, app paths/identity, logger |
+| `protocol/` | `@prestyj/protocol` | — | Types only: the desktop app ↔ sidecar HTTP contract |
+| `engine/` | `@prestyj/engine` | — | The agent engine: `AgentSession`, tools, skills (`assets/skills`), MCP, Goals, validation, fleet. Public API `src/index.ts`; cli imports internals as `@prestyj/engine/internal/<path>.js` |
+| `cli/` | `@prestyj/cli` | `ezcoder` | CLI entry, terminal UI (Ink/React), modes, app sidecar (`app-sidecar*`), goals agent, Motion |
 | `boss/` | `@prestyj/boss` | `ezboss` | Multi-worker orchestrator across projects (flat `src/`, ~70 files) |
 | `editor/` | `@prestyj/editor` | `ezeditor` | Video-editing agent (DaVinci Resolve / Premiere; ffmpeg tools, skills) |
 | `editor-premiere-panel/` | `@prestyj/editor-premiere-panel` | `ez-editor-premiere-panel` | Installer for an Adobe Premiere UXP/CEP panel |
@@ -20,7 +23,7 @@ Workspace globs (`pnpm-workspace.yaml`): `packages/*`, `ezcoder-app`.
 | `pixel-server/` | (private) | — | Cloudflare Workers + D1 ingest backend (Hono) |
 | `pixel-{go,py,rb,rs,swift}/` | per-lang | — | Pixel SDK ports (Go, Python, Ruby, Rust, Swift) |
 
-Workspace deps: `agent→ai`; `voice→agent,ai`; `cli→agent,ai,pixel`; `editor→agent,ai,cli`; `boss→agent,ai,cli` (devDeps). `pixel*` ports are independent.
+Workspace deps: `agent→ai`; `core→ai`; `engine→agent,ai,core,protocol,pixel`; `voice→agent,ai`; `cli→agent,ai,core,engine,protocol,pixel`; `editor→agent,ai,cli`; `boss→agent,ai,cli` (devDeps). `pixel*` ports are independent.
 
 Non-package dirs: `ruby/` (Ruby agent stack: `ez_agent`, `ez_agent-rails`, `ez_llm`) and `scripts/`.
 
@@ -32,7 +35,7 @@ MiMo-V2.5 rides the OpenAI-compatible transport: video/image are sent as base64 
 is ~36 MB raw to stay under it after base64 inflation). Video attachments are supported in the
 chat input (drag, paste, or type a path); for non-video models the video is saved to a temp file
 and the model is told to inspect it with ffmpeg/its tools (mirrors the GLM image fallback). The
-`supportsVideo` capability flag lives in `packages/cli/src/core/model-registry.ts`.
+`supportsVideo` capability flag lives in `packages/core/src/model-registry.ts`.
 
 ## Tech stack (from manifests)
 ## ezcoder-app — Desktop App (primary product)
@@ -40,6 +43,11 @@ and the model is told to inspect it with ffmpeg/its tools (mirrors the GLM image
 `ezcoder-app/` is the **Tauri 2 desktop app** — a React 19 + Vite webview shell over the full
 ezcoder agent. This is the main product we ship to users now; the CLI is the engine, the
 app is the face. Reuse the agent spine unchanged — never fork agent logic into the app.
+
+**Two layouts**: our classic UI (`src/classic-main.tsx`, default) and Ken's Studio UI
+(`src/studio/`, synced from upstream `gg-app/src`). `src/main.tsx` reads `localStorage["ez.layout"]`
+("classic" | "studio") and loads only one; Settings → Layout switches and reloads every window.
+Upstream UI changes land in `src/studio`; never mix the two trees.
 
 **Run**: `cd ezcoder-app && pnpm tauri dev` (rebuild `@prestyj/cli` first if you touched the
 sidecar: `pnpm --filter @prestyj/cli build`). Restart the app after Rust/sidecar
@@ -254,6 +262,8 @@ If `npm i` gets ETARGET after publishing, clear cache: `npm cache clean --force`
 ## Upstream sync
 
 `./scripts/sync-upstream.sh` (`--dry-run` to preview) fetches + merges `upstream/main`, then rewrites fork-specific identity: dirs `@prestyj/ai→ai`, `@prestyj/agent→agent`, `ezcoder→cli`; scope `@kenkaiiii→@prestyj`; branding `GG→EZ`, `~/.ezcoder/`, `EZCoderAIError`. On merge conflicts: resolve, `git merge --continue`, re-run the script. The EZ block-art logo in `Banner.tsx`/`cli.ts` can't be auto-detected — verify visually with `ezcoder --help` after syncing.
+
+**Since v0.133, sync with `--snapshot`** (steps in the script header): upstream's desktop UI is merged as our optional Studio layout under `ezcoder-app/src/studio`, 3-way against the previous snapshot, keeping our Studio edits. The rest of the desktop UI (classic, the default) stays fork-owned:
 
 **The desktop UI is fork-owned — upstream never changes it.** The ezcoder-app frontend (`ezcoder-app/src`, `index.html`, `public/`, `vitest.config.ts`, and the CSS/motion guard tests in `ezcoder-app/scripts/`) is ours; we deliberately rejected upstream's Deck redesign (v0.92.2). The exact list is `FORK_OWNED_UI_PATHS` in `scripts/sync-upstream.sh`, which enforces it: conflicts in those paths auto-resolve to our side, and after every merge they are reset to our pre-merge version. Everything else — engine packages, CLI, app sidecar, Tauri backend (`src-tauri/`), build/release scripts — still merges from upstream normally.
 - Never resolve a sync by taking upstream's UI, and never restore upstream app frontend files by hand. If you merge upstream manually instead of with the script, run `./scripts/sync-upstream.sh --rebrand-only` afterwards — it also resets the fork-owned UI.

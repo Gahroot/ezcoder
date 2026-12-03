@@ -47,11 +47,13 @@ describe("frame invoke shim", () => {
         extra: 1,
       },
       fetchImpl,
+      async () => "tab-1234abcd",
     );
     const [url, init] = vi.mocked(fetchImpl).mock.calls[0];
     expect(url).toBe("/api/prompt");
     expect(init?.method).toBe("POST");
     expect((init?.headers as Record<string, string>)["x-ez-live"]).toBe("1");
+    expect((init?.headers as Record<string, string>)["x-ez-live-tab"]).toBe("tab-1234abcd");
     expect(JSON.parse(String(init?.body))).toEqual({
       text: "make it blue",
       attachments: [],
@@ -71,10 +73,15 @@ describe("frame invoke shim", () => {
         session: "other",
       },
       fetchImpl,
+      async () => "tab-1234abcd",
     );
     expect(fetchImpl).toHaveBeenCalledExactlyOnceWith("/api/ask/ask-42", {
       method: "POST",
-      headers: { "x-ez-live": "1", "content-type": "application/json" },
+      headers: {
+        "x-ez-live": "1",
+        "x-ez-live-tab": "tab-1234abcd",
+        "content-type": "application/json",
+      },
       body: JSON.stringify({ action: "answer", answers: { paths: ["src", "test"] } }),
       credentials: "omit",
     });
@@ -85,7 +92,7 @@ describe("frame invoke shim", () => {
       async () =>
         new Response(JSON.stringify({ error: "Live preview has stopped." }), { status: 503 }),
     ) as unknown as typeof fetch;
-    await expect(frameInvoke("agent_state", {}, fetchImpl)).rejects.toBe(
+    await expect(frameInvoke("agent_state", {}, fetchImpl, async () => "t")).rejects.toBe(
       "Live preview has stopped.",
     );
   });

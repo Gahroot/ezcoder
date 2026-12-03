@@ -20,11 +20,11 @@
 import os from "node:os";
 import path from "node:path";
 import { writeFileSync } from "node:fs";
-import { EventBus } from "../../core/event-bus.js";
-import { SessionManager } from "../../core/session-manager.js";
-import { loadSession } from "../../session.js";
+import { EventBus } from "@prestyj/engine/internal/core/event-bus.js";
+import { SessionManager } from "@prestyj/engine/internal/core/session-manager.js";
+import { loadSession } from "@prestyj/engine/internal/session.js";
 import { runAcpMode } from "../acp-mode.js";
-import { loadTasksSync, saveTasksSync } from "../../core/task-store.js";
+import { loadTasksSync, saveTasksSync } from "@prestyj/engine/internal/core/task-store.js";
 
 const cwd = process.argv[2];
 // A second project, so the test can prove that an unscoped list spans
@@ -302,7 +302,7 @@ class ScriptedSession {
     this.#approvedPlan = planPath;
   }
 
-  // ── GG extensions: queue, workers, images ──
+  // ── EZ extensions: queue, workers, images ──
   #queue = [];
   #queueSeq = 0;
   #workers = [];

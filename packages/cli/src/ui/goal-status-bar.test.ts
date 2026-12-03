@@ -7,7 +7,7 @@ import {
   syncGoalStatusEntries,
   type GoalStatusEntry,
 } from "./components/GoalStatusBar.js";
-import type { GoalRun } from "../core/goal-store.js";
+import type { GoalRun } from "@prestyj/engine/internal/core/goal-store.js";
 
 function goalRun(overrides: Partial<GoalRun> = {}): GoalRun {
   return {

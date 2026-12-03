@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { slowRevParseGit } from "../test-support/slow-git.js";
+import { slowRevParseGit } from "@prestyj/engine/internal/test-support/slow-git.js";
 import { readGitState, resolveGitCwd } from "./git-target.js";
 
 const execFileAsync = promisify(execFile);
@@ -72,7 +72,7 @@ describe("resolveGitCwd", () => {
 });
 
 describe("readGitState", () => {
-  // Regression: on a busy CI machine git missed GG's 2-second limit and the
+  // Regression: on a busy CI machine git missed EZ's 2-second limit and the
   // repo was reported as "not a repo, 0 changed files" with nothing to say the
   // answer was a guess, so it was never corrected.
   it.skipIf(process.platform === "win32")(

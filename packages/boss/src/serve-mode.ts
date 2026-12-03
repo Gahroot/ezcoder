@@ -9,7 +9,11 @@ import { EzBoss } from "./orchestrator.js";
 import { loadLinks } from "./links.js";
 import { tasksStore } from "./tasks-store.js";
 import { saveSettings } from "./settings.js";
-import { transcribeVoice, isModelLoaded, setProgressCallback } from "@prestyj/core";
+import {
+  transcribeVoice,
+  isModelLoaded,
+  setProgressCallback,
+} from "@prestyj/engine/internal/core/voice-transcriber.js";
 import {
   subscribeToBossStore,
   getBossState,
@@ -17,7 +21,11 @@ import {
   type HistoryItem,
   type BossUiState,
 } from "./boss-store.js";
-import { TelegramBot, type TelegramMessage, type TelegramVoiceMessage } from "@prestyj/core";
+import {
+  TelegramBot,
+  type TelegramMessage,
+  type TelegramVoiceMessage,
+} from "@prestyj/engine/internal/core/telegram.js";
 import { initLogger, log, closeLogger } from "./logger.js";
 import { VERSION, BRAND, AUTHOR, LOGO_LINES, LOGO_GAP, GRADIENT, COLORS } from "./branding.js";
 

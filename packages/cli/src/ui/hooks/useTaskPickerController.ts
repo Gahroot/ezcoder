@@ -5,7 +5,7 @@ import {
   markTaskInProgress,
   saveTasksSync,
   type TaskListItem,
-} from "../../core/task-store.js";
+} from "@prestyj/engine/internal/core/task-store.js";
 
 interface UseTaskPickerControllerOptions {
   displayedCwd: string;

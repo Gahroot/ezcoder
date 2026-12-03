@@ -4,7 +4,12 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { useTheme } from "../theme/theme.js";
-import { loadTasks, saveTasks, type TaskListItem, type TaskStatus } from "../../core/task-store.js";
+import {
+  loadTasks,
+  saveTasks,
+  type TaskListItem,
+  type TaskStatus,
+} from "@prestyj/engine/internal/core/task-store.js";
 
 const TASK_LOGO = [
   " \u2584\u2580\u2580\u2580 \u2584\u2580\u2580\u2580",

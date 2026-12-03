@@ -2,22 +2,25 @@ import readline from "node:readline/promises";
 import path from "node:path";
 import chalk from "chalk";
 import { renderLoginSelector } from "../ui/login.js";
-import { ensureAppDirs } from "../config.js";
-import { initLogger, log, closeLogger } from "../core/logger.js";
-import { AuthStorage } from "../core/auth-storage.js";
-import { loginAnthropic } from "../core/oauth/anthropic.js";
-import { loginOpenAI } from "../core/oauth/openai.js";
-import { loginGemini } from "../core/oauth/gemini.js";
-import { loginKimi } from "../core/oauth/kimi.js";
-import { loginXai } from "../core/oauth/xai.js";
+import { ensureAppDirs } from "@prestyj/engine/internal/config.js";
+import { initLogger } from "@prestyj/engine/internal/core/logger.js";
 import {
+  log,
+  closeLogger,
+  AuthStorage,
+  loginAnthropic,
+  loginOpenAI,
+  loginGemini,
+  loginKimi,
+  loginXai,
   GEMINI_API_KEY,
   GEMINI_API_KEY_BASE_URL,
   XIAOMI_CREDITS_KEY,
   dualAuthProvider,
+  getAuthProvider,
+  describeAuthMethods,
 } from "@prestyj/core";
-import { getAuthProvider, describeAuthMethods } from "../core/auth-providers.js";
-import type { OAuthCredentials, OAuthLoginCallbacks } from "../core/oauth/types.js";
+import type { OAuthCredentials, OAuthLoginCallbacks } from "@prestyj/core";
 import {
   CLI_VERSION,
   clearVisibleScreen,

@@ -7,11 +7,11 @@ import { useAutopilot } from "./useAutopilot";
 
 // playSound builds an <audio> element, which jsdom can't play.
 vi.mock("./sounds", () => ({ playSound: vi.fn() }));
-import { driveAutopilotCycle } from "../../packages/cli/src/core/autopilot-cycle";
+import { driveAutopilotCycle } from "../../packages/engine/src/core/autopilot-cycle";
 import {
   CORPUS_UNVERIFIED_REASON,
   parseAutopilotVerdict,
-} from "../../packages/cli/src/core/autopilot-verdict";
+} from "../../packages/engine/src/core/autopilot-verdict";
 
 describe("Autopilot evidence limitation delivery", () => {
   it("carries a parsed warning through the cycle event into the live transcript", async () => {

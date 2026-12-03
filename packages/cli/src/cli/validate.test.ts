@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ValidationService } from "../core/validation/service.js";
+import { ValidationService } from "@prestyj/engine/internal/core/validation/service.js";
 import { runValidate } from "./validate.js";
 
 let cwd: string;

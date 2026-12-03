@@ -2,11 +2,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { consumePairCode, parsePairingString, readNodeConfig } from "../core/fleet/node/config.js";
+import {
+  consumePairCode,
+  parsePairingString,
+  readNodeConfig,
+} from "@prestyj/engine/internal/core/fleet/node/config.js";
 import { resolveServeConfig, runNode } from "./node.js";
 
 // Never ask the real Tailscale: `node init` and `serve` see "not running".
-vi.mock("../core/fleet/node/config.js", async (orig) => ({
+vi.mock("@prestyj/engine/internal/core/fleet/node/config.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   detectTailscale: async () => ({ running: false }),
 }));

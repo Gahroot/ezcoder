@@ -14,9 +14,9 @@
     "agent",
     "terminal"
   ],
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "repository": {
     "type": "git",
@@ -32,84 +32,104 @@
   },
   "exports": {
     ".": {
-      "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "@kenkaiiii/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     },
     "./ui": {
-      "import": "./dist/ui/components/index.js",
-      "types": "./dist/ui/components/index.d.ts"
+      "@kenkaiiii/source": "./src/ui/components/index.ts",
+      "types": "./dist/ui/components/index.d.ts",
+      "import": "./dist/ui/components/index.js"
     },
     "./ui/theme": {
-      "import": "./dist/ui/theme/theme.js",
-      "types": "./dist/ui/theme/theme.d.ts"
+      "@kenkaiiii/source": "./src/ui/theme/theme.ts",
+      "types": "./dist/ui/theme/theme.d.ts",
+      "import": "./dist/ui/theme/theme.js"
     },
     "./ui/theme/detect": {
-      "import": "./dist/ui/theme/detect-theme.js",
-      "types": "./dist/ui/theme/detect-theme.d.ts"
+      "@kenkaiiii/source": "./src/ui/theme/detect-theme.ts",
+      "types": "./dist/ui/theme/detect-theme.d.ts",
+      "import": "./dist/ui/theme/detect-theme.js"
     },
     "./ui/hooks/terminal-size": {
-      "import": "./dist/ui/hooks/useTerminalSize.js",
-      "types": "./dist/ui/hooks/useTerminalSize.d.ts"
+      "@kenkaiiii/source": "./src/ui/hooks/useTerminalSize.ts",
+      "types": "./dist/ui/hooks/useTerminalSize.d.ts",
+      "import": "./dist/ui/hooks/useTerminalSize.js"
     },
     "./ui/hooks/agent-loop": {
-      "import": "./dist/ui/hooks/useAgentLoop.js",
-      "types": "./dist/ui/hooks/useAgentLoop.d.ts"
+      "@kenkaiiii/source": "./src/ui/hooks/useAgentLoop.ts",
+      "types": "./dist/ui/hooks/useAgentLoop.d.ts",
+      "import": "./dist/ui/hooks/useAgentLoop.js"
     },
     "./ui/hooks/double-press": {
-      "import": "./dist/ui/hooks/useDoublePress.js",
-      "types": "./dist/ui/hooks/useDoublePress.d.ts"
+      "@kenkaiiii/source": "./src/ui/hooks/useDoublePress.ts",
+      "types": "./dist/ui/hooks/useDoublePress.d.ts",
+      "import": "./dist/ui/hooks/useDoublePress.js"
     },
     "./ui/hooks/transcript-history": {
-      "import": "./dist/ui/hooks/useTranscriptHistory.js",
-      "types": "./dist/ui/hooks/useTranscriptHistory.d.ts"
+      "@kenkaiiii/source": "./src/ui/hooks/useTranscriptHistory.ts",
+      "types": "./dist/ui/hooks/useTranscriptHistory.d.ts",
+      "import": "./dist/ui/hooks/useTranscriptHistory.js"
     },
     "./ui/transcript/spacing": {
-      "import": "./dist/ui/transcript/spacing.js",
-      "types": "./dist/ui/transcript/spacing.d.ts"
+      "@kenkaiiii/source": "./src/ui/transcript/spacing.ts",
+      "types": "./dist/ui/transcript/spacing.d.ts",
+      "import": "./dist/ui/transcript/spacing.js"
     },
     "./ui/transcript/frame": {
-      "import": "./dist/ui/transcript/TranscriptItemFrame.js",
-      "types": "./dist/ui/transcript/TranscriptItemFrame.d.ts"
+      "@kenkaiiii/source": "./src/ui/transcript/TranscriptItemFrame.tsx",
+      "types": "./dist/ui/transcript/TranscriptItemFrame.d.ts",
+      "import": "./dist/ui/transcript/TranscriptItemFrame.js"
     },
     "./ui/terminal-history": {
-      "import": "./dist/ui/terminal-history.js",
-      "types": "./dist/ui/terminal-history.d.ts"
+      "@kenkaiiii/source": "./src/ui/terminal-history.ts",
+      "types": "./dist/ui/terminal-history.d.ts",
+      "import": "./dist/ui/terminal-history.js"
     },
     "./ui/tool-group-summary": {
-      "import": "./dist/ui/tool-group-summary.js",
-      "types": "./dist/ui/tool-group-summary.d.ts"
+      "@kenkaiiii/source": "./src/ui/tool-group-summary.ts",
+      "types": "./dist/ui/tool-group-summary.d.ts",
+      "import": "./dist/ui/tool-group-summary.js"
     },
     "./ui/transcript/tool-presentation": {
-      "import": "./dist/ui/transcript/tool-presentation.js",
-      "types": "./dist/ui/transcript/tool-presentation.d.ts"
+      "@kenkaiiii/source": "./src/ui/transcript/tool-presentation.ts",
+      "types": "./dist/ui/transcript/tool-presentation.d.ts",
+      "import": "./dist/ui/transcript/tool-presentation.js"
     },
     "./ui/terminal-history-format": {
-      "import": "./dist/ui/terminal-history-format.js",
-      "types": "./dist/ui/terminal-history-format.d.ts"
+      "@kenkaiiii/source": "./src/ui/terminal-history-format.ts",
+      "types": "./dist/ui/terminal-history-format.d.ts",
+      "import": "./dist/ui/terminal-history-format.js"
     },
     "./ui/login": {
-      "import": "./dist/ui/login.js",
-      "types": "./dist/ui/login.d.ts"
+      "@kenkaiiii/source": "./src/ui/login.tsx",
+      "types": "./dist/ui/login.d.ts",
+      "import": "./dist/ui/login.js"
     },
     "./mcp": {
-      "import": "./dist/core/mcp/index.js",
-      "types": "./dist/core/mcp/index.d.ts"
+      "@kenkaiiii/source": "./src/compat/mcp.ts",
+      "types": "./dist/compat/mcp.d.ts",
+      "import": "./dist/compat/mcp.js"
     },
     "./models": {
-      "import": "./dist/core/model-registry.js",
-      "types": "./dist/core/model-registry.d.ts"
+      "@kenkaiiii/source": "./src/compat/models.ts",
+      "types": "./dist/compat/models.d.ts",
+      "import": "./dist/compat/models.js"
     },
     "./auth": {
-      "import": "./dist/core/auth/index.js",
-      "types": "./dist/core/auth/index.d.ts"
+      "@kenkaiiii/source": "./src/compat/auth.ts",
+      "types": "./dist/compat/auth.d.ts",
+      "import": "./dist/compat/auth.js"
     },
     "./web": {
-      "import": "./dist/web.js",
-      "types": "./dist/web.d.ts"
+      "@kenkaiiii/source": "./src/web.ts",
+      "types": "./dist/web.d.ts",
+      "import": "./dist/web.js"
     },
     "./utils/open-browser": {
-      "import": "./dist/utils/open-browser.js",
-      "types": "./dist/utils/open-browser.d.ts"
+      "@kenkaiiii/source": "./src/compat/open-browser.ts",
+      "types": "./dist/compat/open-browser.d.ts",
+      "import": "./dist/compat/open-browser.js"
     }
   },
   "files": [
@@ -121,65 +141,49 @@
     "build": "pnpm clean && tsc -p tsconfig.build.json",
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "bench:edit": "tsx src/core/hashline-edit-benchmark.ts",
-    "bench:search": "tsx src/core/semantic-search-benchmark.ts",
-    "verify:goal:tests": "vitest run src/core/goal-controller.test.ts src/core/goal-engine.test.ts src/core/goal-store.test.ts src/core/goal-integration.test.ts src/core/goal-prerequisites.test.ts src/core/goal-verifier.test.ts src/core/goal-worker.test.ts src/core/goal-worker-dev-server-lifecycle.test.ts src/core/goal-worktree.test.ts src/core/goal-lifecycle-smoke.test.ts src/tools/goals.test.ts src/tools/goal-mode.test.ts src/ui/goal-events.test.ts src/ui/goal-lifecycle-orchestration.test.ts src/ui/goal-overlay.test.ts src/ui/goal-status-bar.test.ts src/system-prompt.test.ts",
     "verify:goal:overhead": "tsx scripts/verify-goal-overhead-harness.ts",
     "goal:overhead-audit": "tsx scripts/verify-goal-overhead-audit.ts",
-    "verify:goal:e2e": "pnpm dlx tsx scripts/verify-goal-e2e.ts",
-    "bench:context": "tsx src/core/context-policy-benchmark.ts"
+    "verify:goal:e2e": "pnpm dlx tsx scripts/verify-goal-e2e.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sandbox-runtime": "0.0.78",
-    "@anthropic-ai/claude-agent-sdk": "0.3.318",
-    "@jridgewell/trace-mapping": "^0.3.25",
     "@kenkaiiii/agent-home-sdk": "^0.3.8",
     "@prestyj/agent": "workspace:*",
     "@prestyj/ai": "workspace:*",
     "@prestyj/core": "workspace:*",
+    "@prestyj/engine": "workspace:*",
     "@prestyj/pixel": "workspace:*",
-    "@modelcontextprotocol/client": "^2.0.0",
-    "chalk": "^5.6.2",
-    "diff": "^8.0.3",
+    "@prestyj/protocol": "workspace:*",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "chalk": "^6.0.1",
+    "diff": "^8.0.4",
     "fast-glob": "^3.3.3",
-    "ignore": "^7.0.5",
+    "ignore": "^7.0.16",
     "ink": "npm:@kenkaiiii/ink@6.8.0-gg.2",
     "lowlight": "^3.3.0",
     "marked": "^15.0.12",
-    "opensrc": "^0.7.2",
     "qrcode-terminal": "0.12.0",
-    "react": "^19.2.5",
-    "sharp": "^0.35.3",
-    "string-width": "^8.2.0",
+    "react": "^19.3.1",
+    "string-width": "^8.3.0",
     "strip-ansi": "^7.2.0",
-    "tslib": "2.8.1",
-    "typescript": "^6.0.3",
-    "typescript-language-server": "^5.3.0",
-    "wrap-ansi": "^10.0.0",
-    "ws": "^8.18.0",
-    "zod": "^4.5.4"
+    "tslib": "2.9.1",
+    "wrap-ansi": "^10.0.2",
+    "zod": "^4.6.7"
   },
   "optionalDependencies": {
-    "@huggingface/transformers": "4.2.0",
-    "@mozilla/readability": "^0.6.0",
-    "hyperframes": "0.8.82",
-    "linkedom": "^0.18.12",
-    "ogg-opus-decoder": "^1.6.13",
-    "playwright": "^1.65.0",
-    "turndown": "^7.2.4",
-    "turndown-plugin-gfm": "^1.0.2",
-    "unpdf": "^1.6.2"
+    "hyperframes": "0.8.82"
   },
   "devDependencies": {
     "@types/hast": "^3.0.4",
-    "@types/node": "^25.6.0",
+    "@types/node": "^26.6.6",
     "@types/qrcode-terminal": "^0.12.2",
-    "@types/react": "^19.2.14",
-    "@types/turndown": "^5.0.6",
+    "@types/react": "^19.3.0",
     "@types/ws": "^8.5.13",
     "esbuild": "0.28.2",
+    "sharp": "^0.35.5",
     "tsx": "^4.22.3",
-    "vitest": "^4.1.4"
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.4",
+    "ws": "^8.18.0"
   },
   "publishConfig": {
     "access": "public"

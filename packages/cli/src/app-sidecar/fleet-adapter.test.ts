@@ -2,8 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FleetService } from "../core/fleet/service.js";
-import type { NodeInfo } from "../core/fleet/protocol.js";
+import { FleetService } from "@prestyj/engine/internal/core/fleet/service.js";
+import type { NodeInfo } from "@prestyj/engine/internal/core/fleet/protocol.js";
 import {
   compareVersions,
   createFleetAdapter,

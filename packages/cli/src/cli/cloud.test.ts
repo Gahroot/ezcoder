@@ -2,8 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readCloudSettings, writeCloudSettings } from "../core/cloud/config.js";
-import type { CloudAvailability, CloudProvider } from "../core/cloud/types.js";
+import {
+  readCloudSettings,
+  writeCloudSettings,
+} from "@prestyj/engine/internal/core/cloud/config.js";
+import type {
+  CloudAvailability,
+  CloudProvider,
+} from "@prestyj/engine/internal/core/cloud/types.js";
 import { describeCloudStatus, runCloud, type CloudCliDeps } from "./cloud.js";
 
 let tmp: string;
@@ -130,7 +136,7 @@ describe("ezcoder cloud status", () => {
 
 describe("cloud provider order", () => {
   it("puts Codex first by default and `prefer` changes it", async () => {
-    const { providerOrder } = await import("../core/cloud/config.js");
+    const { providerOrder } = await import("@prestyj/engine/internal/core/cloud/config.js");
     expect(providerOrder({})).toEqual(["codex-cloud", "claude-cloud"]);
     await runCloud(["prefer", "claude"], deps());
     expect(readCloudSettings(file).order).toEqual(["claude-cloud", "codex-cloud"]);
@@ -149,7 +155,7 @@ describe("cloud provider order", () => {
 
   it("cloudAvailability returns providers in preference order", async () => {
     const { cloudAvailability, setCloudProvidersForTest } =
-      await import("../core/cloud/registry.js");
+      await import("@prestyj/engine/internal/core/cloud/registry.js");
     const home = process.env.HOME;
     process.env.HOME = tmp; // keep real plan state out of the test
     const fake = (id: "claude-cloud" | "codex-cloud") =>

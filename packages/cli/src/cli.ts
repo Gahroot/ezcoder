@@ -25,6 +25,7 @@ process.on("unhandledRejection", (reason) => {
 // Node emits entries for marks, measures, resource timing (HTTP), DNS, net, etc.
 // Without clearing, these accumulate across every LLM call and tool execution.
 import { PerformanceObserver, performance } from "node:perf_hooks";
+import "./subagent-entry-path.js";
 {
   const allTypes = PerformanceObserver.supportedEntryTypes.filter(
     (t) => t !== "gc" && t !== "function",
@@ -54,7 +55,7 @@ import {
   resolveActiveProvider,
   resolveAuthenticatedStart,
   type RequestedStart,
-} from "./core/resolve-start.js";
+} from "@prestyj/engine/internal/core/resolve-start.js";
 import { renderApp } from "./ui/render.js";
 import { runJsonMode } from "./modes/json-mode.js";
 import { runSubagentWorkerMode } from "./modes/subagent-worker-mode.js";
@@ -65,51 +66,74 @@ import {
   loadTelegramConfig,
   saveTelegramConfig,
   isValidBotTokenFormat,
-} from "./core/telegram-config.js";
+} from "@prestyj/engine/internal/core/telegram-config.js";
 import { runAgentHomeMode } from "./modes/agent-home-mode.js";
 import { renderSessionSelector } from "./ui/sessions.js";
 import type { CompletedItem } from "./ui/app-items.js";
 import type { AgentTool } from "@prestyj/agent";
-import { segmentDisplayText, stripDoneMarkers } from "./utils/plan-steps.js";
+import { segmentDisplayText, stripDoneMarkers } from "@prestyj/engine/internal/utils/plan-steps.js";
 import { formatCommandError, formatUserError } from "./utils/error-handler.js";
 import type { Message, Provider, ThinkingLevel } from "@prestyj/ai";
 import type { ThemeName } from "./ui/theme/theme.js";
-import { AuthStorage, readStoredBaseUrlSync } from "./core/auth-storage.js";
-import { SessionManager, type TurnMetricPayload } from "./core/session-manager.js";
-import { SettingsManager } from "./core/settings-manager.js";
-import { ensureAppDirs, getAppPaths, loadSavedSettings, projectScopeAllowed } from "./config.js";
-import { initLogger, log, closeLogger } from "./core/logger.js";
-import { sweepOrphanedProcesses } from "./core/process-registry.js";
-import { exitCodeForSignal } from "./core/shutdown.js";
+import {
+  AuthStorage,
+  readStoredBaseUrlSync,
+  log,
+  closeLogger,
+  getAuthStorageKeys,
+  getContextWindow,
+  getDefaultThinkingLevel,
+  getModelsForProvider,
+} from "@prestyj/core";
+import {
+  SessionManager,
+  type TurnMetricPayload,
+} from "@prestyj/engine/internal/core/session-manager.js";
+import {
+  ensureAppDirs,
+  getAppPaths,
+  loadSavedSettings,
+  projectScopeAllowed,
+} from "@prestyj/engine/internal/config.js";
+import { initLogger } from "@prestyj/engine/internal/core/logger.js";
+import { SettingsManager } from "@prestyj/engine/internal/core/settings-manager.js";
+import { sweepOrphanedProcesses } from "@prestyj/engine/internal/core/process-registry.js";
+import { exitCodeForSignal } from "@prestyj/engine/internal/core/shutdown.js";
+import { liveGoalDirs } from "@prestyj/engine/internal/core/goals-store.js";
+import { trashFor } from "@prestyj/engine/internal/core/trash.js";
 import { setStreamDiagnostic } from "@prestyj/agent";
-import { streamDiagLevel } from "./core/stream-diag-level.js";
+import { streamDiagLevel } from "@prestyj/engine/internal/core/stream-diag-level.js";
 import { setProviderDiagnostic } from "@prestyj/ai";
-import { buildSystemPrompt } from "./system-prompt.js";
-import { PROMPT_COMMANDS } from "./core/prompt-commands.js";
-import { matchPromptCommand } from "./core/prompt-command-expansion.js";
-import { createTools } from "./tools/index.js";
-import { cleanupToolOutputs } from "./tools/overflow.js";
-import { pruneDiagnosticsRecords } from "./core/internal-diagnostics.js";
-import { spawnedTasks, type SpawnedTaskArgs } from "./tools/subagent-shared.js";
-import { CheckpointStore, pruneCheckpointSessions } from "./core/checkpoint-store.js";
-import type { GoalMode } from "./core/runtime-mode.js";
-import { shouldCompact, compact } from "./core/compaction/compactor.js";
+import { buildSystemPrompt } from "@prestyj/engine/internal/system-prompt.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import { matchPromptCommand } from "@prestyj/engine/internal/core/prompt-command-expansion.js";
+import { createTools } from "@prestyj/engine/internal/tools/index.js";
+import { cleanupToolOutputs } from "@prestyj/engine/internal/tools/overflow.js";
+import { pruneDiagnosticsRecords } from "@prestyj/engine/internal/core/internal-diagnostics.js";
+import {
+  spawnedTasks,
+  type SpawnedTaskArgs,
+} from "@prestyj/engine/internal/tools/subagent-shared.js";
+import {
+  CheckpointStore,
+  pruneCheckpointSessions,
+} from "@prestyj/engine/internal/core/checkpoint-store.js";
+import type { GoalMode } from "@prestyj/engine/internal/core/runtime-mode.js";
+import { shouldCompact, compact } from "@prestyj/engine/internal/core/compaction/compactor.js";
 import {
   createCompactedSessionCheckpoint,
   formatRestoreInfoText,
   getRestoredMessagesForDisplay,
   sourceFingerprint,
-} from "./core/session-compaction.js";
-import { setEstimatorModel } from "./core/compaction/token-estimator.js";
-import { resolveCompactionPolicy } from "./core/compaction/policy.js";
-import { findUserSessionPrompt } from "./core/session-preview.js";
+} from "@prestyj/engine/internal/core/session-compaction.js";
+import { setEstimatorModel } from "@prestyj/engine/internal/core/compaction/token-estimator.js";
+import { resolveCompactionPolicy } from "@prestyj/engine/internal/core/compaction/policy.js";
+import { findUserSessionPrompt } from "@prestyj/engine/internal/core/session-preview.js";
 import {
-  getAuthStorageKeys,
-  getContextWindow,
-  getDefaultThinkingLevel,
-  getModelsForProvider,
-} from "./core/model-registry.js";
-import { MCPClientManager, getAllMcpServers, usesZaiMcpServers } from "./core/mcp/index.js";
+  MCPClientManager,
+  getAllMcpServers,
+  usesZaiMcpServers,
+} from "@prestyj/engine/internal/core/mcp/index.js";
 import { runPixel } from "./cli/pixel.js";
 import { runLogin, runLogout, runDoctor } from "./cli/auth.js";
 import { runMcp } from "./cli/mcp.js";
@@ -120,12 +144,15 @@ import {
   renderLogoBlock,
   requireInteractiveTTY,
 } from "./cli/shared.js";
-import { discoverAgents } from "./core/agents.js";
-import { applyAsyncSubagentPolicy } from "./core/subagent-policy.js";
-import { blockedSkillNotice, discoverSkillsWithBlocked } from "./core/skills.js";
+import { discoverAgents } from "@prestyj/engine/internal/core/agents.js";
+import { applyAsyncSubagentPolicy } from "@prestyj/engine/internal/core/subagent-policy.js";
+import {
+  blockedSkillNotice,
+  discoverSkillsWithBlocked,
+} from "@prestyj/engine/internal/core/skills.js";
 import path from "node:path";
 import chalk from "chalk";
-import { checkAndAutoUpdate } from "./core/auto-update.js";
+import { checkAndAutoUpdate } from "@prestyj/engine/internal/core/auto-update.js";
 
 import { routeCliCommandInput, type CliSubcommandName } from "./cli/command-routing.js";
 import { runValidate } from "./cli/validate.js";
@@ -525,8 +552,8 @@ async function runInkTUI(opts: {
   // refresh token (preferredProvider expired) doesn't crash startup — we
   // fall back to whichever other provider actually resolved. Keyed by
   // auth-storage key (not always the provider id) — e.g. Xiaomi splits into
-  // "xiaomi" (Token Plan) and "xiaomi-credits" (API Credits, required for
-  // mimo-v2.6-pro-ultraspeed) since a user may hold either or both.
+  // "xiaomi" (Token Plan) and "xiaomi-credits" (API Credits) since a user may
+  // hold either or both.
   const credentialsByProvider: Record<
     string,
     { accessToken: string; accountId?: string; projectId?: string; baseUrl?: string }
@@ -732,7 +759,7 @@ async function runInkTUI(opts: {
   const connectInitialMcpTools = async (): Promise<AgentTool[]> => {
     initialMcpConnectPromise ??= (async () => {
       const providerApiKey = usesZaiMcpServers(provider, model)
-        ? credentialsByProvider["glm"]?.accessToken
+        ? ["glm"].map((key) => credentialsByProvider[key]?.accessToken).find(Boolean)
         : undefined;
       const servers = await getAllMcpServers(provider, providerApiKey, cwd, {
         allowProjectScope: projectScopeAllowed(
@@ -984,7 +1011,7 @@ async function runInkTUI(opts: {
         }
 
         const restoredMessages = getRestoredMessagesForDisplay(messages);
-        const restoredDisplayItems = sessionManager.getDisplayItems(
+        const restoredDisplayItems = sessionManager.getDisplayItems<CompletedItem>(
           loaded.entries,
           loaded.header.leafId,
         );
@@ -1023,8 +1050,15 @@ async function runInkTUI(opts: {
   {
     const { sessionRetentionDays } = loadSavedSettings(paths.settingsFile);
     const keepPaths = sessionPath ? [sessionPath] : [];
-    void sessionManager
-      .runMaintenance({ retentionDays: sessionRetentionDays, keepPaths })
+    void liveGoalDirs(paths.agentDir)
+      .then((keepCwds) =>
+        sessionManager.runMaintenance({
+          retentionDays: sessionRetentionDays,
+          keepPaths,
+          keepCwds,
+          trashDir: trashFor(paths.agentDir, paths.sessionsDir),
+        }),
+      )
       .then((metrics) => {
         if (metrics.deletedFiles > 0 || metrics.archivedFiles > 0 || metrics.failures > 0) {
           log("INFO", "session", "Session maintenance complete", {

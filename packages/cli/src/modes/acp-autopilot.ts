@@ -7,9 +7,9 @@
  */
 import type { Provider } from "@prestyj/ai";
 import { getModel } from "@prestyj/core";
-import { AgentSession } from "../core/agent-session.js";
-import { buildNolanAutopilotSystemPrompt } from "../core/nolan-prompt.js";
-import { validateNolanModelPref } from "../core/nolan-model.js";
+import { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
+import { buildNolanAutopilotSystemPrompt } from "@prestyj/engine/internal/core/nolan-prompt.js";
+import { validateNolanModelPref } from "@prestyj/engine/internal/core/nolan-model.js";
 import { NOLAN_ALLOWED_TOOLS, lastAssistantText } from "../app-sidecar/nolan-context.js";
 import { loadNolanModelPref } from "../app-sidecar/app-settings.js";
 

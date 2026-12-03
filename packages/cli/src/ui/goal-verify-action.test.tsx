@@ -9,16 +9,18 @@ import {
   recordGoalVerifierResult,
   upsertGoalRun,
   type GoalVerificationResult,
-} from "../core/goal-store.js";
-import { runGoalVerifierCommand } from "../core/goal-verifier.js";
-import { startGoalWorker } from "../core/goal-worker.js";
+} from "@prestyj/engine/internal/core/goal-store.js";
+import { runGoalVerifierCommand } from "@prestyj/engine/internal/core/goal-verifier.js";
+import { startGoalWorker } from "@prestyj/engine/internal/core/goal-worker.js";
 import { App, type AppProps } from "./App.js";
 import { TerminalSizeProvider } from "./hooks/useTerminalSize.js";
 import { ScreenRecorder, makeRecordingStdout } from "./testing/screen-recorder.js";
-import type * as ModGoalWorker from "../core/goal-worker.js";
+import type * as ModGoalWorker from "@prestyj/engine/internal/core/goal-worker.js";
 
-vi.mock("../core/goal-verifier.js", () => ({ runGoalVerifierCommand: vi.fn() }));
-vi.mock("../core/goal-worker.js", async (load) => ({
+vi.mock("@prestyj/engine/internal/core/goal-verifier.js", () => ({
+  runGoalVerifierCommand: vi.fn(),
+}));
+vi.mock("@prestyj/engine/internal/core/goal-worker.js", async (load) => ({
   ...(await load<typeof ModGoalWorker>()),
   startGoalWorker: vi.fn(async () => {
     throw new Error("unexpected worker dispatch");

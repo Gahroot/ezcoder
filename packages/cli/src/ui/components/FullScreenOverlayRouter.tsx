@@ -2,7 +2,7 @@ import React from "react";
 import { PixelOverlay } from "./PixelOverlay.js";
 import { PlanOverlay } from "./PlanOverlay.js";
 import { SkillsOverlay } from "./SkillsOverlay.js";
-import type { PixelEntry } from "../../core/pixel.js";
+import type { PixelEntry } from "@prestyj/engine/internal/core/pixel.js";
 
 export type FullScreenOverlayKind = "pixel" | "skills" | "plan";
 

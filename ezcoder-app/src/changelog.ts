@@ -17,6 +17,16 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.126.0",
+    date: "2026-12-03",
+    items: [
+      "Pick your layout. The classic EZ Coder window stays the default, and you can now switch to `Studio`, an app-style layout with a sidebar, background sessions and session rename, under `Settings` > `Layout`. Switch back any time; every window follows.",
+      "New in Studio: `Fix all` works through your open issues on its own branch while you keep chatting, the feature map shows what each part of your app does, and pull requests show up as cards you can act on.",
+      "Find old chats faster with session search, get a desktop notification when a long job finishes, and ship a branch from the git panel in one click.",
+      "Under the hood, I picked up the latest engine improvements from GG Coder, the project EZ Coder grew out of. Your fleet, Goals, sign-ins and checks all work as before.",
+    ],
+  },
+  {
     version: "0.125.2",
     date: "2026-12-01",
     items: [

@@ -16,21 +16,20 @@ import {
   listGoals,
   markGoalKickoff,
   type GoalRecord,
-} from "../core/goals-store.js";
-import { goalRunningElsewhere } from "../core/goal-run-marker.js";
+} from "@prestyj/engine/internal/core/goals-store.js";
+import { goalRunningElsewhere } from "@prestyj/engine/internal/core/goal-run-marker.js";
 import {
   GOAL_RUNTIME_PROVENANCE,
   goalListStatus,
   summarizeGoal,
   type GoalSummary,
-} from "../core/goal-summary.js";
-import { getModel } from "../core/model-registry.js";
+} from "@prestyj/engine/internal/core/goal-summary.js";
+import { getModel, log } from "@prestyj/core";
 import { goalCritterPick } from "../goals-agent/goals-agent.js";
-import { SessionManager } from "../core/session-manager.js";
-import { log } from "../core/logger.js";
+import { SessionManager } from "@prestyj/engine/internal/core/session-manager.js";
 import { readBody, json } from "./http.js";
-import { refreshHostedGoal } from "../core/goal-fleet.js";
-import { loadGoalRuns, type GoalHostedInfo } from "../core/goal-store.js";
+import { refreshHostedGoal } from "@prestyj/engine/internal/core/goal-fleet.js";
+import { loadGoalRuns, type GoalHostedInfo } from "@prestyj/engine/internal/core/goal-store.js";
 import type { SessionRouteContext } from "./route-context.js";
 
 const KICKOFF_PROVENANCE = GOAL_RUNTIME_PROVENANCE;
@@ -287,7 +286,7 @@ export function handleGoalRoutes(
     return true;
   }
 
-  // Change this goal's attached folders/files or standing instructions. GG
+  // Change this goal's attached folders/files or standing instructions. EZ
   // Goals' brief is fixed for a session (prompt cache), so the change reaches
   // it in the goal's next session; refused mid-run so no worker is left
   // working from a folder that was just detached.

@@ -20,54 +20,74 @@ import {
 } from "./stores/taskbar-store.js";
 import { playNotificationSound } from "../utils/sound.js";
 import { type Message, type Provider, type ThinkingLevel, type TextContent } from "@prestyj/ai";
-import { downscaleForPreview, extractMediaPaths, type ImageAttachment } from "../utils/image.js";
+import {
+  downscaleForPreview,
+  extractMediaPaths,
+  type ImageAttachment,
+} from "@prestyj/engine/internal/utils/image.js";
 import type { AgentTool, AgentTurnTiming } from "@prestyj/agent";
 import {
   buildSubAgentCompletionFollowUp,
   type SubAgentManager,
   type SubAgentSnapshot,
-} from "../core/subagent-manager.js";
-import { buildHostCompletionGateFollowUp } from "../core/process-gate.js";
+} from "@prestyj/engine/internal/core/subagent-manager.js";
+import {
+  budgetGateTurn,
+  buildHostCompletionGateFollowUp,
+  newGateTurnBudget,
+} from "@prestyj/engine/internal/core/process-gate.js";
 import {
   VerificationGate,
   isCodeFilePath,
   isVerificationCommand,
-} from "../core/verification-gate.js";
-import { resolveClaudeCodeProcess } from "../core/claude-code/complete.js";
+} from "@prestyj/engine/internal/core/verification-gate.js";
 import { useAgentLoop, type StreamSnapshot, type UserContent } from "./hooks/useAgentLoop.js";
 import { useTranscriptHistory } from "./hooks/useTranscriptHistory.js";
 import type { PasteInfo } from "./components/InputArea.js";
 import type { SubAgentInfo } from "./components/SubAgentPanel.js";
-import type { SubAgentUpdate, SubAgentDetails } from "../tools/subagent.js";
-import { createWebSearchTool } from "../tools/web-search.js";
-import { editTargetPaths } from "../tools/edit-targets.js";
+import type { SubAgentUpdate, SubAgentDetails } from "@prestyj/engine/internal/tools/subagent.js";
+import { createWebSearchTool } from "@prestyj/engine/internal/tools/web-search.js";
+import { editTargetPaths } from "@prestyj/engine/internal/tools/edit-targets.js";
 import { ChatScreen } from "./components/ChatScreen.js";
 import type { LiveToolEntry } from "./components/LiveToolPanel.js";
 import { LIVE_TOOL_PANEL_ROWS } from "./components/LiveToolPanel.js";
 import { FullScreenOverlayRouter } from "./components/FullScreenOverlayRouter.js";
 import { SessionSummaryDisplay } from "./components/SessionSummary.js";
-import type { PreparedPixelFix } from "../core/pixel-fix.js";
+import type { PreparedPixelFix } from "@prestyj/engine/internal/core/pixel-fix.js";
 import type { SlashCommandInfo } from "./components/SlashCommandMenu.js";
-import type { ProcessManager } from "../core/process-manager.js";
+import type { ProcessManager } from "@prestyj/engine/internal/core/process-manager.js";
 import { useTheme, useSetTheme, type ThemeName } from "./theme/theme.js";
 import { useTerminalTitle } from "./hooks/useTerminalTitle.js";
-import { getGitBranch } from "../utils/git.js";
-import { getAuthStorageKeys, getModel, getVideoByteLimit } from "../core/model-registry.js";
-import { SessionManager, type TurnMetricPayload } from "../core/session-manager.js";
-import { describeUserInput, log } from "../core/logger.js";
+import { getGitBranch } from "@prestyj/engine/internal/utils/git.js";
+import { getAuthStorageKeys, getModel, getVideoByteLimit, log } from "@prestyj/core";
+import {
+  SessionManager,
+  type TurnMetricPayload,
+} from "@prestyj/engine/internal/core/session-manager.js";
+import { describeUserInput } from "@prestyj/engine/internal/core/logger.js";
 import {
   getPendingUpdate,
   startPeriodicUpdateCheck,
   stopPeriodicUpdateCheck,
-} from "../core/auto-update.js";
-import { SettingsManager, type Settings } from "../core/settings-manager.js";
-import { PROMPT_COMMANDS } from "../core/prompt-commands.js";
-import { loadCustomCommands, type CustomCommand } from "../core/custom-commands.js";
-import { detectLanguages, type LanguageId } from "../core/language-detector.js";
+} from "@prestyj/engine/internal/core/auto-update.js";
+import { SettingsManager, type Settings } from "@prestyj/engine/internal/core/settings-manager.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import {
+  loadCustomCommands,
+  type CustomCommand,
+} from "@prestyj/engine/internal/core/custom-commands.js";
+import {
+  detectLanguages,
+  type LanguageId,
+} from "@prestyj/engine/internal/core/language-detector.js";
 import { planLanguagePackUpdate } from "./language-pack-update.js";
-import { detectVerifyCommands } from "../core/verify-commands.js";
-import type { Skill } from "../core/skills.js";
-import type { CheckpointInfo, CheckpointStore, RestoreMode } from "../core/checkpoint-store.js";
+import { detectVerifyCommands } from "@prestyj/engine/internal/core/verify-commands.js";
+import type { Skill } from "@prestyj/engine/internal/core/skills.js";
+import type {
+  CheckpointInfo,
+  CheckpointStore,
+  RestoreMode,
+} from "@prestyj/engine/internal/core/checkpoint-store.js";
 import { RewindOverlay } from "./components/RewindOverlay.js";
 import {
   reconcileGoalStatusEntriesWithRuns,
@@ -83,10 +103,11 @@ import {
   segmentDisplayText,
   stripDoneMarkers,
   type PlanStep,
-} from "../utils/plan-steps.js";
-import type { MCPClientManager } from "../core/mcp/index.js";
-import { getAllMcpServers, usesZaiMcpServers } from "../core/mcp/index.js";
-import type { AuthStorage } from "../core/auth-storage.js";
+} from "@prestyj/engine/internal/utils/plan-steps.js";
+import type { MCPClientManager } from "@prestyj/engine/internal/core/mcp/index.js";
+import { getAllMcpServers, usesZaiMcpServers } from "@prestyj/engine/internal/core/mcp/index.js";
+import type { AuthStorage } from "@prestyj/core";
+import { resolveClaudeCodeProcess } from "@prestyj/engine/internal/core/claude-code/complete.js";
 import {
   trimFlushedItems,
   flushOnTurnText,
@@ -98,13 +119,19 @@ import {
   splitAssistantStreamingText,
   estimateRenderedRows,
 } from "./utils/assistant-stream-split.js";
-import { getNextPendingTask, markTaskInProgress } from "../core/task-store.js";
+import {
+  getNextPendingTask,
+  markTaskInProgress,
+} from "@prestyj/engine/internal/core/task-store.js";
 import type { TerminalHistoryPrinter } from "./terminal-history.js";
 import { buildUserContentWithAttachments } from "./prompt-routing.js";
 import { submitPromptCommand } from "./submit-prompt-command.js";
 import { handleUiSlashCommand } from "./submit-slash-commands.js";
-import { buildLoopBreakMessage, evaluateLoopBreak } from "../core/loop-breaker.js";
-import { buildRegroundingMessage } from "../core/regrounding.js";
+import {
+  buildLoopBreakMessage,
+  evaluateLoopBreak,
+} from "@prestyj/engine/internal/core/loop-breaker.js";
+import { buildRegroundingMessage } from "@prestyj/engine/internal/core/regrounding.js";
 import { getNextThinkingLevel, isThinkingLevelSupported } from "./thinking-level.js";
 import {
   getDoneFlushDecision,
@@ -120,8 +147,8 @@ import { renderTranscriptItem } from "./transcript/TranscriptRenderer.js";
 import { formatDuration } from "./duration-format.js";
 import { pickDurationVerb } from "./duration-summary.js";
 import { toErrorItem } from "./error-item.js";
-import type { GoalMode } from "../core/runtime-mode.js";
-import type { GoalRun } from "../core/goal-store.js";
+import type { GoalMode } from "@prestyj/engine/internal/core/runtime-mode.js";
+import type { GoalRun } from "@prestyj/engine/internal/core/goal-store.js";
 import {
   appendGoalDecision,
   appendGoalEvidence,
@@ -133,22 +160,22 @@ import {
   recordGoalVerifierResult,
   updateGoalTask,
   upsertGoalRun,
-} from "../core/goal-store.js";
+} from "@prestyj/engine/internal/core/goal-store.js";
 import {
   canCompleteGoalRun,
   decideGoalNextAction,
   type GoalCompletionCheck,
   type GoalControllerDecision,
-} from "../core/goal-controller.js";
-import { runGoalPrerequisiteChecks } from "../core/goal-prerequisites.js";
-import { runGoalVerifierCommand } from "../core/goal-verifier.js";
+} from "@prestyj/engine/internal/core/goal-controller.js";
+import { runGoalPrerequisiteChecks } from "@prestyj/engine/internal/core/goal-prerequisites.js";
+import { runGoalVerifierCommand } from "@prestyj/engine/internal/core/goal-verifier.js";
 import {
   listGoalWorkers,
   startGoalWorker,
   stopGoalWorker,
   subscribeGoalWorkerCompletions,
   type GoalWorkerCompletion,
-} from "../core/goal-worker.js";
+} from "@prestyj/engine/internal/core/goal-worker.js";
 import {
   formatGoalVerifierCompletionEvent,
   formatGoalWorkerCompletionEvent,
@@ -750,6 +777,9 @@ export function App(props: AppProps) {
     runStartedAt: 0,
     injected: 0,
   });
+  // Forced pre-stop turns this run, and the tool calls that show the model acting on them.
+  const gateTurnsRef = useRef(newGateTurnBudget());
+  const toolCallsRef = useRef(0);
   // Seed the per-item ID counter so it doesn't collide with IDs already in
   // sessionStore.history (which survives remount). Without this, a remount
   // (resize, overlay toggle, task pane open, etc.) starts the counter at 0
@@ -1465,6 +1495,7 @@ export function App(props: AppProps) {
           stream: StreamSnapshot,
         ) => {
           log("INFO", "tool", `Tool call started: ${name}`, { id: toolCallId });
+          toolCallsRef.current += 1;
           const startedAt = Date.now();
           const animateUntil = startedAt + RUNNING_INDICATOR_ANIMATION_MS;
 
@@ -2018,7 +2049,8 @@ export function App(props: AppProps) {
             currentPixelFixRef.current = null;
             void (async () => {
               try {
-                const { finalizePixelFix } = await import("../core/pixel-fix.js");
+                const { finalizePixelFix } =
+                  await import("@prestyj/engine/internal/core/pixel-fix.js");
                 const result = await finalizePixelFix(pendingFix);
                 log("INFO", "pixel", `Pixel fix done: ${result.outcome}`, {
                   errorId: pendingFix.errorId,
@@ -2031,7 +2063,8 @@ export function App(props: AppProps) {
               if (runAllPixelRef.current) {
                 setTimeout(() => {
                   void (async () => {
-                    const { fetchPixelEntries } = await import("../core/pixel.js");
+                    const { fetchPixelEntries } =
+                      await import("@prestyj/engine/internal/core/pixel.js");
                     const data = await fetchPixelEntries();
                     const next = data.entries.find((e) => e.status === "open");
                     if (next) {
@@ -2147,11 +2180,16 @@ export function App(props: AppProps) {
         if (processGateRef.current.runStartedAt !== runStartedAt) {
           verificationGateRef.current.reset();
         }
-        const gateFollowUp = buildHostCompletionGateFollowUp(
-          childCompletionFollowUp,
-          props.processManager?.list() ?? [],
+        const gateFollowUp = budgetGateTurn(
+          buildHostCompletionGateFollowUp(
+            childCompletionFollowUp,
+            props.processManager?.list() ?? [],
+            runStartedAt,
+            processGateRef.current,
+          ),
+          gateTurnsRef.current,
           runStartedAt,
-          processGateRef.current,
+          toolCallsRef.current,
         );
         if (gateFollowUp) return gateFollowUp;
 
@@ -3095,13 +3133,17 @@ export function App(props: AppProps) {
           let apiKey: string | undefined;
           if (needsZai && props.authStorage) {
             try {
-              const glmCreds = await props.authStorage.resolveCredentials("glm");
+              const glmCreds = await props.authStorage.resolveCredentials("glm", {
+                storageKeys: ["glm"],
+              });
               apiKey = glmCreds.accessToken;
             } catch {
               // GLM not configured — skip Z.AI MCP servers
             }
           } else if (needsZai) {
-            apiKey = props.credentialsByProvider?.["glm"]?.accessToken;
+            apiKey = ["glm"]
+              .map((key) => props.credentialsByProvider?.[key]?.accessToken)
+              .find(Boolean);
           }
           try {
             // Use getAllMcpServers so user-configured servers (from

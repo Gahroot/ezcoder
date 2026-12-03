@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BUNDLED_AGENTS } from "../core/bundled-agents.js";
-import { validateAgentTools } from "../core/agents.js";
+import { BUNDLED_AGENTS } from "@prestyj/engine/internal/core/bundled-agents.js";
+import { validateAgentTools } from "@prestyj/engine/internal/core/agents.js";
 import { GOAL_TEAM } from "./goal-team.js";
 
 const byName = (name: string) => {

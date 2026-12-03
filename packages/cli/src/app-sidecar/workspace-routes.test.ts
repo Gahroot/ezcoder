@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionRouteContext } from "./route-context.js";
 
 const discoverProjects = vi.fn(async (_options: Record<string, unknown>) => []);
-vi.mock("../core/project-discovery.js", () => ({
+vi.mock("@prestyj/engine/internal/core/project-discovery.js", () => ({
   discoverProjects: (options: Record<string, unknown>) => discoverProjects(options),
 }));
 vi.mock("./app-settings.js", async (importOriginal) => ({
@@ -67,7 +67,14 @@ describe("GET /projects", () => {
     // Built with the platform's separators (backslashes on Windows).
     expect(discoverProjects.mock.calls[0]?.[0]).toMatchObject({
       projectsRoot: "/home/u/ez-projects",
-      excludeRoots: [path.join("/home/u/.ezcoder", "goals"), ...tempRoots()],
+      excludeRoots: [
+        path.join("/home/u/.ezcoder", "goals"),
+        path.join("/home/u/.ezcoder", "worktrees"),
+        // Chat's and Motion's folders have their own lists (regression: EZ Chat as a project).
+        path.join("/home/u/ez-projects", "EZ Chat"),
+        path.join("/home/u/ez-projects", "EZ Motion"),
+        ...tempRoots(),
+      ],
     });
   });
 

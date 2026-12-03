@@ -19,31 +19,46 @@ import {
   readNodeConfig,
   rotateNodeToken,
   writeNodeConfig,
-} from "../core/fleet/node/config.js";
-import type { NodeConfig } from "../core/fleet/node/context.js";
-import { formatDoctorReport, runDoctor } from "../core/fleet/node/doctor.js";
-import { DEFAULT_CACHE_CAP_GB, DEFAULT_GC_DAYS, startGcSweeper } from "../core/fleet/node/gc.js";
-import { detectPlatform } from "../core/fleet/node/info.js";
-import { isTerminalJob } from "../core/fleet/node/jobs.js";
-import { localNodeFetch } from "../core/fleet/node/local-client.js";
-import { DEFAULT_MAX_LOAD, defaultReserveMemoryGb } from "../core/fleet/node/pressure.js";
-import { startNodeServer } from "../core/fleet/node/server.js";
-import { loadTlsFiles } from "../core/fleet/node/tls.js";
-import { formatUninstall, loginServiceFile, uninstallNode } from "../core/fleet/node/uninstall.js";
-import { installUpdate, runningUnderService, UpdateError } from "../core/fleet/node/update.js";
+} from "@prestyj/engine/internal/core/fleet/node/config.js";
+import type { NodeConfig } from "@prestyj/engine/internal/core/fleet/node/context.js";
+import { formatDoctorReport, runDoctor } from "@prestyj/engine/internal/core/fleet/node/doctor.js";
+import {
+  DEFAULT_CACHE_CAP_GB,
+  DEFAULT_GC_DAYS,
+  startGcSweeper,
+} from "@prestyj/engine/internal/core/fleet/node/gc.js";
+import { detectPlatform } from "@prestyj/engine/internal/core/fleet/node/info.js";
+import { isTerminalJob } from "@prestyj/engine/internal/core/fleet/node/jobs.js";
+import { localNodeFetch } from "@prestyj/engine/internal/core/fleet/node/local-client.js";
+import {
+  DEFAULT_MAX_LOAD,
+  defaultReserveMemoryGb,
+} from "@prestyj/engine/internal/core/fleet/node/pressure.js";
+import { startNodeServer } from "@prestyj/engine/internal/core/fleet/node/server.js";
+import { loadTlsFiles } from "@prestyj/engine/internal/core/fleet/node/tls.js";
+import {
+  formatUninstall,
+  loginServiceFile,
+  uninstallNode,
+} from "@prestyj/engine/internal/core/fleet/node/uninstall.js";
+import {
+  installUpdate,
+  runningUnderService,
+  UpdateError,
+} from "@prestyj/engine/internal/core/fleet/node/update.js";
 import {
   defaultSecretStore,
   NodeSecrets,
   unavailableStore,
   type SecretStore,
-} from "../core/fleet/node/secrets.js";
-import { sanitizeCacheKey } from "../core/fleet/node/workspace.js";
+} from "@prestyj/engine/internal/core/fleet/node/secrets.js";
+import { sanitizeCacheKey } from "@prestyj/engine/internal/core/fleet/node/workspace.js";
 import type {
   ErrorResponse,
   NodeInfo,
   RotateTokenResponse,
   UpdateResponse,
-} from "../core/fleet/protocol.js";
+} from "@prestyj/engine/internal/core/fleet/protocol.js";
 
 const HELP = `ezcoder node — run this machine as an EZCODER fleet node
 

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -5,7 +6,9 @@ import path from "node:path";
 import { execFileSync, spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bundleFromSource } from "./test-support/source-bundle.js";
+import { realpathNative } from "@prestyj/engine/internal/utils/git.js";
 
 /**
  * Boots the REAL app sidecar daemon and drives it over HTTP, because the bug
@@ -13,12 +16,17 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
  * refresh the model picker in every window. A per-session unit test cannot see
  * that — the whole failure lives in which SSE streams receive the frame.
  */
-const SIDECAR = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "dist",
-  "app-sidecar.js",
-);
+const SIDECAR_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), "app-sidecar.ts");
+/** The real sidecar, bundled once from today's source. */
+let SIDECAR = "";
+
+beforeAll(async () => {
+  SIDECAR = await bundleFromSource(SIDECAR_SOURCE);
+}, 60_000);
+
+afterAll(async () => {
+  if (SIDECAR) await fs.rm(path.dirname(SIDECAR), { recursive: true, force: true });
+});
 
 let tmpHome: string;
 let tmpProject: string;
@@ -299,6 +307,234 @@ describe("a goal window reconnecting", () => {
     expect(state.json.isGitRepo).toBe(true);
     expect(state.json.gitDirtyFileCount).toBe(2);
   });
+});
+
+describe("two windows on one checkout", () => {
+  it("both follow a branch switch made outside the app", async () => {
+    // Live bug: windows on the same folder share one checkout, and a switch in
+    // one left the other showing (and its agent assuming) the old branch until
+    // its own next run ended.
+    const repo = path.join(tmpHome, "shared");
+    await fs.mkdir(repo, { recursive: true });
+    const g = (...args: string[]) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=T",
+          "-c",
+          "user.email=t@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd: repo, stdio: "ignore" },
+      );
+    g("init", "-q", "-b", "main");
+    await fs.writeFile(path.join(repo, "a.txt"), "a\n");
+    g("add", "-A");
+    g("commit", "-q", "-m", "init");
+    const a = await request("POST", "/session", { body: { mode: "code", cwd: repo } });
+    const b = await request("POST", "/session", { body: { mode: "code", cwd: repo } });
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    const branchOf = async (session: string) =>
+      (await request("GET", "/state", { session })).json.gitBranch as string | null;
+    const waitFor = async (session: string, branch: string) => {
+      for (let i = 0; i < 60; i++) {
+        if ((await branchOf(session)) === branch) return branch;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      return branchOf(session);
+    };
+    expect(await waitFor(b.json.sessionId as string, "main")).toBe("main");
+
+    g("switch", "-q", "-c", "feature");
+
+    expect(await waitFor(a.json.sessionId as string, "feature")).toBe("feature");
+    expect(await waitFor(b.json.sessionId as string, "feature")).toBe("feature");
+  }, 30_000);
+
+  it("reopens a conversation in its folder, making no worktree, once the folder moved on", async () => {
+    const running = daemon;
+    daemon = undefined;
+    await new Promise<void>((resolve) => {
+      running?.once("close", () => resolve());
+      running?.kill("SIGKILL");
+    });
+    await fs.writeFile(
+      path.join(tmpHome, ".ezcoder", "auth.json"),
+      JSON.stringify({
+        anthropic: {
+          accessToken: "fake",
+          refreshToken: "fake",
+          expiresAt: Date.now() + 86_400_000,
+        },
+      }),
+    );
+    await startDaemon();
+    const repo = path.join(tmpHome, "keep");
+    await fs.mkdir(repo, { recursive: true });
+    const g = (...args: string[]) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=T",
+          "-c",
+          "user.email=t@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd: repo, encoding: "utf8" },
+      );
+    g("init", "-q", "-b", "develop");
+    await fs.writeFile(path.join(repo, "a.txt"), "a\n");
+    g("add", "-A");
+    g("commit", "-q", "-m", "init");
+
+    // One window, alone on the folder: the pick switches it in place.
+    const a = await request("POST", "/session", { body: { mode: "code", cwd: repo } });
+    const conversation = a.json.sessionPath;
+    expect(typeof conversation).toBe("string");
+    const picked = await request("POST", "/git/branch", {
+      session: a.json.sessionId as string,
+      body: { branch: "feature/y", create: true },
+    });
+    expect(picked.json).toMatchObject({ kind: "switched", branch: "feature/y" });
+    await request("DELETE", `/session/${a.json.sessionId as string}`);
+
+    // Later the folder is back on develop (a terminal, another project window).
+    g("switch", "-q", "develop");
+
+    const resumed = await request("POST", "/session", {
+      body: { mode: "code", cwd: repo, sessionPath: conversation },
+    });
+    expect(resumed.json.error ?? null).toBeNull();
+    // Reopening never runs git hooks or a setup install unasked: no worktree.
+    expect(resumed.json.cwd).toBe(repo);
+    const state = await request("GET", "/state", { session: resumed.json.sessionId as string });
+    expect(state.json.gitBranch).toBe("develop");
+    expect(g("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+    expect(existsSync(path.join(tmpHome, ".ezcoder", "worktrees"))).toBe(false);
+    // The chat says why, and where to pick the branch, and keeps saying it on restore.
+    const history = await request("GET", "/history", { session: resumed.json.sessionId as string });
+    expect(JSON.stringify(history.json)).toContain(
+      "This conversation was on branch feature/y, but the project folder is on develop now. " +
+        "To continue on feature/y, pick it in the Git panel's Branches tab.",
+    );
+  }, 40_000);
+
+  it("moves only the picking window onto a new branch, in its own worktree", async () => {
+    // A branch picked in one window must not move the others on the same folder.
+    // Resuming a conversation needs a login, as it does for every real user.
+    const running = daemon;
+    daemon = undefined;
+    await new Promise<void>((resolve) => {
+      running?.once("close", () => resolve());
+      running?.kill("SIGKILL");
+    });
+    await fs.writeFile(
+      path.join(tmpHome, ".ezcoder", "auth.json"),
+      JSON.stringify({
+        anthropic: {
+          accessToken: "fake",
+          refreshToken: "fake",
+          expiresAt: Date.now() + 86_400_000,
+        },
+      }),
+    );
+    await startDaemon();
+    const repo = path.join(tmpHome, "picker");
+    await fs.mkdir(repo, { recursive: true });
+    const g = (...args: string[]) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=T",
+          "-c",
+          "user.email=t@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd: repo, encoding: "utf8" },
+      );
+    g("init", "-q", "-b", "develop");
+    await fs.writeFile(path.join(repo, ".gitignore"), ".env\n");
+    await fs.writeFile(path.join(repo, ".env"), "TOKEN=x\n");
+    await fs.writeFile(path.join(repo, "a.txt"), "a\n");
+    g("add", "-A");
+    g("commit", "-q", "-m", "init");
+    const a = await request("POST", "/session", { body: { mode: "code", cwd: repo } });
+    const b = await request("POST", "/session", { body: { mode: "code", cwd: repo } });
+    const sessionA = a.json.sessionId as string;
+
+    const listed = await request("GET", "/git/branches", { session: sessionA });
+    expect(listed.status).toBe(200);
+    expect(listed.json.current).toBe("develop");
+    expect(listed.json.sharedWith).toBe("1 other open EZ Coder window");
+
+    const picked = await request("POST", "/git/branch", {
+      session: sessionA,
+      body: { branch: "feature/x", create: true },
+    });
+    expect(picked.status).toBe(200);
+    expect(picked.json.kind).toBe("moved");
+    const tree = picked.json.path as string;
+    expect(tree.startsWith(await realpathNative(path.join(tmpHome, ".ezcoder", "worktrees")))).toBe(
+      true,
+    );
+    // The shared folder (and window B on it) stays on its branch.
+    expect(g("branch", "--show-current").trim()).toBe("develop");
+    expect(
+      (await request("GET", "/state", { session: b.json.sessionId as string })).json.gitBranch,
+    ).toBe("develop");
+    expect(await fs.readFile(path.join(tree, ".env"), "utf8")).toBe("TOKEN=x\n");
+
+    // Home lists the worktree under the project; its folder is a EZ one.
+    const trees = await request("GET", `/git/worktrees?cwd=${encodeURIComponent(repo)}`, {
+      session: sessionA,
+    });
+    expect(trees.json.worktrees).toEqual([
+      expect.objectContaining({ path: tree, branch: "feature/x", managed: true, dirty: 0 }),
+    ]);
+
+    // Window A re-opens in the worktree, on the new branch.
+    const moved = await request("POST", "/session", {
+      body: { mode: "code", cwd: tree, sessionPath: picked.json.sessionPath ?? undefined },
+    });
+    expect(moved.json.error ?? null).toBeNull();
+    const state = await request("GET", "/state", { session: moved.json.sessionId as string });
+    expect(state.json.gitBranch).toBe("feature/x");
+    // Home opens on the project, not the worktree folder.
+    expect(state.json.worktreeOf).toBe(await realpathNative(repo));
+
+    // It can't be removed while a window is open in it; after closing, it can.
+    const blocked = await request("POST", "/git/worktrees/remove", {
+      session: b.json.sessionId as string,
+      body: { cwd: repo, path: tree },
+    });
+    expect(blocked.status).toBe(409);
+    await request("DELETE", `/session/${moved.json.sessionId as string}`);
+    const removed = await request("POST", "/git/worktrees/remove", {
+      session: b.json.sessionId as string,
+      body: { cwd: repo, path: tree },
+    });
+    expect(removed.json).toEqual({ ok: true });
+    expect(existsSync(tree)).toBe(false);
+    expect(g("branch", "--list", "feature/x").trim()).toBe("feature/x");
+
+    // "Switch here" moves the shared folder for everyone, on request only.
+    const here = await request("POST", "/git/branch", {
+      session: b.json.sessionId as string,
+      body: { branch: "feature/x", create: false, placement: "here" },
+    });
+    expect(here.json).toMatchObject({ kind: "switched", branch: "feature/x" });
+    expect(g("branch", "--show-current").trim()).toBe("feature/x");
+  }, 40_000);
 });
 
 describe("a window whose saved conversation is gone", () => {
@@ -646,6 +882,32 @@ describe("dual-auth providers (OAuth + API key)", () => {
     const models = await request("GET", "/models", { session });
     const providers = (models.json.models as { provider: string }[]).map((m) => m.provider);
     expect(providers).not.toContain("gemini");
+  }, 90_000);
+
+  it("marks models the connected keys can't run, with the key they need", async () => {
+    const session = await createSession();
+    const key = (accessToken: string) => ({
+      accessToken,
+      refreshToken: "",
+      expiresAt: Date.now() + 1_000_000,
+    });
+    await fs.writeFile(
+      path.join(tmpHome, ".ezcoder", "auth.json"),
+      JSON.stringify({
+        moonshot: key("sk-moonshot"),
+        xiaomi: { ...key("tp-key"), baseUrl: "https://token-plan-sgp.xiaomimimo.com/v1" },
+      }),
+    );
+    const res = await request("GET", "/models", { session });
+    const models = res.json.models as { id: string; unavailable?: string }[];
+    const reason = (id: string) => models.find((m) => m.id === id)?.unavailable;
+    // K2.8 Preview needs the Kimi sign-in (our auth storage has no Kimi Code
+    // plan key variant), so there's no key-based reason to show for it.
+    // UltraSpeed runs on the Token Plan too, so a plan key is enough.
+    expect(reason("mimo-v2.6-pro-ultraspeed")).toBeUndefined();
+    // Models any connected key runs carry no reason.
+    expect(reason("kimi-k3")).toBeUndefined();
+    expect(reason("mimo-v2.6-flash")).toBeUndefined();
   }, 90_000);
 
   it("counts a stale Ollama credential only while Ollama serves models", async () => {

@@ -66,7 +66,7 @@ function usagePath(opts: ClaudeCodeRuntimeOptions): string {
 }
 
 /**
- * The latest Claude subscription usage Claude Code reported, from any GG
+ * The latest Claude subscription usage Claude Code reported, from any EZ
  * process on this machine. Windows whose reset time has passed are dropped:
  * their old percentage no longer holds and the new one isn't known yet.
  */

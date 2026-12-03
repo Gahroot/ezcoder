@@ -1,7 +1,7 @@
 import chalk from "chalk";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import { loadSavedSettings } from "../config.js";
-import { getDefaultModel } from "../core/model-registry.js";
+import { loadSavedSettings } from "@prestyj/engine/internal/config.js";
+import { getDefaultModel } from "@prestyj/core";
 import type { ThemeName } from "../ui/theme/theme.js";
 
 /** Options accepted by the Ink TUI launcher injected into the pixel command. */
@@ -62,7 +62,7 @@ export async function runPixel(deps: PixelCommandDeps): Promise<void> {
   const rest = process.argv.slice(4);
 
   if (sub === "install") {
-    const { runPixelInstall } = await import("../core/pixel.js");
+    const { runPixelInstall } = await import("@prestyj/engine/internal/core/pixel.js");
     const opts = parsePixelInstallArgs(rest);
     await runPixelInstall(opts);
     return;
@@ -74,7 +74,7 @@ export async function runPixel(deps: PixelCommandDeps): Promise<void> {
       process.stderr.write("Usage: ezcoder pixel fix <error_id>\n");
       process.exit(1);
     }
-    const { fixError } = await import("../core/pixel-fix.js");
+    const { fixError } = await import("@prestyj/engine/internal/core/pixel-fix.js");
     const result = await fixError(errorId);
     if (result.outcome === "awaiting_review") {
       console.log(chalk.hex("#4ade80")(`✓ ${result.reason}`));
@@ -86,7 +86,7 @@ export async function runPixel(deps: PixelCommandDeps): Promise<void> {
   }
 
   if (sub === "run") {
-    const { runQueue } = await import("../core/pixel-fix.js");
+    const { runQueue } = await import("@prestyj/engine/internal/core/pixel-fix.js");
     const result = await runQueue();
     console.log(
       chalk.bold(`${result.fixed} fixed · ${result.failed} failed · ${result.total} total`),
@@ -101,7 +101,7 @@ export async function runPixel(deps: PixelCommandDeps): Promise<void> {
   }
 
   if (sub === "list") {
-    const { listAllErrors } = await import("../core/pixel.js");
+    const { listAllErrors } = await import("@prestyj/engine/internal/core/pixel.js");
     if (!(await listAllErrors())) process.exitCode = 1;
     return;
   }
@@ -117,7 +117,7 @@ export async function runPixel(deps: PixelCommandDeps): Promise<void> {
   // of spawning a subprocess.
   // Non-TTY (CI, piped) → fall back to text list.
   if (!process.stdin.isTTY) {
-    const { listAllErrors } = await import("../core/pixel.js");
+    const { listAllErrors } = await import("@prestyj/engine/internal/core/pixel.js");
     if (!(await listAllErrors())) process.exitCode = 1;
     return;
   }

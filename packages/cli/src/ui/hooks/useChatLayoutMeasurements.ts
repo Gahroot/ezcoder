@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type DOMElement } from "ink";
 import type { ThinkingLevel } from "@prestyj/ai";
-import type { ContextWindowOptions } from "../../core/model-registry.js";
+import type { ContextWindowOptions } from "@prestyj/core";
 import { doesFooterFitOnOneLine } from "../components/Footer.js";
 import {
   getFooterStatusLayoutDecision,

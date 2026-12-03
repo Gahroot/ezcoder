@@ -16,9 +16,9 @@
     "tool-calling",
     "embeddings"
   ],
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "repository": {
     "type": "git",
@@ -31,6 +31,7 @@
   },
   "exports": {
     ".": {
+      "@kenkaiiii/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
@@ -48,14 +49,14 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.4.0",
+    "@anthropic-ai/sdk": "^1.11.0",
     "@bokuweb/zstd-wasm": "^0.0.27",
-    "openai": "^7.50.0",
-    "undici": "7.25.0",
-    "zod": "^4.5.4"
+    "openai": "^7.62.0",
+    "undici": "7.30.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^25.6.0",
+    "@types/node": "^26.6.6",
     "typescript": "^6.0.3",
     "vitest": "^4.1.4"
   },

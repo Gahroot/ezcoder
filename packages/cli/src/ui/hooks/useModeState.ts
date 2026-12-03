@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { Message, Provider, ThinkingLevel } from "@prestyj/ai";
 import type { AgentTool } from "@prestyj/agent";
-import { buildSystemPrompt } from "../../system-prompt.js";
-import type { LanguageId } from "../../core/language-detector.js";
-import type { Skill } from "../../core/skills.js";
-import type { GoalMode } from "../../core/runtime-mode.js";
-import { applyAsyncSubagentPolicy } from "../../core/subagent-policy.js";
+import { buildSystemPrompt } from "@prestyj/engine/internal/system-prompt.js";
+import type { LanguageId } from "@prestyj/engine/internal/core/language-detector.js";
+import type { Skill } from "@prestyj/engine/internal/core/skills.js";
+import type { GoalMode } from "@prestyj/engine/internal/core/runtime-mode.js";
+import { applyAsyncSubagentPolicy } from "@prestyj/engine/internal/core/subagent-policy.js";
 
 /** Options accepted by {@link useModeState.rebuildSystemPrompt}. */
 export interface RebuildSystemPromptOptions {

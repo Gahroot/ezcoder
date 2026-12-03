@@ -1,6 +1,11 @@
 import chalk from "chalk";
-import { ensureAppDirs, loadSavedSettings, projectScopeAllowed } from "../config.js";
-import { initLogger, log, closeLogger } from "../core/logger.js";
+import {
+  ensureAppDirs,
+  loadSavedSettings,
+  projectScopeAllowed,
+} from "@prestyj/engine/internal/config.js";
+import { initLogger } from "@prestyj/engine/internal/core/logger.js";
+import { log, closeLogger } from "@prestyj/core";
 import {
   MCPClientManager,
   loadServers,
@@ -14,7 +19,7 @@ import {
   McpOAuthStore,
   type MCPScope,
   type MCPServerConfig,
-} from "../core/mcp/index.js";
+} from "@prestyj/engine/internal/core/mcp/index.js";
 import {
   renderMcpDashboard,
   renderScopeSelector,

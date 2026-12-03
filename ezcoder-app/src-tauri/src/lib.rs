@@ -58,6 +58,9 @@ mod process;
 mod settings;
 mod state;
 mod tray;
+mod window_drag;
+mod window_sessions;
+mod window_zoom;
 mod windows;
 
 use commands::agent_admin::*;
@@ -125,6 +128,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(
@@ -146,9 +150,12 @@ pub fn run() {
         })
         .manage(Windows::default())
         .manage(CurrentPage::default())
+        .manage(windows::PendingReveals::default())
         .manage(RestoreTargets::default())
         .manage(AppExiting::default())
         .manage(FocusedWindow::default())
+        .manage(window_sessions::WindowSessions::default())
+        .manage(window_zoom::ZoomState::default())
         .manage(MoveDebounce::default())
         .manage(TrayState::default())
         .manage(TrayIntents::default())
@@ -157,6 +164,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             daemon::sidecar_port,
             daemon::retry_window_session,
+            commands::update::update_installs_rpm,
+            commands::update::install_rpm_update,
             commands::files::dropped_path_info,
             paths::permissions_status,
             paths::open_permissions_settings,
@@ -173,8 +182,12 @@ pub fn run() {
             commands::agent::agent_delete_jiwa,
             commands::agent::agent_progress,
             commands::agent::agent_trophies,
+            commands::agent::agent_background_sessions,
+            commands::agent::agent_pr_status,
             commands::agent::agent_keep_awake_get,
             commands::agent::agent_keep_awake_set,
+            commands::agent::agent_session_rename,
+            commands::agent::agent_session_trash,
             commands::agent::agent_usage,
             commands::agent_admin::agent_resources,
             commands::agent::agent_prompt,
@@ -183,6 +196,8 @@ pub fn run() {
             commands::agent::agent_nolan_cancel,
             commands::agent::agent_autopilot_set,
             commands::agent::agent_shell_run,
+            commands::agent::agent_add_dir,
+            commands::agent::agent_remove_dir,
             commands::agent::agent_shell_cancel,
             commands::agent::agent_shell_trust,
             commands::agent::agent_shell_suggestions,
@@ -203,7 +218,19 @@ pub fn run() {
             commands::agent::agent_tasks,
             commands::fleet::agent_fleet,
             commands::agent::agent_checklist,
+            commands::agent::agent_feature_map,
+            commands::agent::agent_feature_map_act,
+            commands::agent::agent_fix_all_state,
+            commands::agent::agent_fix_all_start,
+            commands::agent::agent_fix_all_control,
             commands::agent::agent_git_overview,
+            commands::agent::agent_git_branches,
+            commands::agent::agent_git_switch_branch,
+            commands::agent::agent_git_ship_state,
+            commands::agent::agent_git_ship_message,
+            commands::agent::agent_git_ship,
+            commands::agent_admin::agent_git_worktrees,
+            commands::agent_admin::agent_git_remove_worktree,
             commands::agent::agent_run_tasks,
             commands::agent::agent_add_task,
             commands::agent::agent_update_task,
@@ -224,10 +251,12 @@ pub fn run() {
             windows::list_worktrees,
             windows::remove_worktree,
             windows::new_window,
+            windows::open_session_window,
             windows::open_whatsnew_window,
             windows::reveal_whatsnew_window,
             settings::list_monitors,
             settings::app_set_target_monitor,
+            windows::reveal_window,
             windows::select_project,
             commands::agent_admin::agent_projects,
             commands::agent_admin::agent_goals,
@@ -265,6 +294,7 @@ pub fn run() {
             commands::live_preview::live_preview_start,
             commands::live_preview::live_preview_stop,
             commands::live_preview::live_preview_status,
+            commands::live_preview::live_preview_pages,
             commands::agent_admin::agent_steroids_status,
             commands::agent_admin::agent_steroids_install,
             commands::agent_admin::agent_mcp_list,
@@ -273,12 +303,19 @@ pub fn run() {
             commands::agent_admin::agent_mcp_login,
             windows::focus_window_by_offset,
             windows::arrange_all,
+            window_sessions::report_window_session,
+            window_sessions::list_window_sessions,
+            window_sessions::focus_window,
+            window_sessions::app_focused,
+            window_zoom::zoom_window,
+            window_drag::begin_window_drag,
             settings::window_restore_target,
             settings::window_title_get,
             settings::window_title_set,
             tray::window_tray_intent,
             tray::set_update_available,
-            tray::set_remote_active
+            tray::set_remote_active,
+            tray::set_tray_background
         ])
         .setup(|app| {
             // Windows-only: track per-window minimized state so restoring one
@@ -408,8 +445,10 @@ pub fn run() {
                         queue_page(app, target, None, None);
                     }
                 }
-                // Update peers: the closed window is gone from the reading order.
+                // Update peers: the closed window is gone from the reading order
+                // and from every sidebar's live status.
                 broadcast_window_order(app);
+                window_sessions::remove_window_session(app, window.label());
                 // The last workspace window closed: transient windows (the
                 // whatsnew) must not keep the app alive
                 // on their own, so close them and let the normal quit run.

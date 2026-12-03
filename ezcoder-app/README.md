@@ -11,7 +11,7 @@ thing we ship. The CLI is the same engine without the face.
 
 ```bash
 pnpm install                              # from the repo root
-pnpm --filter @prestyj/cli build    # build the sidecar first
+pnpm --filter "@prestyj/cli..." build # build the sidecar and the packages it uses
 pnpm --filter ezcoder-app tauri dev
 ```
 

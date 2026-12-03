@@ -18,6 +18,8 @@ describe("release framework build", () => {
       "pnpm --filter @prestyj/agent build",
       "pnpm --filter @prestyj/core build",
       "pnpm --filter @prestyj/pixel build",
+      "pnpm --filter @prestyj/protocol build",
+      "pnpm --filter @prestyj/engine build",
       "pnpm --filter @prestyj/cli build",
     ]);
   });
@@ -39,6 +41,8 @@ describe("release framework build", () => {
         "pnpm --filter @prestyj/agent build",
         "pnpm --filter @prestyj/core build",
         "pnpm --filter @prestyj/pixel build",
+        "pnpm --filter @prestyj/protocol build",
+        "pnpm --filter @prestyj/engine build",
         "pnpm --filter @prestyj/cli build",
       ];
       if (index === 0) expected.push("pnpm --filter @prestyj/boss build");

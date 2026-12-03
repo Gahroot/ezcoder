@@ -1,10 +1,13 @@
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import { AgentSession } from "../core/agent-session.js";
+import { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
 import { isAbortError } from "@prestyj/agent";
 import { formatUserError } from "../utils/error-handler.js";
-import { closeLogger } from "../core/logger.js";
-import { promptSubAgent, SUB_AGENT_MAX_TURN_EXTENSIONS } from "../tools/subagent-shared.js";
-import { cleanupToolOutputs } from "../tools/overflow.js";
+import { closeLogger } from "@prestyj/core";
+import {
+  promptSubAgent,
+  SUB_AGENT_MAX_TURN_EXTENSIONS,
+} from "@prestyj/engine/internal/tools/subagent-shared.js";
+import { cleanupToolOutputs } from "@prestyj/engine/internal/tools/overflow.js";
 
 export interface JsonModeOptions {
   message: string;

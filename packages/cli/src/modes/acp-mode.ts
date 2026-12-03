@@ -26,17 +26,29 @@ import { readFileSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import type { Message, MessageProvenance, Provider, ThinkingLevel } from "@prestyj/ai";
 import { isAbortError, type ToolExecuteResult } from "@prestyj/agent";
-import { getAllModels, getAppPaths, getMaxThinkingLevel, getModel } from "@prestyj/core";
-import { AgentSession, type SessionAttachment } from "../core/agent-session.js";
-import type { ChildModelPick, SubAgentSnapshot } from "../core/subagent-manager.js";
+import {
+  getAllModels,
+  getAppPaths,
+  getMaxThinkingLevel,
+  getModel,
+  closeLogger,
+} from "@prestyj/core";
+import {
+  AgentSession,
+  type SessionAttachment,
+} from "@prestyj/engine/internal/core/agent-session.js";
+import type {
+  ChildModelPick,
+  SubAgentSnapshot,
+} from "@prestyj/engine/internal/core/subagent-manager.js";
 import {
   createAskUserBridge,
   formatLateAnswer,
   type AskQuestion,
   type AskUserResult,
   type LateAskAnswer,
-} from "../core/ask-user.js";
-import { createAskUserTool, type AskUserHandler } from "../tools/ask-user.js";
+} from "@prestyj/engine/internal/core/ask-user.js";
+import { createAskUserTool, type AskUserHandler } from "@prestyj/engine/internal/tools/ask-user.js";
 import {
   deleteGoal,
   goalKickoffPrompt,
@@ -55,9 +67,9 @@ import {
   updateGoal,
   type GoalBriefExtras,
   type GoalRecord,
-} from "../core/goals-store.js";
-import { goalRunningElsewhere } from "../core/goal-run-marker.js";
-import { GOAL_RUNTIME_PROVENANCE } from "../core/goal-summary.js";
+} from "@prestyj/engine/internal/core/goals-store.js";
+import { goalRunningElsewhere } from "@prestyj/engine/internal/core/goal-run-marker.js";
+import { GOAL_RUNTIME_PROVENANCE } from "@prestyj/engine/internal/core/goal-summary.js";
 import {
   createGoalsAgentSession,
   goalCritterPick,
@@ -65,55 +77,60 @@ import {
 } from "../goals-agent/goals-agent.js";
 import { prepareAttachments } from "../app-sidecar/attachments.js";
 import { acpImageAttachments, createAcpGoal, goalWorkers, listAcpGoals } from "./acp-goals.js";
-import type { EventBus } from "../core/event-bus.js";
-import { PROMPT_COMMANDS } from "../core/prompt-commands.js";
-import { loadCustomCommands } from "../core/custom-commands.js";
+import type { EventBus } from "@prestyj/engine/internal/core/event-bus.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import { loadCustomCommands } from "@prestyj/engine/internal/core/custom-commands.js";
 import {
   findSessionById,
   listAllSessions,
   listSessionSummaries,
   loadSessionCheckpointChain,
-} from "../session.js";
+} from "@prestyj/engine/internal/session.js";
 import {
   getHistoryMessageVisibility,
   normalizeAutopilotMarkersForHistory,
   reconstructCheckpointHistory,
   restoreUserRow,
-} from "../core/session-history.js";
-import { findUserSessionPrompt } from "../core/session-preview.js";
-import { sessionGroupPaths } from "../core/session-storage.js";
-import type { AppMarkerPayload, AutopilotMarkerPayload } from "../core/session-manager.js";
+} from "@prestyj/engine/internal/core/session-history.js";
+import { findUserSessionPrompt } from "@prestyj/engine/internal/core/session-preview.js";
+import { sessionGroupPaths } from "@prestyj/engine/internal/core/session-storage.js";
+import type {
+  AppMarkerPayload,
+  AutopilotMarkerPayload,
+} from "@prestyj/engine/internal/core/session-manager.js";
 import {
   loadTasks,
   markTaskInProgress,
   pruneDoneTasksSync,
   taskRunPrompt,
-} from "../core/task-store.js";
+} from "@prestyj/engine/internal/core/task-store.js";
 import {
   extractPlanSteps,
   findCompletedMarkers,
   markStepsCompleted,
   rebasePlanSteps,
   type PlanStep,
-} from "../utils/plan-steps.js";
+} from "@prestyj/engine/internal/utils/plan-steps.js";
 import { formatUserError } from "../utils/error-handler.js";
-import { closeLogger } from "../core/logger.js";
 import { acpToolImages } from "./acp-images.js";
 import {
   buildUserPlanFeedbackPrompt,
   IMPLEMENT_PLAN_PROMPT,
   PLAN_SUBMITTED_FOR_REVIEW,
   shouldOfferPendingPlan,
-} from "../core/plan-handoff.js";
-import { readChecklistSnapshot } from "../core/checklist-snapshot.js";
-import { CHECKLIST_FILE } from "../core/checklist-items.js";
+} from "@prestyj/engine/internal/core/plan-handoff.js";
+import { readChecklistSnapshot } from "@prestyj/engine/internal/core/checklist-snapshot.js";
+import { CHECKLIST_FILE } from "@prestyj/engine/internal/core/checklist-items.js";
 import { loadAutopilot, saveAutopilot } from "../app-sidecar/app-settings.js";
 import { formatErrorForDisplay } from "@prestyj/ai";
 import {
   buildNolanAutopilotContext,
   buildNolanAutopilotPlanContext,
-} from "../core/nolan-context.js";
-import { parseAutopilotVerdict, type AutopilotVerdict } from "../core/autopilot-verdict.js";
+} from "@prestyj/engine/internal/core/nolan-context.js";
+import {
+  parseAutopilotVerdict,
+  type AutopilotVerdict,
+} from "@prestyj/engine/internal/core/autopilot-verdict.js";
 import {
   countAssistantMessages,
   extractTurnToolCalls,
@@ -121,12 +138,12 @@ import {
   isWorkflowCommandText,
   shouldStartAutopilotCycle,
   type WorkflowCommandSpec,
-} from "../core/autopilot-gate.js";
+} from "@prestyj/engine/internal/core/autopilot-gate.js";
 import {
   driveAutopilotCycle,
   frameAutopilotInjection,
   type AutopilotCycleEmit,
-} from "../core/autopilot-cycle.js";
+} from "@prestyj/engine/internal/core/autopilot-cycle.js";
 import { createAcpNolanReviewer, type AcpNolanReviewer } from "./acp-autopilot.js";
 
 /** The ACP major version this mode implements. Bumped only for breaking changes. */
@@ -953,7 +970,7 @@ export async function runAcpMode(options: AcpModeOptions): Promise<void> {
   /** Whether this session has already announced a title to the client. */
   let titleAnnounced = false;
 
-  // ── GG extensions (namespace `gg`) ──
+  // ── EZ extensions (namespace `gg`) ──
   const agentDir = options.agentDir ?? getAppPaths().agentDir;
   /** The client answers `_gg/ask_user` (clientCapabilities._meta.gg.askUser). */
   let clientAsksUser = false;
@@ -1236,7 +1253,7 @@ export async function runAcpMode(options: AcpModeOptions): Promise<void> {
     }, 0);
   }
 
-  // ── GG extensions: plan review, autopilot state ──
+  // ── EZ extensions: plan review, autopilot state ──
 
   function setPendingPlan(planFile: string, content: string): void {
     pendingPlan.planPath = planFile;
@@ -2647,7 +2664,7 @@ export async function runAcpMode(options: AcpModeOptions): Promise<void> {
     session.setSignal(abort.signal);
   }
 
-  // ── GG extensions: queue ──
+  // ── EZ extensions: queue ──
 
   /** The active session a `_gg/*` request names, validated. */
   function activeSession(params: unknown, method: string): AcpAgentSession {
@@ -2689,7 +2706,7 @@ export async function runAcpMode(options: AcpModeOptions): Promise<void> {
     return { cancelled, queued };
   }
 
-  // ── GG extensions: goals ──
+  // ── EZ extensions: goals ──
 
   async function handleGoalsCreate(params: unknown): Promise<unknown> {
     const created = await createAcpGoal(agentDir, params);

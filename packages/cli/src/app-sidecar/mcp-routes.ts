@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import type http from "node:http";
-import { log } from "../core/logger.js";
+import { log } from "@prestyj/core";
 import {
   addServer,
   removeServer,
@@ -10,7 +10,7 @@ import {
   MCPClientManager,
   McpOAuthStore,
   type MCPScope,
-} from "../core/mcp/index.js";
+} from "@prestyj/engine/internal/core/mcp/index.js";
 import { readBody, json } from "./http.js";
 import { buildMcpRows, probeMcp } from "./mcp-rows.js";
 import type { SessionRouteContext } from "./route-context.js";

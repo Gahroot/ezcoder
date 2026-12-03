@@ -1,7 +1,7 @@
-import type { AgentDefinition } from "../core/agents.js";
+import type { AgentDefinition } from "@prestyj/engine/internal/core/agents.js";
 
 /**
- * EZ Goals' own team: the only agents its workers can be, separate from GG
+ * EZ Goals' own team: the only agents its workers can be, separate from EZ
  * Coder's bundled agents (core/bundled-agents.ts) and from any the user
  * defines in `.ezcoder/agents`. A goal works across the user's attached folders
  * (often not code at all: job applications, an SEO plan), and its workers

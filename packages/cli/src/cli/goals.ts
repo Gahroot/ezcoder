@@ -12,9 +12,16 @@ import {
   refreshHostedGoal,
   stopHostedGoal,
   type GoalFleetDeps,
-} from "../core/goal-fleet.js";
-import { runGoalHeadless, type HeadlessGoalDeps } from "../core/goal-headless.js";
-import { getGoalRun, loadGoalRuns, type GoalRun } from "../core/goal-store.js";
+} from "@prestyj/engine/internal/core/goal-fleet.js";
+import {
+  runGoalHeadless,
+  type HeadlessGoalDeps,
+} from "@prestyj/engine/internal/core/goal-headless.js";
+import {
+  getGoalRun,
+  loadGoalRuns,
+  type GoalRun,
+} from "@prestyj/engine/internal/core/goal-store.js";
 
 const HELP = `ezcoder goals — Goals from a shell
 

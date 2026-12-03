@@ -1,4 +1,4 @@
-// Moved to @prestyj/core. Shim keeps `../core/voice-transcriber.js`
+// Moved to @prestyj/engine. Shim keeps `../core/voice-transcriber.js`
 // imports working.
 export {
   setProgressCallback,
@@ -8,4 +8,4 @@ export {
   isModelLoaded,
   transcribeVoice,
   type ProgressCallback,
-} from "@prestyj/core";
+} from "@prestyj/engine/internal/core/voice-transcriber.js";

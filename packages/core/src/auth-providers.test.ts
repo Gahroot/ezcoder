@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Provider } from "@prestyj/ai";
 import { getListedModels, getModelsForProvider, isHiddenProvider } from "./model-registry.js";
-import { AUTH_PROVIDERS } from "./auth-providers.js";
+import { AUTH_PROVIDERS, requiredKeyLabel } from "./auth-providers.js";
 
 /**
  * The login screen advertises each provider's models in prose. Nothing else
@@ -65,5 +65,28 @@ describe("hidden providers", () => {
     // The registry itself keeps the models, so un-hiding is a one-line change.
     expect(getModelsForProvider("gemini").length).toBeGreaterThan(0);
     expect(AUTH_PROVIDERS.map((p) => p.value)).toContain("anthropic");
+  });
+});
+
+describe("API key variants", () => {
+  it("marks every variant as plan or pay-per-token, with its own storage key", () => {
+    for (const p of AUTH_PROVIDERS) {
+      const variants = p.apiKeyVariants ?? [];
+      expect(new Set(variants.map((v) => v.key)).size, p.value).toBe(variants.length);
+      for (const v of variants) {
+        expect(["plan", "payg"], `${p.value}/${v.key}`).toContain(v.kind);
+        expect(v.billing.length, `${p.value}/${v.key}`).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
+describe("requiredKeyLabel", () => {
+  it("names the key a credits-only model needs", () => {
+    expect(requiredKeyLabel("xiaomi", ["xiaomi-credits"])).toBe("Needs an API Credits key");
+  });
+  it("is undefined when any of the provider's keys runs the model", () => {
+    expect(requiredKeyLabel("xiaomi", ["xiaomi", "xiaomi-credits"])).toBeUndefined();
+    expect(requiredKeyLabel("deepseek", ["deepseek"])).toBeUndefined();
   });
 });

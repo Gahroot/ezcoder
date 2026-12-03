@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import { readFile } from "node:fs/promises";
-import { SessionManager, type SessionInfo } from "../core/session-manager.js";
+import { SessionManager, type SessionInfo } from "@prestyj/engine/internal/core/session-manager.js";
 import { renderLogoBlock } from "../cli/shared.js";
 
 const PRIMARY = "#a78bfa";

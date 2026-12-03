@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircleIcon, XCircleIcon, LockIcon, XIcon } from "@phosphor-icons/react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { parseMcpAddCommand } from "../../packages/cli/src/core/mcp/parse-add-command";
+import { parseMcpAddCommand } from "../../packages/engine/src/core/mcp/parse-add-command";
 import { theme } from "./theme";
 import { Modal } from "./Modal";
 import { ModalDismissButton, useModalEmbedState } from "./modal-embed";

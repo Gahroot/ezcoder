@@ -181,9 +181,11 @@ function LiveApp() {
   );
 
   // ── Open/minimised, remembered across page loads ──
-  const [open, setOpen] = useState<boolean>(
-    () => readJson(sessionStorage, UI_KEY, { open: true }).open,
-  );
+  // The page's memory (in the hash) wins: it survives where the frame's storage may not.
+  const [open, setOpen] = useState<boolean>(() => {
+    const fromPage = /^#open=([01])$/.exec(location.hash)?.[1];
+    return fromPage ? fromPage === "1" : readJson(sessionStorage, UI_KEY, { open: true }).open;
+  });
 
   // ── The page: its address, viewport and picked element ──
   const [pageUrl, setPageUrl] = useState("");

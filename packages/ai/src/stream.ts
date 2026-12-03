@@ -25,7 +25,7 @@ import { markContinuesTurn } from "./utils/turn-continuation.js";
 import { markCacheAnchor } from "./utils/cache-anchor.js";
 import { resolveFastModeModel } from "./fast-mode.js";
 import { localBearerKey } from "./local-api-key.js";
-import { EZ_CODER_USER_AGENT } from "./user-agent.js";
+import { getAppIdentity } from "./app-identity.js";
 
 /** OpenAI's documented cap: an embeddings `input` array may hold at most 2048 entries. */
 const OPENAI_EMBED_BATCH_SIZE = 2048;
@@ -133,11 +133,16 @@ providerRegistry.register("moonshot", {
     // known client (verified empirically: User-Agent alone is the gate). Inject
     // it centrally here so EVERY stream — agent loop, compaction, title-gen,
     // sub-agents — passes, instead of relying on each call site to thread
-    // headers. Caller-provided headers still win on collision.
-    const defaultHeaders = baseUrl.includes("api.kimi.com")
-      ? { "User-Agent": KIMI_CODE_USER_AGENT, ...options.defaultHeaders }
-      : options.defaultHeaders;
-    return streamOpenAI({ ...options, baseUrl, defaultHeaders });
+    // headers. Every other Moonshot route gets the app's own identity.
+    // Caller-provided headers still win on collision.
+    const userAgent = baseUrl.includes("api.kimi.com")
+      ? KIMI_CODE_USER_AGENT
+      : getAppIdentity().userAgent;
+    return streamOpenAI({
+      ...options,
+      baseUrl,
+      defaultHeaders: { "User-Agent": userAgent, ...options.defaultHeaders },
+    });
   },
 });
 
@@ -213,7 +218,7 @@ function openCodeStream(defaultBaseUrl: string): ProviderStreamFn {
       model: openCodeWireModelId(options.model),
       webSearch: false,
       defaultHeaders: {
-        "User-Agent": EZ_CODER_USER_AGENT,
+        "User-Agent": getAppIdentity().userAgent,
         "x-opencode-session":
           session && /^[\w.:-]{1,128}$/.test(session) ? session : OPENCODE_FALLBACK_SESSION,
         ...options.defaultHeaders,

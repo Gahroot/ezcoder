@@ -10,7 +10,7 @@
   <a href="https://github.com/Gahroot/ezcoder/releases/latest"><img src="https://img.shields.io/github/v/release/Gahroot/ezcoder?style=for-the-badge&label=Download&color=b0b6ff" alt="EZ Coder desktop release"></a>
   <a href="https://github.com/Gahroot/ezcoder/stargazers"><img src="https://img.shields.io/github/stars/Gahroot/ezcoder?style=for-the-badge&label=Stars&color=yellow" alt="Star EZ Coder on GitHub"></a>
   <a href="https://www.npmjs.com/package/@prestyj/cli"><img src="https://img.shields.io/npm/v/@prestyj/cli?style=for-the-badge&label=CLI&color=blue" alt="ezcoder npm version"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg?style=for-the-badge" alt="AGPL-3.0 License"></a>
   <a href="https://prestyj.com"><img src="https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="YouTube"></a>
   <a href="https://prestyj.com"><img src="https://img.shields.io/badge/Skool-Community-b0b6ff?style=for-the-badge" alt="Skool"></a>
 </p>
@@ -151,19 +151,20 @@ Run as many as you like at once, each on its own project and its own model:
 
 ## ✨ Everything else
 
-|                                 |                                                                                                                           |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| **Lean by design**              | A ~1,100-token system prompt and tools that load only when needed. Faster answers, cheaper turns, more room for your code |
-| **Live Preview**                | Your running app opens beside the chat. Point at any element and it knows exactly what you mean                           |
-| **Tests like a person**         | The `browser` tool clicks, fills forms, checks the page and reports console and network errors                            |
-| **It can see**                  | Drag in a screenshot, paste a design, throw a video at it. It watches the video and builds what you showed it             |
-| **Plan mode**                   | It looks around and writes you a plan. Nothing gets touched until you say go                                              |
-| **Catches its own mistakes**    | Broken code is spotted and fixed in the same breath it was written, before it ever reaches you                            |
-| **Knows your CLIs**             | Spots 35 platform tools like `gh`, `vercel` and `railway` in your project and drives them for logs, deploys and env vars  |
-| **Undo anything**               | `/rewind` restores files, the conversation, or both, to any earlier point                                                 |
-| **Picks up where you left off** | Finds the projects you've been working on in Claude Code and Codex too                                                    |
-| **Remembers your project**      | Notes, memory, a checklist, chat export and your own slash commands. Add any MCP tool by pasting one line                 |
-| **A bit stupid, on purpose**    | XP, ranks and streaks for shipping. Sound. ASCII banners. Coding should be fun                                            |
+|                                 |                                                                                                                              |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **Lean by design**              | A ~1,100-token system prompt and tools that load only when needed. Faster answers, cheaper turns, more room for your code    |
+| **Live Preview**                | Your running app opens beside the chat. Point at any element and it knows exactly what you mean                              |
+| **Tests like a person**         | The `browser` tool clicks, fills forms, checks the page and reports console and network errors                               |
+| **It can see**                  | Drag in a screenshot, paste a design, throw a video at it. It watches the video and builds what you showed it                |
+| **Plan mode**                   | It looks around and writes you a plan. Nothing gets touched until you say go                                                 |
+| **Catches its own mistakes**    | Broken code is spotted and fixed in the same breath it was written, before it ever reaches you                               |
+| **Knows your CLIs**             | Spots 35 platform tools like `gh`, `vercel` and `railway` in your project and drives them for logs, deploys and env vars     |
+| **Undo anything**               | `/rewind` restores files, the conversation, or both, to any earlier point                                                    |
+| **Picks up where you left off** | Finds the projects you've been working on in Claude Code and Codex too                                                       |
+| **Remembers your project**      | Notes, memory, a checklist, chat export and your own slash commands. Add any MCP tool by pasting one line                    |
+| **A bit stupid, on purpose**    | XP, ranks and streaks for shipping. Sound. ASCII banners. Coding should be fun                                               |
+| **Two layouts**                 | The classic EZ Coder window by default, or switch to Studio (sidebar, background sessions, Fix all, feature map) in Settings |
 
 ---
 
@@ -173,7 +174,7 @@ Run as many as you like at once, each on its own project and its own model:
   <a href="https://github.com/Gahroot/ezcoder/releases/latest"><img src="https://img.shields.io/badge/⬇%20Download%20EZ%20Coder-macOS%20·%20Windows%20·%20Linux-b0b6ff?style=for-the-badge" alt="Download EZ Coder"></a>
 </p>
 
-Prefer the terminal? Same agent, same engine:
+Prefer the terminal? Same agent, same engine (needs Node.js 24 or newer):
 
 ```bash
 npm i -g @prestyj/cli
@@ -193,8 +194,9 @@ The desktop app forks **zero** agent logic. Windows, IPC and UI live in `ezcoder
 @prestyj/ai (standalone)
   └─► @prestyj/agent
         └─► @prestyj/core
-              ├─► @prestyj/cli ──► EZ Coder desktop app ⭐
-              └─► @prestyj/boss
+              └─► @prestyj/engine (+ @prestyj/protocol, the app's wire types)
+                    ├─► @prestyj/cli ──► EZ Coder desktop app ⭐
+                    └─► @prestyj/boss
 ```
 
 | Package                                                        | What it does                                                                    |
@@ -202,7 +204,9 @@ The desktop app forks **zero** agent logic. Windows, IPC and UI live in `ezcoder
 | [`@prestyj/ai`](packages/ai/README.md)                         | One streaming API for every provider up there                                   |
 | [`@prestyj/agent`](packages/agent/README.md)                   | Agent loop with multi-turn tool execution                                       |
 | [`@prestyj/core`](https://www.npmjs.com/package/@prestyj/core) | Shared guts: model registry, OAuth, auth storage, paths                         |
-| [`@prestyj/cli`](packages/cli/README.md)                       | The CLI, background validation, the fleet, and the sidecar the desktop app runs |
+| [`@prestyj/engine`](packages/engine/README.md)                 | The agent engine: sessions, tools, skills, MCP, Goals, validation and the fleet |
+| [`@prestyj/protocol`](packages/protocol/README.md)             | Types for the desktop app ↔ sidecar HTTP contract                               |
+| [`@prestyj/cli`](packages/cli/README.md)                       | The `ezcoder` CLI and terminal UI, and the sidecar the desktop app runs         |
 | [`@prestyj/boss`](packages/boss/README.md)                     | Drives a bunch of workers across projects from one chat                         |
 | [`@prestyj/voice`](packages/voice/README.md)                   | Realtime voice sessions, bridged into ezcoder and ezboss                        |
 
@@ -218,7 +222,7 @@ cd ezcoder-app && pnpm tauri dev
 ```
 
 ```bash
-pnpm build      # build all packages (@prestyj/ai → @prestyj/agent + @prestyj/core → ezcoder)
+pnpm build      # build all packages (@prestyj/ai → agent + core → protocol → engine → cli)
 pnpm check      # typecheck
 pnpm test       # vitest
 pnpm lint
@@ -240,7 +244,7 @@ Packaging (bundled Node runtime, single-file sidecar, code signing) is in
 - [YouTube](https://prestyj.com), tutorials and demos
 - [Skool community](https://prestyj.com)
 
-MIT licensed. Use it, change it, ship it.
+Licensed under the [GNU AGPL-3.0](LICENSE). EZ Coder is a fork of [GG Coder](https://github.com/KenKaiii/gg-framework) by Ken Kai; see [NOTICE](NOTICE). Releases up to desktop v0.125.2 and npm 5.42.3 were MIT.
 
 ---
 

@@ -1,11 +1,14 @@
 import type http from "node:http";
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { loginAnthropic } from "../core/oauth/anthropic.js";
+import { loginAnthropic } from "@prestyj/core";
 import { cancelAnthropicOAuth, handleAuthRoutes } from "./auth-routes.js";
 import type { SessionRouteContext } from "./route-context.js";
 
-vi.mock("../core/oauth/anthropic.js", () => ({ loginAnthropic: vi.fn() }));
+vi.mock("@prestyj/core", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  loginAnthropic: vi.fn(),
+}));
 
 const login = vi.mocked(loginAnthropic);
 const creds = { accessToken: "fake", refreshToken: "fake-refresh", expiresAt: 9999 };

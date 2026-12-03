@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GoalRun } from "../core/goal-store.js";
+import type { GoalRun } from "@prestyj/engine/internal/core/goal-store.js";
 import {
   clampGoalScrollOffset,
   clampGoalSelectedIndex,

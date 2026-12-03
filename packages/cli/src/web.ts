@@ -4,8 +4,8 @@ export {
   MAX_FETCH_LENGTH,
   type GuardUrl,
   type WebFetchToolOptions,
-} from "./tools/web-fetch.js";
-export { createWebSearchTool } from "./tools/web-search.js";
+} from "@prestyj/engine/internal/tools/web-fetch.js";
+export { createWebSearchTool } from "@prestyj/engine/internal/tools/web-search.js";
 export {
   runSideWebSearch,
   runSideWebSearchViaClaudeCode,
@@ -14,6 +14,9 @@ export {
   type SideSearchRequest,
   type SideSearchResult,
   type SideSearchCredentials,
-} from "./tools/side-web-search.js";
-export type { ClaudeCodeProcess } from "./core/claude-code/complete.js";
-export type { GetNetworkPolicy, NetworkPolicy } from "./core/network-guard.js";
+} from "@prestyj/engine/internal/tools/side-web-search.js";
+export type { ClaudeCodeProcess } from "@prestyj/engine/internal/core/claude-code/complete.js";
+export type {
+  GetNetworkPolicy,
+  NetworkPolicy,
+} from "@prestyj/engine/internal/core/network-guard.js";

@@ -13,9 +13,9 @@
     "anthropic",
     "openai"
   ],
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "repository": {
     "type": "git",
@@ -28,6 +28,7 @@
   },
   "exports": {
     ".": {
+      "@kenkaiiii/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
@@ -46,7 +47,7 @@
   },
   "dependencies": {
     "@prestyj/ai": "workspace:*",
-    "zod": "^4.5.4"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "typescript": "^6.0.3",

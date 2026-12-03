@@ -1,17 +1,23 @@
 import fs from "node:fs/promises";
 import type { Provider, MessageProvenance } from "@prestyj/ai";
-import type { AgentSession } from "../core/agent-session.js";
-import type { RunClaim } from "../core/run-claim.js";
-import type { RunLifecycle } from "../core/run-lifecycle.js";
+import type { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
+import type { RunClaim } from "@prestyj/engine/internal/core/run-claim.js";
+import type { RunLifecycle } from "@prestyj/engine/internal/core/run-lifecycle.js";
 import {
   buildNolanAutopilotAskContext,
   buildNolanAutopilotContext,
   buildNolanAutopilotPlanContext,
   latestHumanRequest,
-} from "../core/nolan-context.js";
-import { parseNolanAskAnswer, type NolanAskAnswer } from "../core/nolan-ask-answer.js";
-import type { AskUserPrompt } from "../core/ask-user.js";
-import { parseAutopilotVerdict, type AutopilotVerdict } from "../core/autopilot-verdict.js";
+} from "@prestyj/engine/internal/core/nolan-context.js";
+import {
+  parseNolanAskAnswer,
+  type NolanAskAnswer,
+} from "@prestyj/engine/internal/core/nolan-ask-answer.js";
+import type { AskUserPrompt } from "@prestyj/engine/internal/core/ask-user.js";
+import {
+  parseAutopilotVerdict,
+  type AutopilotVerdict,
+} from "@prestyj/engine/internal/core/autopilot-verdict.js";
 import {
   isWorkflowCommandText,
   countAssistantMessages,
@@ -19,21 +25,24 @@ import {
   extractTurnToolCalls,
   isMechanicalOnlyTurn,
   type WorkflowCommandSpec,
-} from "../core/autopilot-gate.js";
-import { driveAutopilotCycle, frameAutopilotInjection } from "../core/autopilot-cycle.js";
-import type { RunOutcome } from "../core/session-manager.js";
-import { autopilotMarkerCopySeed } from "../core/session-history.js";
+} from "@prestyj/engine/internal/core/autopilot-gate.js";
+import {
+  driveAutopilotCycle,
+  frameAutopilotInjection,
+} from "@prestyj/engine/internal/core/autopilot-cycle.js";
+import type { RunOutcome } from "@prestyj/engine/internal/core/session-manager.js";
+import { autopilotMarkerCopySeed } from "@prestyj/engine/internal/core/session-history.js";
 import {
   loadTasksSync,
   saveTasksSync,
   getNextPendingTask,
   markTaskInProgress,
   type TaskListItem,
-} from "../core/task-store.js";
-import { log } from "../core/logger.js";
+} from "@prestyj/engine/internal/core/task-store.js";
+import { log } from "@prestyj/core";
 import { lastAssistantText } from "./nolan-context.js";
 
-const AUTOMATION_PROVENANCE: MessageProvenance = {
+export const AUTOMATION_PROVENANCE: MessageProvenance = {
   source: "runtime",
   kind: "automation",
   visibility: "hidden",
@@ -291,7 +300,12 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
           // Keep the approval marker ahead of the reset, then seed the reset
           // with the sidecar's canonical count from the actual plan file.
           ctx.broadcast("autopilot_plan_accepted", reason ? { reason } : {});
-          ctx.broadcast("session_reset", { planTotal });
+          // The build continues the planning conversation, so it keeps its title.
+          ctx.broadcast("session_reset", {
+            planTotal,
+            sessionTitle: ctx.session.getSessionPreview() || undefined,
+            sessionPath: ctx.session.getState().sessionPath || undefined,
+          });
           ctx.broadcast("plan_progress", ctx.planProgressPayload());
           // Persisted into the NEW session so a resume shows the marker.
           void ctx.session.persistAutopilotMarker("plan_approved", { reason });
@@ -493,7 +507,9 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
     ctx.deactivateApprovedPlan();
     ctx.injectedAutopilotPrompts = [];
     ctx.clearPendingPlan();
-    ctx.broadcast("session_reset", {});
+    ctx.broadcast("session_reset", {
+      sessionPath: ctx.session.getState().sessionPath || undefined,
+    });
     markTaskInProgress(ctx.cwd, task.id);
     ctx.broadcast("tasks_list", { tasks: loadTasksSync(ctx.cwd) });
     ctx.broadcast("task_start", { id: task.id, title: task.title });

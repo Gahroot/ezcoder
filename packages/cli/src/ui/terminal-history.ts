@@ -1,9 +1,8 @@
 import chalk from "chalk";
-import { log } from "@prestyj/core";
+import { log, getModel } from "@prestyj/core";
 import stringWidth from "string-width";
 import wrapAnsi from "wrap-ansi";
 import type { Provider } from "@prestyj/ai";
-import { getModel } from "../core/model-registry.js";
 import type { CompletedItem } from "./App.js";
 import { HOOK_TONE_COLOR, isPanelReplacedToolItem, type HookTone } from "./app-items.js";
 import type { PasteInfo } from "./components/InputArea.js";
@@ -61,7 +60,7 @@ import {
   presentThemeTransition,
 } from "./transcript/presentation.js";
 import { toolTonePalette } from "./transcript/tool-presentation.js";
-import { editTargetLabel, editTargetPaths } from "../tools/edit-targets.js";
+import { editTargetLabel, editTargetPaths } from "@prestyj/engine/internal/tools/edit-targets.js";
 
 const LOGO_LINES = [" █▀▀▀ ▀▀▀█", " █▀▀   ▄▀", " █▄▄▄ █▄▄▄"];
 const PLAN_MODE_LOGO = [

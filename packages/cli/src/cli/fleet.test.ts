@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
-import { discoverNodes } from "../core/fleet/discovery.js";
+import { discoverNodes } from "@prestyj/engine/internal/core/fleet/discovery.js";
 import {
   addMachine,
   fleetCapacity,
@@ -12,12 +12,15 @@ import {
   removeMachine,
   rotateMachineToken,
   shareAuth,
-} from "../core/fleet/machines.js";
-import { NodeRegistry } from "../core/fleet/registry.js";
-import { FleetService } from "../core/fleet/service.js";
-import { startFakeNode, type FakeNode } from "../core/fleet/__fixtures__/fake-node.js";
-import type { NodeInfo } from "../core/fleet/protocol.js";
-import type { Exec } from "../core/validation/types.js";
+} from "@prestyj/engine/internal/core/fleet/machines.js";
+import { NodeRegistry } from "@prestyj/engine/internal/core/fleet/registry.js";
+import { FleetService } from "@prestyj/engine/internal/core/fleet/service.js";
+import {
+  startFakeNode,
+  type FakeNode,
+} from "@prestyj/engine/internal/core/fleet/__fixtures__/fake-node.js";
+import type { NodeInfo } from "@prestyj/engine/internal/core/fleet/protocol.js";
+import type { Exec } from "@prestyj/engine/internal/core/validation/types.js";
 import {
   ensureFleetDaemon,
   FLEET_DAEMON_CHILD_ENV,

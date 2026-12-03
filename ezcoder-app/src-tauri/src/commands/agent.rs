@@ -172,6 +172,22 @@ pub(crate) async fn agent_trophies(
     sidecar_json(res).await
 }
 
+/// Proxy: sessions still working after their window switched away
+/// (`GET /sessions/background`). Daemon-level, so no session header.
+#[tauri::command]
+pub(crate) async fn agent_background_sessions(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let res = client
+        .get(format!("{}/sessions/background", sidecar_base(port)))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
 /// Proxy: the app-wide "keep computer awake while the agent works" setting.
 /// Daemon-level (one OS assertion for every window), so no session header.
 #[tauri::command]
@@ -199,6 +215,43 @@ pub(crate) async fn agent_keep_awake_set(
     let res = client
         .post(format!("{}/keep-awake", sidecar_base(port)))
         .json(&serde_json::json!({ "enabled": enabled }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: retitle a listed session (open in a window or not). Daemon-level:
+/// the sidecar checks the path is a session file under `~/.ezcoder`.
+#[tauri::command]
+pub(crate) async fn agent_session_rename(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    path: String,
+    title: String,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let res = client
+        .post(format!("{}/sessions/rename", sidecar_base(port)))
+        .json(&serde_json::json!({ "path": path, "title": title }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: move a listed session's conversation to `~/.ezcoder/trash`. The sidecar
+/// refuses one that is open in a window.
+#[tauri::command]
+pub(crate) async fn agent_session_trash(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    path: String,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let res = client
+        .post(format!("{}/sessions/trash", sidecar_base(port)))
+        .json(&serde_json::json!({ "path": path }))
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -399,19 +452,29 @@ pub(crate) async fn agent_new_session(
 
 /// Proxy: begin an OAuth login. Progress streams back via `agent-event`
 /// (`auth_url`, `auth_status`, `auth_need_code`, `auth_done`, `auth_error`).
+/// `account: "new"` registers another ChatGPT account or workspace.
 #[tauri::command]
 pub(crate) async fn agent_auth_oauth_start(
     webview: WebviewWindow,
     client: State<'_, reqwest::Client>,
     provider: String,
-    attempt_id: String,
+    // Our UI always sends one; the Studio UI doesn't.
+    attempt_id: Option<String>,
+    account: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let port = port_for(&webview).ok_or("daemon not ready")?;
     let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let mut body = serde_json::json!({ "provider": provider });
+    if let Some(attempt_id) = attempt_id {
+        body["attemptId"] = serde_json::Value::String(attempt_id);
+    }
+    if let Some(account) = account {
+        body["account"] = serde_json::Value::String(account);
+    }
     let res = client
         .post(format!("{}/auth/oauth/start", sidecar_base(port)))
         .header("x-ez-session", &ez_sid)
-        .json(&serde_json::json!({ "provider": provider, "attemptId": attempt_id }))
+        .json(&body)
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -671,6 +734,239 @@ pub(crate) async fn agent_git_overview(
     sidecar_json(res).await
 }
 
+/// Proxy: the Git panel's branch picker list (local branches, the current one,
+/// and whether other windows share this checkout).
+#[tauri::command]
+pub(crate) async fn agent_git_branches(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .get(format!("{}/git/branches", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: put this window on a branch. Switches in place, or (when other
+/// windows share the checkout) answers with the worktree this window should
+/// re-open in; the webview then re-points itself there.
+#[tauri::command]
+pub(crate) async fn agent_git_switch_branch(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    branch: String,
+    create: bool,
+    placement: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .post(format!("{}/git/branch", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .json(&serde_json::json!({ "branch": branch, "create": create, "placement": placement }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: what the Git panel's ship button would do now (commit, push, PR, pull).
+#[tauri::command]
+pub(crate) async fn agent_git_ship_state(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .get(format!("{}/git/ship", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: a PR card's live title and state (`GET /pr-status`). The sidecar
+/// only hands GitHub PR links to `gh`.
+#[tauri::command]
+pub(crate) async fn agent_pr_status(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    url: String,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .get(format!("{}/pr-status", sidecar_base(port)))
+        .query(&[("url", url.as_str())])
+        .header("x-ez-session", &ez_sid)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: an AI commit message for the working tree's changes (a plain
+/// fallback when the model can't write one).
+#[tauri::command]
+pub(crate) async fn agent_git_ship_message(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .post(format!("{}/git/ship/message", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: run the ship action the user confirmed. Git's own output comes back
+/// in the body (`ok: false`) so the modal can show it.
+#[tauri::command]
+pub(crate) async fn agent_git_ship(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    kind: String,
+    message: String,
+    new_branch: bool,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .post(format!("{}/git/ship", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .json(&serde_json::json!({ "kind": kind, "message": message, "newBranch": new_branch }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: the window's Feature map (`GET /feature-map`): the project's features, each with
+/// what's wrong and the requests that fix it.
+#[tauri::command]
+pub(crate) async fn agent_feature_map(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .get(format!("{}/feature-map", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: note that one of the Feature map's actions was sent to the agent.
+#[tauri::command]
+pub(crate) async fn agent_feature_map_act(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    feature_id: String,
+    action_id: String,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .post(format!("{}/feature-map/act", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .json(&serde_json::json!({ "featureId": feature_id, "actionId": action_id }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// The sidecar route for a Fix all control (`pause`, `resume`, `stop`); None for anything else.
+pub(crate) fn fix_all_control_path(action: &str) -> Option<&'static str> {
+    match action {
+        "pause" => Some("/feature-map/fix-all/pause"),
+        "resume" => Some("/feature-map/fix-all/resume"),
+        "stop" => Some("/feature-map/fix-all/stop"),
+        _ => None,
+    }
+}
+
+/// The body a Fix all control sends: only resume carries `confirmRestructure`.
+pub(crate) fn fix_all_control_body(
+    action: &str,
+    confirm_restructure: Option<bool>,
+) -> serde_json::Value {
+    match (action, confirm_restructure) {
+        ("resume", Some(confirm)) => serde_json::json!({ "confirmRestructure": confirm }),
+        _ => serde_json::json!({}),
+    }
+}
+
+async fn sidecar_post_fix_all(
+    webview: &WebviewWindow,
+    client: &reqwest::Client,
+    path: &str,
+    body: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(webview).ok_or("session not ready")?;
+    let res = client
+        .post(format!("{}{}", sidecar_base(port), path))
+        .header("x-ez-session", &ez_sid)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: the Feature map's Fix all run (`GET /feature-map/fix-all`), or what one would do.
+#[tauri::command]
+pub(crate) async fn agent_fix_all_state(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    sidecar_get_json(&webview, &client, "/feature-map/fix-all").await
+}
+
+/// Proxy: start Fix all. A refused start comes back as Err with the reason.
+#[tauri::command]
+pub(crate) async fn agent_fix_all_start(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    sidecar_post_fix_all(
+        &webview,
+        &client,
+        "/feature-map/fix-all/start",
+        serde_json::json!({}),
+    )
+    .await
+}
+
+/// Proxy: pause, resume (optionally past the restructure pause) or stop the Fix all run.
+#[tauri::command]
+pub(crate) async fn agent_fix_all_control(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    action: String,
+    confirm_restructure: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let path = fix_all_control_path(&action).ok_or("unknown Fix all action")?;
+    let body = fix_all_control_body(&action, confirm_restructure);
+    sidecar_post_fix_all(&webview, &client, path, body).await
+}
+
 /// Proxy: the project health checklist (`.ez-checklist.json` joined with the
 /// built-in items and their current status). A corrupt record surfaces as Err.
 #[tauri::command]
@@ -798,13 +1094,16 @@ pub(crate) async fn agent_delete_task(
 }
 
 /// Proxy: accept the pending plan — bakes its `## Steps` into the system prompt
-/// so the agent emits `[DONE:n]` progress markers while implementing. Call
-/// before sending the "implement it now" prompt.
+/// so the agent emits `[DONE:n]` progress markers while implementing — then,
+/// with `implement` (`{ text, meta }`), send the "implement it now" prompt to
+/// the SAME session. Both go to the session the window had when Accept was
+/// clicked: a separate prompt call after a tab switch reached the new one.
 #[tauri::command]
 pub(crate) async fn agent_accept_plan(
     webview: WebviewWindow,
     client: State<'_, reqwest::Client>,
     plan_path: Option<String>,
+    implement: Option<serde_json::Value>,
 ) -> Result<(), String> {
     let port = port_for(&webview).ok_or("daemon not ready")?;
     let ez_sid = session_for(&webview).ok_or("session not ready")?;
@@ -819,11 +1118,36 @@ pub(crate) async fn agent_accept_plan(
     // can't be activated) must reach the webview; swallowing it made the app
     // send "implement it now" into the planning session as if it had worked.
     let status = res.status();
-    if status.is_success() {
-        return Ok(());
+    if !status.is_success() {
+        let body = res.text().await.unwrap_or_default();
+        return Err(accept_plan_error(status, &body));
     }
-    let body = res.text().await.unwrap_or_default();
-    Err(accept_plan_error(status, &body))
+    let Some(implement) = implement else {
+        return Ok(());
+    };
+    let res = client
+        .post(format!("{}/prompt", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .json(&serde_json::json!({
+            "text": implement.get("text").cloned().unwrap_or(serde_json::Value::Null),
+            "attachments": [],
+            "meta": implement.get("meta").cloned().unwrap_or(serde_json::Value::Null),
+        }))
+        .send()
+        .await
+        .map_err(|e| implement_error(&e.to_string()))?;
+    let status = res.status();
+    let body = if status.is_success() {
+        None
+    } else {
+        res.json::<serde_json::Value>().await.ok()
+    };
+    prompt_result(status, body.as_ref()).map_err(|e| implement_error(&e))
+}
+
+/// The plan was accepted but its "implement it now" prompt didn't go through.
+pub(crate) fn implement_error(reason: &str) -> String {
+    format!("The plan was accepted, but GG couldn't start building it: {reason}")
 }
 
 /// Human-readable failure for a refused `/plan/accept`: the sidecar's
@@ -949,6 +1273,45 @@ pub(crate) async fn agent_shell_run(
         .post(format!("{}/shell/run", sidecar_base(port)))
         .header("x-ez-session", &ez_sid)
         .json(&serde_json::json!({ "id": id, "command": command, "confirmed": confirmed }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: "Add folder" from the More panel. Returns `{ root, additionalRoots }`;
+/// a folder that can't be added comes back as the sidecar's error message.
+#[tauri::command]
+pub(crate) async fn agent_add_dir(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    path: String,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .post(format!("{}/workspace/add-dir", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .json(&serde_json::json!({ "path": path }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: "Remove folder" from the More panel. Returns `{ root, additionalRoots }`.
+#[tauri::command]
+pub(crate) async fn agent_remove_dir(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    path: String,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .post(format!("{}/workspace/remove-dir", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .json(&serde_json::json!({ "path": path }))
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -1188,6 +1551,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fix_all_controls_map_to_their_routes_only() {
+        assert_eq!(
+            fix_all_control_path("pause"),
+            Some("/feature-map/fix-all/pause")
+        );
+        assert_eq!(
+            fix_all_control_path("resume"),
+            Some("/feature-map/fix-all/resume")
+        );
+        assert_eq!(
+            fix_all_control_path("stop"),
+            Some("/feature-map/fix-all/stop")
+        );
+        assert_eq!(fix_all_control_path("start"), None);
+        assert_eq!(fix_all_control_path("../cancel"), None);
+        assert_eq!(
+            fix_all_control_body("resume", Some(true)),
+            serde_json::json!({ "confirmRestructure": true })
+        );
+        assert_eq!(
+            fix_all_control_body("pause", Some(true)),
+            serde_json::json!({})
+        );
+        assert_eq!(fix_all_control_body("resume", None), serde_json::json!({}));
+    }
+
+    #[test]
     fn prompt_result_rejects_refused_prompts() {
         assert_eq!(prompt_result(reqwest::StatusCode::ACCEPTED, None), Ok(()));
         let too_large = serde_json::json!({ "error": "request body too large" });
@@ -1225,6 +1615,14 @@ mod tests {
         assert!(error.contains("cancel_failed"));
         assert!(error.contains("runState"));
         assert!(error.contains("running"));
+    }
+
+    #[test]
+    fn implement_error_says_the_plan_was_accepted() {
+        assert_eq!(
+            implement_error("run_cancelling"),
+            "The plan was accepted, but GG couldn't start building it: run_cancelling"
+        );
     }
 
     #[test]

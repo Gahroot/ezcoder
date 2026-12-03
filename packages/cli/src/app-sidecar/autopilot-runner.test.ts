@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Message } from "@prestyj/ai";
 import { createAutopilotRunner, type AutopilotRunnerContext } from "./autopilot-runner.js";
-import type { AskUserPrompt } from "../core/ask-user.js";
+import type { AskUserPrompt } from "@prestyj/engine/internal/core/ask-user.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
-import { loadTasksSync, saveTasksSync, type TaskListItem } from "../core/task-store.js";
+import {
+  loadTasksSync,
+  saveTasksSync,
+  type TaskListItem,
+} from "@prestyj/engine/internal/core/task-store.js";
 
 const prompt: AskUserPrompt = {
   id: "ask-1",

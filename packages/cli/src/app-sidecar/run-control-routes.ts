@@ -1,14 +1,20 @@
 import type http from "node:http";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import { findProbedModel, localModelShortName, parseLocalModelId } from "@prestyj/core";
-import { getModel, getAllModels } from "../core/model-registry.js";
 import {
+  findProbedModel,
+  getAuthStorageKeys,
+  localModelShortName,
+  parseLocalModelId,
+  requiredKeyLabel,
+  getModel,
+  getAllModels,
   getNextThinkingLevel,
   getSupportedThinkingLevels,
   isThinkingLevelSupported,
-} from "../core/thinking-level.js";
-import { log } from "../core/logger.js";
-import { openCodeCatalogs } from "../core/opencode-catalog-store.js";
+  log,
+} from "@prestyj/core";
+import { openCodeCatalogs } from "@prestyj/engine/internal/core/opencode-catalog-store.js";
+import { setGoalStopped } from "@prestyj/engine/internal/core/goals-store.js";
 import { readBody, json } from "./http.js";
 import {
   ALL_PROVIDERS,
@@ -18,6 +24,33 @@ import {
   persistThinkingLevel,
 } from "./app-settings.js";
 import type { SessionRouteContext } from "./route-context.js";
+
+/**
+ * Why each model can't run on what the user connected, so the picker can say
+ * so instead of letting the request fail: a model that needs a particular key
+ * (Kimi Code plan, MiMo API Credits). Upstream also checks the ChatGPT plan's
+ * model list here; EZ Coder's OpenAI sign-in goes through the Codex route, so
+ * that check is left out.
+ */
+async function unavailableReasons(
+  ctx: SessionRouteContext,
+  loggedIn: Provider[],
+): Promise<(modelId: string, provider: Provider) => string | undefined> {
+  const keyed = new Map<string, boolean>();
+  const hasAnyKey = async (keys: string[]): Promise<boolean> => {
+    const id = keys.join(",");
+    if (!keyed.has(id)) keyed.set(id, (await ctx.auth.pickStorageKey(keys)) !== undefined);
+    return keyed.get(id)!;
+  };
+  const reasons = new Map<string, string>();
+  for (const m of getAllModels()) {
+    if (!loggedIn.includes(m.provider)) continue;
+    const keys = getAuthStorageKeys(m.provider, m.id);
+    const needs = requiredKeyLabel(m.provider, keys);
+    if (needs && !(await hasAnyKey(keys))) reasons.set(m.id, needs);
+  }
+  return (modelId) => reasons.get(modelId);
+}
 
 /**
  * What a POST /thinking asks for. An empty body cycles to the next level (the
@@ -77,16 +110,20 @@ export function handleRunControlRoutes(
       // a clean multi-column list of model ids. Local models come from the
       // runtime registry (populated by the background scan) and are always
       // listed: their "login" is the endpoint answering a probe.
+      const unavailable = await unavailableReasons(ctx, loggedIn);
       const models = getAllModels()
         .filter((m) => m.provider === "local" || loggedIn.includes(m.provider))
         .map((m) => {
           if (m.provider !== "local") {
+            const reason = unavailable(m.id, m.provider);
             // `billing` flags models that change what the user pays (fast modes).
             return {
               id: m.id,
               name: m.name,
               provider: m.provider,
               ...(m.billing ? { billing: m.billing } : {}),
+              // Listed, but can't run on what's connected; the picker says why.
+              ...(reason ? { unavailable: reason } : {}),
             };
           }
           const probed = findProbedModel(ctx.localProbes, m.id);
@@ -330,7 +367,7 @@ export function handleRunControlRoutes(
     return true;
   }
 
-  // Import a Claude Code / Codex / Cursor transcript into a resumable GG
+  // Import a Claude Code / Codex / Cursor transcript into a resumable EZ
   // Coder session. The importer never throws — it returns a typed failure so
   // the app can show the reason verbatim.
   if (method === "POST" && url === "/import-transcript") {
@@ -419,6 +456,7 @@ export function handleRunControlRoutes(
       // ownership invokes the full abort hook exactly once through lifecycle.
       ctx.taskRunAll = false;
       ctx.autopilotCancelled = true;
+      ctx.stopFixAll();
       if (!ctx.runLifecycle.running) {
         ctx.nolanAutoAbort.abort();
         ctx.nolanAutoAbort = new AbortController();
@@ -452,6 +490,21 @@ export function handleRunControlRoutes(
         drained,
       });
       if (result.status === "cancelled") void ctx.trophies.count("cancels", ctx.sessionId);
+      // A goal the user stopped stays stopped: reopening it mustn't rerun
+      // the turn they cancelled as if the app had crashed mid-work.
+      const goal = ctx.goal;
+      if (result.status === "cancelled" && goal) {
+        void setGoalStopped(goal.dir, true, new Date())
+          .then((updated) => {
+            if (updated && ctx.goal?.dir === goal.dir)
+              ctx.goal = { dir: goal.dir, record: updated };
+          })
+          .catch((err: unknown) =>
+            log("WARN", "app-sidecar", "marking the goal stopped failed", {
+              message: err instanceof Error ? err.message : String(err),
+            }),
+          );
+      }
     })().catch((error) => {
       ctx.broadcast("cancel_failed", { error: "cancel_failed", runState: ctx.runLifecycle.state });
       json(res, 500, {
@@ -477,7 +530,10 @@ export function handleRunControlRoutes(
         ctx.deactivateApprovedPlan();
         ctx.injectedAutopilotPrompts = [];
         ctx.clearPendingPlan();
-        ctx.broadcast("session_reset", {});
+        // The new file comes along, so the sidebar matches this window to it at once.
+        ctx.broadcast("session_reset", {
+          sessionPath: ctx.session.getState().sessionPath || undefined,
+        });
         // The new conversation's file, so a daemon restart reopens it.
         json(res, 200, { ok: true, sessionPath: ctx.session.getState().sessionPath ?? null });
         void ctx.trophies.count("newSessions", ctx.sessionId);
@@ -533,7 +589,14 @@ export function handleRunControlRoutes(
         await ctx.session.newSession(true);
         ctx.injectedAutopilotPrompts = [];
         const planTotal = await ctx.activateApprovedPlan(planPath);
-        ctx.broadcast("session_reset", { planTotal });
+        // The build continues the planning conversation, so it keeps its title.
+        // Its new file comes along too: without it the sidebar listed the
+        // conversation twice until the run's end brought the file.
+        ctx.broadcast("session_reset", {
+          planTotal,
+          sessionTitle: ctx.session.getSessionPreview() || undefined,
+          sessionPath: ctx.session.getState().sessionPath || undefined,
+        });
         ctx.broadcast("plan_progress", ctx.planProgressPayload());
         json(res, 200, { ok: true, planTotal });
         void ctx.trophies.count("plansApproved", ctx.sessionId);

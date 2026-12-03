@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import type { Provider } from "@prestyj/ai";
-import { getModel, MODELS } from "../../core/model-registry.js";
+import { getModel, MODELS } from "@prestyj/core";
 import { useTheme } from "../theme/theme.js";
 import { SlashStyledSelectList } from "./SlashStyledSelectList.js";
 

@@ -1,6 +1,9 @@
 import type http from "node:http";
 import { describe, expect, it } from "vitest";
-import { ProcessTableCache, type ProcessRow } from "../core/session-resources.js";
+import {
+  ProcessTableCache,
+  type ProcessRow,
+} from "@prestyj/engine/internal/core/session-resources.js";
 import {
   buildResources,
   handleResourceRoutes,

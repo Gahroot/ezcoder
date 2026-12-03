@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { AgentTool } from "@prestyj/agent";
 import type { Message, Provider, ThinkingLevel } from "@prestyj/ai";
-import type { LanguageId } from "../../core/language-detector.js";
+import type { LanguageId } from "@prestyj/engine/internal/core/language-detector.js";
 import { useModeState } from "./useModeState.js";
 
 const spawnTool: AgentTool = {

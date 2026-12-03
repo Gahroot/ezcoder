@@ -4,25 +4,26 @@ import {
   NotLoggedInError,
   XIAOMI_CREDITS_KEY,
   dualAuthProvider,
+  loginAnthropic,
+  loginOpenAI,
+  loginGemini,
+  loginKimi,
+  loginXai,
+  AUTH_PROVIDERS,
+  type AuthMethod,
+  log,
 } from "@prestyj/core";
-import { loginAnthropic } from "../core/oauth/anthropic.js";
-import { loginOpenAI } from "../core/oauth/openai.js";
-import { loginGemini } from "../core/oauth/gemini.js";
-import { loginKimi } from "../core/oauth/kimi.js";
-import { loginXai } from "../core/oauth/xai.js";
-import type { OAuthCredentials, OAuthLoginCallbacks } from "../core/oauth/types.js";
-import { AUTH_PROVIDERS, type AuthMethod } from "../core/auth-providers.js";
+import type { OAuthCredentials, OAuthLoginCallbacks } from "@prestyj/core";
 import type { ElicitResult } from "@modelcontextprotocol/client";
-import type { AskUserResult } from "../core/ask-user.js";
+import type { AskUserResult } from "@prestyj/engine/internal/core/ask-user.js";
 import { readBody, json } from "./http.js";
 import { desktopGuidance } from "./desktop-guidance.js";
-import { log } from "../core/logger.js";
 import {
   CatalogSyncError,
   openRouterCatalogStatus,
   resetOpenRouterCatalog,
   syncOpenRouterCatalog,
-} from "../core/openrouter-catalog-store.js";
+} from "@prestyj/engine/internal/core/openrouter-catalog-store.js";
 import type { SessionRouteContext } from "./route-context.js";
 
 export interface OAuthAttempt {

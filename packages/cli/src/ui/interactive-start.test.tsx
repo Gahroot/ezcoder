@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, type AppProps } from "./App.js";
-import { SessionManager } from "../core/session-manager.js";
+import { SessionManager } from "@prestyj/engine/internal/core/session-manager.js";
 import { ScreenRecorder, makeRecordingStdout } from "./testing/screen-recorder.js";
 import { TerminalSizeProvider } from "./hooks/useTerminalSize.js";
 import { createTerminalHistoryPrinter } from "./terminal-history.js";

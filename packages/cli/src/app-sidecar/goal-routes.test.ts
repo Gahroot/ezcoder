@@ -4,10 +4,15 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import type http from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createGoal, goalsRoot, markGoalStarted, readGoal } from "../core/goals-store.js";
-import { RunClaim } from "../core/run-claim.js";
-import { goalRunMarkerPath } from "../core/goal-run-marker.js";
-import { upsertGoalRun, type GoalRun } from "../core/goal-store.js";
+import {
+  createGoal,
+  goalsRoot,
+  markGoalStarted,
+  readGoal,
+} from "@prestyj/engine/internal/core/goals-store.js";
+import { RunClaim } from "@prestyj/engine/internal/core/run-claim.js";
+import { goalRunMarkerPath } from "@prestyj/engine/internal/core/goal-run-marker.js";
+import { upsertGoalRun, type GoalRun } from "@prestyj/engine/internal/core/goal-store.js";
 import {
   goalListStatus,
   handleGoalRoutes,
@@ -16,7 +21,7 @@ import {
 } from "./goal-routes.js";
 
 const refreshHostedGoal = vi.hoisted(() => vi.fn());
-vi.mock("../core/goal-fleet.js", () => ({ refreshHostedGoal }));
+vi.mock("@prestyj/engine/internal/core/goal-fleet.js", () => ({ refreshHostedGoal }));
 import type { SessionRouteContext } from "./route-context.js";
 
 interface Reply {

@@ -10,7 +10,7 @@ import {
   summarizeGoalCountsFromRuns,
   type GoalRun,
   type GoalRunStatus,
-} from "../../core/goal-store.js";
+} from "@prestyj/engine/internal/core/goal-store.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { buildGoalFinalSummarySections } from "../goal-summary.js";
 import { Markdown } from "./Markdown.js";

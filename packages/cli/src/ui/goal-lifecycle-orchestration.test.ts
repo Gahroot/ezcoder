@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { GoalRun, GoalTask } from "../core/goal-store.js";
-import { canCompleteGoalRun, decideGoalNextAction } from "../core/goal-controller.js";
+import type { GoalRun, GoalTask } from "@prestyj/engine/internal/core/goal-store.js";
+import {
+  canCompleteGoalRun,
+  decideGoalNextAction,
+} from "@prestyj/engine/internal/core/goal-controller.js";
 import {
   completedItemsWithDurableGoalTerminalProgress,
   formatGoalTerminalProgress,
