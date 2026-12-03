@@ -1,6 +1,6 @@
 {
   "name": "@prestyj/core",
-  "version": "5.97.0",
+  "version": "7.6.0",
   "type": "module",
   "description": "Model registry, sign-in and stored credentials, and local model discovery for apps built on @prestyj/ai. No UI, no agent loop.",
   "author": "Nolan Grout",
@@ -14,7 +14,7 @@
   ],
   "license": "AGPL-3.0-only",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "repository": {
     "type": "git",
@@ -27,16 +27,19 @@
   },
   "exports": {
     ".": {
+      "@kenkaiiii/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
     "./models": {
+      "@kenkaiiii/source": "./src/model-registry.ts",
       "types": "./dist/model-registry.d.ts",
       "import": "./dist/model-registry.js",
       "require": "./dist/model-registry.cjs"
     },
     "./paths": {
+      "@kenkaiiii/source": "./src/paths.ts",
       "types": "./dist/paths.d.ts",
       "import": "./dist/paths.js",
       "require": "./dist/paths.cjs"
@@ -57,12 +60,8 @@
   "dependencies": {
     "@prestyj/ai": "workspace:*"
   },
-  "optionalDependencies": {
-    "@huggingface/transformers": "4.2.0",
-    "ogg-opus-decoder": "^1.7.5"
-  },
   "devDependencies": {
-    "@types/node": "^25.6.0",
+    "@types/node": "^26.6.6",
     "typescript": "^6.0.3",
     "vitest": "^4.1.4"
   },

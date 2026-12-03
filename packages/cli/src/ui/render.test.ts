@@ -5,7 +5,7 @@ import {
   type RuntimeState,
   type SessionStore,
 } from "./render.js";
-import type { SubAgentManager } from "../core/subagent-manager.js";
+import type { SubAgentManager } from "@prestyj/engine/internal/core/subagent-manager.js";
 
 describe("getResetClearMode", () => {
   it("uses a full screen redraw for terminal resize remounts", () => {
@@ -45,11 +45,11 @@ describe("RenderAppConfig async orchestration plumbing", () => {
 
     config.onRuntimeStateChange({
       provider: "openai",
-      model: "gpt-6.1-sol",
+      model: "gpt-6.2-sol",
       thinking: "ultra",
     });
 
     expect(config.subAgentManager).toBe(manager);
-    expect(updates).toEqual([{ provider: "openai", model: "gpt-6.1-sol", thinking: "ultra" }]);
+    expect(updates).toEqual([{ provider: "openai", model: "gpt-6.2-sol", thinking: "ultra" }]);
   });
 });

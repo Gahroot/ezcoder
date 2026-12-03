@@ -8,6 +8,8 @@
 
     /* Bundler mode */
     "moduleResolution": "bundler",
+    // Workspace packages resolve to their src/ (see each package.json "exports").
+    "customConditions": ["@kenkaiiii/source"],
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
@@ -20,6 +22,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"],
+  "include": ["src", "live-preview"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

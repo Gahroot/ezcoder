@@ -2,8 +2,8 @@ import React, { useState, useEffect } from "react";
 import { Box, Text, useInput } from "ink";
 import { useTheme } from "../theme/theme.js";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
-import { discoverSkills, type Skill } from "../../core/skills.js";
-import { getAppPaths } from "../../config.js";
+import { discoverSkills, type Skill } from "@prestyj/engine/internal/core/skills.js";
+import { getAppPaths } from "@prestyj/engine/internal/config.js";
 
 // ── Banner ───────────────────────────────────────────────
 
@@ -186,6 +186,8 @@ export function SkillsOverlay({ cwd, onClose }: SkillsOverlayProps) {
             <Text color={theme.primary}>.md</Text>
             {" files to "}
             <Text color={theme.primary}>.ezcoder/skills/</Text>
+            {" or "}
+            <Text color={theme.primary}>.agents/skills/</Text>
           </Text>
           <Text color={theme.textDim}>
             {"  "}

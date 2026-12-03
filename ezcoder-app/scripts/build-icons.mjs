@@ -12,7 +12,7 @@
 //   icon-source.svg, icon-source.png             the 1024px master
 //
 // The .icns step uses macOS `iconutil`; elsewhere it is skipped with a note.
-// Rasterising uses sharp, resolved from packages/cli like installer/build-art.mjs.
+// Rasterising uses sharp, resolved from packages/engine like installer/build-art.mjs.
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
-const require = createRequire(join(app, "..", "packages", "cli", "package.json"));
+const require = createRequire(join(app, "..", "packages", "@prestyj/engine", "package.json"));
 const sharp = require("sharp");
 
 /**

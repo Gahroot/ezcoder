@@ -22,13 +22,16 @@
   <a href="https://www.npmjs.com/package/@prestyj/cli"><img src="https://img.shields.io/npm/v/@prestyj/cli?style=for-the-badge&label=CLI&color=blue" alt="ezcoder npm version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg?style=for-the-badge" alt="AGPL-3.0 License"></a>
   <a href="https://prestyj.com"><img src="https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="YouTube"></a>
-  <a href="https://www.skool.com/raid"><img src="https://img.shields.io/badge/Skool-Free%20community-b0b6ff?style=for-the-badge" alt="Free Skool community"></a>
+  <a href="https://www.skool.com/kenkai"><img src="https://img.shields.io/badge/Skool-Raid%2B-b0b6ff?style=for-the-badge" alt="Raid+ on Skool"></a>
+  <a href="https://www.kenkais.com"><img src="https://img.shields.io/badge/Website-kenkais.com-b0b6ff?style=for-the-badge" alt="kenkais.com"></a>
 </p>
 
 EZ Coder is a desktop coding agent that gets more out of the AI subscription you already pay for.
 
 > [!TIP]
-> **Want the step-by-step guide?** The full EZ Coder setup, a free 7-day build challenge and 20+ more projects are in my free community: **[skool.com/raid](https://www.skool.com/raid)**
+> **Want the step-by-step guide?**
+> - **Raid+:** land your first paying client in 90 days or your money back, plus private tools you won't find anywhere else: [skool.com/kenkai](https://www.skool.com/kenkai)
+> - **Want it built for you?** [work.kenkais.com](https://work.kenkais.com/)
 
 > ⭐ **If EZ Coder saves you time or money, give it a star.** It's the main way other developers find it.
 
@@ -100,7 +103,9 @@ Want the engine without the desktop app? Use the same packages in your own apps.
 - [**@prestyj/ai**](packages/ai/README.md): Connect to AI providers and stream responses.
 - [**@prestyj/agent**](packages/agent/README.md): Build agents that use your tools and work through tasks.
 - [**@prestyj/core**](packages/core/README.md): Model selection, authentication, and local model discovery.
-- [**@prestyj/cli**](packages/cli/README.md): The coding agent, sessions, and tools behind the app and CLI.
+- [**@prestyj/engine**](packages/engine/README.md): The coding agent, sessions, and tools behind the app and CLI.
+- [**@prestyj/protocol**](packages/protocol/README.md): Types for the app's HTTP contract with the engine.
+- [**@prestyj/cli**](packages/cli/README.md): The command-line app.
 
 For your own agent, start here:
 
@@ -116,11 +121,9 @@ Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIB
 
 ## Learn with me
 
-New to building with AI? Start in **[RAID](https://www.skool.com/raid)**, my free community:
+Want to make money with AI? **[Raid+](https://www.skool.com/kenkai)**: land your first paying client in 90 days or your money back, plus private tools you won't find anywhere else.
 
-- Step-by-step setup for EZ Coder (Mac and Windows)
-- A free 7-day challenge: build your first app, one short lesson a day
-- 20+ more projects you can build yourself
+Want it built for you? **[work.kenkais.com](https://work.kenkais.com/)**
 
 ## Star history
 

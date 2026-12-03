@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { evaluateLoopBreak, ToolCallProgressTracker } from "../../core/loop-breaker.js";
+import {
+  evaluateLoopBreak,
+  ToolCallProgressTracker,
+} from "@prestyj/engine/internal/core/loop-breaker.js";
 import { shouldRetainThinkingDelta, type AgentLoopOptions } from "./useAgentLoop.js";
 import type { Message } from "@prestyj/ai";
 import type { TransformContextOptions } from "@prestyj/agent";

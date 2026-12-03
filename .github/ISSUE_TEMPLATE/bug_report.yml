@@ -30,7 +30,7 @@ body:
       options:
         - Desktop app
         - CLI (ezcoder)
-        - npm package (@prestyj/ai, @prestyj/agent, @prestyj/core, ezcoder)
+        - npm package (@prestyj/ai, @prestyj/agent, @prestyj/core, @prestyj/engine, @prestyj/protocol, ezcoder)
     validations:
       required: true
   - type: input

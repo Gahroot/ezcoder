@@ -1,4 +1,4 @@
-import type { LanguageId } from "../core/language-detector.js";
+import type { LanguageId } from "@prestyj/engine/internal/core/language-detector.js";
 import type { TerminalHistoryContext } from "./terminal-history.js";
 import { BLACK_CIRCLE } from "./constants/figures.js";
 import {
@@ -110,21 +110,6 @@ export function renderCompacted(
     ],
     context.theme.warning,
   );
-}
-
-export function renderPlanEvent(
-  event: "approved" | "rejected" | "dismissed",
-  detail: string | undefined,
-  context: TerminalHistoryContext,
-): string {
-  const labels = {
-    approved: "Plan approved",
-    rejected: "Plan rejected",
-    dismissed: "Plan dismissed",
-  } satisfies Record<typeof event, string>;
-  const lines = [color(context.theme.commandColor, ` ○ ${labels[event]}`, true)];
-  if (detail) lines[0] += dim(context, ` — "${detail}"`);
-  return block(lines);
 }
 
 export function renderStepDone(

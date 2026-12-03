@@ -5,7 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findMotionBundle } from "../core/skills.js";
+import { removeWhenReleased } from "@prestyj/engine/internal/core/lsp/test-support.js";
+import { findMotionBundle } from "./motion-bundle.js";
+import { missingSystemTools } from "@prestyj/engine/internal/test-support/system-tools.js";
 
 const run = promisify(execFile);
 let tmp = "";
@@ -17,7 +19,8 @@ beforeEach(async () => {
   helper = path.join(bundle.root, "bin", "review-frames.mjs");
 });
 afterEach(async () => {
-  await fs.rm(tmp, { recursive: true, force: true });
+  // Windows keeps the video locked until an ffmpeg the helper started has exited.
+  await removeWhenReleased(tmp, { attempts: 200 });
 });
 async function clip(): Promise<string> {
   const video = path.join(tmp, "clip.mp4");
@@ -48,13 +51,17 @@ async function extract(
 ): Promise<string> {
   const config = path.join(tmp, `windows-${out.replace(/\W/g, "")}.json`);
   await fs.writeFile(config, JSON.stringify(windows));
+  // Above what the helper needs on a loaded Windows runner (30s was hit); it caps itself at 180s.
   const result = await run(process.execPath, [helper, video, path.join(tmp, out), config], {
-    timeout: 30_000,
+    timeout: 120_000,
     signal,
   });
   return result.stdout;
 }
-describe("review-frames real media evidence", () => {
+const noMedia = missingSystemTools("motion-review-frames.test.ts", "ffmpeg", "ffprobe");
+
+// Covers the inner ffmpeg/extract budgets; loaded Windows runners run these 4x slower.
+describe.skipIf(noMedia)("review-frames real media evidence", { timeout: 180_000 }, () => {
   it("extracts the actual early red and late blue pixels at labeled times", async () => {
     const video = path.join(tmp, "colors.mp4");
     await run(
@@ -114,7 +121,7 @@ describe("review-frames real media evidence", () => {
       expect(result.stdout[channel]).toBeGreaterThan(230);
       expect(result.stdout[channel === 0 ? 2 : 0]).toBeLessThan(20);
     }
-  }, 30_000);
+  });
   it("binds consecutive action, overview and phone images to the rendered video", async () => {
     const video = await clip();
     await extract(video, [{ label: "handoff", start: 0.5, end: 1 }]);
@@ -141,7 +148,7 @@ describe("review-frames real media evidence", () => {
       expect(page.height).toBeLessThanOrEqual(1600);
       expect((await fs.stat(path.join(tmp, "evidence", page.file))).size).toBeGreaterThan(100);
     }
-  }, 30_000);
+  });
   it("covers every supplied window instead of silently truncating a page", async () => {
     await extract(await clip(), [
       { label: "first", start: 0, end: 0.3 },
@@ -155,7 +162,7 @@ describe("review-frames real media evidence", () => {
         .filter((p: { kind: string }) => p.kind === "action")
         .map((p: { label: string }) => p.label),
     ).toEqual(["first", "last"]);
-  }, 30_000);
+  });
   it("rejects overwrite and output escape", async () => {
     const video = await clip();
     await fs.mkdir(path.join(tmp, "existing"));

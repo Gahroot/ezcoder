@@ -56,6 +56,11 @@ export const PREEMPT_GRACE_MS = 500;
 /** Result text for a tool call cut short by a mid-run steering message. */
 export const STEER_INTERRUPTED_TEXT = "Interrupted: the user sent a new message.";
 
+/** True for a tool result the user's steering message cut short (with or without partial output). */
+export function isSteerInterrupted(result: string): boolean {
+  return result.startsWith(STEER_INTERRUPTED_TEXT);
+}
+
 /**
  * Atomic file mutators are never preempted: they finish so a write is never
  * left half-applied. Tools can override via `interruptible`.
@@ -385,10 +390,6 @@ export function classifyOverload(
     return "provider_error";
   }
   return null;
-}
-
-export function isOverloaded(err: unknown): boolean {
-  return classifyOverload(err) !== null;
 }
 
 /**
@@ -1302,6 +1303,9 @@ export async function* agentLoop(
             yield {
               type: "toolcall_delta" as const,
               chars: chunkChars,
+              toolCallId: event.id,
+              name: event.name,
+              argsDelta: event.argsJson ?? "",
             };
           }
           lastYieldEndTime = Date.now();

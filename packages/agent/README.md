@@ -20,7 +20,7 @@ It's the loop that runs [EZ Coder](https://github.com/Gahroot/ezcoder), a deskto
 npm install @prestyj/agent @prestyj/ai zod
 ```
 
-Needs Node.js 22 or newer. Ships ESM and CommonJS builds with TypeScript types.
+Needs Node.js 24 or newer. Ships ESM and CommonJS builds with TypeScript types.
 
 ## Quick start
 
@@ -128,12 +128,13 @@ The full list is the `AgentOptions` type.
 
 ## The EZCoder Framework
 
-| Package                                                                | What it does                                                      |
-| ---------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| [@prestyj/ai](https://www.npmjs.com/package/@prestyj/ai)     | One streaming API for every provider                              |
-| **@prestyj/agent**                                                | The agent loop (this package)                                     |
-| [@prestyj/core](https://www.npmjs.com/package/@prestyj/core) | Model list, sign-in and stored credentials, local model discovery |
-| [@prestyj/cli](https://www.npmjs.com/package/@prestyj/cli) | The EZ Coder coding agent: CLI, tools and sessions                |
+| Package                                                                    | What it does                                                      |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [@prestyj/ai](https://www.npmjs.com/package/@prestyj/ai)         | One streaming API for every provider                              |
+| **@prestyj/agent**                                                    | The agent loop (this package)                                     |
+| [@prestyj/core](https://www.npmjs.com/package/@prestyj/core)     | Model list, sign-in and stored credentials, local model discovery |
+| [@prestyj/engine](https://www.npmjs.com/package/@prestyj/engine) | The coding-agent engine: sessions, tools, skills and MCP          |
+| [@prestyj/cli](https://www.npmjs.com/package/@prestyj/cli)     | The EZ Coder command-line app                                     |
 
 Source, issues and the desktop app: [github.com/Gahroot/ezcoder](https://github.com/Gahroot/ezcoder).
 

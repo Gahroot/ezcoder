@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pruneOnnxRuntimePayloads } from "./prune-native-payloads.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..");
@@ -30,12 +31,17 @@ const sidecarEntry = join(repoRoot, "packages", "cli", "dist", "app-sidecar.js")
 const outDir = join(here, "..", "src-tauri", "sidecar");
 const outFile = join(outDir, "app-sidecar.mjs");
 const nodeModulesOut = join(outDir, "node_modules");
-const bundledSkillsSource = join(repoRoot, "packages", "cli", "assets", "skills");
+const bundledSkillsSource = join(repoRoot, "packages", "@prestyj/engine", "assets", "skills");
 const bundledSkillsOut = join(outDir, "skills");
 // Motion mode's runtime bundle (authored skills + launcher). Kept apart from
 // `skills/` so its skills never enter coder or chat discovery.
 const motionBundleSource = join(repoRoot, "packages", "cli", "assets", "motion");
 const motionBundleOut = join(outDir, "motion");
+// Live preview's overlay (page script + chat frame), served by the sidecar.
+// Built here, not taken from a previous app build, so it is never stale.
+const livePreviewConfig = join(here, "..", "vite.live-preview.config.ts");
+const livePreviewBuilt = join(here, "..", "dist-live-preview");
+const livePreviewOut = join(outDir, "live-preview");
 
 // Packages that must NOT be inlined: native addons, lazily-loaded optional
 // heavy deps, and child-process entry points that esbuild cannot discover.
@@ -48,9 +54,6 @@ const EXTERNAL = [
   "turndown",
   "turndown-plugin-gfm",
   "@mozilla/readability",
-  // The Codex transport loads this package's zstd.wasm by path at runtime.
-  // Keep the package external so the WASM asset survives the sidecar bundle.
-  "@bokuweb/zstd-wasm",
   // LSP servers run as child processes from their real package entry points.
   // The server resolver also needs a physical tsserver.js path. Neither package
   // is imported by the sidecar, so esbuild would otherwise omit both and every
@@ -80,12 +83,22 @@ const RUNTIME_PEERS = {
   "@anthropic-ai/claude-agent-sdk": ["zod"],
 };
 
-// require resolver anchored at the ezcoder package, where these deps live.
-const ezcoderRequire = createRequire(join(repoRoot, "packages", "cli", "package.json"));
+// Externals are declared by @prestyj/engine (the engine's runtime deps) or ezcoder
+// (Motion's hyperframes); resolve each from the package that declares it.
+const ezcoderRoot = join(repoRoot, "packages", "cli");
+const engineRoot = join(repoRoot, "packages", "@prestyj/engine");
+const ezcoderRequire = createRequire(join(ezcoderRoot, "package.json"));
+const engineRequire = createRequire(join(engineRoot, "package.json"));
+const enginePkg = JSON.parse(readFileSync(join(engineRoot, "package.json"), "utf8"));
+const ENGINE_DEPS = new Set([
+  ...Object.keys(enginePkg.dependencies ?? {}),
+  ...Object.keys(enginePkg.optionalDependencies ?? {}),
+]);
 
 // Candidate node_modules roots to scan directly when `require.resolve` is
 // blocked by a package's `exports` map (which often hides ./package.json).
 const NM_ROOTS = [
+  join(repoRoot, "packages", "@prestyj/engine", "node_modules"),
   join(repoRoot, "packages", "cli", "node_modules"),
   join(repoRoot, "packages", "@prestyj/ai", "node_modules"),
   join(repoRoot, "node_modules"),
@@ -214,32 +227,6 @@ function copyPackage(name, fromRequire, fromDir, copied) {
   }
 }
 
-/**
- * Native packages can publish binaries for every supported OS/architecture in
- * one npm tarball. Keep only this build runner's payload: shipping dormant Intel
- * Mach-O files makes an arm64 app look Intel-based to macOS inventory scanners
- * and adds roughly 180 MB of unused files before compression.
- */
-function pruneForeignNativePayloads() {
-  const runtimes = join(nodeModulesOut, "onnxruntime-node", "bin", "napi-v3");
-  if (!existsSync(runtimes)) return;
-
-  const selected = join(runtimes, process.platform, process.arch);
-  if (!existsSync(selected)) {
-    throw new Error(
-      `onnxruntime-node has no native payload for ${process.platform}/${process.arch}`,
-    );
-  }
-
-  const keep = join(outDir, `.ez-onnxruntime-${process.pid}`);
-  cpSync(selected, keep, { recursive: true });
-  rmSync(runtimes, { recursive: true, force: true });
-  mkdirSync(join(runtimes, process.platform), { recursive: true });
-  cpSync(keep, selected, { recursive: true });
-  rmSync(keep, { recursive: true, force: true });
-  console.log(`pruned onnxruntime-node payloads to ${process.platform}/${process.arch}`);
-}
-
 const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
 
 /** Recursive non-symlink walk; visit(absPath, dirent) gets files and dirs. */
@@ -343,6 +330,15 @@ async function main() {
     },
   });
 
+  const { build: viteBuild } = await import("vite");
+  await viteBuild({ configFile: livePreviewConfig, logLevel: "warn" });
+  for (const file of ["page.js", "frame.html"]) {
+    if (!existsSync(join(livePreviewBuilt, file))) {
+      throw new Error(`live preview build missing ${file}: ${livePreviewBuilt}`);
+    }
+  }
+  cpSync(livePreviewBuilt, livePreviewOut, { recursive: true });
+
   await build({
     entryPoints: [sidecarEntry],
     outfile: outFile,
@@ -370,11 +366,13 @@ async function main() {
   });
 
   const copied = new Set();
-  const ezcoderRoot = join(repoRoot, "packages", "cli");
   for (const name of EXTERNAL) {
-    copyPackage(name, ezcoderRequire, ezcoderRoot, copied);
+    if (ENGINE_DEPS.has(name)) copyPackage(name, engineRequire, engineRoot, copied);
+    else copyPackage(name, ezcoderRequire, ezcoderRoot, copied);
   }
-  pruneForeignNativePayloads();
+  for (const abi of pruneOnnxRuntimePayloads(nodeModulesOut)) {
+    console.log(`pruned onnxruntime-node ${abi} payloads to ${process.platform}/${process.arch}`);
+  }
   pruneBrowserOnnxPayloads();
   stripSourceMaps();
   console.log(

@@ -37,7 +37,7 @@ ezcoder login   # pick a provider and sign in
 ezcoder         # start coding in the current folder
 ```
 
-Needs Node.js 22 or newer. Sign-ins are saved in `~/.ezcoder/auth.json`, shared with the desktop app, and refreshed automatically.
+Needs Node.js 24 or newer. Sign-ins are saved in `~/.ezcoder/auth.json`, shared with the desktop app, and refreshed automatically.
 
 ## Providers
 
@@ -46,17 +46,19 @@ Switch any time with `/model`.
 | Provider         | Models                                                                             | Sign-in                                |
 | ---------------- | ---------------------------------------------------------------------------------- | -------------------------------------- |
 | **Anthropic**    | Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5                                  | Claude or API key                      |
-| **OpenAI**       | GPT-6 Astra, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Luna                                | Continue with ChatGPT or API key       |
-| **Gemini**       | Gemini 3.8 Flash, 3.5 Flash Lite, 3.1 Flash Lite, 3.5 Flash, 3.1 Pro (Preview)     | API key (Google AI Studio)             |
+| **OpenAI**       | GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna                                | Continue with ChatGPT or API key       |
+| **Gemini**       | Gemini 4 Hydrogen, 4 Argon, 4 Carbon, 3.8 Flash, 3.6 Flash, 3.5 Flash Lite, 3.1 Flash Lite, 3.5 Flash, 3.1 Pro (Preview)     | API key (Google AI Studio)             |
 | **xAI**          | Grok 4.7                                                                           | API key                                |
 | **Kimi**         | Kimi K3, K2.8 Preview, K2.7 Code, K2.7 Code HighSpeed                              | Kimi Code plan key or Moonshot API key |
-| **Z.AI**         | GLM-5.3, GLM-5.3-Flash                                                             | API key (pay-per-token)                |
+| **Z.AI**         | GLM-5.4 (Coding Plan), GLM-5.3 (API key), GLM-5.3-Flash                                | Coding Plan key or API key             |
 | **MiniMax**      | MiniMax M3.1 Flash, M3                                                             | M Plan key or API key                  |
 | **Xiaomi**       | MiMo-V2.6-Pro, MiMo-V2.6-Flash, MiMo-V2.6-Pro-UltraSpeed                           | Token Plan key or API Credits key      |
 | **DeepSeek**     | DeepSeek V4 Pro, V4.1 Flash                                                        | API key                                |
 | **Sakana**       | Fugu, Fugu Max, Fugu Ultra                                                         | API key                                |
 | **OpenRouter**   | Qwen3.8 Max                                                                        | API key                                |
 | **Hugging Face** | Kimi K2.7 Code, DeepSeek V4.1 Flash, GPT-OSS 120B                                  | API key                                |
+| **OpenCode Go**  | Kimi K3, GLM-5.3, GLM-5.3-Flash and more Go models                                 | OpenCode API key (Go subscription)     |
+| **OpenCode**     | Kimi K3, GLM-5.3, GLM-5.3-Flash and more paid Console models                       | OpenCode API key (pay-per-token)       |
 | **Local**        | Anything on Ollama, LM Studio, llama.cpp, vLLM or another OpenAI-compatible server | None                                   |
 
 Every model above except GLM-5.3, DeepSeek V4 Pro and GPT-OSS 120B accepts images. Paste, drag or type a path to attach images or video. Models that can't watch video get it as a file to inspect with their own tools.
@@ -96,8 +98,6 @@ Built-in workflows:
 | --------------- | ------------------------------------------------------- |
 | `/init`         | Write or update the project's `AGENTS.md` / `CLAUDE.md` |
 | `/setup-commit` | Create a `/commit` command with your project's checks   |
-| `/setup-ci`     | Set up or harden CI for any stack                       |
-| `/compare`      | Compare your code against real-world code               |
 | `/steroids`     | Index real repos similar to this project                |
 | `/expand`       | Suggest new features worth building                     |
 
@@ -107,12 +107,12 @@ The agent always has `read`, `write`, `edit`, `bash`, `grep`, `skill`, `ask_user
 
 - **Files and search:** `find`, `ls`, `source_path` (the source of an installed dependency)
 - **Web:** `web_search`, `web_fetch`, `steroids` (current open-source code similar to yours)
-- **Checking work:** `screenshot` (opens a page in a headless browser), `debug` (Node debugger)
+- **Checking work:** `browser` (tests a page in a real browser: clicks, forms, checks, screenshots, console and network errors), `debug` (Node debugger)
 - **Planning:** `enter_plan` / `exit_plan`, `tasks`
 - **Helpers:** `subagent` for one focused job, or `spawn_agent` to run several in parallel
 - **Extras:** `generate_image`, `checklist`, UI component browsing
 
-`screenshot` needs Playwright: `npx playwright install chromium`. Without it, the tool explains how to install it.
+`browser` uses Playwright's Chromium (`npx playwright install chromium`) or an installed Google Chrome. Without either, the tool explains how to install one.
 
 ## Make it yours
 
@@ -140,14 +140,15 @@ Flags: `--provider`, `--model`, `--thinking <level>` and `--resume <id>`. Run `e
 
 ## Use it as a library
 
-The engine behind the CLI and the desktop app is exported too: `AgentSession`, the built-in tools (`createTools`), sessions, compaction, skills and the system prompt builder. For your own agent, start lower with [`@prestyj/agent`](https://www.npmjs.com/package/@prestyj/agent).
+The engine behind the CLI and the desktop app is its own package, [`@prestyj/engine`](https://www.npmjs.com/package/@prestyj/engine): `AgentSession`, the built-in tools (`createTools`), sessions, compaction, skills, MCP and the system prompt builder. This package only exports the CLI's own entry points (`runPrintMode`, `renderApp`). For your own agent, start lower with [`@prestyj/agent`](https://www.npmjs.com/package/@prestyj/agent).
 
-| Package                                                                  | What it does                                                      |
-| ------------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| [@prestyj/ai](https://www.npmjs.com/package/@prestyj/ai)       | One streaming API for every provider                              |
-| [@prestyj/agent](https://www.npmjs.com/package/@prestyj/agent) | The agent loop: runs tools and feeds results back to the model    |
-| [@prestyj/core](https://www.npmjs.com/package/@prestyj/core)   | Model list, sign-in and stored credentials, local model discovery |
-| **@prestyj/cli**                                                   | The EZ Coder coding agent: CLI, tools and sessions (this package) |
+| Package                                                                    | What it does                                                      |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [@prestyj/ai](https://www.npmjs.com/package/@prestyj/ai)         | One streaming API for every provider                              |
+| [@prestyj/agent](https://www.npmjs.com/package/@prestyj/agent)   | The agent loop: runs tools and feeds results back to the model    |
+| [@prestyj/core](https://www.npmjs.com/package/@prestyj/core)     | Model list, sign-in and stored credentials, local model discovery |
+| [@prestyj/engine](https://www.npmjs.com/package/@prestyj/engine) | The coding-agent engine: sessions, tools, skills and MCP          |
+| **@prestyj/cli**                                                     | The EZ Coder command-line app (this package)                      |
 
 ## Community
 

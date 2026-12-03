@@ -58,6 +58,9 @@ mod process;
 mod settings;
 mod state;
 mod tray;
+mod window_drag;
+mod window_sessions;
+mod window_zoom;
 mod windows;
 
 use commands::agent_admin::*;
@@ -98,6 +101,17 @@ fn install_panic_log_hook() {
     }));
 }
 
+/// The two clients every request to the daemon goes through: the shared one,
+/// bounded by `SIDECAR_REQUEST_TIMEOUT` unless a call site bounds itself
+/// tighter, and the SSE bridge's, which has no total deadline because its
+/// stream is long-lived by design.
+fn daemon_clients(daemon_token: &str) -> (reqwest::Client, EventStreamClient) {
+    (
+        sidecar_http_client(daemon_token, Some(SIDECAR_REQUEST_TIMEOUT)),
+        EventStreamClient(sidecar_http_client(daemon_token, None)),
+    )
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_rustls_provider();
@@ -105,27 +119,16 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     macos_event_guard::install();
 
-    // Per-launch daemon auth token (see `Daemon::token`). The shared reqwest
-    // client attaches it as a default header so all ~60 proxy call sites are
-    // authenticated without per-site changes.
+    // Per-launch daemon auth token (see `Daemon::token`). The clients attach it
+    // as a default header so all ~60 proxy call sites are authenticated without
+    // per-site changes.
     let daemon_token = uuid::Uuid::new_v4().to_string();
-    let mut default_headers = reqwest::header::HeaderMap::new();
-    default_headers.insert(
-        "x-ez-token",
-        reqwest::header::HeaderValue::from_str(&daemon_token)
-            .expect("uuid v4 is valid header ASCII"),
-    );
-    let http_client = reqwest::Client::builder()
-        .default_headers(default_headers)
-        // The daemon is on loopback, so a connect that doesn't land quickly
-        // never will. No overall timeout here: the SSE stream is long-lived.
-        .connect_timeout(std::time::Duration::from_secs(5))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+    let (http_client, event_stream_client) = daemon_clients(&daemon_token);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(
@@ -146,22 +149,27 @@ pub fn run() {
             ..Default::default()
         })
         .manage(Windows::default())
+        .manage(windows::PendingReveals::default())
         .manage(RestoreTargets::default())
         .manage(AppExiting::default())
         .manage(FocusedWindow::default())
+        .manage(window_sessions::WindowSessions::default())
+        .manage(window_zoom::ZoomState::default())
         .manage(MoveDebounce::default())
         .manage(TrayState::default())
         .manage(TrayIntents::default())
         .manage(http_client)
+        .manage(event_stream_client)
         .invoke_handler(tauri::generate_handler![
             daemon::sidecar_port,
             daemon::retry_window_session,
+            commands::update::update_installs_rpm,
+            commands::update::install_rpm_update,
             commands::files::dropped_path_info,
             paths::permissions_status,
             paths::open_permissions_settings,
             commands::files::read_dropped_file_attachment,
             commands::files::open_project_path,
-            commands::files::open_image_data,
             commands::files::read_chat_image,
             commands::files::save_chat_image,
             commands::files::open_url,
@@ -172,10 +180,12 @@ pub fn run() {
             commands::agent::agent_delete_jiwa,
             commands::agent::agent_progress,
             commands::agent::agent_trophies,
-            commands::poll::agent_poll_get,
-            commands::poll::agent_poll_vote,
+            commands::agent::agent_background_sessions,
+            commands::agent::agent_pr_status,
             commands::agent::agent_keep_awake_get,
             commands::agent::agent_keep_awake_set,
+            commands::agent::agent_session_rename,
+            commands::agent::agent_session_trash,
             commands::agent::agent_usage,
             commands::agent::agent_prompt,
             commands::agent::agent_cancel,
@@ -183,6 +193,8 @@ pub fn run() {
             commands::agent::agent_nolan_cancel,
             commands::agent::agent_autopilot_set,
             commands::agent::agent_shell_run,
+            commands::agent::agent_add_dir,
+            commands::agent::agent_remove_dir,
             commands::agent::agent_shell_cancel,
             commands::agent::agent_shell_trust,
             commands::agent::agent_shell_suggestions,
@@ -202,10 +214,21 @@ pub fn run() {
             commands::agent::agent_radio_volume,
             commands::agent::agent_tasks,
             commands::agent::agent_checklist,
+            commands::agent::agent_feature_map,
+            commands::agent::agent_feature_map_act,
+            commands::agent::agent_fix_all_state,
+            commands::agent::agent_fix_all_start,
+            commands::agent::agent_fix_all_control,
             commands::agent::agent_git_overview,
+            commands::agent::agent_git_branches,
+            commands::agent::agent_git_switch_branch,
+            commands::agent::agent_git_ship_state,
+            commands::agent::agent_git_ship_message,
+            commands::agent::agent_git_ship,
+            commands::agent_admin::agent_git_worktrees,
+            commands::agent_admin::agent_git_remove_worktree,
             commands::agent::agent_run_tasks,
             commands::agent::agent_delete_task,
-            commands::agent::agent_cycle_thinking,
             commands::agent::agent_set_thinking,
             commands::agent::agent_prewarm,
             commands::agent::agent_models,
@@ -215,8 +238,10 @@ pub fn run() {
             commands::agent::agent_commands,
             windows::setup_windows,
             windows::new_window,
+            windows::open_session_window,
             windows::open_whatsnew_window,
             windows::reveal_whatsnew_window,
+            windows::reveal_window,
             windows::select_project,
             commands::agent_admin::agent_projects,
             commands::agent_admin::agent_goals,
@@ -229,9 +254,6 @@ pub fn run() {
             commands::agent_admin::agent_set_critter_model,
             commands::agent_admin::agent_sessions,
             commands::agent_admin::agent_files,
-            commands::agent::agent_plugins,
-            commands::agent::agent_install_plugin,
-            commands::agent::agent_remove_plugin,
             commands::agent_admin::agent_set_project_hidden,
             settings::app_settings_get,
             settings::app_settings_save,
@@ -255,6 +277,10 @@ pub fn run() {
             commands::agent_admin::agent_serve_status,
             commands::agent_admin::agent_serve_start,
             commands::agent_admin::agent_serve_stop,
+            commands::live_preview::live_preview_start,
+            commands::live_preview::live_preview_stop,
+            commands::live_preview::live_preview_status,
+            commands::live_preview::live_preview_pages,
             commands::agent_admin::agent_steroids_status,
             commands::agent_admin::agent_steroids_install,
             commands::agent_admin::agent_mcp_list,
@@ -263,10 +289,17 @@ pub fn run() {
             commands::agent_admin::agent_mcp_login,
             windows::focus_window_by_offset,
             windows::arrange_all,
+            window_sessions::report_window_session,
+            window_sessions::list_window_sessions,
+            window_sessions::focus_window,
+            window_sessions::app_focused,
+            window_zoom::zoom_window,
+            window_drag::begin_window_drag,
             settings::window_restore_target,
             tray::window_tray_intent,
             tray::set_update_available,
-            tray::set_remote_active
+            tray::set_remote_active,
+            tray::set_tray_background
         ])
         .setup(|app| {
             // Windows-only: track per-window minimized state so restoring one
@@ -328,8 +361,10 @@ pub fn run() {
                         });
                     }
                 }
-                // Update peers: the closed window is gone from the reading order.
+                // Update peers: the closed window is gone from the reading order
+                // and from every sidebar's live status.
                 broadcast_window_order(app);
+                window_sessions::remove_window_session(app, window.label());
                 // The last workspace window closed: transient windows (the
                 // whatsnew) must not keep the app alive
                 // on their own, so close them and let the normal quit run.
@@ -388,11 +423,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
-            if let RunEvent::ExitRequested { .. } = event {
+            // macOS Cmd+Q ends the loop with `Exit` alone (no `ExitRequested`),
+            // so the quit work runs on whichever arrives first.
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit)
                 // Mark the quit BEFORE windows start tearing down, so the
                 // Destroyed handlers preserve the snapshot, then write the final
                 // snapshot (current geometry + each window's live cwd/session).
-                app.state::<AppExiting>().0.store(true, Ordering::SeqCst);
+                && app.state::<AppExiting>().begin()
+            {
                 refresh_live_sessions(app);
                 snapshot_workspace(app);
                 // Terminate the daemon's process group once — reaps every
@@ -424,5 +462,205 @@ mod tests {
             reqwest::Client::builder().build().is_ok(),
             "shared client must build once the rustls provider is installed",
         );
+    }
+
+    /// A loopback server that holds its connections open without ever
+    /// answering: a wedged daemon. Dropping it ends the request.
+    struct SilentDaemon {
+        url: String,
+        addr: std::net::SocketAddr,
+        released: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl SilentDaemon {
+        fn start() -> Self {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+            let addr = listener.local_addr().expect("address");
+            let released = std::sync::Arc::new(AtomicBool::new(false));
+            let flag = released.clone();
+            let thread = std::thread::spawn(move || {
+                if let Ok((conn, _)) = listener.accept() {
+                    // Keep the connection open and unread until the test is done.
+                    while !flag.load(Ordering::Acquire) {
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                    drop(conn);
+                }
+            });
+            Self {
+                url: format!("http://{addr}/state"),
+                addr,
+                released,
+                thread: Some(thread),
+            }
+        }
+    }
+
+    impl Drop for SilentDaemon {
+        fn drop(&mut self) {
+            self.released
+                .store(true, std::sync::atomic::Ordering::Release);
+            // A connection of our own, so `accept` returns if no request came.
+            let _ = std::net::TcpStream::connect(self.addr);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    /// A proxy command whose handler never answers used to leave the webview
+    /// awaiting for good (an endless spinner): nothing bounded the request.
+    #[test]
+    fn a_request_nobody_answers_fails_at_its_deadline() {
+        install_rustls_provider();
+        let daemon = SilentDaemon::start();
+        let client = sidecar_http_client("token", Some(std::time::Duration::from_millis(300)));
+        // `send` starts the deadline's timer itself, so it has to be called
+        // inside the runtime, as every call site does.
+        let outcome = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                client.get(&daemon.url).send(),
+            )
+            .await
+            .expect("the backstop ended the request")
+        });
+        let error = outcome.expect_err("a request nobody answers must fail");
+        assert!(error.is_timeout(), "expected a timeout, got: {error}");
+    }
+
+    /// A call site's own deadline replaces the client's instead of racing it:
+    /// the quit snapshot gives each window a fraction of a second, however long
+    /// the backstop is.
+    #[test]
+    fn a_call_sites_own_deadline_wins_over_the_backstop() {
+        install_rustls_provider();
+        let daemon = SilentDaemon::start();
+        let client = sidecar_http_client("token", Some(SIDECAR_REQUEST_TIMEOUT));
+        let own = std::time::Duration::from_millis(300);
+        let outcome = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                client.get(&daemon.url).timeout(own).send(),
+            )
+            .await
+            .expect("the request's own deadline ended it long before the backstop")
+        });
+        let error = outcome.expect_err("a request nobody answers must fail");
+        assert!(error.is_timeout(), "expected a timeout, got: {error}");
+    }
+
+    /// A deadline on the stream client would cut the event stream off a few
+    /// minutes into every session, which no unit test could afford to wait for.
+    /// reqwest prints a client's total deadline in its debug output, so the
+    /// pairing is checked the way `run` builds it.
+    #[test]
+    fn only_the_shared_client_carries_the_backstop() {
+        install_rustls_provider();
+        let (proxy, stream) = daemon_clients("token");
+        let has_backstop =
+            |client: &reqwest::Client| format!("{client:?}").contains("TotalTimeout");
+        assert!(has_backstop(&proxy), "proxy requests are no longer bounded");
+        assert!(
+            !has_backstop(&stream.0),
+            "the event stream would be cut off mid-stream"
+        );
+    }
+
+    /// The event stream stays open for as long as the daemon keeps talking. A
+    /// total deadline on its client would cut it off mid-stream instead.
+    #[test]
+    fn the_event_stream_client_carries_no_total_deadline() {
+        install_rustls_provider();
+        let daemon = SilentDaemon::start();
+        let stream = sidecar_http_client("token", None);
+        let url = daemon.url.clone();
+        let still_waiting = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_millis(700),
+                stream.get(&url).send(),
+            )
+            .await
+            .is_err()
+        });
+        assert!(
+            still_waiting,
+            "the event stream would be cut off mid-stream"
+        );
+    }
+
+    /// A loopback server that answers `200 {}` and hands back what each request
+    /// put on the wire, as raw text.
+    struct EchoDaemon {
+        url: String,
+        heads: std::sync::mpsc::Receiver<String>,
+    }
+
+    impl EchoDaemon {
+        fn start(requests: usize) -> Self {
+            use std::io::{Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+            let url = format!("http://{}/state", listener.local_addr().expect("address"));
+            let (heads, received) = std::sync::mpsc::channel();
+            // Not joined: it ends once it has answered, or with the test process.
+            std::thread::spawn(move || {
+                for _ in 0..requests {
+                    let Ok((mut conn, _)) = listener.accept() else {
+                        break;
+                    };
+                    let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                    let mut head = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    loop {
+                        match conn.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                head.extend_from_slice(&buf[..n]);
+                                if head.windows(4).any(|w| w == b"\r\n\r\n") {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let _ = conn.write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                         content-length: 2\r\nconnection: close\r\n\r\n{}",
+                    );
+                    let _ = heads.send(String::from_utf8_lossy(&head).into_owned());
+                }
+            });
+            Self {
+                url,
+                heads: received,
+            }
+        }
+    }
+
+    /// Every request to the daemon is authenticated by the client itself, so a
+    /// call site cannot forget the launch token; the split into two clients
+    /// must not lose it on either side.
+    #[test]
+    fn both_clients_send_the_launch_token() {
+        install_rustls_provider();
+        let daemon = EchoDaemon::start(2);
+        let proxy = sidecar_http_client("token", Some(SIDECAR_REQUEST_TIMEOUT));
+        let stream = sidecar_http_client("token", None);
+        for client in [proxy, stream] {
+            let response =
+                tauri::async_runtime::block_on(async { client.get(&daemon.url).send().await })
+                    .expect("the echo daemon answers");
+            assert!(response.status().is_success());
+            let head = daemon
+                .heads
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the request reached the daemon");
+            assert!(
+                head.lines()
+                    .any(|line| line.eq_ignore_ascii_case("x-ez-token: token")),
+                "the launch token is missing from:\n{head}"
+            );
+        }
     }
 }

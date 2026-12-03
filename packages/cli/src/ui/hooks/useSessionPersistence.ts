@@ -3,10 +3,13 @@ import type { Message, Provider } from "@prestyj/ai";
 import {
   appendMessagesToSession as appendSessionMessages,
   createCompactedSessionCheckpoint,
-} from "../../core/session-compaction.js";
-import type { SessionManager, TurnMetricPayload } from "../../core/session-manager.js";
-import { log } from "../../core/logger.js";
-import { findUserSessionPrompt } from "../../core/session-preview.js";
+} from "@prestyj/engine/internal/core/session-compaction.js";
+import type {
+  SessionManager,
+  TurnMetricPayload,
+} from "@prestyj/engine/internal/core/session-manager.js";
+import { log } from "@prestyj/core";
+import { findUserSessionPrompt } from "@prestyj/engine/internal/core/session-preview.js";
 import type { SessionStats } from "../session-summary.js";
 
 /** Minimal session-store surface the persistence layer mirrors into. */

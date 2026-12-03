@@ -1,6 +1,11 @@
 import chalk from "chalk";
-import { ensureAppDirs, loadSavedSettings, projectScopeAllowed } from "../config.js";
-import { initLogger, log, closeLogger } from "../core/logger.js";
+import {
+  ensureAppDirs,
+  loadSavedSettings,
+  projectScopeAllowed,
+} from "@prestyj/engine/internal/config.js";
+import { initLogger } from "@prestyj/engine/internal/core/logger.js";
+import { log, closeLogger } from "@prestyj/core";
 import {
   MCPClientManager,
   loadServers,
@@ -11,9 +16,10 @@ import {
   projectMcpPath,
   parseMcpAddCommand,
   hiddenToolMessage,
+  McpOAuthStore,
   type MCPScope,
   type MCPServerConfig,
-} from "../core/mcp/index.js";
+} from "@prestyj/engine/internal/core/mcp/index.js";
 import {
   renderMcpDashboard,
   renderScopeSelector,
@@ -57,8 +63,8 @@ export async function runMcp(): Promise<void> {
       await runRemove(rest, cwd);
       return;
     }
-    if (sub === "add") {
-      await runAdd(rest, cwd);
+    if (sub === "add" || sub === "add-json") {
+      await runAdd(sub, rest, cwd);
       return;
     }
     if (sub) {
@@ -83,6 +89,7 @@ Usage:
   ezcoder mcp list                         List servers with live connection status
   ezcoder mcp get <name>                   Show one server's config
   ezcoder mcp add <args…>                  Add a server (claude-compatible grammar)
+  ezcoder mcp add-json <name> '<json>'     Add a server from Claude-style JSON
   ezcoder mcp remove <name> [--scope s]    Remove a server
 
 Add examples:
@@ -246,8 +253,18 @@ function parseScopeArgValue(rest: string[]): string | undefined {
   return idx === -1 ? undefined : rest[idx + 1];
 }
 
-async function runAdd(rest: string[], cwd: string): Promise<void> {
-  const parsed = parseMcpAddCommand(rest.join(" "));
+/** Re-quote argv for the parser, so arguments with spaces or JSON survive. */
+function shellQuote(arg: string): string {
+  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+async function runAdd(sub: "add" | "add-json", rest: string[], cwd: string): Promise<void> {
+  const secretPrefix = process.env.MCP_CLIENT_SECRET
+    ? `MCP_CLIENT_SECRET=${shellQuote(process.env.MCP_CLIENT_SECRET)} `
+    : "";
+  const parsed = parseMcpAddCommand(
+    `${secretPrefix}ezcoder mcp ${sub} ${rest.map(shellQuote).join(" ")}`,
+  );
   if (!parsed.ok) {
     process.stderr.write(bad(`✗ ${parsed.error}\n`));
     process.exit(1);
@@ -270,6 +287,13 @@ async function runAdd(rest: string[], cwd: string): Promise<void> {
   if (!result.ok) {
     process.stderr.write(bad(`✗ ${result.error}\n`));
     process.exit(1);
+  }
+  if (config.oauth?.clientId) {
+    await new McpOAuthStore().setClient(
+      config.name,
+      config.oauth.clientId,
+      parsed.value.clientSecret,
+    );
   }
   const file = scope === "global" ? globalMcpPath() : projectMcpPath(cwd);
   console.log(good(`✓ Added "${config.name}" to ${scope} scope`) + dim(` (${file})`));
@@ -372,6 +396,13 @@ async function runInteractiveAdd(cwd: string): Promise<void> {
     console.log(bad(`✗ ${result.error}`));
     await pause();
     return;
+  }
+  if (config.oauth?.clientId) {
+    await new McpOAuthStore().setClient(
+      config.name,
+      config.oauth.clientId,
+      parsed.value.clientSecret,
+    );
   }
   console.log(good(`✓ Added "${config.name}" to ${scope} scope.`));
   console.log(dim("  Restart ezcoder to load the new server."));

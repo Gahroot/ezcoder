@@ -1,7 +1,7 @@
 import chalk from "chalk";
 import type { Provider } from "@prestyj/ai";
 import { renderLogoBlock } from "../cli/shared.js";
-import { AUTH_PROVIDERS } from "../core/auth-providers.js";
+import { AUTH_PROVIDERS } from "@prestyj/core";
 
 // Defaults — ezcoder branding. ezeditor passes its own palette.
 const DEFAULT_GRADIENT = [

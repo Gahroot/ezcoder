@@ -1,31 +1,42 @@
+import type { RunProgress } from "@prestyj/protocol";
 import type { JiwaStore } from "../chat-agents/jiwa.js";
 import type { MemoryStore } from "../chat-agents/memory.js";
-import type { AgentSession } from "../core/agent-session.js";
-import type { AskUserBridge } from "../core/ask-user.js";
-import type { AuthMethod, AuthMethodMeta, AuthProviderMeta } from "../core/auth-providers.js";
-import type { WorkflowCommandSpec } from "../core/autopilot-gate.js";
-import type { EffectiveNolanModel, NolanModelPref } from "../core/nolan-model.js";
-import type { ElicitationBridge } from "../core/mcp/elicitation-bridge.js";
-import type { BackgroundProcess } from "../core/process-manager.js";
-import type { RunClaim } from "../core/run-claim.js";
-import type { GoalRecord } from "../core/goals-store.js";
-import type { RunLifecycle } from "../core/run-lifecycle.js";
-import type { HfSearchRow } from "../hf-pull.js";
-import type { ServeController } from "../modes/serve-mode.js";
-import type { GitHubCI } from "../utils/github-ci.js";
-import type { ProjectHealth } from "../core/project-health-score.js";
-import type { ProgressManager } from "./progress-manager.js";
-import type { TrophyManager } from "./trophy-manager.js";
-import type { ShellRunner } from "./shell-runs.js";
-import type { HfPullState, SseClient, WorkspaceMode } from "./session-types.js";
-import type { Provider } from "@prestyj/ai";
 import type {
+  AgentSession,
+  McpServerChange,
+} from "@prestyj/engine/internal/core/agent-session.js";
+import type { AskUserBridge } from "@prestyj/engine/internal/core/ask-user.js";
+import type {
+  AuthMethod,
+  AuthMethodMeta,
+  AuthProviderMeta,
   AppPaths,
   AuthStorage,
   LocalEndpointKind,
   LocalEndpointProbe,
   OAuthLoginCallbacks,
 } from "@prestyj/core";
+import type { WorkflowCommandSpec } from "@prestyj/engine/internal/core/autopilot-gate.js";
+import type {
+  EffectiveNolanModel,
+  NolanModelPref,
+} from "@prestyj/engine/internal/core/nolan-model.js";
+import type { ElicitationBridge } from "@prestyj/engine/internal/core/mcp/elicitation-bridge.js";
+import type { BackgroundProcess } from "@prestyj/engine/internal/core/process-manager.js";
+import type { RunClaim } from "@prestyj/engine/internal/core/run-claim.js";
+import type { GoalRecord } from "@prestyj/engine/internal/core/goals-store.js";
+import type { RunLifecycle } from "@prestyj/engine/internal/core/run-lifecycle.js";
+import type { HfSearchRow } from "../hf-pull.js";
+import type { ServeController } from "../modes/serve-mode.js";
+import type { GitHubCI } from "@prestyj/engine/internal/utils/github-ci.js";
+import type { ProjectHealth } from "@prestyj/engine/internal/core/project-health-score.js";
+import type { ProgressManager } from "./progress-manager.js";
+import type { TrophyManager } from "./trophy-manager.js";
+import type { ShellRunner } from "./shell-runs.js";
+import type { PrCardQueue } from "./pr-card.js";
+import type { HfPullState } from "@prestyj/protocol";
+import type { HfPullJob, SseClient, WorkspaceMode } from "./session-types.js";
+import type { Provider } from "@prestyj/ai";
 
 /** Closure state of one `createSession` context that the per-session route
  *  handlers read and write. Built in `createSession`; `let` bindings are
@@ -50,10 +61,14 @@ export interface SessionRouteContext {
     projectHealth: ProjectHealth | null;
     tasks: BackgroundProcess[];
     additionalRoots: string[];
+    worktreeOf: string | null;
+    ggWorktreeOf: string | null;
   };
   readonly progress: ProgressManager;
   /** Commands the user runs themselves (`!cmd`). */
   readonly shell: ShellRunner;
+  /** PR cards owed to the transcript, shown when the run ends. */
+  readonly prCards: PrCardQueue;
   readonly trophies: TrophyManager;
   readonly memoryStore: MemoryStore;
   readonly jiwaStore: JiwaStore;
@@ -72,6 +87,8 @@ export interface SessionRouteContext {
   readonly sessionId: string;
   /** Ids of every live window session whose cwd is `cwd`, this one included. */
   readonly sessionIdsAt: (cwd: string) => string[];
+  /** Apply a saved MCP server change to every open window; result per session id. */
+  readonly syncMcpServer: (name: string) => Promise<Map<string, McpServerChange | null>>;
   /** Whether any live window session in `cwd` is working right now (see goal list status). */
   readonly busyAt: (cwd: string) => boolean;
   /** Set when this session's cwd is a Goal folder; null for every other session. */
@@ -119,9 +136,15 @@ export interface SessionRouteContext {
   nolanAutoSession: AgentSession | null;
   pendingCancelDrain: { generation: number; text: string } | null;
   readonly CANCEL_TIMEOUT_MS: number;
+  /** The global Stop also ends a Fix all run (between steps too). */
+  readonly stopFixAll: () => void;
+  /** Why a typed prompt or `!` command can't run now (a Fix all run works this checkout), or null. */
+  readonly fixAllHolds: () => Promise<string | null>;
   readonly deactivateApprovedPlan: () => void;
   readonly activateApprovedPlan: (planPath: string | undefined) => Promise<number>;
   readonly planProgressPayload: () => { total: number; completed: number[] };
+  /** The run in progress (start, tokens, step), or null between runs. */
+  readonly runProgress: () => RunProgress | null;
   readonly authStatusPayload: () => Promise<{
     providers: (Omit<AuthProviderMeta, "methodDetails"> & {
       connected: boolean;
@@ -140,6 +163,8 @@ export interface SessionRouteContext {
   readonly oauthInFlightProviders: Set<string>;
   readonly authCallbacks: () => OAuthLoginCallbacks;
   pendingCode: ((code: string) => void) | null;
+  /** This window's sign-in in progress: aborting it ends the wait for the browser. */
+  oauthAttempt: { readonly abort: AbortController; readonly done: Promise<void> } | null;
   readonly elicitations: ElicitationBridge;
   readonly localStatePayload: () => {
     endpoints: {
@@ -163,10 +188,10 @@ export interface SessionRouteContext {
     }[];
   };
   readonly scanLocalModels: (force: boolean) => Promise<LocalEndpointProbe[]>;
-  hfPull: HfPullState | null;
-  readonly hfPullPayload: (s: HfPullState) => Record<string, unknown>;
+  hfPull: HfPullJob | null;
+  readonly hfPullPayload: (s: HfPullJob) => HfPullState;
   readonly hfSearch: (query: string) => Promise<HfSearchRow[]>;
-  readonly startHfPull: (repo: string) => Promise<Record<string, unknown>>;
+  readonly startHfPull: (repo: string) => Promise<HfPullState>;
   readonly cancelHfPull: () => boolean;
   serveController: ServeController | null;
 }

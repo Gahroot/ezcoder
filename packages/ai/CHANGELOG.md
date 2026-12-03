@@ -1,5 +1,150 @@
 # @prestyj/ai
 
+## 7.6.0
+
+## 7.5.0
+
+## 7.4.1
+
+## 7.4.0
+
+## 7.3.1
+
+## 7.3.0
+
+## 7.2.0
+
+## 7.1.0
+
+## 7.0.0
+
+### Major Changes
+
+- c703808: The framework packages can now be reused by other apps. The engine moves out of `ezcoder` into the new `@prestyj/engine`, the desktop app's HTTP contract gets its own type-only package `@prestyj/protocol`, and gg-ai and gg-core no longer hard-code EZ Coder's name or data folder. EZ Coder itself behaves the same.
+
+  New packages:
+
+  - `@prestyj/engine`: `AgentSession`, the built-in tools, sessions, compaction, skills, extensions, MCP, the system prompt and the bundled skills. Its public API is `@prestyj/engine`. `@prestyj/engine/internal/*` exists for `ezcoder` only and can change in any release.
+  - `@prestyj/protocol`: types for the HTTP contract between the desktop app and its sidecar (progress, trophies, checklist, Git and CI, sessions, goals, MCP rows, slash commands and more). Types only, no JavaScript.
+
+  gg-ai:
+
+  - New `configureAppIdentity({ name, userAgent })`, `getAppIdentity()`, `resetAppIdentity()` and the `AppIdentity` type. They default to "EZ Coder" and EZ Coder's User-Agent. Error headlines, guidance and ChatGPT hints use the configured name.
+  - Removed `EZ_CODER_USER_AGENT`. Use `getAppIdentity().userAgent`.
+  - `ErrorSource` value `"ezcoder"` is now `"app"`. That covers `EZCoderAIError`'s default `source`, `formatError()` results for unexpected errors and `formatChatError()`.
+
+  gg-core:
+
+  - New `configureAppDataDir(dir)`. `getAppPaths()` returns paths under that folder, defaulting to `~/.ezcoder`.
+  - The ChatGPT sign-in registers, and its pages and errors name, the app set with gg-ai's `configureAppIdentity`.
+  - Removed `CHATGPT_PLAN_NOT_ENABLED_MESSAGE`. Use `new ChatGPTPlanNotEnabledError().message`.
+  - Removed the Telegram bot (`TelegramBot`, `TelegramConfig`, `TelegramUpdate`, `TelegramMessage`, `TelegramVoiceMessage`, `InlineButton`), voice transcription (`transcribeVoice`, `isModelLoaded`, `setProgressCallback`, `resample`, `downmixToMono`, `decodeOggOpus`, `ProgressCallback`) and the self-updater (`createAutoUpdater`, `AutoUpdateConfig`, `AutoUpdater`). They now live in gg-engine as EZ Coder internals, with no public replacement. gg-core no longer has the optional dependencies `@huggingface/transformers` and `ogg-opus-decoder`.
+
+  ezcoder:
+
+  - The package root now exports only the CLI's entry points, `runPrintMode` and `renderApp`. Import everything else it used to export from `@prestyj/engine`, under the same names: `createTools`, `createReadTool`, `createWriteTool`, `createEditTool`, `createBashTool`, `createFindTool`, `createGrepTool`, `createLsTool`, `createSourcePathTool`, `buildSystemPrompt`, `createSession`, `loadSession`, `listSessions`, `getMostRecentSession`, `persistMessage`, `EventBus`, `AgentSession`, `SessionManager`, `SettingsManager`, `AuthStorage`, `SlashCommandRegistry`, `ExtensionLoader`, `MODELS`, `getModel`, `getModelsForProvider`, `getDefaultModel`, `getContextWindow`, `usesOpenAICodexTransport`, `getMaxThinkingLevel`, `getDefaultThinkingLevel`, `getNextThinkingLevel`, `getSupportedThinkingLevels`, `isThinkingLevelSupported`, `shouldCompact`, `compact`, `discoverSkills`, `estimateTokens`, `estimateConversationTokens`, `APP_NAME`, `VERSION`, `getAppPaths`, `ensureAppDirs`, `discoverProjects`, `listRecentSessions`, and the types `DiscoveredProject`, `ProjectSource`, `RecentSession`, `CliConfig`, `LegacySessionHeader`, `SessionMessageEntry`, `LegacySessionEntry`, `LegacySessionInfo`, `AgentSessionOptions`, `AgentSessionState`, `BusEventMap`, `ContextWindowOptions`, `ModelInfo`, `Settings`, `SlashCommand`, `SlashCommandContext`, `Skill`, `Extension`, `ExtensionContext`, `CompactionResult`, `SessionEntry`, `SessionInfo` and `SessionHeader`.
+  - Removed subpath exports:
+    - `@prestyj/cli/mcp` and `@prestyj/cli/web`: use `@prestyj/engine`, which exports the same names.
+    - `@prestyj/cli/models`: use `@prestyj/core` or `@prestyj/core/models`.
+    - `@prestyj/cli/auth`: use `@prestyj/core` (`loginChatGPT`, `refreshChatGPTToken`, `revokeChatGPTSignIn`, `AuthStorage`, `NotLoggedInError`, `OAuthCredentials`, `OAuthLoginCallbacks`).
+    - `@prestyj/cli/utils/open-browser`: use `openBrowser` from `@prestyj/engine`.
+    - `@prestyj/cli/ui`, `/ui/theme`, `/ui/theme/detect`, `/ui/hooks/terminal-size`, `/ui/hooks/agent-loop`, `/ui/hooks/double-press`, `/ui/hooks/transcript-history`, `/ui/transcript/spacing`, `/ui/transcript/frame`, `/ui/transcript/tool-presentation`, `/ui/terminal-history`, `/ui/terminal-history-format`, `/ui/tool-group-summary` and `/ui/login`: removed with no replacement. The terminal UI is the CLI's own.
+  - `SessionManager.getDisplayItems()` now returns gg-engine's `DisplayItem` (`kind` and `id` checked). Pass your own item type as its type parameter.
+  - `loadMotionSkills()` takes `{ skillsDir }`. `findMotionBundle()` and `MotionBundle` moved into ezcoder's Motion mode.
+
+## 6.4.0
+
+## 6.3.0
+
+## 6.2.2
+
+## 6.2.1
+
+## 6.2.0
+
+## 6.1.0
+
+## 6.0.2
+
+## 6.0.1
+
+## 6.0.0
+
+### Patch Changes
+
+- c1e0cd6: Stop three prompt-cache rewrites in long sessions. A message sent while the agent is still working (your own steering, or the agent's completion-gate, re-grounding, stream-recovery and review nudges) now continues the run instead of starting a new turn, so the run's reasoning is kept and its cached history is reused instead of re-sent. Cache prewarm now applies the stale tool-output prune the next request would make, and skips warming when that request (or a post-turn compaction) is going to compact anyway, so it no longer writes a whole history that is discarded on the very next request. On 5-minute cache routes, pruning old tool output now leaves a cache breakpoint at the point the prune made stable (new `Message.cacheAnchor` hint in gg-ai), so the next prune re-sends only what follows it instead of the whole conversation; 1-hour routes keep their existing breakpoints.
+
+## 5.109.0
+
+### Minor Changes
+
+- ce3827c: **GLM-5.4 is here, with a GLM Coding Plan key route.** Z.AI now takes two kinds of key: a GLM Coding Plan key (Coding Plan endpoint, `api.z.ai/api/coding/paas/v4`, stored as `glm-coding`) and the existing pay-per-token Z.AI API key. Each endpoint now serves a different flagship: GLM-5.4 runs on the Coding Plan key only (the standard endpoint refuses it), and GLM-5.3 on the pay-per-token key only (the Coding Plan endpoint stopped serving it when 5.4 landed). GLM-5.3-Flash runs on either, plan key first. GLM-5.4 is the new GLM default; the model picker greys out whichever flagship your key can't run.
+
+  GLM-5.4 reads images natively (verified live), so its image attachments go inline instead of through the zai_vision MCP server, which GLM-5.3 still uses. It has a 1M context, all five thinking levels (low to max) and a max default. The Z.AI MCP servers (vision, web search, web reader, zread) now start only for GLM models that can't read images (GLM-5.3); GLM-5.4 and 5.3-Flash use EZ Coder's own web_search, web_fetch and Steroids tools. Switching between those models reconnects the servers. When they do start, they use whichever GLM key is connected, Coding Plan first.
+
+  **GLM-5.3 thinking follows Z.AI's narrower ladder.** The endpoint now accepts only `low`, `high` and `max` for 5.3, and refuses to turn its thinking off. The picker offers those three; a saved `medium` or `xhigh` drops to the rung below; and "thinking off" no longer sends the rejected `disabled` toggle, matching Kimi K2.7.
+
+## 5.108.0
+
+## 5.107.0
+
+### Patch Changes
+
+- 1d64d55: Updated the bundled HTTP client (undici) to 7.30.2, which fixes its published security advisories, so installing EZ Coder's packages no longer reports a high-severity `npm audit` warning for it.
+
+## 5.106.1
+
+## 5.106.0
+
+## 5.105.0
+
+### Minor Changes
+
+- cecf292: Add Gemini 4 Hydrogen (`gemini-4-hydrogen`), Argon (`gemini-4-argon`) and Carbon (`gemini-4-carbon`), each with a 1M window, 64K output and image and video input, and Gemini 3.6 Flash (`gemini-3.6-flash`), which replaced 3.5 Flash. Gemini 3.1 Flash Lite stays the Gemini default. Gemini 4 and later get a thinking level instead of a token budget, the way Gemini 3 does (a budget 400s there).
+
+## 5.104.0
+
+### Minor Changes
+
+- 7c90836: Replace GPT-6 Astra with GPT-6.2 Astra (`gpt-6.2-astra`) and GPT-6.1 Sol with GPT-6.2 Sol (`gpt-6.2-sol`), plus their Fast variants. Both have 1.05M context on the public Responses API (922K max input), 128K output and text+image input. Astra costs $8/$40 per MTok (cached input $0.40) and Sol $2/$10 (cached input $0.10). The 272K ChatGPT-plan window, the `low` default effort and the full ladder up to `ultra` carry over from the models they replace.
+
+  GPT-6.2 Sol is the new OpenAI default (registry, CLI, benchmarks). The login hub, footer names, READMEs, Fast mode, Ultra delegation and subagent policy now use the 6.2 ids. `gpt-6-astra` and `gpt-6.1-sol` are retired, so a saved session still on one falls back to the provider default on next start.
+
+### Patch Changes
+
+- 7c90836: When OpenAI stops ChatGPT plan requests with `subscription_sharing_usage_limit_exceeded`, the desktop error now says the limit can be the plan's or the one ChatGPT sets for EZ Coder, and offers a Manage usage button that opens chatgpt.com/settings/usage. It used to say "Wait for the reset, or use another provider", which left users thinking EZ Coder was broken. A `subscription_sharing_usage_unavailable` reply (OpenAI couldn't check usage) no longer shows as "usage limit reached".
+
+## 5.103.0
+
+## 5.102.0
+
+## 5.101.0
+
+## 5.100.3
+
+## 5.100.2
+
+## 5.100.1
+
+## 5.100.0
+
+## 5.99.0
+
+## 5.98.2
+
+## 5.98.1
+
+## 5.98.0
+
+### Minor Changes
+
+- ec684b8: Add OpenCode as two providers: **OpenCode Go** (the subscription) and **OpenCode** (pay-as-you-go), each connected with an OpenCode Console API key (#142). Every request carries EZ Coder's own User-Agent and a stable `x-opencode-session` per conversation, which Go requires; calls made outside a conversation (summaries, the prompt enhancer) share one fallback id. Models are listed as `opencode-go/<id>` and `opencode/<id>` and run over the gateway's Chat Completions API, so only the models OpenCode serves on that API are offered (19 of Go's 30 today); models whose own API is Responses, Anthropic Messages or Gemini are left out for now. Requests cap output with `max_tokens` and return earlier thinking as `reasoning_content`, which the gateway's backends require. The desktop app reads each connected plan's public model list (context, output cap, image input, effort levels) and refreshes it every six hours; pay-as-you-go leaves out the free tier, which only runs inside OpenCode. Kimi K3, GLM-5.3 and GLM-5.3-Flash are built in for the CLI and offline starts.
+
+  - gg-ai: new `opencode` and `opencode-go` providers.
+  - gg-core: `parseOpenCodeCatalog`, `OPENCODE_CATALOG_URLS`, `OPENCODE_PROVIDERS`, `formatOpenCodeModelId`.
+
+## 5.97.1
+
 ## 5.97.0
 
 ### Minor Changes

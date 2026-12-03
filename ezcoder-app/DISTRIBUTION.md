@@ -53,7 +53,7 @@ correctly skipped (they don't exist on the build machine).
 ## Build & verify locally
 
 ```bash
-pnpm --filter @prestyj/cli build      # produce dist/app-sidecar.js
+pnpm --filter "@prestyj/cli..." build  # produce dist/app-sidecar.js (and its packages)
 pnpm --filter ezcoder-app stage:node             # download + stage the Node runtime
 pnpm --filter ezcoder-app bundle:sidecar         # esbuild bundle + copy externals
 node ezcoder-app/scripts/smoke-sidecar.mjs       # boot bundled node + sidecar, hit /state

@@ -1,7 +1,11 @@
 import type http from "node:http";
-import { loadTasksSync, saveTasksSync, pruneDoneTasksSync } from "../core/tasks-store.js";
-import { readChecklistSnapshot } from "../core/checklist-snapshot.js";
-import { log } from "../core/logger.js";
+import {
+  loadTasksSync,
+  saveTasksSync,
+  pruneDoneTasksSync,
+} from "@prestyj/engine/internal/core/tasks-store.js";
+import { readChecklistSnapshot } from "@prestyj/engine/internal/core/checklist-snapshot.js";
+import { log } from "@prestyj/core";
 import {
   RADIO_STATIONS,
   getCurrentStation,
@@ -9,8 +13,8 @@ import {
   playRadio,
   setRadioVolume,
   stopRadio,
-} from "../core/radio.js";
-import { getGitHubRepoSlug } from "../utils/github.js";
+} from "@prestyj/engine/internal/core/radio.js";
+import { getGitHubRepoSlug } from "@prestyj/engine/internal/utils/github.js";
 import { getGitOverview } from "../utils/git-overview.js";
 import { readBody, json } from "./http.js";
 import type { SessionRouteContext } from "./route-context.js";
@@ -149,7 +153,7 @@ export function handleTaskRoutes(
         json(res, 400, { error: "invalid JSON body" });
         return;
       }
-      if (ctx.running) {
+      if (ctx.running || ctx.runClaim.active || ctx.autopilotActive) {
         json(res, 409, { error: "cannot run a task while the agent is running" });
         return;
       }

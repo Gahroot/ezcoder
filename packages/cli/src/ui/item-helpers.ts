@@ -1,4 +1,4 @@
-import { stripDoneMarkers } from "../utils/plan-steps.js";
+import { stripDoneMarkers } from "@prestyj/engine/internal/utils/plan-steps.js";
 import type { CompletedItem, SubAgentGroupItem, ToolGroupItem } from "./app-items.js";
 
 /**

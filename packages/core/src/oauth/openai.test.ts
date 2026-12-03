@@ -1,15 +1,19 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { configureAppIdentity, resetAppIdentity } from "@prestyj/ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CHATGPT_PLAN_BASE_URL,
   ChatGPTPlanNotEnabledError,
+  ChatGPTSignInError,
   getChatGPTHostId,
   loginChatGPT,
   refreshChatGPTToken,
   revokeChatGPTSignIn,
+  savedChatGPTAccounts,
 } from "./openai.js";
 import type { OAuthLoginCallbacks } from "./types.js";
 
@@ -35,6 +39,8 @@ interface FakeAuthServer {
 function fakeAuthServer(opts: {
   scope?: string;
   idTokenClaims?: (nonce: string) => Record<string, unknown>;
+  /** How many code exchanges to refuse with `invalid_grant` before accepting. */
+  refuseExchanges?: number;
 }): { server: FakeAuthServer; setNonce: (nonce: string) => void } {
   let nonce = "";
   const posts = new Map<string, URLSearchParams[]>();
@@ -47,6 +53,12 @@ function fakeAuthServer(opts: {
     const form = new URLSearchParams(String(init?.body ?? ""));
     posts.set(url.pathname, [...(posts.get(url.pathname) ?? []), form]);
     if (url.pathname === "/api/accounts/oauth/revoke") return new Response("", { status: 200 });
+    if (form.get("grant_type") === "authorization_code") {
+      const exchanges = posts.get(url.pathname)!.length;
+      if (exchanges <= (opts.refuseExchanges ?? 0)) {
+        return new Response(JSON.stringify({ error: "invalid_grant" }, null, 2), { status: 400 });
+      }
+    }
     const clientId = form.get("client_id")!;
     const claims = opts.idTokenClaims?.(nonce) ?? {
       iss: "https://auth.openai.com",
@@ -74,18 +86,31 @@ function fakeAuthServer(opts: {
 function pasteCallbacks(
   query: (auth: URL) => string,
   setNonce: (nonce: string) => void,
-): { callbacks: OAuthLoginCallbacks; authUrl: () => URL; prompts: string[] } {
+): {
+  callbacks: OAuthLoginCallbacks;
+  authUrl: () => URL;
+  authUrls: URL[];
+  prompts: string[];
+  statuses: string[];
+} {
   let opened: URL | undefined;
+  const authUrls: URL[] = [];
   const prompts: string[] = [];
+  const statuses: string[] = [];
   return {
     prompts,
+    statuses,
+    authUrls,
     authUrl: () => opened!,
     callbacks: {
       onOpenUrl: (url) => {
         opened = new URL(url);
+        authUrls.push(opened);
         setNonce(opened.searchParams.get("nonce")!);
       },
-      onStatus: () => {},
+      onStatus: (message) => {
+        statuses.push(message);
+      },
       onPromptCode: async (message) => {
         prompts.push(message);
         return `${opened!.searchParams.get("redirect_uri")}?${query(opened!)}`;
@@ -148,9 +173,22 @@ describe("Continue with ChatGPT", () => {
     });
     expect(creds.scopes).toContain("chatgpt.tokens.use.direct");
     expect(JSON.parse(await fs.readFile(files.registrationFile, "utf-8"))).toEqual({
-      clientId: "oaiapp_issued",
-      subject: "user-sub-1",
+      registrations: [
+        { clientId: "oaiapp_issued", subject: "user-sub-1", usedAt: expect.any(Number) },
+      ],
     });
+  }, 20_000);
+
+  it("registers under the configured app name", async () => {
+    configureAppIdentity({ name: "Acme" });
+    try {
+      const { setNonce } = fakeAuthServer({});
+      const holder = pasteCallbacks(firstRegistration, setNonce);
+      await loginChatGPT(holder.callbacks, files);
+      expect(holder.authUrl().searchParams.get("agent_name_hint")).toBe("Acme");
+    } finally {
+      resetAppIdentity();
+    }
   }, 20_000);
 
   it("reuses the issued client and host ID on a later sign-in", async () => {
@@ -241,6 +279,202 @@ describe("Continue with ChatGPT", () => {
       setNonce,
     );
     await expect(loginChatGPT(holder.callbacks, files)).rejects.toThrow(/didn't finish/);
+  }, 20_000);
+});
+
+// Regression for GitHub #156: "This app is only available to members of its
+// workspace" on every sign-in once a registration from another account or
+// workspace was saved. OpenAI binds an issued client to the workspace it was
+// registered in and never redirects back from that page.
+describe("Continue with ChatGPT across accounts and workspaces", () => {
+  const withEmail =
+    (email: string, sub = "user-sub-1") =>
+    (nonce: string) => ({
+      iss: "https://auth.openai.com",
+      aud: "",
+      sub,
+      email,
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      nonce,
+    });
+  const issued = (id: string) => (auth: URL) =>
+    `code=abc&state=${auth.searchParams.get("state")}&client_id=${id}&scope=${encodeURIComponent(PLAN_SCOPES)}`;
+  const returning = (auth: URL) => `code=def&state=${auth.searchParams.get("state")}`;
+  /** The fake server's claims need the audience the exchange used. */
+  const serverFor = (claims: (nonce: string) => Record<string, unknown>, client: string) =>
+    fakeAuthServer({ idTokenClaims: (nonce) => ({ ...claims(nonce), aud: client }) });
+
+  it("registers afresh for a different account or workspace and keeps both", async () => {
+    const a = serverFor(withEmail("work@example.com"), "oaiapp_work");
+    await loginChatGPT(pasteCallbacks(issued("oaiapp_work"), a.setNonce).callbacks, files);
+
+    const b = serverFor(withEmail("me@example.com", "user-sub-2"), "oaiapp_personal");
+    const two = pasteCallbacks(issued("oaiapp_personal"), b.setNonce);
+    const creds = await loginChatGPT(two.callbacks, { ...files, newAccount: true });
+
+    const auth = two.authUrl();
+    expect(auth.searchParams.get("client_id")).toBe("dynamic_agent_client");
+    expect(auth.searchParams.get("agent_name_hint")).toBe("EZ Coder");
+    expect(auth.searchParams.get("login_hint")).toBeNull();
+    expect(creds.clientId).toBe("oaiapp_personal");
+    const saved = JSON.parse(await fs.readFile(files.registrationFile, "utf-8"));
+    expect(saved.registrations.map((r: { clientId: string }) => r.clientId)).toEqual([
+      "oaiapp_personal",
+      "oaiapp_work",
+    ]);
+  }, 20_000);
+
+  it("reuses the current sign-in's own registration, not just the newest", async () => {
+    const a = serverFor(withEmail("work@example.com"), "oaiapp_work");
+    const work = await loginChatGPT(
+      pasteCallbacks(issued("oaiapp_work"), a.setNonce).callbacks,
+      files,
+    );
+    const b = serverFor(withEmail("me@example.com", "user-sub-2"), "oaiapp_personal");
+    await loginChatGPT(pasteCallbacks(issued("oaiapp_personal"), b.setNonce).callbacks, {
+      ...files,
+      newAccount: true,
+    });
+
+    const c = serverFor(withEmail("work@example.com"), "oaiapp_work");
+    const three = pasteCallbacks(returning, c.setNonce);
+    await loginChatGPT(three.callbacks, { ...files, previous: work });
+
+    const auth = three.authUrl();
+    expect(auth.searchParams.get("client_id")).toBe("oaiapp_work");
+    expect(auth.searchParams.get("id_token_hint")).toBe(work.idToken);
+    expect(auth.searchParams.get("login_hint")).toBe("work@example.com");
+  }, 20_000);
+
+  it("pre-selects the last account on a fresh sign-in, without another account's ID token", async () => {
+    const a = serverFor(withEmail("work@example.com"), "oaiapp_work");
+    await loginChatGPT(pasteCallbacks(issued("oaiapp_work"), a.setNonce).callbacks, files);
+
+    const b = serverFor(withEmail("work@example.com"), "oaiapp_work");
+    const two = pasteCallbacks(returning, b.setNonce);
+    await loginChatGPT(two.callbacks, files);
+
+    const auth = two.authUrl();
+    expect(auth.searchParams.get("client_id")).toBe("oaiapp_work");
+    expect(auth.searchParams.get("login_hint")).toBe("work@example.com");
+    expect(auth.searchParams.get("id_token_hint")).toBeNull();
+  }, 20_000);
+
+  it("still reads the older single-registration file", async () => {
+    await fs.writeFile(
+      files.registrationFile,
+      JSON.stringify({ clientId: "oaiapp_old", subject: "user-sub-1" }),
+    );
+    const s = serverFor(withEmail("old@example.com"), "oaiapp_old");
+    const holder = pasteCallbacks(returning, s.setNonce);
+    await loginChatGPT(holder.callbacks, files);
+    expect(holder.authUrl().searchParams.get("client_id")).toBe("oaiapp_old");
+    expect(await savedChatGPTAccounts(files.registrationFile)).toEqual(["old@example.com"]);
+  }, 20_000);
+
+  it("drops only the registration that turned out to be another account's", async () => {
+    const a = serverFor(withEmail("work@example.com"), "oaiapp_work");
+    await loginChatGPT(pasteCallbacks(issued("oaiapp_work"), a.setNonce).callbacks, files);
+    const b = serverFor(withEmail("me@example.com", "user-sub-2"), "oaiapp_personal");
+    await loginChatGPT(pasteCallbacks(issued("oaiapp_personal"), b.setNonce).callbacks, {
+      ...files,
+      newAccount: true,
+    });
+
+    // The newest (personal) registration is reused, but a third account signs in.
+    const c = serverFor(withEmail("other@example.com", "user-sub-3"), "oaiapp_personal");
+    await expect(
+      loginChatGPT(pasteCallbacks(returning, c.setNonce).callbacks, files),
+    ).rejects.toThrow(/different account or workspace/);
+    const saved = JSON.parse(await fs.readFile(files.registrationFile, "utf-8"));
+    expect(saved.registrations.map((r: { clientId: string }) => r.clientId)).toEqual([
+      "oaiapp_work",
+    ]);
+  }, 20_000);
+});
+
+// Regression for Roamies #17: `ChatGPT token exchange failed (400): { "error": "invalid_grant" }`.
+describe("Continue with ChatGPT when OpenAI refuses the code", () => {
+  it("authorizes once more with the issued app ID, then saves the registration", async () => {
+    const { server, setNonce } = fakeAuthServer({ refuseExchanges: 1 });
+    const holder = pasteCallbacks(firstRegistration, setNonce);
+
+    const creds = await loginChatGPT(holder.callbacks, files);
+
+    expect(holder.authUrls).toHaveLength(2);
+    const [first, second] = holder.authUrls as [URL, URL];
+    expect(first.searchParams.get("client_id")).toBe("dynamic_agent_client");
+    expect(second.searchParams.get("client_id")).toBe("oaiapp_issued");
+    expect(second.searchParams.get("agent_name_hint")).toBeNull();
+    for (const fresh of ["state", "nonce", "code_challenge"]) {
+      expect(second.searchParams.get(fresh)).not.toBe(first.searchParams.get(fresh));
+    }
+    expect(holder.statuses.at(-1)).toMatch(/once more/);
+
+    const exchanges = server.posts.get("/api/accounts/oauth/token")!;
+    expect(exchanges).toHaveLength(2);
+    expect(exchanges[1]!.get("code_verifier")).not.toBe(exchanges[0]!.get("code_verifier"));
+    expect(creds.clientId).toBe("oaiapp_issued");
+    expect(JSON.parse(await fs.readFile(files.registrationFile, "utf-8"))).toEqual({
+      registrations: [
+        { clientId: "oaiapp_issued", subject: "user-sub-1", usedAt: expect.any(Number) },
+      ],
+    });
+  }, 20_000);
+
+  it("gives up after the second refusal with a typed error and no JSON in the message", async () => {
+    const { server, setNonce } = fakeAuthServer({ refuseExchanges: 2 });
+    const holder = pasteCallbacks(firstRegistration, setNonce);
+
+    const err = await loginChatGPT(holder.callbacks, files).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ChatGPTSignInError);
+    expect(err).toMatchObject({
+      reason: "invalid_grant",
+      status: 400,
+      returning: false,
+      retried: true,
+    });
+    expect((err as Error).message).toBe("ChatGPT token exchange failed (400): invalid_grant");
+    expect((err as Error).message).not.toMatch(/[{}"]/);
+    expect(holder.authUrls).toHaveLength(2);
+    expect(server.posts.get("/api/accounts/oauth/token")).toHaveLength(2);
+    await expect(fs.stat(files.registrationFile)).rejects.toThrow();
+  }, 20_000);
+
+  it("frees the callback port at once when the sign-in is cancelled", async () => {
+    fakeAuthServer({});
+    // A saved registration lets the listener take any free port, so this runs
+    // even where the documented port is busy.
+    await fs.writeFile(
+      files.registrationFile,
+      JSON.stringify({ clientId: "oaiapp_issued", subject: "user-sub-1" }),
+    );
+    const controller = new AbortController();
+    let opened: (url: URL) => void = () => {};
+    const authUrl = new Promise<URL>((resolve) => (opened = resolve));
+    const login = loginChatGPT(
+      {
+        onOpenUrl: (url) => opened(new URL(url)),
+        onStatus: () => {},
+        onPromptCode: () => new Promise<string>(() => {}),
+      },
+      { ...files, signal: controller.signal },
+    );
+    const failure = login.catch((e: unknown) => e);
+    const port = Number(new URL((await authUrl).searchParams.get("redirect_uri")!).port);
+
+    const canBind = () =>
+      new Promise<boolean>((resolve) => {
+        const probe = http.createServer();
+        probe.once("error", () => resolve(false));
+        probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
+      });
+    expect(await canBind()).toBe(false);
+
+    controller.abort();
+    expect(await failure).toMatchObject({ name: "AbortError" });
+    expect(await canBind()).toBe(true);
   }, 20_000);
 });
 

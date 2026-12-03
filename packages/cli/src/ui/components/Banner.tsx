@@ -1,7 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import { useTheme } from "../theme/theme.js";
-import { getModel } from "../../core/model-registry.js";
+import { getModel } from "@prestyj/core";
 import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import type { Provider } from "@prestyj/ai";
 

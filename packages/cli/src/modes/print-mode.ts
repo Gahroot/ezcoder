@@ -1,8 +1,12 @@
-import { AgentSession, type AgentSessionOptions } from "../core/agent-session.js";
+import {
+  AgentSession,
+  type AgentSessionOptions,
+} from "@prestyj/engine/internal/core/agent-session.js";
 import { isAbortError } from "@prestyj/agent";
 import { formatUserError } from "../utils/error-handler.js";
-import { initLogger, log, attachToEventBus, closeLogger } from "../core/logger.js";
-import { getAppPaths } from "../config.js";
+import { initLogger, attachToEventBus } from "@prestyj/engine/internal/core/logger.js";
+import { log, closeLogger } from "@prestyj/core";
+import { getAppPaths } from "@prestyj/engine/internal/config.js";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
 
 export interface PrintModeOptions {

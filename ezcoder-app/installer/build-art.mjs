@@ -21,7 +21,7 @@ const require = createRequire(
     "..",
     "..",
     "packages",
-    "cli",
+    "@prestyj/engine",
     "package.json",
   ),
 );

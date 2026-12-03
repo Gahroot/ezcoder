@@ -1,11 +1,10 @@
 import path from "node:path";
-import { AgentSession, type AgentSessionOptions } from "../core/agent-session.js";
 import {
-  findMotionBundle,
-  loadMotionSkills,
-  type MotionBundle,
-  type Skill,
-} from "../core/skills.js";
+  AgentSession,
+  type AgentSessionOptions,
+} from "@prestyj/engine/internal/core/agent-session.js";
+import { loadMotionSkills, type Skill } from "@prestyj/engine/internal/core/skills.js";
+import { findMotionBundle, type MotionBundle } from "./motion-bundle.js";
 import { MOTION_SYSTEM_PROMPT } from "./motion-prompt.js";
 import { motionStudioPrompt, readMotionStudioContext } from "./motion-studio-context.js";
 
@@ -39,7 +38,7 @@ export const MOTION_TOOL_NAMES = [
   "task_stop",
   "web_search",
   "web_fetch",
-  "screenshot",
+  "browser",
   "generate_image",
 ] as const;
 

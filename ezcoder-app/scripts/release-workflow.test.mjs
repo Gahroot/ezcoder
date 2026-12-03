@@ -17,6 +17,8 @@ describe("release framework build", () => {
       "pnpm --filter @prestyj/ai build",
       "pnpm --filter @prestyj/agent build",
       "pnpm --filter @prestyj/core build",
+      "pnpm --filter @prestyj/protocol build",
+      "pnpm --filter @prestyj/engine build",
       "pnpm --filter @prestyj/cli build",
     ]);
   });

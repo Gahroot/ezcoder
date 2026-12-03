@@ -1,16 +1,28 @@
 {
   "artifacts": {
     "dist:ezcoder": {
-      "bytes": 6501777,
-      "recorded_at": "2026-09-28T09:53:36.215Z"
+      "bytes": 3470870,
+      "recorded_at": "2026-12-01T04:35:33.532Z"
     },
     "sidecar": {
       "bytes": 7580515,
       "recorded_at": "2026-09-28T09:53:36.217Z"
     },
     "frontend:initial": {
-      "bytes": 971248,
-      "recorded_at": "2026-09-28T09:53:36.215Z"
+      "bytes": 1412297,
+      "recorded_at": "2026-11-23T10:39:09.606Z"
+    },
+    "sidecar:deps:darwin-arm64": {
+      "bytes": 276277838,
+      "recorded_at": "2026-11-12T13:11:57.267Z"
+    },
+    "prompt:prefix": {
+      "bytes": 7435,
+      "recorded_at": "2026-11-15T04:03:38.834Z"
+    },
+    "dist:@prestyj/engine": {
+      "bytes": 5806088,
+      "recorded_at": "2026-12-01T04:35:33.464Z"
     }
   },
   "startup": {

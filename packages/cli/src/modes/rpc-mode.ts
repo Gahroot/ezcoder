@@ -1,9 +1,12 @@
 import readline from "node:readline";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import { AgentSession, PaidModelConfirmationError } from "../core/agent-session.js";
+import {
+  AgentSession,
+  PaidModelConfirmationError,
+} from "@prestyj/engine/internal/core/agent-session.js";
 import { isAbortError } from "@prestyj/agent";
 import { formatUserError } from "../utils/error-handler.js";
-import { closeLogger } from "../core/logger.js";
+import { closeLogger } from "@prestyj/core";
 
 export interface RpcModeOptions {
   provider: Provider;

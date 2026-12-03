@@ -24,46 +24,79 @@ import {
   type ThinkingLevel,
   type TextContent,
 } from "@prestyj/ai";
-import { downscaleForPreview, extractMediaPaths, type ImageAttachment } from "../utils/image.js";
+import {
+  downscaleForPreview,
+  extractMediaPaths,
+  type ImageAttachment,
+} from "@prestyj/engine/internal/utils/image.js";
 import type { AgentTool, AgentTurnTiming } from "@prestyj/agent";
 import {
   buildSubAgentCompletionFollowUp,
   type SubAgentManager,
   type SubAgentSnapshot,
-} from "../core/subagent-manager.js";
-import { buildHostCompletionGateFollowUp } from "../core/process-gate.js";
+} from "@prestyj/engine/internal/core/subagent-manager.js";
+import {
+  budgetGateTurn,
+  buildHostCompletionGateFollowUp,
+  newGateTurnBudget,
+} from "@prestyj/engine/internal/core/process-gate.js";
 import { useAgentLoop, type StreamSnapshot, type UserContent } from "./hooks/useAgentLoop.js";
 import { useTranscriptHistory } from "./hooks/useTranscriptHistory.js";
 import type { PasteInfo } from "./components/InputArea.js";
 import type { SubAgentInfo } from "./components/SubAgentPanel.js";
-import type { SubAgentUpdate, SubAgentDetails } from "../tools/subagent.js";
-import { createWebSearchTool } from "../tools/web-search.js";
+import type {
+  SubAgentUpdate,
+  SubAgentDetails,
+} from "@prestyj/engine/internal/tools/subagent.js";
+import { createWebSearchTool } from "@prestyj/engine/internal/tools/web-search.js";
 import { ChatScreen } from "./components/ChatScreen.js";
 import type { LiveToolEntry } from "./components/LiveToolPanel.js";
 import { LIVE_TOOL_PANEL_ROWS } from "./components/LiveToolPanel.js";
 import { FullScreenOverlayRouter } from "./components/FullScreenOverlayRouter.js";
 import { SessionSummaryDisplay } from "./components/SessionSummary.js";
 import type { SlashCommandInfo } from "./components/SlashCommandMenu.js";
-import type { ProcessManager } from "../core/process-manager.js";
+import type { ProcessManager } from "@prestyj/engine/internal/core/process-manager.js";
 import { useTheme, useSetTheme, type ThemeName } from "./theme/theme.js";
 import { useTerminalTitle } from "./hooks/useTerminalTitle.js";
-import { getGitBranch } from "../utils/git.js";
-import { getAuthStorageKeys, getModel, getVideoByteLimit } from "../core/model-registry.js";
-import { SessionManager, type TurnMetricPayload } from "../core/session-manager.js";
-import { describeUserInput, log } from "../core/logger.js";
+import { getGitBranch } from "@prestyj/engine/internal/utils/git.js";
+import {
+  getAuthStorageKeys,
+  getModel,
+  getVideoByteLimit,
+  log,
+  apiKeyStorageKeys,
+} from "@prestyj/core";
+import {
+  SessionManager,
+  type TurnMetricPayload,
+} from "@prestyj/engine/internal/core/session-manager.js";
+import { describeUserInput } from "@prestyj/engine/internal/core/logger.js";
 import {
   getPendingUpdate,
   startPeriodicUpdateCheck,
   stopPeriodicUpdateCheck,
-} from "../core/auto-update.js";
-import { SettingsManager, type Settings } from "../core/settings-manager.js";
-import { PROMPT_COMMANDS } from "../core/prompt-commands.js";
-import { loadCustomCommands, type CustomCommand } from "../core/custom-commands.js";
-import { detectLanguages, type LanguageId } from "../core/language-detector.js";
+} from "@prestyj/engine/internal/core/auto-update.js";
+import {
+  SettingsManager,
+  type Settings,
+} from "@prestyj/engine/internal/core/settings-manager.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import {
+  loadCustomCommands,
+  type CustomCommand,
+} from "@prestyj/engine/internal/core/custom-commands.js";
+import {
+  detectLanguages,
+  type LanguageId,
+} from "@prestyj/engine/internal/core/language-detector.js";
 import { planLanguagePackUpdate } from "./language-pack-update.js";
-import { detectVerifyCommands } from "../core/verify-commands.js";
-import type { Skill } from "../core/skills.js";
-import type { CheckpointInfo, CheckpointStore, RestoreMode } from "../core/checkpoint-store.js";
+import { detectVerifyCommands } from "@prestyj/engine/internal/core/verify-commands.js";
+import type { Skill } from "@prestyj/engine/internal/core/skills.js";
+import type {
+  CheckpointInfo,
+  CheckpointStore,
+  RestoreMode,
+} from "@prestyj/engine/internal/core/checkpoint-store.js";
 import { RewindOverlay } from "./components/RewindOverlay.js";
 import {
   extractPlanSteps,
@@ -73,11 +106,14 @@ import {
   segmentDisplayText,
   stripDoneMarkers,
   type PlanStep,
-} from "../utils/plan-steps.js";
-import type { MCPClientManager } from "../core/mcp/index.js";
-import { getAllMcpServers } from "../core/mcp/index.js";
-import type { AuthStorage } from "../core/auth-storage.js";
-import { resolveClaudeCodeProcess } from "../core/claude-code/complete.js";
+} from "@prestyj/engine/internal/utils/plan-steps.js";
+import type { MCPClientManager } from "@prestyj/engine/internal/core/mcp/index.js";
+import {
+  getAllMcpServers,
+  usesZaiMcpServers,
+} from "@prestyj/engine/internal/core/mcp/index.js";
+import type { AuthStorage } from "@prestyj/core";
+import { resolveClaudeCodeProcess } from "@prestyj/engine/internal/core/claude-code/complete.js";
 import {
   trimFlushedItems,
   flushOnTurnText,
@@ -89,13 +125,19 @@ import {
   splitAssistantStreamingText,
   estimateRenderedRows,
 } from "./utils/assistant-stream-split.js";
-import { getNextPendingTask, markTaskInProgress } from "../core/tasks-store.js";
+import {
+  getNextPendingTask,
+  markTaskInProgress,
+} from "@prestyj/engine/internal/core/tasks-store.js";
 import type { TerminalHistoryPrinter } from "./terminal-history.js";
 import { buildUserContentWithAttachments } from "./prompt-routing.js";
 import { submitPromptCommand } from "./submit-prompt-command.js";
 import { handleUiSlashCommand } from "./submit-slash-commands.js";
-import { buildLoopBreakMessage, evaluateLoopBreak } from "../core/loop-breaker.js";
-import { buildRegroundingMessage } from "../core/regrounding.js";
+import {
+  buildLoopBreakMessage,
+  evaluateLoopBreak,
+} from "@prestyj/engine/internal/core/loop-breaker.js";
+import { buildRegroundingMessage } from "@prestyj/engine/internal/core/regrounding.js";
 import { getNextThinkingLevel, isThinkingLevelSupported } from "./thinking-level.js";
 import {
   getDoneFlushDecision,
@@ -505,6 +547,9 @@ export function App(props: AppProps) {
     runStartedAt: 0,
     injected: 0,
   });
+  // Forced pre-stop turns this run, and the tool calls that show the model acting on them.
+  const gateTurnsRef = useRef(newGateTurnBudget());
+  const toolCallsRef = useRef(0);
   // Seed the per-item ID counter so it doesn't collide with IDs already in
   // sessionStore.history (which survives remount). Without this, a remount
   // (resize, overlay toggle, task pane open, etc.) starts the counter at 0
@@ -948,14 +993,14 @@ export function App(props: AppProps) {
         ]);
         return buildLoopBreakMessage(decision.reasons, stage === 2);
       },
-      getRegroundingMessage: (originalRequest) => {
+      getRegroundingMessage: (originalRequest, decisions) => {
         if (!idealReviewEnabledRef.current) return null;
         log("INFO", "reground", "Injecting re-grounding after compaction", {});
         setLiveItems((prev) => [
           ...prev,
           { kind: "ideal_hook", text: REGROUNDING_NOTICE_TEXT, tone: "info", id: getId() },
         ]);
-        return buildRegroundingMessage(originalRequest);
+        return buildRegroundingMessage(originalRequest, decisions);
       },
     },
     {
@@ -1108,6 +1153,7 @@ export function App(props: AppProps) {
           stream: StreamSnapshot,
         ) => {
           log("INFO", "tool", `Tool call started: ${name}`, { id: toolCallId });
+          toolCallsRef.current += 1;
           const startedAt = Date.now();
           const animateUntil = startedAt + RUNNING_INDICATOR_ANIMATION_MS;
 
@@ -1716,11 +1762,17 @@ export function App(props: AppProps) {
         // completion: their progress/exit checkpoints only reach the agent on
         // the steering path, which a run about to stop never reaches. Sent in
         // one follow-up with the child-agent gate: one forced turn, not two.
-        const gateFollowUp = buildHostCompletionGateFollowUp(
-          childCompletionFollowUp,
-          props.processManager?.list() ?? [],
-          agentLoopRef.current?.runStartRef.current ?? 0,
-          processGateRef.current,
+        const runStartedAt = agentLoopRef.current?.runStartRef.current ?? 0;
+        const gateFollowUp = budgetGateTurn(
+          buildHostCompletionGateFollowUp(
+            childCompletionFollowUp,
+            props.processManager?.list() ?? [],
+            runStartedAt,
+            processGateRef.current,
+          ),
+          gateTurnsRef.current,
+          runStartedAt,
+          toolCallsRef.current,
         );
         if (gateFollowUp) return gateFollowUp;
 
@@ -2214,6 +2266,8 @@ export function App(props: AppProps) {
       const newProvider = value.slice(0, colonIdx) as Provider;
       const newModelId = value.slice(colonIdx + 1);
       log("INFO", "model", `Model changed`, { provider: newProvider, model: newModelId });
+      const prevProviderId = currentProviderRef.current;
+      const prevModelId = currentModelRef.current;
       // Keep the ref in sync before any prompt rebuild so the identity (Claude
       // Code vs EZ Coder) reflects the newly selected provider immediately.
       currentProviderRef.current = newProvider;
@@ -2241,62 +2295,64 @@ export function App(props: AppProps) {
             rebuildPromptWithTools(next);
             return next;
           });
-
-          // Reconnect MCP servers ONLY when the resolved server set actually
-          // changes. GLM is the only provider with a different set (Z.AI
-          // servers), so a switch that doesn't involve GLM on either side
-          // keeps the identical set — tearing down a live stdio child and
-          // re-spawning `npx` there only risks a failed
-          // re-spawn that would silently drop the tools.
-          const glmInvolved = newProvider === "glm" || prevProvider === "glm";
-          const mcpManager = props.mcpManager;
-          if (mcpManager && glmInvolved) {
-            void (async () => {
-              // Disconnect old MCP servers
-              await mcpManager.dispose();
-
-              // Remove old MCP tools, connect new ones
-              let apiKey: string | undefined;
-              if (newProvider === "glm" && props.authStorage) {
-                try {
-                  const glmCreds = await props.authStorage.resolveCredentials("glm");
-                  apiKey = glmCreds.accessToken;
-                } catch {
-                  // GLM not configured — skip Z.AI MCP servers
-                }
-              } else if (newProvider === "glm") {
-                apiKey = props.credentialsByProvider?.["glm"]?.accessToken;
-              }
-              try {
-                // Use getAllMcpServers so user-configured servers (from
-                // ~/.ezcoder/mcp.json and ./.ezcoder/mcp.json) survive the reconnect —
-                // getMCPServers returns provider defaults only.
-                const servers = await getAllMcpServers(newProvider, apiKey, props.cwd);
-                const mcpTools = await mcpManager.connectAll(servers);
-                setCurrentTools((prev) => {
-                  const next = [...prev.filter((t) => !t.name.startsWith("mcp__")), ...mcpTools];
-                  rebuildPromptWithTools(next);
-                  return next;
-                });
-                log("INFO", "mcp", `MCP servers reconnected for provider ${newProvider}`);
-              } catch (err) {
-                log(
-                  "WARN",
-                  "mcp",
-                  `MCP reconnection failed: ${err instanceof Error ? err.message : String(err)}`,
-                );
-                // Still remove old MCP tools even if reconnection fails
-                setCurrentTools((prev) => {
-                  const next = prev.filter((t) => !t.name.startsWith("mcp__"));
-                  rebuildPromptWithTools(next);
-                  return next;
-                });
-              }
-            })();
-          }
         }
         return newProvider;
       });
+
+      // Reconnect MCP servers ONLY when the Z.AI server set flips on or off
+      // (GLM-5.3 ↔ anything else) — every other switch keeps the identical set,
+      // and tearing down a live stdio child to re-spawn `npx` only risks a
+      // failed re-spawn that would silently drop the tools.
+      const needsZai = usesZaiMcpServers(newProvider, newModelId);
+      const mcpManager = props.mcpManager;
+      if (mcpManager && needsZai !== usesZaiMcpServers(prevProviderId, prevModelId)) {
+        void (async () => {
+          // Disconnect old MCP servers
+          await mcpManager.dispose();
+
+          // Remove old MCP tools, connect new ones
+          let apiKey: string | undefined;
+          if (needsZai && props.authStorage) {
+            try {
+              const glmCreds = await props.authStorage.resolveCredentials("glm", {
+                storageKeys: apiKeyStorageKeys("glm"),
+              });
+              apiKey = glmCreds.accessToken;
+            } catch {
+              // GLM not configured — skip Z.AI MCP servers
+            }
+          } else if (needsZai) {
+            apiKey = apiKeyStorageKeys("glm")
+              .map((key) => props.credentialsByProvider?.[key]?.accessToken)
+              .find(Boolean);
+          }
+          try {
+            // Use getAllMcpServers so user-configured servers (from
+            // ~/.ezcoder/mcp.json and ./.ezcoder/mcp.json) survive the reconnect —
+            // getMCPServers returns provider defaults only.
+            const servers = await getAllMcpServers(newProvider, apiKey, props.cwd);
+            const mcpTools = await mcpManager.connectAll(servers);
+            setCurrentTools((prev) => {
+              const next = [...prev.filter((t) => !t.name.startsWith("mcp__")), ...mcpTools];
+              rebuildPromptWithTools(next);
+              return next;
+            });
+            log("INFO", "mcp", `MCP servers reconnected for provider ${newProvider}`);
+          } catch (err) {
+            log(
+              "WARN",
+              "mcp",
+              `MCP reconnection failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+            // Still remove old MCP tools even if reconnection fails
+            setCurrentTools((prev) => {
+              const next = prev.filter((t) => !t.name.startsWith("mcp__"));
+              rebuildPromptWithTools(next);
+              return next;
+            });
+          }
+        })();
+      }
 
       // The `read` tool's video capability (its description + native-video
       // execute path) is baked in at creation from the model's `maxVideoBytes`.
@@ -2343,6 +2399,8 @@ export function App(props: AppProps) {
               | "deepseek"
               | "openrouter"
               | "huggingface"
+              | "opencode"
+              | "opencode-go"
               | "sakana"
               | "xai",
           );
@@ -2395,10 +2453,8 @@ export function App(props: AppProps) {
       // Project audits / one-shot analysis
       "init",
       "expand",
-      "compare",
       // Setup / installers
       "setup-commit",
-      "setup-ci",
     ];
     const orderedPromptCommands = promptOrder
       .map(fromPrompt)

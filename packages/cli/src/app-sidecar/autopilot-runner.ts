@@ -1,9 +1,23 @@
 import fs from "node:fs/promises";
 import type { Provider, MessageProvenance } from "@prestyj/ai";
-import type { AgentSession } from "../core/agent-session.js";
-import type { RunLifecycle } from "../core/run-lifecycle.js";
-import { buildNolanAutopilotContext, buildNolanAutopilotPlanContext } from "../core/nolan-context.js";
-import { parseAutopilotVerdict, type AutopilotVerdict } from "../core/autopilot-verdict.js";
+import type { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
+import type { RunClaim } from "@prestyj/engine/internal/core/run-claim.js";
+import type { RunLifecycle } from "@prestyj/engine/internal/core/run-lifecycle.js";
+import {
+  buildNolanAutopilotAskContext,
+  buildNolanAutopilotContext,
+  buildNolanAutopilotPlanContext,
+  latestHumanRequest,
+} from "@prestyj/engine/internal/core/nolan-context.js";
+import {
+  parseNolanAskAnswer,
+  type NolanAskAnswer,
+} from "@prestyj/engine/internal/core/ken-ask-answer.js";
+import type { AskUserPrompt } from "@prestyj/engine/internal/core/ask-user.js";
+import {
+  parseAutopilotVerdict,
+  type AutopilotVerdict,
+} from "@prestyj/engine/internal/core/autopilot-verdict.js";
 import {
   isWorkflowCommandText,
   countAssistantMessages,
@@ -11,20 +25,23 @@ import {
   extractTurnToolCalls,
   isMechanicalOnlyTurn,
   type WorkflowCommandSpec,
-} from "../core/autopilot-gate.js";
-import { driveAutopilotCycle, frameAutopilotInjection } from "../core/autopilot-cycle.js";
-import type { RunOutcome } from "../core/session-manager.js";
-import { autopilotMarkerCopySeed } from "../core/session-history.js";
+} from "@prestyj/engine/internal/core/autopilot-gate.js";
+import {
+  driveAutopilotCycle,
+  frameAutopilotInjection,
+} from "@prestyj/engine/internal/core/autopilot-cycle.js";
+import type { RunOutcome } from "@prestyj/engine/internal/core/session-manager.js";
+import { autopilotMarkerCopySeed } from "@prestyj/engine/internal/core/session-history.js";
 import {
   loadTasksSync,
   pruneDoneTasksSync,
   getNextPendingTask,
   markTaskInProgress,
-} from "../core/tasks-store.js";
-import { log } from "../core/logger.js";
+} from "@prestyj/engine/internal/core/tasks-store.js";
+import { log } from "@prestyj/core";
 import { lastAssistantText } from "./nolan-context.js";
 
-const AUTOMATION_PROVENANCE: MessageProvenance = {
+export const AUTOMATION_PROVENANCE: MessageProvenance = {
   source: "runtime",
   kind: "automation",
   visibility: "hidden",
@@ -53,6 +70,7 @@ export interface AutopilotRunnerContext {
   pendingPlanContent: string;
   autopilot: boolean;
   readonly runLifecycle: RunLifecycle;
+  readonly runClaim: RunClaim;
   readonly abortOwnedWork: () => void;
   pendingCancelDrain: { generation: number; text: string } | null;
   autopilotActive: boolean;
@@ -81,6 +99,12 @@ export interface AutopilotRunnerContext {
 }
 
 export interface AutopilotRunnerContextApi {
+  /** Ask Autopilot Nolan to answer a question card. Null when it was no longer
+   *  pending (or autopilot went off) by the time Nolan's turn came. */
+  answerAskWithNolan: (
+    prompt: AskUserPrompt,
+    isPending: () => boolean,
+  ) => Promise<NolanAskAnswer | null>;
   runAutopilotReview: (originalRequest: string) => Promise<AutopilotVerdict | null>;
   runAutopilotPlanReview: (originalRequest: string) => Promise<AutopilotVerdict | null>;
   runAutopilotCycle: (originalRequest: string) => Promise<void>;
@@ -90,6 +114,52 @@ export interface AutopilotRunnerContextApi {
 }
 
 export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRunnerContextApi {
+  // Nolan's answers to question cards, one at a time: parallel ask_user calls
+  // (and the reviews below) share the one nolanAuto session, which takes a
+  // single prompt at a time.
+  let nolanAskChain: Promise<unknown> = Promise.resolve();
+
+  function answerAskWithNolan(
+    prompt: AskUserPrompt,
+    isPending: () => boolean,
+  ): Promise<NolanAskAnswer | null> {
+    const run = nolanAskChain.then(() => answerOneAsk(prompt, isPending));
+    nolanAskChain = run.catch(() => {});
+    return run;
+  }
+
+  async function answerOneAsk(
+    prompt: AskUserPrompt,
+    isPending: () => boolean,
+  ): Promise<NolanAskAnswer | null> {
+    if (!ctx.autopilot || !isPending()) return null;
+    ctx.autopilotReviewing = true;
+    try {
+      const nolanAgent = await ctx.ensureNolanAutoSession();
+      const messages = ctx.session.getMessages();
+      const injectedPrompts = [...ctx.injectedAutopilotPrompts];
+      const digest = buildNolanAutopilotAskContext({
+        cwd: ctx.cwd,
+        gitBranch: ctx.gitBranch,
+        messages,
+        verificationEvidence: ctx.session.getVerificationEvidence(),
+        verificationProblem: ctx.session.getVerificationProblem(),
+        originalRequest: latestHumanRequest(messages, injectedPrompts),
+        injectedPrompts,
+        workflowCommands: await ctx.loadWorkflowCommandSpecs(),
+        questions: prompt.questions,
+      });
+      await nolanAgent.prompt(digest);
+      return parseNolanAskAnswer(lastAssistantText(nolanAgent.getMessages()), prompt.questions);
+    } finally {
+      ctx.autopilotReviewing = false;
+      // Apply any model switch that landed while Nolan was answering.
+      const pending = ctx.pendingNolanAutoModel;
+      ctx.pendingNolanAutoModel = null;
+      if (pending) await ctx.syncNolanAutoModel(pending.provider, pending.model);
+    }
+  }
+
   // ── Autopilot orchestration ─────────────────────────────────
   // One review = prompt the nolanAuto session with the review digest, read its
   // final assistant text, parse a verdict. Returns null on failure (surfaced as
@@ -97,6 +167,7 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
   // `originalRequest` is the user prompt that started the turn under review —
   // pinned in the digest so it can't scroll out during multi-round cycles.
   async function runAutopilotReview(originalRequest: string): Promise<AutopilotVerdict | null> {
+    await nolanAskChain;
     ctx.autopilotReviewing = true;
     ctx.broadcast("autopilot_review_start", {});
     try {
@@ -133,6 +204,7 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
   // (cancel or a manual Accept/Reject that bumped planGeneration) stays
   // SILENT — no autopilot_error — because the user's decision already won.
   async function runAutopilotPlanReview(originalRequest: string): Promise<AutopilotVerdict | null> {
+    await nolanAskChain;
     const planPath = ctx.pendingPlanPath;
     if (planPath === null) return null;
     const genAtStart = ctx.planGeneration;
@@ -225,7 +297,12 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
           // Keep the approval marker ahead of the reset, then seed the reset
           // with the sidecar's canonical count from the actual plan file.
           ctx.broadcast("autopilot_plan_accepted", reason ? { reason } : {});
-          ctx.broadcast("session_reset", { planTotal });
+          // The build continues the planning conversation, so it keeps its title.
+          ctx.broadcast("session_reset", {
+            planTotal,
+            sessionTitle: ctx.session.getSessionPreview() || undefined,
+            sessionPath: ctx.session.getState().sessionPath || undefined,
+          });
           ctx.broadcast("plan_progress", ctx.planProgressPayload());
           // Persisted into the NEW session so a resume shows the marker.
           void ctx.session.persistAutopilotMarker("plan_approved", { reason });
@@ -372,9 +449,11 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
           await runAutopilotCycle(next.text);
         } else {
           ctx.broadcast("autopilot_ignored", { reason: decision.reason });
-          log("INFO", "app-sidecar", "autopilot skipped (queued turn)", {
-            reason: decision.reason,
-          });
+          if (decision.reason !== "disabled") {
+            log("INFO", "app-sidecar", "autopilot skipped (queued turn)", {
+              reason: decision.reason,
+            });
+          }
         }
       }
     } finally {
@@ -391,7 +470,9 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
     ctx.deactivateApprovedPlan();
     ctx.injectedAutopilotPrompts = [];
     ctx.clearPendingPlan();
-    ctx.broadcast("session_reset", {});
+    ctx.broadcast("session_reset", {
+      sessionPath: ctx.session.getState().sessionPath || undefined,
+    });
     markTaskInProgress(ctx.cwd, task.id);
     ctx.broadcast("tasks_list", { tasks: loadTasksSync(ctx.cwd) });
     ctx.broadcast("task_start", { id: task.id, title: task.title });
@@ -411,24 +492,36 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
   }
 
   async function runTasks(startId: string | null, all: boolean): Promise<void> {
+    // Held for the whole sweep: `running` drops between tasks, and a prompt or
+    // session reset landing in that gap would collide with the next task.
+    if (!ctx.runClaim.claim()) return;
     ctx.taskRunAll = all;
-    let currentId: string | null = startId ?? getNextPendingTask(ctx.cwd)?.id ?? null;
-    while (currentId) {
-      const ran = await runTaskById(currentId);
-      if (!ran || !ctx.taskRunAll) break;
-      const next = getNextPendingTask(ctx.cwd);
-      currentId = next ? next.id : null;
-      // Brief pause between tasks (mirrors the CLI cadence).
-      if (currentId) await new Promise((resolve) => setTimeout(resolve, 500));
+    try {
+      let currentId: string | null = startId ?? getNextPendingTask(ctx.cwd)?.id ?? null;
+      while (currentId) {
+        const ran = await runTaskById(currentId);
+        if (!ran || !ctx.taskRunAll) break;
+        const next = getNextPendingTask(ctx.cwd);
+        currentId = next ? next.id : null;
+        // Brief pause between tasks (mirrors the CLI cadence).
+        if (currentId) await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      // A message that queued during the sweep and was never steered in.
+      await runStrandedQueue();
+    } catch (err) {
+      ctx.broadcastError("error", "task run failed", err);
+    } finally {
+      ctx.taskRunAll = false;
+      ctx.runClaim.release();
+      ctx.broadcast("tasks_run_done", {});
+      // Task runs never start an autopilot cycle; a plan a task submitted goes
+      // straight to the user.
+      ctx.offerPendingPlan();
     }
-    ctx.taskRunAll = false;
-    ctx.broadcast("tasks_run_done", {});
-    // Task runs never start an autopilot cycle; a plan a task submitted goes
-    // straight to the user.
-    ctx.offerPendingPlan();
   }
 
   return {
+    answerAskWithNolan,
     runAutopilotReview,
     runAutopilotPlanReview,
     runAutopilotCycle,

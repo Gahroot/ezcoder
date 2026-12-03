@@ -20,7 +20,7 @@ It has no UI and no agent loop. Its only framework dependency is [`@prestyj/ai`]
 npm install @prestyj/core
 ```
 
-Needs Node.js 22 or newer. Ships ESM and CommonJS builds with TypeScript types.
+Needs Node.js 24 or newer. Ships ESM and CommonJS builds with TypeScript types.
 
 ## Quick start
 
@@ -52,8 +52,8 @@ console.log(models.map((m) => m.id));
 | Provider list   | `AUTH_PROVIDERS`: each provider's name, models, sign-in methods and plan/pay-per-token keys, ready for a login screen         |
 | Local models    | `discoverLocalModels`, `probeEndpoint`: Ollama by default, plus LM Studio, llama.cpp, vLLM or any custom URL                  |
 | Plan usage      | `fetchSubscriptionUsage`: remaining Kimi Code plan usage (Claude reports its own; ChatGPT's is at chatgpt.com/settings/usage) |
-| Paths           | `getAppPaths`: every file EZ Coder keeps under `~/.ezcoder/`                                                                       |
-| Other           | Logger, file lock, Telegram bot, voice transcription, auto-update                                                             |
+| Paths           | `getAppPaths`: every file kept under `~/.ezcoder/`; `configureAppDataDir` moves them to your own folder                            |
+| Other           | Logger, file lock                                                                                                             |
 
 `AuthStorage` shares `~/.ezcoder/auth.json` with EZ Coder, so a user who has signed in there is already signed in to your tool. Pass a different file path to the constructor to keep your own.
 
@@ -66,16 +66,27 @@ import { getModel } from "@prestyj/core/models";
 import { getAppPaths } from "@prestyj/core/paths";
 ```
 
-Voice transcription uses two optional dependencies (`@huggingface/transformers`, `ogg-opus-decoder`). Everything else works without them.
+## Your own app
+
+By default @prestyj/core shares EZ Coder's data folder (`~/.ezcoder`) and names EZ Coder on sign-in pages and in errors. Set both once at startup:
+
+```ts
+import { configureAppIdentity } from "@prestyj/ai";
+import { configureAppDataDir } from "@prestyj/core";
+
+configureAppIdentity({ name: "My App", userAgent: "my-app/1.0 (+https://example.com)" });
+configureAppDataDir("/path/to/my-app-data");
+```
 
 ## The EZCoder Framework
 
-| Package                                                                  | What it does                                                                     |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| [@prestyj/ai](https://www.npmjs.com/package/@prestyj/ai)       | One streaming API for every provider                                             |
-| [@prestyj/agent](https://www.npmjs.com/package/@prestyj/agent) | The agent loop: runs tools and feeds results back to the model                   |
-| **@prestyj/core**                                                   | Model list, sign-in and stored credentials, local model discovery (this package) |
-| [@prestyj/cli](https://www.npmjs.com/package/@prestyj/cli)   | The EZ Coder coding agent: CLI, tools and sessions                               |
+| Package                                                                    | What it does                                                                     |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [@prestyj/ai](https://www.npmjs.com/package/@prestyj/ai)         | One streaming API for every provider                                             |
+| [@prestyj/agent](https://www.npmjs.com/package/@prestyj/agent)   | The agent loop: runs tools and feeds results back to the model                   |
+| **@prestyj/core**                                                     | Model list, sign-in and stored credentials, local model discovery (this package) |
+| [@prestyj/engine](https://www.npmjs.com/package/@prestyj/engine) | The coding-agent engine: sessions, tools, skills and MCP                         |
+| [@prestyj/cli](https://www.npmjs.com/package/@prestyj/cli)     | The EZ Coder command-line app                                                    |
 
 Source, issues and the desktop app: [github.com/Gahroot/ezcoder](https://github.com/Gahroot/ezcoder).
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { AgentTool } from "@prestyj/agent";
-import type { AgentSessionOptions } from "../core/agent-session.js";
+import type { AgentSessionOptions } from "@prestyj/engine/internal/core/agent-session.js";
 import { CHAT_FOLDER_NAME, chatWorkspaceDir, createChatAgent, parseChatAgentId } from "./index.js";
 import { RESEARCH_CHAT_SYSTEM_PROMPT } from "./research.js";
 import { THERAPIST_CHAT_SYSTEM_PROMPT } from "./therapist.js";

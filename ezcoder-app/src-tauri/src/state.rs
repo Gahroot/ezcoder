@@ -72,11 +72,23 @@ pub(crate) struct Windows {
     pub(crate) next_generation: AtomicU64,
 }
 
+/// The SSE bridge's HTTP client. Kept apart from the shared `reqwest::Client`,
+/// which bounds every request it sends: the event stream is long-lived by design.
+pub(crate) struct EventStreamClient(pub(crate) reqwest::Client);
+
 /// True once the app has begun quitting. Set on `ExitRequested` so the cascade
 /// of per-window `Destroyed` events during shutdown does NOT prune the workspace
 /// snapshot — the last full snapshot is what we restore next launch.
 #[derive(Default)]
 pub(crate) struct AppExiting(pub(crate) AtomicBool);
+
+impl AppExiting {
+    /// Mark the quit; true only for the first caller, so the quit work runs
+    /// once whichever exit event arrives first.
+    pub(crate) fn begin(&self) -> bool {
+        !self.0.swap(true, std::sync::atomic::Ordering::SeqCst)
+    }
+}
 
 /// One window's active target (mode, cwd, and optional session), returned by
 /// `window_restore_target` so the webview can recover without showing Home.
@@ -152,3 +164,16 @@ pub(crate) struct FocusedWindow(pub(crate) Mutex<Option<String>>);
 /// fires the broadcast — earlier moves are superseded.
 #[derive(Default)]
 pub(crate) struct MoveDebounce(pub(crate) Mutex<Option<std::time::Instant>>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_quit_work_runs_once_whichever_exit_event_comes_first() {
+        let exiting = AppExiting::default();
+        assert!(exiting.begin());
+        assert!(!exiting.begin());
+        assert!(exiting.0.load(std::sync::atomic::Ordering::SeqCst));
+    }
+}

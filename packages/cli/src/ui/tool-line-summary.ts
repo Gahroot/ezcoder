@@ -1,6 +1,6 @@
 import { basename, plural, shortenValue, steroidsQuery } from "./tool-group-summary.js";
 import { getToolTone, type ToolTone } from "./transcript/tool-presentation.js";
-import { editTargetLabel } from "../tools/edit-targets.js";
+import { editTargetLabel } from "@prestyj/engine/internal/tools/edit-targets.js";
 
 const MAX_DETAIL = 44;
 
@@ -38,6 +38,7 @@ const VERBS: Record<string, VerbPair> = {
   tasks: { running: "Updating tasks", done: "Updated tasks" },
   checklist: { running: "Checking checklist", done: "Checked checklist" },
   screenshot: { running: "Capturing", done: "Captured" },
+  browser: { running: "Testing in browser", done: "Tested in browser" },
   enter_plan: { running: "Entering plan", done: "Entered plan" },
   exit_plan: { running: "Submitting plan", done: "Submitted plan" },
   steroids: { running: "Reading real code", done: "Read real code" },

@@ -25,6 +25,7 @@ process.on("unhandledRejection", (reason) => {
 // Node emits entries for marks, measures, resource timing (HTTP), DNS, net, etc.
 // Without clearing, these accumulate across every LLM call and tool execution.
 import { PerformanceObserver, performance } from "node:perf_hooks";
+import "./subagent-entry-path.js";
 {
   const allTypes = PerformanceObserver.supportedEntryTypes.filter(
     (t) => t !== "gc" && t !== "function",
@@ -60,41 +61,24 @@ import {
   loadTelegramConfig,
   saveTelegramConfig,
   isValidBotTokenFormat,
-} from "./core/telegram-config.js";
+} from "@prestyj/engine/internal/core/telegram-config.js";
 import { runAgentHomeMode } from "./modes/agent-home-mode.js";
 import { renderSessionSelector } from "./ui/sessions.js";
 import type { CompletedItem } from "./ui/app-items.js";
 import type { AgentTool } from "@prestyj/agent";
-import { segmentDisplayText, stripDoneMarkers } from "./utils/plan-steps.js";
+import {
+  segmentDisplayText,
+  stripDoneMarkers,
+} from "@prestyj/engine/internal/utils/plan-steps.js";
 import { formatUserError } from "./utils/error-handler.js";
 import type { Message, Provider, ThinkingLevel } from "@prestyj/ai";
 import type { ThemeName } from "./ui/theme/theme.js";
-import { AuthStorage, readStoredBaseUrlSync } from "./core/auth-storage.js";
-import { SessionManager, type TurnMetricPayload } from "./core/session-manager.js";
-import { ensureAppDirs, getAppPaths, loadSavedSettings, projectScopeAllowed } from "./config.js";
-import { initLogger, log, closeLogger } from "./core/logger.js";
-import { setStreamDiagnostic } from "@prestyj/agent";
-import { streamDiagLevel } from "./core/stream-diag-level.js";
-import { setProviderDiagnostic } from "@prestyj/ai";
-import { buildSystemPrompt } from "./system-prompt.js";
-import { PROMPT_COMMANDS } from "./core/prompt-commands.js";
-import { matchPromptCommand } from "./core/prompt-command-expansion.js";
-import { createTools } from "./tools/index.js";
-import { cleanupToolOutputs } from "./tools/overflow.js";
-import { pruneDiagnosticsRecords } from "./core/internal-diagnostics.js";
-import { spawnedTasks, type SpawnedTaskArgs } from "./tools/subagent-shared.js";
-import { CheckpointStore, pruneCheckpointSessions } from "./core/checkpoint-store.js";
-import { shouldCompact, compact } from "./core/compaction/compactor.js";
 import {
-  createCompactedSessionCheckpoint,
-  formatRestoreInfoText,
-  getRestoredMessagesForDisplay,
-  sourceFingerprint,
-} from "./core/session-compaction.js";
-import { setEstimatorModel } from "./core/compaction/token-estimator.js";
-import { resolveCompactionPolicy } from "./core/compaction/policy.js";
-import { findUserSessionPrompt } from "./core/session-preview.js";
-import {
+  AuthStorage,
+  readStoredBaseUrlSync,
+  apiKeyStorageKeys,
+  log,
+  closeLogger,
   getAuthStorageKeys,
   getContextWindow,
   getDefaultModel,
@@ -102,8 +86,52 @@ import {
   getModel,
   getModelsForProvider,
   isPaidModel,
-} from "./core/model-registry.js";
-import { MCPClientManager, getAllMcpServers } from "./core/mcp/index.js";
+} from "@prestyj/core";
+import {
+  SessionManager,
+  type TurnMetricPayload,
+} from "@prestyj/engine/internal/core/session-manager.js";
+import {
+  ensureAppDirs,
+  getAppPaths,
+  loadSavedSettings,
+  projectScopeAllowed,
+} from "@prestyj/engine/internal/config.js";
+import { initLogger } from "@prestyj/engine/internal/core/logger.js";
+import { liveGoalDirs } from "@prestyj/engine/internal/core/goals-store.js";
+import { trashFor } from "@prestyj/engine/internal/core/trash.js";
+import { setStreamDiagnostic } from "@prestyj/agent";
+import { streamDiagLevel } from "@prestyj/engine/internal/core/stream-diag-level.js";
+import { setProviderDiagnostic } from "@prestyj/ai";
+import { buildSystemPrompt } from "@prestyj/engine/internal/system-prompt.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import { matchPromptCommand } from "@prestyj/engine/internal/core/prompt-command-expansion.js";
+import { createTools } from "@prestyj/engine/internal/tools/index.js";
+import { cleanupToolOutputs } from "@prestyj/engine/internal/tools/overflow.js";
+import { pruneDiagnosticsRecords } from "@prestyj/engine/internal/core/internal-diagnostics.js";
+import {
+  spawnedTasks,
+  type SpawnedTaskArgs,
+} from "@prestyj/engine/internal/tools/subagent-shared.js";
+import {
+  CheckpointStore,
+  pruneCheckpointSessions,
+} from "@prestyj/engine/internal/core/checkpoint-store.js";
+import { shouldCompact, compact } from "@prestyj/engine/internal/core/compaction/compactor.js";
+import {
+  createCompactedSessionCheckpoint,
+  formatRestoreInfoText,
+  getRestoredMessagesForDisplay,
+  sourceFingerprint,
+} from "@prestyj/engine/internal/core/session-compaction.js";
+import { setEstimatorModel } from "@prestyj/engine/internal/core/compaction/token-estimator.js";
+import { resolveCompactionPolicy } from "@prestyj/engine/internal/core/compaction/policy.js";
+import { findUserSessionPrompt } from "@prestyj/engine/internal/core/session-preview.js";
+import {
+  MCPClientManager,
+  getAllMcpServers,
+  usesZaiMcpServers,
+} from "@prestyj/engine/internal/core/mcp/index.js";
 import { runLogin, runLogout, runDoctor } from "./cli/auth.js";
 import { runMcp } from "./cli/mcp.js";
 import {
@@ -113,12 +141,15 @@ import {
   renderLogoBlock,
   requireInteractiveTTY,
 } from "./cli/shared.js";
-import { discoverAgents } from "./core/agents.js";
-import { applyAsyncSubagentPolicy } from "./core/subagent-policy.js";
-import { blockedSkillNotice, discoverSkillsWithBlocked } from "./core/skills.js";
+import { discoverAgents } from "@prestyj/engine/internal/core/agents.js";
+import { applyAsyncSubagentPolicy } from "@prestyj/engine/internal/core/subagent-policy.js";
+import {
+  blockedSkillNotice,
+  discoverSkillsWithBlocked,
+} from "@prestyj/engine/internal/core/skills.js";
 import path from "node:path";
 import chalk from "chalk";
-import { checkAndAutoUpdate } from "./core/auto-update.js";
+import { checkAndAutoUpdate } from "@prestyj/engine/internal/core/auto-update.js";
 
 import { routeCliCommandInput, type CliSubcommandName } from "./cli/command-routing.js";
 import { parseThinkingLevel } from "./cli/thinking-arg.js";
@@ -175,7 +206,7 @@ function printHelp(): void {
       "--provider <name>",
       "AI provider (anthropic, xiaomi, openai, gemini, glm, moonshot, minimax, deepseek, openrouter, sakana, xai)",
     ],
-    ["--model <name>", "Model to use (e.g. claude-sonnet-5, gpt-6-astra)"],
+    ["--model <name>", "Model to use (e.g. claude-sonnet-5, gpt-6.2-astra)"],
     ["--max-turns <n>", "Maximum agent turns per prompt"],
     ["--system-prompt <text>", "Replace the system prompt entirely"],
     ["--agent-prompt <text>", "Sub-agent body composed with tools/context/environment"],
@@ -393,13 +424,15 @@ function main(): void {
   const provider: Provider = saved.provider ?? "anthropic";
 
   function getHardcodedDefault(p: string): string {
-    if (p === "openai") return "gpt-6.1-sol";
+    if (p === "openai") return "gpt-6.2-sol";
     if (p === "gemini") return "gemini-3.1-flash-lite";
-    if (p === "glm") return "glm-5.3";
+    if (p === "glm") return "glm-5.4";
     if (p === "moonshot") return "kimi-k3";
     if (p === "minimax") return "MiniMax-M3.1-Flash";
     if (p === "deepseek") return "deepseek-v4-pro";
     if (p === "huggingface") return "moonshotai/Kimi-K2.7-Code";
+    if (p === "opencode") return "opencode/kimi-k3";
+    if (p === "opencode-go") return "opencode-go/kimi-k3";
     if (p === "openrouter") return "qwen/qwen3.8-max";
     if (p === "sakana") return "fugu";
     if (p === "xai") return "grok-4.7";
@@ -489,8 +522,8 @@ async function runInkTUI(opts: {
   // refresh token (preferredProvider expired) doesn't crash startup — we
   // fall back to whichever other provider actually resolved. Keyed by
   // auth-storage key (not always the provider id) — e.g. Xiaomi splits into
-  // "xiaomi" (Token Plan) and "xiaomi-credits" (API Credits, required for
-  // mimo-v2.6-pro-ultraspeed) since a user may hold either or both.
+  // "xiaomi" (Token Plan) and "xiaomi-credits" (API Credits) since a user may
+  // hold either or both.
   const credentialsByProvider: Record<
     string,
     { accessToken: string; accountId?: string; baseUrl?: string }
@@ -641,6 +674,7 @@ async function runInkTUI(opts: {
     clearReadTracker,
     lspManager,
     debugManager,
+    browserManager,
     subAgentManager,
   } = await createTools(cwd, {
     agents,
@@ -670,8 +704,11 @@ async function runInkTUI(opts: {
   let initialMcpConnectPromise: Promise<AgentTool[]> | undefined;
   const connectInitialMcpTools = async (): Promise<AgentTool[]> => {
     initialMcpConnectPromise ??= (async () => {
-      const providerApiKey =
-        provider === "glm" ? credentialsByProvider["glm"]?.accessToken : undefined;
+      const providerApiKey = usesZaiMcpServers(provider, model)
+        ? apiKeyStorageKeys("glm")
+            .map((key) => credentialsByProvider[key]?.accessToken)
+            .find(Boolean)
+        : undefined;
       const servers = await getAllMcpServers(provider, providerApiKey, cwd, {
         allowProjectScope: projectScopeAllowed(
           savedSettings.trustProjectMcpServers,
@@ -707,6 +744,8 @@ async function runInkTUI(opts: {
     processManager.shutdownAll();
     lspManager?.shutdownAll();
     debugManager?.shutdown();
+    // Playwright also kills its browsers on exit; this covers a normal close.
+    void browserManager?.shutdown();
     mcpManager.dispose().catch(() => {});
   });
 
@@ -900,7 +939,7 @@ async function runInkTUI(opts: {
         }
 
         const restoredMessages = getRestoredMessagesForDisplay(messages);
-        const restoredDisplayItems = sessionManager.getDisplayItems(
+        const restoredDisplayItems = sessionManager.getDisplayItems<CompletedItem>(
           loaded.entries,
           loaded.header.leafId,
         );
@@ -938,8 +977,15 @@ async function runInkTUI(opts: {
   {
     const { sessionRetentionDays } = loadSavedSettings(paths.settingsFile);
     const keepPaths = sessionPath ? [sessionPath] : [];
-    void sessionManager
-      .runMaintenance({ retentionDays: sessionRetentionDays, keepPaths })
+    void liveGoalDirs(paths.agentDir)
+      .then((keepCwds) =>
+        sessionManager.runMaintenance({
+          retentionDays: sessionRetentionDays,
+          keepPaths,
+          keepCwds,
+          trashDir: trashFor(paths.agentDir, paths.sessionsDir),
+        }),
+      )
       .then((metrics) => {
         if (metrics.deletedFiles > 0 || metrics.archivedFiles > 0 || metrics.failures > 0) {
           log("INFO", "session", "Session maintenance complete", {
@@ -1043,13 +1089,15 @@ async function runSessions(): Promise<void> {
   const provider: Provider = saved2.provider ?? "anthropic";
 
   function getDefault(p: string): string {
-    if (p === "openai") return "gpt-6.1-sol";
+    if (p === "openai") return "gpt-6.2-sol";
     if (p === "gemini") return "gemini-3.1-flash-lite";
-    if (p === "glm") return "glm-5.3";
+    if (p === "glm") return "glm-5.4";
     if (p === "moonshot") return "kimi-k3";
     if (p === "minimax") return "MiniMax-M3.1-Flash";
     if (p === "deepseek") return "deepseek-v4-pro";
     if (p === "huggingface") return "moonshotai/Kimi-K2.7-Code";
+    if (p === "opencode") return "opencode/kimi-k3";
+    if (p === "opencode-go") return "opencode-go/kimi-k3";
     if (p === "sakana") return "fugu";
     if (p === "xai") return "grok-4.7";
     return "claude-opus-5-5";
@@ -1518,6 +1566,8 @@ async function resolveActiveProvider(
     "minimax",
     "deepseek",
     "openrouter",
+    "opencode-go",
+    "opencode",
     "sakana",
     "xai",
   ];

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import type { Provider } from "@prestyj/ai";
-import { getModel, MODELS } from "../../core/model-registry.js";
+import { getModel, MODELS } from "@prestyj/core";
 import { useTheme } from "../theme/theme.js";
 import { SlashStyledSelectList } from "./SlashStyledSelectList.js";
 
@@ -30,6 +30,8 @@ const PROVIDER_LABEL: Record<string, string> = {
   deepseek: "DeepSeek",
   openrouter: "OpenRouter",
   huggingface: "Hugging Face",
+  opencode: "OpenCode",
+  "opencode-go": "OpenCode Go",
   sakana: "Sakana",
   xai: "xAI",
 };

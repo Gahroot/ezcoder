@@ -2,8 +2,8 @@ import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:c
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { environmentSecrets, redactText } from "@prestyj/ai";
-import { resolveShell } from "../core/shell.js";
-import { killProcessTree } from "../utils/process.js";
+import { resolveShell } from "@prestyj/engine/internal/core/shell.js";
+import { killProcessTree } from "@prestyj/engine/internal/utils/process.js";
 
 /**
  * Commands the user runs themselves from the app's input (`!git status`).

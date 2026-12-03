@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as GgCore from "@prestyj/core";
-import type { AuthStorage } from "../core/auth-storage.js";
+import type { AuthStorage } from "@prestyj/core";
 import { createUsageService } from "./usage.js";
 
 const core = vi.hoisted(() => ({ readClaudeCodeUsage: vi.fn(), fetchSubscriptionUsage: vi.fn() }));

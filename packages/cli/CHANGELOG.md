@@ -1,5 +1,486 @@
 # @prestyj/cli
 
+## 7.6.0
+
+### Minor Changes
+
+- Chat messages record when they were sent, and old conversations and uploads move to a 7-day trash instead of being deleted. Fix all keeps a fix the map still flags with a note instead of retrying it blindly, counts tests named after a file, stops flagging config files and entry points as untested, accepts a `:focus-visible` ring on any matching class, and runs a subproject's own checks when the root's checks don't reach it.
+
+### Patch Changes
+
+- @prestyj/ai@7.6.0
+- @prestyj/agent@7.6.0
+- @prestyj/core@7.6.0
+- @prestyj/engine@7.6.0
+- @prestyj/protocol@7.6.0
+
+## 7.5.0
+
+### Minor Changes
+
+- Live preview keeps itself current: web pages reload or hot-reload on their own, project folders are served directly with no file server, phone apps show from the iOS Simulator or Android emulator, native apps rebuild after each change and command-line apps re-run with their output shown. Fix all can be hidden while it starts and folds a failing check's output away.
+
+### Patch Changes
+
+- @prestyj/ai@7.5.0
+- @prestyj/agent@7.5.0
+- @prestyj/core@7.5.0
+- @prestyj/engine@7.5.0
+- @prestyj/protocol@7.5.0
+
+## 7.4.1
+
+### Patch Changes
+
+- A resumed Fix all run no longer shows as interrupted after it finishes: its journal writes now land in order, so a slow save (a retried rename on Windows) can't put back a stale "running" copy after the run removed it.
+  - @prestyj/ai@7.4.1
+  - @prestyj/agent@7.4.1
+  - @prestyj/core@7.4.1
+  - @prestyj/engine@7.4.1
+  - @prestyj/protocol@7.4.1
+
+## 7.4.0
+
+### Minor Changes
+
+- Run Fix all on a new branch in its own worktree and background session, so the project's folder and branch are never touched and every session of the repository can keep working, see the run and control it (#182). A session's activity bar also keeps its elapsed time, tokens and current step when you switch back to it.
+
+### Patch Changes
+
+- @prestyj/ai@7.4.0
+- @prestyj/agent@7.4.0
+- @prestyj/core@7.4.0
+- @prestyj/engine@7.4.0
+- @prestyj/protocol@7.4.0
+
+## 7.3.1
+
+### Patch Changes
+
+- Stop forcing more turns once the model answers the pre-stop gates without acting: a run whose helper agent never settled could keep replying "verified, no further changes" indefinitely (#180).
+  - @prestyj/ai@7.3.1
+  - @prestyj/agent@7.3.1
+  - @prestyj/core@7.3.1
+  - @prestyj/engine@7.3.1
+  - @prestyj/protocol@7.3.1
+
+## 7.3.0
+
+### Minor Changes
+
+- Add the Feature map: the engine maps a project's features, measures each one (oversized files, complex functions, untested hotspots, copy-paste, dead code, accessibility and more) and keeps the findings live as the agent edits, served to the app through new sidecar routes.
+
+### Patch Changes
+
+- @prestyj/ai@7.3.0
+- @prestyj/agent@7.3.0
+- @prestyj/core@7.3.0
+- @prestyj/engine@7.3.0
+- @prestyj/protocol@7.3.0
+
+## 7.2.0
+
+### Minor Changes
+
+- Add session paging and search for the app sidebar and project picker
+
+### Patch Changes
+
+- @prestyj/ai@7.2.0
+- @prestyj/agent@7.2.0
+- @prestyj/core@7.2.0
+- @prestyj/engine@7.2.0
+- @prestyj/protocol@7.2.0
+
+## 7.1.0
+
+### Minor Changes
+
+- The app sidecar detects every GitHub pull request a session opens (`gh pr create`, including one that already exists, `gh api` POSTs to `/pulls`, GitHub MCP tools, sub-agents, background workers and the Git panel) and persists a PR card for each, with its branch names. OpenAI-compatible models that write tool calls as text (Qwen, Hermes-style local models) now have those calls run instead of shown as XML.
+
+### Patch Changes
+
+- Updated dependencies [6462c39]
+  - @prestyj/engine@7.1.0
+  - @prestyj/ai@7.1.0
+  - @prestyj/agent@7.1.0
+  - @prestyj/core@7.1.0
+  - @prestyj/protocol@7.1.0
+
+## 7.0.0
+
+### Major Changes
+
+- c703808: The framework packages can now be reused by other apps. The engine moves out of `ezcoder` into the new `@prestyj/engine`, the desktop app's HTTP contract gets its own type-only package `@prestyj/protocol`, and gg-ai and gg-core no longer hard-code EZ Coder's name or data folder. EZ Coder itself behaves the same.
+
+  New packages:
+
+  - `@prestyj/engine`: `AgentSession`, the built-in tools, sessions, compaction, skills, extensions, MCP, the system prompt and the bundled skills. Its public API is `@prestyj/engine`. `@prestyj/engine/internal/*` exists for `ezcoder` only and can change in any release.
+  - `@prestyj/protocol`: types for the HTTP contract between the desktop app and its sidecar (progress, trophies, checklist, Git and CI, sessions, goals, MCP rows, slash commands and more). Types only, no JavaScript.
+
+  gg-ai:
+
+  - New `configureAppIdentity({ name, userAgent })`, `getAppIdentity()`, `resetAppIdentity()` and the `AppIdentity` type. They default to "EZ Coder" and EZ Coder's User-Agent. Error headlines, guidance and ChatGPT hints use the configured name.
+  - Removed `EZ_CODER_USER_AGENT`. Use `getAppIdentity().userAgent`.
+  - `ErrorSource` value `"ezcoder"` is now `"app"`. That covers `EZCoderAIError`'s default `source`, `formatError()` results for unexpected errors and `formatChatError()`.
+
+  gg-core:
+
+  - New `configureAppDataDir(dir)`. `getAppPaths()` returns paths under that folder, defaulting to `~/.ezcoder`.
+  - The ChatGPT sign-in registers, and its pages and errors name, the app set with gg-ai's `configureAppIdentity`.
+  - Removed `CHATGPT_PLAN_NOT_ENABLED_MESSAGE`. Use `new ChatGPTPlanNotEnabledError().message`.
+  - Removed the Telegram bot (`TelegramBot`, `TelegramConfig`, `TelegramUpdate`, `TelegramMessage`, `TelegramVoiceMessage`, `InlineButton`), voice transcription (`transcribeVoice`, `isModelLoaded`, `setProgressCallback`, `resample`, `downmixToMono`, `decodeOggOpus`, `ProgressCallback`) and the self-updater (`createAutoUpdater`, `AutoUpdateConfig`, `AutoUpdater`). They now live in gg-engine as EZ Coder internals, with no public replacement. gg-core no longer has the optional dependencies `@huggingface/transformers` and `ogg-opus-decoder`.
+
+  ezcoder:
+
+  - The package root now exports only the CLI's entry points, `runPrintMode` and `renderApp`. Import everything else it used to export from `@prestyj/engine`, under the same names: `createTools`, `createReadTool`, `createWriteTool`, `createEditTool`, `createBashTool`, `createFindTool`, `createGrepTool`, `createLsTool`, `createSourcePathTool`, `buildSystemPrompt`, `createSession`, `loadSession`, `listSessions`, `getMostRecentSession`, `persistMessage`, `EventBus`, `AgentSession`, `SessionManager`, `SettingsManager`, `AuthStorage`, `SlashCommandRegistry`, `ExtensionLoader`, `MODELS`, `getModel`, `getModelsForProvider`, `getDefaultModel`, `getContextWindow`, `usesOpenAICodexTransport`, `getMaxThinkingLevel`, `getDefaultThinkingLevel`, `getNextThinkingLevel`, `getSupportedThinkingLevels`, `isThinkingLevelSupported`, `shouldCompact`, `compact`, `discoverSkills`, `estimateTokens`, `estimateConversationTokens`, `APP_NAME`, `VERSION`, `getAppPaths`, `ensureAppDirs`, `discoverProjects`, `listRecentSessions`, and the types `DiscoveredProject`, `ProjectSource`, `RecentSession`, `CliConfig`, `LegacySessionHeader`, `SessionMessageEntry`, `LegacySessionEntry`, `LegacySessionInfo`, `AgentSessionOptions`, `AgentSessionState`, `BusEventMap`, `ContextWindowOptions`, `ModelInfo`, `Settings`, `SlashCommand`, `SlashCommandContext`, `Skill`, `Extension`, `ExtensionContext`, `CompactionResult`, `SessionEntry`, `SessionInfo` and `SessionHeader`.
+  - Removed subpath exports:
+    - `@prestyj/cli/mcp` and `@prestyj/cli/web`: use `@prestyj/engine`, which exports the same names.
+    - `@prestyj/cli/models`: use `@prestyj/core` or `@prestyj/core/models`.
+    - `@prestyj/cli/auth`: use `@prestyj/core` (`loginChatGPT`, `refreshChatGPTToken`, `revokeChatGPTSignIn`, `AuthStorage`, `NotLoggedInError`, `OAuthCredentials`, `OAuthLoginCallbacks`).
+    - `@prestyj/cli/utils/open-browser`: use `openBrowser` from `@prestyj/engine`.
+    - `@prestyj/cli/ui`, `/ui/theme`, `/ui/theme/detect`, `/ui/hooks/terminal-size`, `/ui/hooks/agent-loop`, `/ui/hooks/double-press`, `/ui/hooks/transcript-history`, `/ui/transcript/spacing`, `/ui/transcript/frame`, `/ui/transcript/tool-presentation`, `/ui/terminal-history`, `/ui/terminal-history-format`, `/ui/tool-group-summary` and `/ui/login`: removed with no replacement. The terminal UI is the CLI's own.
+  - `SessionManager.getDisplayItems()` now returns gg-engine's `DisplayItem` (`kind` and `id` checked). Pass your own item type as its type parameter.
+  - `loadMotionSkills()` takes `{ skillsDir }`. `findMotionBundle()` and `MotionBundle` moved into ezcoder's Motion mode.
+
+### Patch Changes
+
+- Updated dependencies [c703808]
+  - @prestyj/ai@7.0.0
+  - @prestyj/agent@7.0.0
+  - @prestyj/core@7.0.0
+  - @prestyj/engine@7.0.0
+  - @prestyj/protocol@7.0.0
+
+## 6.4.0
+
+### Minor Changes
+
+- Keep app sessions alive while they hold a pending plan, plan mode, an accepted plan, open asks or unsent `!` output; live preview now finds the served folder, detects the project's stack and desktop shells (Tauri, Electrobun, Electron), and checks routes against the running server.
+
+### Patch Changes
+
+- @prestyj/ai@6.4.0
+- @prestyj/agent@6.4.0
+- @prestyj/core@6.4.0
+
+## 6.3.0
+
+### Minor Changes
+
+- Serve the desktop app's in-app live preview: list a project's pages from its routes, start a preview for the app's panel without opening a browser or a spare session, report whether the dev server still answers, and let framed pages load by dropping X-Frame-Options.
+
+### Patch Changes
+
+- @prestyj/ai@6.3.0
+- @prestyj/agent@6.3.0
+- @prestyj/core@6.3.0
+
+## 6.2.2
+
+### Patch Changes
+
+- Keep a session alive in the background when it still has a running app (like a dev server) after its window switches away, without listing it as working
+  - @prestyj/ai@6.2.2
+  - @prestyj/agent@6.2.2
+  - @prestyj/core@6.2.2
+
+## 6.2.1
+
+### Patch Changes
+
+- Prune stale Claude Code transcripts, session folders and subagent records on a daily retention pass, and stop listing OS temp folders as projects.
+  - @prestyj/ai@6.2.1
+  - @prestyj/agent@6.2.1
+  - @prestyj/core@6.2.1
+
+## 6.2.0
+
+### Minor Changes
+
+- fb704ef: ACP clients can now list and run a project's tasks natively. EZ Coder advertises `agentCapabilities._meta.gg.tasks: 1`, answers `_gg/tasks` with the project's task list, and runs a task when a prompt carries `_meta.gg.taskRun: { id }`: it resets the context, marks the task in progress, emits `_gg/session_reset` with `task: { id, title }`, runs the task's prompt without Autopilot, then prunes done tasks. Goal sessions, and tasks that are missing, running or done, are refused with InvalidParams.
+- App sidecar support for the ezcoder-app Studio shell: sessions keep running in the background when a window switches away (detached sessions), new session file routes rename, archive and move sessions to `~/.ezcoder/trash/sessions`, project discovery and goals feed the session sidebar, and the weekly poll routes are removed. The bundled `gg-guide` skill now documents the Studio layout.
+
+### Patch Changes
+
+- @prestyj/ai@6.2.0
+- @prestyj/agent@6.2.0
+- @prestyj/core@6.2.0
+
+## 6.1.0
+
+### Minor Changes
+
+- Live preview: every browser tab gets its own chat session, pasted and dropped files reach the agent with image thumbnails in the chat, and music-fit rejects an out-of-range `--land` before beat analysis.
+
+### Patch Changes
+
+- @prestyj/ai@6.1.0
+- @prestyj/agent@6.1.0
+- @prestyj/core@6.1.0
+
+## 6.0.2
+
+### Patch Changes
+
+- Sharper security audits: the bulletproof skill now checks webhooks, money and race bugs, cached private pages, account linking and derived data copies, separates "needs validation" items from findings, and carries a 27 Nov 2026 fact refresh. Claude Code tool-call deltas now report GG tool names without the mcp__gg__ prefix.
+  - @prestyj/ai@6.0.2
+  - @prestyj/agent@6.0.2
+  - @prestyj/core@6.0.2
+
+## 6.0.1
+
+### Patch Changes
+
+- Stream tool-call argument deltas through the event bus, stop question cards and plan mode while the user is still asking or discussing, and add a `thinkingDisplay` option so hosts can request summarized Claude Code thinking.
+  - @prestyj/ai@6.0.1
+  - @prestyj/agent@6.0.1
+  - @prestyj/core@6.0.1
+
+## 6.0.0
+
+### Major Changes
+
+- Requires Node.js 24 or newer (all spine packages now declare `engines.node >=24`). This lets GG ship `unpdf` 2 (better PDF text and image extraction, CJK text without embedded mappings) and `typescript-language-server` 6. Also: after compaction or an `ask_user` answer, the agent re-grounds on the user's own decisions only (Autopilot answers and dismissals are no longer recorded as scope), and the desktop app's requests to the engine are bounded so a wedged engine can no longer leave an endless spinner.
+
+### Patch Changes
+
+- c1e0cd6: Stop three prompt-cache rewrites in long sessions. A message sent while the agent is still working (your own steering, or the agent's completion-gate, re-grounding, stream-recovery and review nudges) now continues the run instead of starting a new turn, so the run's reasoning is kept and its cached history is reused instead of re-sent. Cache prewarm now applies the stale tool-output prune the next request would make, and skips warming when that request (or a post-turn compaction) is going to compact anyway, so it no longer writes a whole history that is discarded on the very next request. On 5-minute cache routes, pruning old tool output now leaves a cache breakpoint at the point the prune made stable (new `Message.cacheAnchor` hint in gg-ai), so the next prune re-sends only what follows it instead of the whole conversation; 1-hour routes keep their existing breakpoints.
+- 6981bec: Each window can now be on its own branch. The Git panel (the branch key by the message box) has a Branches tab: filter, create or pick a branch. When no other window uses the folder, picking switches it in place; when other windows do, this window alone re-opens in its own git worktree for that branch (under `~/.ezcoder/worktrees`, with ignored `.env` files or `.worktreeinclude` entries copied) and keeps its conversation, while the other windows stay where they are. When other windows share the folder you choose: its own worktree for this window (the default), or switch the folder for everyone. A new worktree runs the project's setup once as a visible background task (`setup` in `.ezcoder/worktree.json`, otherwise the install command for its lockfile), and Home lists a project's worktrees with their branch and status, opens them, and removes GG-made ones (asking first when they have uncommitted changes or detached commits no branch has, and waiting for a running setup; the branch stays). Each conversation remembers its branch, so reopening it, from Home or after a restart, comes back where that branch is checked out; reopening never creates a worktree or runs a setup, and if the branch is checked out nowhere the chat says so and points to the Branches tab. Nothing assumes a branch named `main`. Agents can no longer switch the branch of a checkout another window, or their parent agent, also uses (`git switch`, `git checkout <branch>`, `gh pr checkout`); they are pointed to a worktree instead. Every window follows its branch live, including switches made in a terminal, and its agent is told when it changed.
+- Updated dependencies [c1e0cd6]
+  - @prestyj/ai@6.0.0
+  - @prestyj/agent@6.0.0
+  - @prestyj/core@6.0.0
+
+## 5.109.0
+
+### Minor Changes
+
+- ce3827c: **GLM-5.4 is here, with a GLM Coding Plan key route.** Z.AI now takes two kinds of key: a GLM Coding Plan key (Coding Plan endpoint, `api.z.ai/api/coding/paas/v4`, stored as `glm-coding`) and the existing pay-per-token Z.AI API key. Each endpoint now serves a different flagship: GLM-5.4 runs on the Coding Plan key only (the standard endpoint refuses it), and GLM-5.3 on the pay-per-token key only (the Coding Plan endpoint stopped serving it when 5.4 landed). GLM-5.3-Flash runs on either, plan key first. GLM-5.4 is the new GLM default; the model picker greys out whichever flagship your key can't run.
+
+  GLM-5.4 reads images natively (verified live), so its image attachments go inline instead of through the zai_vision MCP server, which GLM-5.3 still uses. It has a 1M context, all five thinking levels (low to max) and a max default. The Z.AI MCP servers (vision, web search, web reader, zread) now start only for GLM models that can't read images (GLM-5.3); GLM-5.4 and 5.3-Flash use EZ Coder's own web_search, web_fetch and Steroids tools. Switching between those models reconnects the servers. When they do start, they use whichever GLM key is connected, Coding Plan first.
+
+  **GLM-5.3 thinking follows Z.AI's narrower ladder.** The endpoint now accepts only `low`, `high` and `max` for 5.3, and refuses to turn its thinking off. The picker offers those three; a saved `medium` or `xhigh` drops to the rung below; and "thinking off" no longer sends the rejected `disabled` toggle, matching Kimi K2.7.
+
+### Patch Changes
+
+- The browser tool no longer fails after a Playwright upgrade: when the pinned Chromium build is missing, it downloads it on first use (`chromium-headless-shell`, keeping older builds other projects may use) instead of erroring.
+- Updated dependencies [ce3827c]
+  - @prestyj/ai@5.109.0
+  - @prestyj/core@5.109.0
+  - @prestyj/agent@5.109.0
+
+## 5.108.0
+
+### Minor Changes
+
+- 814af6c: Skills follow the Agent Skills standard more closely. EZ Coder now also loads skills from the shared `~/.agents/skills` and project `.agents/skills` folders that other coding agents use (GG's own `.ezcoder/skills` folders win a name clash). A skill marked `disable-model-invocation: true` no longer loads on its own; ask for it by name. The built-in skills carry a version and have refreshed facts as of 22 November 2026. After `/init`, the app now points at the real **New session** key.
+
+### Patch Changes
+
+- 9c09aff: Removed the "This chat's cache may have expired" strip above the chat input. Its **Compact first** button couldn't save the full-price re-read (compacting re-reads the whole chat itself), and it also appeared after every restart or model switch, whatever the cache's real age. GG still prunes old tool output harder on its own when the cache is cold, and auto-compaction is unchanged.
+  - @prestyj/ai@5.108.0
+  - @prestyj/agent@5.108.0
+  - @prestyj/core@5.108.0
+
+## 5.107.0
+
+### Minor Changes
+
+- 1d64d55: Continue with ChatGPT now works with more than one ChatGPT account or workspace. Choosing "Use a different account or workspace" (or option 2 in `ezcoder login`) sets EZ Coder up for another one instead of failing with "This app is only available to members of its workspace".
+
+### Patch Changes
+
+- 621d402: Speed-up tasks finish sooner: EZ Coder now proves the faster code gives identical output on many small inputs and times the slow original only once, instead of re-running it on huge inputs for minutes.
+- Updated dependencies [1d64d55]
+- Updated dependencies [1d64d55]
+  - @prestyj/core@5.107.0
+  - @prestyj/ai@5.107.0
+  - @prestyj/agent@5.107.0
+
+## 5.106.1
+
+### Patch Changes
+
+- Subagents now run at the parent's thinking level on every provider, the /commit reviewer must read the whole diff before CLEAR counts, and a question card never replaces a full answer.
+  - @prestyj/ai@5.106.1
+  - @prestyj/agent@5.106.1
+  - @prestyj/core@5.106.1
+
+## 5.106.0
+
+### Minor Changes
+
+- Add a script-driven `browser` tool that tests web apps in a real browser (open, click, fill, check, screenshot) in one call, with console and network errors reported; it replaces the `screenshot` tool.
+
+### Patch Changes
+
+- @prestyj/ai@5.106.0
+- @prestyj/agent@5.106.0
+- @prestyj/core@5.106.0
+
+## 5.105.0
+
+### Minor Changes
+
+- cecf292: Add Gemini 4 Hydrogen (`gemini-4-hydrogen`), Argon (`gemini-4-argon`) and Carbon (`gemini-4-carbon`), each with a 1M window, 64K output and image and video input, and Gemini 3.6 Flash (`gemini-3.6-flash`), which replaced 3.5 Flash. Gemini 3.1 Flash Lite stays the Gemini default. Gemini 4 and later get a thinking level instead of a token budget, the way Gemini 3 does (a budget 400s there).
+- cecf292: Export the MCP client as `@prestyj/cli/mcp`, and keep each MCP tool's annotations (`readOnlyHint`, `destructiveHint`) on the agent tool.
+
+### Patch Changes
+
+- Updated dependencies [cecf292]
+  - @prestyj/ai@5.105.0
+  - @prestyj/core@5.105.0
+  - @prestyj/agent@5.105.0
+
+## 5.104.0
+
+### Minor Changes
+
+- 7c90836: Replace GPT-6 Astra with GPT-6.2 Astra (`gpt-6.2-astra`) and GPT-6.1 Sol with GPT-6.2 Sol (`gpt-6.2-sol`), plus their Fast variants. Both have 1.05M context on the public Responses API (922K max input), 128K output and text+image input. Astra costs $8/$40 per MTok (cached input $0.40) and Sol $2/$10 (cached input $0.10). The 272K ChatGPT-plan window, the `low` default effort and the full ladder up to `ultra` carry over from the models they replace.
+
+  GPT-6.2 Sol is the new OpenAI default (registry, CLI, benchmarks). The login hub, footer names, READMEs, Fast mode, Ultra delegation and subagent policy now use the 6.2 ids. `gpt-6-astra` and `gpt-6.1-sol` are retired, so a saved session still on one falls back to the provider default on next start.
+
+### Patch Changes
+
+- 7c90836: When OpenAI stops ChatGPT plan requests with `subscription_sharing_usage_limit_exceeded`, the desktop error now says the limit can be the plan's or the one ChatGPT sets for EZ Coder, and offers a Manage usage button that opens chatgpt.com/settings/usage. It used to say "Wait for the reset, or use another provider", which left users thinking EZ Coder was broken. A `subscription_sharing_usage_unavailable` reply (OpenAI couldn't check usage) no longer shows as "usage limit reached".
+- Updated dependencies [7c90836]
+- Updated dependencies [7c90836]
+  - @prestyj/ai@5.104.0
+  - @prestyj/core@5.104.0
+  - @prestyj/agent@5.104.0
+
+## 5.103.0
+
+### Minor Changes
+
+- Add Live Preview: open a project's running dev server in the browser with GG's chat on the page and point-and-ask element picking; `review` on a command that can't carry one now runs the command with a skip note instead of rejecting it.
+
+### Patch Changes
+
+- @prestyj/ai@5.103.0
+- @prestyj/agent@5.103.0
+- @prestyj/core@5.103.0
+
+## 5.102.0
+
+### Patch Changes
+
+- Updated dependencies [188a0ca]
+  - @prestyj/core@5.102.0
+  - @prestyj/ai@5.102.0
+  - @prestyj/agent@5.102.0
+
+## 5.101.0
+
+### Minor Changes
+
+- Autopilot Nolan now answers ask_user cards in your place (or leaves them to you with a reason), /init writes much leaner context files, and CI tracks the cached system-prompt prefix size.
+
+### Patch Changes
+
+- @prestyj/ai@5.101.0
+- @prestyj/agent@5.101.0
+- @prestyj/core@5.101.0
+
+## 5.100.3
+
+### Patch Changes
+
+- Fix Claude Code going missing: a missing pinned binary is now re-downloaded instead of asking you to sign in again, and installing one version no longer deletes newer versions that other apps on gg-core pinned.
+  - @prestyj/ai@5.100.3
+  - @prestyj/agent@5.100.3
+  - @prestyj/core@5.100.3
+
+## 5.100.2
+
+### Patch Changes
+
+- Refresh dependencies and the Claude Code manifest (claude-agent-sdk 0.3.321), and update the EZ Coder guide for the new critter name tags, Home crew and Goals farm visitors.
+  - @prestyj/ai@5.100.2
+  - @prestyj/agent@5.100.2
+  - @prestyj/core@5.100.2
+
+## 5.100.1
+
+### Patch Changes
+
+- Update the gg-guide skill: queued messages are cancelled from the x on each queued bubble, not a strip above the input
+  - @prestyj/ai@5.100.1
+  - @prestyj/agent@5.100.1
+  - @prestyj/core@5.100.1
+
+## 5.100.0
+
+### Minor Changes
+
+- 4175416: Add a light `@prestyj/cli/web` entry point (web_search, web_fetch and the side search, with no UI code) and an optional `guardUrl` hook on `createWebFetchTool` that checks the first URL and every redirect hop.
+
+### Patch Changes
+
+- @prestyj/ai@5.100.0
+- @prestyj/agent@5.100.0
+- @prestyj/core@5.100.0
+
+## 5.99.0
+
+### Minor Changes
+
+- Add `!claude mcp …` / `!ezcoder mcp …` server management in the app with live MCP loading in open windows, any pasted Claude Code `mcp add` line, the bundled gg-guide skill, Add/Remove folder sidecar routes, and a short answer before every ask_user card.
+
+### Patch Changes
+
+- @prestyj/ai@5.99.0
+- @prestyj/agent@5.99.0
+- @prestyj/core@5.99.0
+
+## 5.98.2
+
+### Patch Changes
+
+- Fix "Continue with ChatGPT" sign-in failing with `invalid_grant`: when OpenAI refuses the one-time code after a first registration, sign-in now retries once with the app ID it just issued, reports refusals as a typed `ChatGPTSignInError`, and frees the callback port immediately when cancelled. Also removes dead code and the unused `@bokuweb/zstd-wasm` dependency.
+  - @prestyj/ai@5.98.2
+  - @prestyj/agent@5.98.2
+  - @prestyj/core@5.98.2
+
+## 5.98.1
+
+### Patch Changes
+
+- Fix the run-all task sweep letting a prompt or new session start between two tasks: the sweep now holds the run claim from first task to last, and `/tasks/run` and `/new-session` refuse while a run is starting or Autopilot is active.
+  - @prestyj/ai@5.98.1
+  - @prestyj/agent@5.98.1
+  - @prestyj/core@5.98.1
+
+## 5.98.0
+
+### Minor Changes
+
+- ec684b8: Add OpenCode as two providers: **OpenCode Go** (the subscription) and **OpenCode** (pay-as-you-go), each connected with an OpenCode Console API key (#142). Every request carries EZ Coder's own User-Agent and a stable `x-opencode-session` per conversation, which Go requires; calls made outside a conversation (summaries, the prompt enhancer) share one fallback id. Models are listed as `opencode-go/<id>` and `opencode/<id>` and run over the gateway's Chat Completions API, so only the models OpenCode serves on that API are offered (19 of Go's 30 today); models whose own API is Responses, Anthropic Messages or Gemini are left out for now. Requests cap output with `max_tokens` and return earlier thinking as `reasoning_content`, which the gateway's backends require. The desktop app reads each connected plan's public model list (context, output cap, image input, effort levels) and refreshes it every six hours; pay-as-you-go leaves out the free tier, which only runs inside OpenCode. Kimi K3, GLM-5.3 and GLM-5.3-Flash are built in for the CLI and offline starts.
+
+  - gg-ai: new `opencode` and `opencode-go` providers.
+  - gg-core: `parseOpenCodeCatalog`, `OPENCODE_CATALOG_URLS`, `OPENCODE_PROVIDERS`, `formatOpenCodeModelId`.
+
+### Patch Changes
+
+- Updated dependencies [ec684b8]
+  - @prestyj/ai@5.98.0
+  - @prestyj/core@5.98.0
+  - @prestyj/agent@5.98.0
+
+## 5.97.1
+
+### Patch Changes
+
+- Fix the Claude subscription route failing a resume whose Claude Code transcript is gone: the session now seeds a fresh one from its own history, holds the transcript it would resume against the retention pass, and reloads the on-demand tools a restored conversation already used (the prompt now says to run `tool_search` first on that route). A Claude Code summary that keeps streaming is no longer dropped at the attempt timeout, a caller's access token is refreshed before reuse, and an unfinished run owned by another live process is left open instead of being treated as a crash.
+
+  Prune tool results less often on a warm cache (warm floor 0.2 → 0.35 of active tokens, flat floor near the compaction trigger), halve the `ask_user` interactive deadline to 5 min and the `task_output` wait cap to 300s, keep three rotated `debug.log` generations, and stop repeating unchanged log lines (local-model scan, autopilot disabled, unknown agent tools). The Claude Code route now logs `cache_health` and `retry` like the public-API route.
+
+- Updated dependencies
+  - @prestyj/core@5.97.1
+  - @prestyj/ai@5.97.1
+  - @prestyj/agent@5.97.1
+
 ## 5.97.0
 
 ### Minor Changes

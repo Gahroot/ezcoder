@@ -1,4 +1,4 @@
-import { EZ_CODER_USER_AGENT } from "@prestyj/ai";
+import { getAppIdentity } from "@prestyj/ai";
 import { KIMI_CODE_DEFAULT_BASE_URL } from "./kimi-region.js";
 import type { OAuthCredentials } from "./oauth/types.js";
 
@@ -142,7 +142,7 @@ async function fetchKimiUsage(
     headers: {
       Authorization: "Bearer " + credentials.accessToken,
       Accept: "application/json",
-      "User-Agent": EZ_CODER_USER_AGENT,
+      "User-Agent": getAppIdentity().userAgent,
     },
   });
   const data = (await readUsageResponse(response, now())) as KimiUsageResponse;

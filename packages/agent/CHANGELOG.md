@@ -1,5 +1,269 @@
 # @prestyj/agent
 
+## 7.6.0
+
+### Patch Changes
+
+- @prestyj/ai@7.6.0
+
+## 7.5.0
+
+### Patch Changes
+
+- @prestyj/ai@7.5.0
+
+## 7.4.1
+
+### Patch Changes
+
+- @prestyj/ai@7.4.1
+
+## 7.4.0
+
+### Patch Changes
+
+- @prestyj/ai@7.4.0
+
+## 7.3.1
+
+### Patch Changes
+
+- @prestyj/ai@7.3.1
+
+## 7.3.0
+
+### Patch Changes
+
+- @prestyj/ai@7.3.0
+
+## 7.2.0
+
+### Patch Changes
+
+- @prestyj/ai@7.2.0
+
+## 7.1.0
+
+### Patch Changes
+
+- @prestyj/ai@7.1.0
+
+## 7.0.0
+
+### Major Changes
+
+- c703808: The framework packages can now be reused by other apps. The engine moves out of `ezcoder` into the new `@prestyj/engine`, the desktop app's HTTP contract gets its own type-only package `@prestyj/protocol`, and gg-ai and gg-core no longer hard-code EZ Coder's name or data folder. EZ Coder itself behaves the same.
+
+  New packages:
+
+  - `@prestyj/engine`: `AgentSession`, the built-in tools, sessions, compaction, skills, extensions, MCP, the system prompt and the bundled skills. Its public API is `@prestyj/engine`. `@prestyj/engine/internal/*` exists for `ezcoder` only and can change in any release.
+  - `@prestyj/protocol`: types for the HTTP contract between the desktop app and its sidecar (progress, trophies, checklist, Git and CI, sessions, goals, MCP rows, slash commands and more). Types only, no JavaScript.
+
+  gg-ai:
+
+  - New `configureAppIdentity({ name, userAgent })`, `getAppIdentity()`, `resetAppIdentity()` and the `AppIdentity` type. They default to "EZ Coder" and EZ Coder's User-Agent. Error headlines, guidance and ChatGPT hints use the configured name.
+  - Removed `EZ_CODER_USER_AGENT`. Use `getAppIdentity().userAgent`.
+  - `ErrorSource` value `"ezcoder"` is now `"app"`. That covers `EZCoderAIError`'s default `source`, `formatError()` results for unexpected errors and `formatChatError()`.
+
+  gg-core:
+
+  - New `configureAppDataDir(dir)`. `getAppPaths()` returns paths under that folder, defaulting to `~/.ezcoder`.
+  - The ChatGPT sign-in registers, and its pages and errors name, the app set with gg-ai's `configureAppIdentity`.
+  - Removed `CHATGPT_PLAN_NOT_ENABLED_MESSAGE`. Use `new ChatGPTPlanNotEnabledError().message`.
+  - Removed the Telegram bot (`TelegramBot`, `TelegramConfig`, `TelegramUpdate`, `TelegramMessage`, `TelegramVoiceMessage`, `InlineButton`), voice transcription (`transcribeVoice`, `isModelLoaded`, `setProgressCallback`, `resample`, `downmixToMono`, `decodeOggOpus`, `ProgressCallback`) and the self-updater (`createAutoUpdater`, `AutoUpdateConfig`, `AutoUpdater`). They now live in gg-engine as EZ Coder internals, with no public replacement. gg-core no longer has the optional dependencies `@huggingface/transformers` and `ogg-opus-decoder`.
+
+  ezcoder:
+
+  - The package root now exports only the CLI's entry points, `runPrintMode` and `renderApp`. Import everything else it used to export from `@prestyj/engine`, under the same names: `createTools`, `createReadTool`, `createWriteTool`, `createEditTool`, `createBashTool`, `createFindTool`, `createGrepTool`, `createLsTool`, `createSourcePathTool`, `buildSystemPrompt`, `createSession`, `loadSession`, `listSessions`, `getMostRecentSession`, `persistMessage`, `EventBus`, `AgentSession`, `SessionManager`, `SettingsManager`, `AuthStorage`, `SlashCommandRegistry`, `ExtensionLoader`, `MODELS`, `getModel`, `getModelsForProvider`, `getDefaultModel`, `getContextWindow`, `usesOpenAICodexTransport`, `getMaxThinkingLevel`, `getDefaultThinkingLevel`, `getNextThinkingLevel`, `getSupportedThinkingLevels`, `isThinkingLevelSupported`, `shouldCompact`, `compact`, `discoverSkills`, `estimateTokens`, `estimateConversationTokens`, `APP_NAME`, `VERSION`, `getAppPaths`, `ensureAppDirs`, `discoverProjects`, `listRecentSessions`, and the types `DiscoveredProject`, `ProjectSource`, `RecentSession`, `CliConfig`, `LegacySessionHeader`, `SessionMessageEntry`, `LegacySessionEntry`, `LegacySessionInfo`, `AgentSessionOptions`, `AgentSessionState`, `BusEventMap`, `ContextWindowOptions`, `ModelInfo`, `Settings`, `SlashCommand`, `SlashCommandContext`, `Skill`, `Extension`, `ExtensionContext`, `CompactionResult`, `SessionEntry`, `SessionInfo` and `SessionHeader`.
+  - Removed subpath exports:
+    - `@prestyj/cli/mcp` and `@prestyj/cli/web`: use `@prestyj/engine`, which exports the same names.
+    - `@prestyj/cli/models`: use `@prestyj/core` or `@prestyj/core/models`.
+    - `@prestyj/cli/auth`: use `@prestyj/core` (`loginChatGPT`, `refreshChatGPTToken`, `revokeChatGPTSignIn`, `AuthStorage`, `NotLoggedInError`, `OAuthCredentials`, `OAuthLoginCallbacks`).
+    - `@prestyj/cli/utils/open-browser`: use `openBrowser` from `@prestyj/engine`.
+    - `@prestyj/cli/ui`, `/ui/theme`, `/ui/theme/detect`, `/ui/hooks/terminal-size`, `/ui/hooks/agent-loop`, `/ui/hooks/double-press`, `/ui/hooks/transcript-history`, `/ui/transcript/spacing`, `/ui/transcript/frame`, `/ui/transcript/tool-presentation`, `/ui/terminal-history`, `/ui/terminal-history-format`, `/ui/tool-group-summary` and `/ui/login`: removed with no replacement. The terminal UI is the CLI's own.
+  - `SessionManager.getDisplayItems()` now returns gg-engine's `DisplayItem` (`kind` and `id` checked). Pass your own item type as its type parameter.
+  - `loadMotionSkills()` takes `{ skillsDir }`. `findMotionBundle()` and `MotionBundle` moved into ezcoder's Motion mode.
+
+### Patch Changes
+
+- Updated dependencies [c703808]
+  - @prestyj/ai@7.0.0
+
+## 6.4.0
+
+### Patch Changes
+
+- @prestyj/ai@6.4.0
+
+## 6.3.0
+
+### Patch Changes
+
+- @prestyj/ai@6.3.0
+
+## 6.2.2
+
+### Patch Changes
+
+- @prestyj/ai@6.2.2
+
+## 6.2.1
+
+### Patch Changes
+
+- @prestyj/ai@6.2.1
+
+## 6.2.0
+
+### Patch Changes
+
+- @prestyj/ai@6.2.0
+
+## 6.1.0
+
+### Patch Changes
+
+- @prestyj/ai@6.1.0
+
+## 6.0.2
+
+### Patch Changes
+
+- @prestyj/ai@6.0.2
+
+## 6.0.1
+
+### Patch Changes
+
+- @prestyj/ai@6.0.1
+
+## 6.0.0
+
+### Patch Changes
+
+- Updated dependencies [c1e0cd6]
+  - @prestyj/ai@6.0.0
+
+## 5.109.0
+
+### Patch Changes
+
+- Updated dependencies [ce3827c]
+  - @prestyj/ai@5.109.0
+
+## 5.108.0
+
+### Patch Changes
+
+- @prestyj/ai@5.108.0
+
+## 5.107.0
+
+### Patch Changes
+
+- Updated dependencies [1d64d55]
+  - @prestyj/ai@5.107.0
+
+## 5.106.1
+
+### Patch Changes
+
+- @prestyj/ai@5.106.1
+
+## 5.106.0
+
+### Patch Changes
+
+- @prestyj/ai@5.106.0
+
+## 5.105.0
+
+### Patch Changes
+
+- Updated dependencies [cecf292]
+  - @prestyj/ai@5.105.0
+
+## 5.104.0
+
+### Patch Changes
+
+- Updated dependencies [7c90836]
+- Updated dependencies [7c90836]
+  - @prestyj/ai@5.104.0
+
+## 5.103.0
+
+### Patch Changes
+
+- @prestyj/ai@5.103.0
+
+## 5.102.0
+
+### Patch Changes
+
+- @prestyj/ai@5.102.0
+
+## 5.101.0
+
+### Patch Changes
+
+- @prestyj/ai@5.101.0
+
+## 5.100.3
+
+### Patch Changes
+
+- @prestyj/ai@5.100.3
+
+## 5.100.2
+
+### Patch Changes
+
+- @prestyj/ai@5.100.2
+
+## 5.100.1
+
+### Patch Changes
+
+- @prestyj/ai@5.100.1
+
+## 5.100.0
+
+### Patch Changes
+
+- @prestyj/ai@5.100.0
+
+## 5.99.0
+
+### Patch Changes
+
+- @prestyj/ai@5.99.0
+
+## 5.98.2
+
+### Patch Changes
+
+- @prestyj/ai@5.98.2
+
+## 5.98.1
+
+### Patch Changes
+
+- @prestyj/ai@5.98.1
+
+## 5.98.0
+
+### Patch Changes
+
+- Updated dependencies [ec684b8]
+  - @prestyj/ai@5.98.0
+
+## 5.97.1
+
+### Patch Changes
+
+- @prestyj/ai@5.97.1
+
 ## 5.97.0
 
 ### Patch Changes

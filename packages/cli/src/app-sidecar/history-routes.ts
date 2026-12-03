@@ -2,8 +2,11 @@ import type http from "node:http";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { ToolResultContent } from "@prestyj/ai";
-import { restoreAppErrorPayload } from "../app-error.js";
-import type { NolanTurnPayload, AppMarkerPayload } from "../core/session-manager.js";
+import { restoreAppErrorPayload } from "@prestyj/engine/internal/app-error.js";
+import type {
+  NolanTurnPayload,
+  AppMarkerPayload,
+} from "@prestyj/engine/internal/core/session-manager.js";
 import {
   normalizeAutopilotMarkersForHistory,
   normalizeAppMarkersForHistory,
@@ -14,14 +17,19 @@ import {
   restoreAssistantTexts,
   resolveRestoredCommand,
   extractToolImagePaths,
-} from "../core/session-history.js";
-import { spawnedTasks } from "../tools/subagent-shared.js";
-import { PROMPT_COMMANDS } from "../core/prompt-commands.js";
-import { animatedPreview, downscaleForPreview, IMAGE_MEDIA_TYPES } from "../utils/image.js";
-import { readFileBounded } from "../tools/operations.js";
+} from "@prestyj/engine/internal/core/session-history.js";
+import { spawnedTasks } from "@prestyj/engine/internal/tools/subagent-shared.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import {
+  animatedPreview,
+  downscaleForPreview,
+  IMAGE_MEDIA_TYPES,
+} from "@prestyj/engine/internal/utils/image.js";
+import { readFileBounded } from "@prestyj/engine/internal/tools/operations.js";
 import { json } from "./http.js";
 import { type HistoryEntryForWire, detectHookKind } from "./history.js";
 import type { SessionRouteContext } from "./route-context.js";
+import { parsePrAnswer, prRefFromUrl } from "./pr-card.js";
 
 /**
  * The restored worker rows for one delegation call, as the transcript shows
@@ -258,6 +266,17 @@ export function handleHistoryRoutes(
               text: "",
               security: { rule: d.rule, target: typeof d.target === "string" ? d.target : "" },
             });
+          } else if (marker.kind === "pr_card") {
+            const ref = typeof d.url === "string" ? prRefFromUrl(d.url) : null;
+            const after = d.after === "ship" || d.after === "changes" ? d.after : undefined;
+            if (ref)
+              history.push({
+                role: "assistant",
+                text: "",
+                prCard: { ...ref, ...(after ? { after } : {}) },
+              });
+          } else if (marker.kind === "checkout" && typeof d.text === "string") {
+            history.push({ role: "assistant", text: "", checkoutNotice: d.text });
           } else if (marker.kind === "error" && typeof d.headline === "string") {
             const error = restoreAppErrorPayload(d);
             if (error) history.push({ role: "assistant", text: "", error });
@@ -406,6 +425,8 @@ export function handleHistoryRoutes(
             // the live run rendered no bubble for them, so showing them here
             // would fill a reopened session with machine-facing status lines
             // the user never saw while working.
+            const prAnswer = parsePrAnswer(hint?.prAnswer);
+            const at = ctx.session.getMessageTime(msg);
             if (
               (!msg.provenance || (!restored.autopilotInjected && !restored.notification)) &&
               (text.trim() || restored.images.length > 0 || restored.attachments.length > 0)
@@ -413,6 +434,7 @@ export function handleHistoryRoutes(
               history.push({
                 role: "user",
                 text: command ?? text,
+                ...(at !== undefined && !compacted ? { at } : {}),
                 images: restored.images,
                 ...(restored.attachments.length > 0 ? { attachments: restored.attachments } : {}),
                 hook,
@@ -426,6 +448,7 @@ export function handleHistoryRoutes(
                   : {}),
                 ...(hint?.nolanSent === true ? { nolanSent: true } : {}),
                 ...(Array.isArray(hint?.enhancements) ? { enhancements: hint.enhancements } : {}),
+                ...(prAnswer ? { prAnswer } : {}),
               });
               // Live showed the video-capability warning right after the bubble.
               if (restored.videoWarning) {
@@ -437,10 +460,12 @@ export function handleHistoryRoutes(
             // splits bubbles at server_tool_call boundaries, and the persisted
             // content keeps those blocks separate. Ideal-review candidate drafts
             // are intentionally omitted to match the live pre-final hook flow.
+            const at = ctx.session.getMessageTime(msg);
             for (const blockText of restoreAssistantTexts(msg.content)) {
               history.push({
                 role: "assistant",
                 text: blockText,
+                ...(at !== undefined ? { at } : {}),
                 images: [],
                 hook: null,
                 command: false,

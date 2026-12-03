@@ -10,7 +10,7 @@
   <a href="https://github.com/Gahroot/ezcoder/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg?style=for-the-badge" alt="AGPL-3.0 License"></a>
 </p>
 
-@prestyj/ai streams chat, tool calls and reasoning from Anthropic, OpenAI, Gemini, xAI, Moonshot, GLM, MiniMax, Xiaomi, DeepSeek, Sakana, OpenRouter, Hugging Face and local servers. To switch provider, change one string. There are no adapters or wrapper classes. It also does embeddings and reranking.
+@prestyj/ai streams chat, tool calls and reasoning from Anthropic, OpenAI, Gemini, xAI, Moonshot, GLM, MiniMax, Xiaomi, DeepSeek, Sakana, OpenRouter, Hugging Face, OpenCode and local servers. To switch provider, change one string. There are no adapters or wrapper classes. It also does embeddings and reranking.
 
 It's the provider layer under [EZ Coder](https://github.com/Gahroot/ezcoder), a desktop coding agent.
 
@@ -20,7 +20,7 @@ It's the provider layer under [EZ Coder](https://github.com/Gahroot/ezcoder), a 
 npm install @prestyj/ai zod
 ```
 
-Needs Node.js 22 or newer. Ships ESM and CommonJS builds with TypeScript types.
+Needs Node.js 24 or newer. Ships ESM and CommonJS builds with TypeScript types.
 
 ## Quick start
 
@@ -79,17 +79,19 @@ for await (const event of result) {
 | Provider      | Built-in models                                                 | Notes                                                                                     |
 | ------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `anthropic`   | Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5               | Extended thinking, prompt caching, server-side compaction                                 |
-| `openai`      | GPT-6 Astra, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Luna             | Responses API. API key, or a ChatGPT plan token plus `accountId` (Sign in with ChatGPT)   |
+| `openai`      | GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna             | Responses API. API key, or a ChatGPT plan token plus `accountId` (Sign in with ChatGPT)   |
 | `gemini`      | Gemini 3.1 Pro (Preview), 3.8 / 3.5 Flash, 3.5 / 3.1 Flash Lite | Google AI Studio key on the public Gemini API. Native video input                         |
 | `xai`         | Grok 4.7                                                        | API key                                                                                   |
 | `moonshot`    | Kimi K3, K2.8 Preview, K2.7 Code, K2.7 Code HighSpeed           | Moonshot key, or a Kimi Code plan key with its `baseUrl`. Native video input              |
-| `glm`         | GLM-5.3, GLM-5.3-Flash                                          | Z.AI standard (pay-per-token) endpoint                                                    |
+| `glm`         | GLM-5.4, GLM-5.3, GLM-5.3-Flash                                 | Z.AI Coding Plan or standard (pay-per-token) endpoint                                     |
 | `minimax`     | MiniMax M3.1 Flash, M3                                          | Anthropic-compatible endpoint. Native video input                                         |
 | `xiaomi`      | MiMo-V2.6-Pro, MiMo-V2.6-Flash, MiMo-V2.6-Pro-UltraSpeed        | Native video input                                                                        |
 | `deepseek`    | DeepSeek V4 Pro, V4.1 Flash                                     |                                                                                           |
 | `sakana`      | Fugu, Fugu Max, Fugu Ultra                                      |                                                                                           |
 | `openrouter`  | Qwen3.8 Max, or any OpenRouter model id                         | Gateway to hundreds of models                                                             |
 | `huggingface` | Kimi K2.7 Code, DeepSeek V4.1 Flash, GPT-OSS 120B               | Inference Providers router                                                                |
+| `opencode-go` | Kimi K3, GLM-5.3, GLM-5.3-Flash                                 | OpenCode Go subscription, Chat Completions models only. Ids are `opencode-go/<id>`        |
+| `opencode`    | Kimi K3, GLM-5.3, GLM-5.3-Flash                                 | OpenCode pay-as-you-go, Chat Completions models only. Ids are `opencode/<id>`             |
 | `local`       | Whatever your server runs                                       | Ollama, LM Studio, llama.cpp, vLLM or any OpenAI-compatible server. `baseUrl` is required |
 
 "Built-in models" are the ones EZ Coder lists (from [`@prestyj/core`](https://www.npmjs.com/package/@prestyj/core)). `model` is passed straight to the provider, so any model id the provider accepts works. Every default endpoint can be changed with `baseUrl`, and `providerRegistry.register()` adds your own provider.
@@ -165,7 +167,15 @@ const result = stream({
 | Connection failure                                     | `EZCoderAIError`, `source: "network"`                                            |
 | `signal` aborted                                       | `AbortError` (`DOMException`)                                               |
 
-Provider error bodies are trimmed to their message, redacted and truncated, so API keys never end up in an error. `formatError(err)` turns any of these into a plain-English `headline`, `message` and `guidance` you can show a user.
+Provider error bodies are trimmed to their message, redacted and truncated, so API keys never end up in an error. `formatError(err)` turns any of these into a plain-English `headline`, `message` and `guidance` you can show a user. An unexpected bug in your own code comes back as `source: "app"`.
+
+That wording names EZ Coder, and some providers receive EZ Coder's User-Agent. Name your own app once at startup:
+
+```ts
+import { configureAppIdentity } from "@prestyj/ai";
+
+configureAppIdentity({ name: "My App", userAgent: "my-app/1.0 (+https://example.com)" });
+```
 
 @prestyj/ai doesn't retry; that's up to the caller (`@prestyj/agent` does it for you). If you retry yourself, back off on 429 and 5xx, and never retry auth errors or errors where `isUsageLimitError(err)` is true.
 
@@ -260,12 +270,13 @@ palsu.unregister();
 
 ## The EZCoder Framework
 
-| Package                                                                  | What it does                                                      |
-| ------------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| **@prestyj/ai**                                                     | One streaming API for every provider (this package)               |
-| [@prestyj/agent](https://www.npmjs.com/package/@prestyj/agent) | The agent loop: runs tools and feeds results back to the model    |
-| [@prestyj/core](https://www.npmjs.com/package/@prestyj/core)   | Model list, sign-in and stored credentials, local model discovery |
-| [@prestyj/cli](https://www.npmjs.com/package/@prestyj/cli)   | The EZ Coder coding agent: CLI, tools and sessions                |
+| Package                                                                    | What it does                                                      |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| **@prestyj/ai**                                                       | One streaming API for every provider (this package)               |
+| [@prestyj/agent](https://www.npmjs.com/package/@prestyj/agent)   | The agent loop: runs tools and feeds results back to the model    |
+| [@prestyj/core](https://www.npmjs.com/package/@prestyj/core)     | Model list, sign-in and stored credentials, local model discovery |
+| [@prestyj/engine](https://www.npmjs.com/package/@prestyj/engine) | The coding-agent engine: sessions, tools, skills and MCP          |
+| [@prestyj/cli](https://www.npmjs.com/package/@prestyj/cli)     | The EZ Coder command-line app                                     |
 
 Source, issues and the desktop app: [github.com/Gahroot/ezcoder](https://github.com/Gahroot/ezcoder).
 

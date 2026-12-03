@@ -13,7 +13,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Set up
 
-You need Node.js 22+, pnpm 10 (the version comes from `packageManager` in `package.json`), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for the desktop app.
+You need Node.js 24+, pnpm 10 (the version comes from `packageManager` in `package.json`), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for the desktop app. Some tests also need `ffmpeg`/`ffprobe` (Motion media checks) and `lsof` (macOS/Linux). They skip with a note when these are missing locally; CI installs them and runs every test.
 
 ```bash
 git clone https://github.com/Gahroot/ezcoder.git
@@ -23,17 +23,19 @@ pnpm build
 pnpm --filter ezcoder-app tauri dev
 ```
 
-The desktop app in dev mode loads the engine from `packages/cli/dist/`, so run `pnpm build` again (and restart the app) after changing anything under `packages/`. Changes in `ezcoder-app/src` hot-reload.
+The desktop app in dev mode loads the engine from `packages/cli/dist/` (and the packages it uses from their `dist/`), so run `pnpm build` again (and restart the app) after changing anything under `packages/`. Changes in `ezcoder-app/src` hot-reload.
 
 ## Where things live
 
-| Path                 | What it is                                                        |
-| -------------------- | ----------------------------------------------------------------- |
-| `ezcoder-app/`            | The desktop app: React UI and the Rust (Tauri) shell              |
-| `packages/ai/`    | AI provider connections and streaming                             |
-| `packages/agent/` | The agent loop and tool running                                   |
-| `packages/core/`  | Models, auth, local models and other shared pieces                |
-| `packages/cli/`  | Sessions, tools, prompts, the CLI and the engine the app talks to |
+| Path                    | What it is                                                 |
+| ----------------------- | ---------------------------------------------------------- |
+| `ezcoder-app/`               | The desktop app: React UI and the Rust (Tauri) shell       |
+| `packages/ai/`       | AI provider connections and streaming                      |
+| `packages/agent/`    | The agent loop and tool running                            |
+| `packages/core/`     | Models, auth, local models and other shared pieces         |
+| `packages/engine/`   | Sessions, tools, prompts, skills and MCP: the engine       |
+| `packages/protocol/` | Types for the HTTP contract between the app and the engine |
+| `packages/cli/`     | The CLI and the sidecar the app talks to                   |
 
 Read [CONTEXT.md](CONTEXT.md) for the project's vocabulary before naming new things. The desktop app is the main product, so user-facing changes need to work there, not only in the CLI.
 
@@ -51,7 +53,7 @@ Read [CONTEXT.md](CONTEXT.md) for the project's vocabulary before naming new thi
    pnpm test
    ```
 
-5. If your change affects a published package (`@prestyj/ai`, `@prestyj/agent`, `@prestyj/core` or `ezcoder`), add a changeset with `pnpm changeset` and describe the change for users.
+5. If your change affects a published package (`@prestyj/ai`, `@prestyj/agent`, `@prestyj/core`, `@prestyj/protocol`, `@prestyj/engine` or `ezcoder`), add a changeset with `pnpm changeset` and describe the change for users.
 6. Open a pull request and fill in the template.
 
 ## Versioning
