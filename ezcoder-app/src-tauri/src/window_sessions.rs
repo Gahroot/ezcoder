@@ -40,8 +40,8 @@ pub(crate) struct WindowSessionReport {
     pub session_path: Option<String>,
     pub title: Option<String>,
     pub status: SessionStatus,
-    /// The project it belongs to when it works in a GG-made worktree of it.
-    #[serde(default)]
+    /// The project it belongs to when it works in an EZ-made worktree of it.
+    #[serde(default, rename = "ggWorktreeOf")]
     pub ez_worktree_of: Option<String>,
     /// Its finished run left checks or a plan open.
     #[serde(default)]
@@ -66,7 +66,7 @@ pub(crate) struct WindowSession {
     pub session_path: Option<String>,
     pub title: Option<String>,
     pub status: SessionStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", rename = "ggWorktreeOf")]
     pub ez_worktree_of: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unverified: bool,
