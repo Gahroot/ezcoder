@@ -1,6 +1,6 @@
 {
   "name": "@prestyj/engine",
-  "version": "5.42.3",
+  "version": "5.43.0",
   "type": "module",
   "description": "The coding-agent engine behind EZ Coder: agent sessions, tools, skills, MCP, compaction and safety guards. No UI.",
   "author": "Nolan Grout",
