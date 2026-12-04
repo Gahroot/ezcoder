@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 5.44.0
+
+### Minor Changes
+
+- 238e1ca: Feature map fixes use the fleet. Fix all runs each fix and its checks on a paired node when one is free and signed in, and single fixes from the map start as a background agent on a node; with no usable node everything runs on this machine as before. Remote agents can now start from local commits that aren't pushed yet (they travel in the patch).
+
+### Patch Changes
+
+- @prestyj/ai@5.44.0
+- @prestyj/agent@5.44.0
+- @prestyj/core@5.44.0
+- @prestyj/engine@5.44.0
+- @prestyj/protocol@5.44.0
+
 ## 5.43.0
 
 ### Minor Changes
