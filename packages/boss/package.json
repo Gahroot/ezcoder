@@ -30,7 +30,7 @@
     "@prestyj/core": "workspace:*",
     "@prestyj/engine": "workspace:*",
     "@types/node": "^25.6.0",
-    "@types/react": "^19.2.14",
+    "@types/react": "^19.3.3",
     "chalk": "^5.6.2",
     "ink": "npm:@kenkaiiii/ink@6.8.0-gg.2",
     "react": "^19.2.5",
