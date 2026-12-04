@@ -133,16 +133,33 @@ async function git(
 }
 
 /**
+ * The newest commit of HEAD's history that is already on a remote branch: HEAD
+ * itself when it's pushed, else where local commits fork off (those commits
+ * then travel in the patch). Null when nothing of HEAD's history is pushed.
+ */
+export async function pushedBase(root: string): Promise<string | null> {
+  const sha = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim();
+  const containing = await runGit(root, ["branch", "-r", "--contains", sha]);
+  if (containing.code === 0 && containing.stdout.toString().trim() !== "") return sha;
+  const boundary = await runGit(root, ["rev-list", "--boundary", "HEAD", "--not", "--remotes"]);
+  if (boundary.code !== 0) return null;
+  const line = boundary.stdout
+    .toString()
+    .split("\n")
+    .find((l) => l.startsWith("-"));
+  return line ? line.slice(1).trim() : null;
+}
+
+/**
  * Quick check (no patch built) that another machine could rebuild `cwd`: a
- * git repo with an origin remote whose HEAD is already pushed.
+ * git repo with an origin remote and some of HEAD's history pushed (local
+ * commits on top travel as a patch, see {@link prepareRemoteSource}).
  */
 export async function remoteSourceReady(cwd: string): Promise<boolean> {
   try {
     const root = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
     await git(root, ["remote", "get-url", "origin"]);
-    const sha = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim();
-    const containing = await runGit(root, ["branch", "-r", "--contains", sha]);
-    return containing.code === 0 && containing.stdout.toString().trim() !== "";
+    return (await pushedBase(root)) !== null;
   } catch {
     return false;
   }
@@ -157,9 +174,9 @@ export interface PreparedRemoteSource {
 }
 
 /**
- * What the node needs to rebuild `cwd`: origin URL, HEAD (which must already
- * be on origin), and a binary patch of uncommitted work including untracked
- * files. The patch is built in a copy of the index so the user's is untouched.
+ * What the node needs to rebuild `cwd`: origin URL, the newest pushed commit of
+ * HEAD's history, and a binary patch from it to the working tree (unpushed
+ * commits plus uncommitted work, untracked files included). The patch is built in a copy of the index so the user's is untouched.
  */
 export async function prepareRemoteSource(cwd: string): Promise<PreparedRemoteSource> {
   let repoRoot: string;
@@ -179,19 +196,20 @@ export async function prepareRemoteSource(cwd: string): Promise<PreparedRemoteSo
       `${repoRoot} has no "origin" remote, so the other machine can't fetch the code. Add and push one, or leave machine unset to run locally.`,
     );
   }
-  let sha: string;
+  let base: string | null;
   try {
-    sha = (await git(repoRoot, ["rev-parse", "--verify", "HEAD"])).trim();
+    base = await pushedBase(repoRoot);
   } catch {
     throw new Error(`${repoRoot} has no commits yet. Commit and push, or leave machine unset.`);
   }
-  const containing = await runGit(repoRoot, ["branch", "-r", "--contains", sha]);
-  if (containing.code !== 0 || containing.stdout.toString().trim() === "") {
+  if (!base) {
     throw new Error(
-      `Local HEAD ${sha.slice(0, 12)} is not on origin yet, so the other machine can't check it out. ` +
+      "None of this branch's commits are on origin yet, so the other machine can't check it out. " +
         "Push it first (git push), or leave machine unset to run the agent locally.",
     );
   }
+  // Local commits not pushed yet ride in the patch with the uncommitted work.
+  const sha = base;
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ez-remote-src-"));
   try {
     const index = path.join(tmp, "index");

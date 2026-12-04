@@ -891,6 +891,26 @@ pub(crate) async fn agent_feature_map_act(
     sidecar_json(res).await
 }
 
+/// Proxy: run one Feature map action's fix on a free fleet node (`{ ran: "fleet" | "local" }`).
+#[tauri::command]
+pub(crate) async fn agent_feature_map_fix(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    feature_id: String,
+    action_id: String,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .post(format!("{}/feature-map/fix", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .json(&serde_json::json!({ "featureId": feature_id, "actionId": action_id }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
 /// The sidecar route for a Fix all control (`pause`, `resume`, `stop`); None for anything else.
 pub(crate) fn fix_all_control_path(action: &str) -> Option<&'static str> {
     match action {

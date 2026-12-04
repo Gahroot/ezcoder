@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.127.0",
+    date: "2026-12-04",
+    items: [
+      "Your fleet now does the fixing. `Fix all` sends each fix and its checks to a free paired machine, and any single fix from the `Feature map` starts as a background agent over there, so your computer stays free. No fleet, or every machine busy? Everything just runs here like before.",
+    ],
+  },
+  {
     version: "0.126.0",
     date: "2026-12-03",
     items: [

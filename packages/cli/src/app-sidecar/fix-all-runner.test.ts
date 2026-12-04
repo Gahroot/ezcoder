@@ -1132,6 +1132,30 @@ describe("FixAllRunner activity", () => {
     expect(s.status).toBe("done");
     expect(s.activity ?? null).toBeNull();
   });
+
+  it("names the fleet node a fix and its checks ran on; setup and baseline stay here", async () => {
+    const h = harness([["unused", "a"]]);
+    const baseRun = h.deps.checks.run;
+    const where: string[] = [];
+    h.deps.session.prompt = async (_text, _label, onWhere) => {
+      onWhere?.("groot-pc");
+      h.git.dirty.push("src/changed.ts");
+      for (const id of h.acted()) h.findings.delete(id);
+      return { reply: "Fixed.", error: null, planSubmitted: false };
+    };
+    h.deps.checks.runFix = async (root, c, signal, onCommand) => {
+      where.push("fleet");
+      return baseRun(root, c, signal, (i, cmd) => onCommand?.(i, cmd, "groot-pc"));
+    };
+    const s = await run(h);
+    expect(s.status).toBe("done");
+    const labels = h.states.map((x) => x.activity?.label);
+    expect(labels).toContain("the agent is fixing it on groot-pc");
+    expect(labels).toContain("check 1 of 1 · pnpm test · on groot-pc");
+    // The baseline checks ran here, the fix's checks through runFix.
+    expect(labels).toContain("check 1 of 1 · pnpm test");
+    expect(where.length).toBeGreaterThan(0);
+  });
 });
 
 describe("FixAllRunner cancelled start", () => {

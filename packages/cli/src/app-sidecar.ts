@@ -27,6 +27,7 @@ import type { Provider, ThinkingLevel } from "@prestyj/ai";
 import { isSteerInterrupted, setStreamDiagnostic } from "@prestyj/agent";
 import { streamDiagLevel } from "@prestyj/engine/internal/core/stream-diag-level.js";
 import { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
+import { defaultOverflowMachine } from "@prestyj/engine/internal/core/subagent-manager.js";
 import { RunLifecycle } from "@prestyj/engine/internal/core/run-lifecycle.js";
 import { RunClaim } from "@prestyj/engine/internal/core/run-claim.js";
 import { IdleWakeController } from "@prestyj/engine/internal/core/idle-wake.js";
@@ -198,7 +199,10 @@ import { handlePromptRoutes } from "./app-sidecar/prompt-routes.js";
 import { handleTaskRoutes } from "./app-sidecar/task-routes.js";
 import { handleFleetRoutes } from "./app-sidecar/fleet-routes.js";
 import { handleResourceRoutes } from "./app-sidecar/resource-routes.js";
-import { handleFeatureMapRoutes } from "./app-sidecar/feature-map-routes.js";
+import {
+  handleFeatureMapRoutes,
+  type FeatureMapFixDeps,
+} from "./app-sidecar/feature-map-routes.js";
 import { createFeatureMapWatch, type FeatureMapWatch } from "./app-sidecar/feature-map-watch.js";
 import { handleBranchRoutes, type BranchRouteContext } from "./app-sidecar/branch-routes.js";
 import { resolveResumeCheckout } from "./app-sidecar/git-branches.js";
@@ -276,6 +280,8 @@ import {
   saveFixAllJournal,
 } from "./app-sidecar/fix-all-journal.js";
 import { handleFixAllRoutes } from "./app-sidecar/fix-all-routes.js";
+import { createFleetFix, runFixChecksOnFleet } from "./app-sidecar/fix-all-fleet.js";
+import { FleetService } from "@prestyj/engine/internal/core/fleet/service.js";
 import {
   createFixAllRunner,
   FIX_ALL_SETTLE_MS,
@@ -2888,6 +2894,37 @@ async function createSession(
   // session per group. See app-sidecar/fix-all-runner.ts.
   if (featureMap && goal === null) {
     const map = featureMap;
+    // On a free fleet node when one can take the work (fixes and their checks); else here.
+    const fixPickNode = (root: string): Promise<string | undefined> =>
+      defaultOverflowMachine(root, session.getState().provider);
+    const fixRoot = async (): Promise<string> => (await checkoutRoot(gitCwd)) ?? gitCwd;
+    const fleetFix = createFleetFix({
+      pickNode: fixPickNode,
+      root: fixRoot,
+      spawn: (name, task, opts) => session.spawnSubAgent(name, task, opts),
+      wait: (id, timeoutMs) => session.waitSubAgents([id], "all", timeoutMs),
+      interrupt: () => session.interruptSubAgents(),
+      local: async (text, label) => {
+        let failure: unknown = null;
+        await runAgent(label, async () => {
+          try {
+            await session.prompt(text, AUTOMATION_PROVENANCE);
+          } catch (error) {
+            failure = error;
+            throw error;
+          }
+        });
+        // A plan submitted mid-fix is set aside; nobody is there to review it.
+        const planSubmitted = pendingPlanPath !== null;
+        if (planSubmitted) clearPendingPlan();
+        return {
+          reply: lastAssistantText(session.getMessages()),
+          error: failure === null ? null : formatChatError(failure).headline,
+          planSubmitted,
+        };
+      },
+      log: (level, message, data) => log(level, "fix-all", message, data),
+    });
     fixAll = createFixAllRunner({
       cwd: gitCwd,
       stateDir: path.join(paths.agentDir, "feature-maps"),
@@ -2903,27 +2940,11 @@ async function createSession(
           });
           broadcast("fix_all_step", { title: header });
           void session.persistAppMarker("task", { title: header }).catch(() => {});
+          fleetFix.reset();
         },
-        prompt: async (text, label) => {
-          let failure: unknown = null;
-          await runAgent(label, async () => {
-            try {
-              await session.prompt(text, AUTOMATION_PROVENANCE);
-            } catch (error) {
-              failure = error;
-              throw error;
-            }
-          });
-          // A plan submitted mid-fix is set aside; nobody is there to review it.
-          const planSubmitted = pendingPlanPath !== null;
-          if (planSubmitted) clearPendingPlan();
-          return {
-            reply: lastAssistantText(session.getMessages()),
-            error: failure === null ? null : formatChatError(failure).headline,
-            planSubmitted,
-          };
-        },
+        prompt: (text, label, onWhere) => fleetFix.prompt(text, label, onWhere),
         abort: () => {
+          fleetFix.abort();
           // `cancel` runs abortOwnedWork synchronously; the flag spans exactly that call.
           fixAllAbortingOwnAgent = true;
           try {
@@ -2971,6 +2992,21 @@ async function createSession(
         scope: scopeFixChecks,
         run: (root, commands, signal, onCommand) =>
           runFixChecks(root, commands, { signal, onCommand }),
+        runFix: (root, commands, signal, onCommand) =>
+          runFixChecksOnFleet(
+            {
+              pickNode: fixPickNode,
+              fleet: FleetService.shared(),
+              setup: resolveSetupSteps,
+              build: resolveBuildStep,
+              local: (dir, c, sig, on) => runFixChecks(dir, c, { signal: sig, onCommand: on }),
+              log: (level, message, data) => log(level, "fix-all", message, data),
+            },
+            root,
+            commands,
+            signal,
+            onCommand,
+          ),
       },
       busyReason: () =>
         running || runClaim.active
@@ -3567,6 +3603,20 @@ async function createSession(
       .catch(() => {});
   }
 
+  // A Feature map fix runs on a free fleet node when one can take it; else the app sends it here.
+  const featureMapFix: FeatureMapFixDeps = {
+    cwd: () => gitCwd,
+    provider: () => session.getState().provider,
+    pickNode: defaultOverflowMachine,
+    spawn: (label, task, options) => session.spawnSubAgent(label, task, options),
+    busy: async () =>
+      fixAll?.active()
+        ? "Fix all is working on this project. Pause it first."
+        : fixAll
+          ? fixAllHoldsAt(fixAllCheckout, gitCwd)
+          : null,
+  };
+
   // OPTIONS/CORS preflight is handled at the daemon level before delegation.
   function handle(
     req: http.IncomingMessage,
@@ -3588,7 +3638,7 @@ async function createSession(
     if (handleShellRoutes(routeCtx, req, res, url, method)) return;
     if (handleFleetRoutes(routeCtx, req, res, url, method)) return;
     if (handleFixAllRoutes(fixAll ? fixAllFor : null, req, res, url, method)) return;
-    if (handleFeatureMapRoutes(featureMap, req, res, url, method)) return;
+    if (handleFeatureMapRoutes(featureMap, req, res, url, method, featureMapFix)) return;
 
     json(res, 404, { error: "not found" });
   }

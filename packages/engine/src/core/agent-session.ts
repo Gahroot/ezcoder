@@ -4749,6 +4749,30 @@ export class AgentSession {
     return [...pids];
   }
 
+  /**
+   * Start a sub-agent outside a turn (a host handing work to a worker, e.g. a Feature map fix on a
+   * fleet node). Same manager, limits and feed as spawn_agent; `machine` picks a node.
+   */
+  async spawnSubAgent(
+    taskName: string,
+    task: string,
+    overrides?: Parameters<SubAgentManager["spawn"]>[3] & { agentName?: string },
+  ): Promise<SubAgentSnapshot> {
+    if (!this.subAgentManager) throw new Error("This session can't start sub-agents.");
+    const { agentName, ...rest } = overrides ?? {};
+    return this.subAgentManager.spawn(taskName, task, agentName, rest);
+  }
+
+  /** Wait for sub-agents started with {@link spawnSubAgent} (or by the agent). */
+  async waitSubAgents(
+    agentIds: string[],
+    condition: "any" | "all" = "all",
+    timeoutMs?: number,
+  ): Promise<{ timed_out: boolean; agents: SubAgentSnapshot[] }> {
+    if (!this.subAgentManager) return { timed_out: false, agents: [] };
+    return this.subAgentManager.wait(agentIds, condition, timeoutMs);
+  }
+
   /** Interrupt every working sub-agent, even with no turn running (a host stopping its own work). */
   async interruptSubAgents(): Promise<void> {
     await this.subAgentManager?.interruptAll();

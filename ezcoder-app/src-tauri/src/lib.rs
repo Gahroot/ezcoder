@@ -220,6 +220,7 @@ pub fn run() {
             commands::agent::agent_checklist,
             commands::agent::agent_feature_map,
             commands::agent::agent_feature_map_act,
+            commands::agent::agent_feature_map_fix,
             commands::agent::agent_fix_all_state,
             commands::agent::agent_fix_all_start,
             commands::agent::agent_fix_all_control,

@@ -14,7 +14,12 @@ import {
   TEST_TOKEN,
   type TestNode,
 } from "./__fixtures__/test-node.js";
-import { applyRemoteDelta, prepareRemoteSource, RemoteWorkerProcess } from "./remote-agent.js";
+import {
+  applyRemoteDelta,
+  prepareRemoteSource,
+  remoteSourceReady,
+  RemoteWorkerProcess,
+} from "./remote-agent.js";
 import { pickAutoNode, selectAgentNode, type FleetNodeEntry } from "./remote-agent-nodes.js";
 import type { NodeInfo } from "./protocol.js";
 
@@ -93,12 +98,30 @@ describe("prepareRemoteSource", () => {
     expect(sh(local, "status", "--porcelain")).toBe(before);
   });
 
-  it("refuses a HEAD that is not on origin", async () => {
+  it("sends unpushed local commits in the patch, on top of the newest pushed commit", async () => {
     const { local } = makeRepo(tmp());
-    fs.writeFileSync(path.join(local, "x.txt"), "x");
+    const pushed = sh(local, "rev-parse", "HEAD").trim();
+    fs.writeFileSync(path.join(local, "x.txt"), "x\n");
     sh(local, "add", "x.txt");
     sh(local, "commit", "-m", "local only");
-    await expect(prepareRemoteSource(local)).rejects.toThrow(/not on origin yet.*git push/);
+    fs.writeFileSync(path.join(local, "y.txt"), "y\n");
+    expect(await remoteSourceReady(local)).toBe(true);
+    const prepared = await prepareRemoteSource(local);
+    expect(prepared.source.sha).toBe(pushed);
+    const patch = prepared.patch.toString("utf-8");
+    expect(patch).toContain("x.txt");
+    expect(patch).toContain("y.txt");
+  });
+
+  it("refuses a branch with nothing on origin", async () => {
+    const dir = tmp();
+    sh(dir, "init", "-q");
+    sh(dir, "remote", "add", "origin", "https://example.invalid/none.git");
+    fs.writeFileSync(path.join(dir, "x.txt"), "x");
+    sh(dir, "add", "x.txt");
+    sh(dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "only local");
+    expect(await remoteSourceReady(dir)).toBe(false);
+    await expect(prepareRemoteSource(dir)).rejects.toThrow(/on origin yet.*git push/);
   });
 });
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  fixFeatureMapAction,
   getFeatureMap,
   markFeatureMapAction,
   subscribe,
@@ -9,6 +10,7 @@ import {
 } from "./agent";
 import { kindVerb, parseFeatureMapSnapshot } from "./feature-map";
 import { filePathsIn, isWriteTool } from "./preview-pages";
+import { toast } from "./toast";
 import { followOtherWindows } from "./useAppPreview";
 
 export interface FeatureMap {
@@ -33,7 +35,10 @@ export interface FeatureMap {
   /** The last snapshot came from a live re-check, not the first read. */
   live: boolean;
   build: () => void;
-  /** Send one of a box's actions (or "explain") to the window's agent. */
+  /**
+   * Send one of a box's actions (or "explain") to the window's agent; a fix runs on a free fleet
+   * node instead when one can take it.
+   */
   run: (feature: FeatureMapFeature, action: FeatureMapAction | "explain") => boolean;
   reload: () => void;
 }
@@ -261,9 +266,20 @@ export function useFeatureMap({
   const run = useCallback(
     (feature: FeatureMapFeature, action: FeatureMapAction | "explain"): boolean => {
       if (action === "explain") return onSend(feature.explain, `Explain how ${feature.name} works`);
-      if (!onSend(action.ask, `${kindVerb(action)}: ${action.subject}`)) return false;
-      void markFeatureMapAction(feature.id, action.id);
-      setActing((ids) => (ids.includes(feature.id) ? ids : [...ids, feature.id]));
+      const local = (): boolean => {
+        if (!onSend(action.ask, `${kindVerb(action)}: ${action.subject}`)) return false;
+        void markFeatureMapAction(feature.id, action.id);
+        setActing((ids) => (ids.includes(feature.id) ? ids : [...ids, feature.id]));
+        return true;
+      };
+      // A free fleet node takes the fix as a background agent; otherwise the window's agent does.
+      void fixFeatureMapAction(feature.id, action.id).then((fix) => {
+        if (fix.ran === "fleet") {
+          toast(`Fixing on ${fix.node}. You'll see it in background agents.`);
+        } else if (!local()) {
+          toast("Agent not ready. Try again.", "warning");
+        }
+      });
       return true;
     },
     [onSend],

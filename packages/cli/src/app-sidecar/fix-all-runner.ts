@@ -95,7 +95,12 @@ export interface FixAllRunnerDeps {
   readonly session: {
     /** A fresh session with the step's header row. */
     begin(header: string): Promise<void>;
-    prompt(text: string, label: string): Promise<FixAllPromptResult>;
+    /** `onWhere` hears the fleet node the fix runs on, when it isn't this machine. */
+    prompt(
+      text: string,
+      label: string,
+      onWhere?: (node: string) => void,
+    ): Promise<FixAllPromptResult>;
     /** Stop the agent's run and its background agents (not called on the global Stop). */
     abort(): void;
     /**
@@ -133,7 +138,17 @@ export interface FixAllRunnerDeps {
       root: string,
       commands: readonly FixCheck[],
       signal: AbortSignal,
-      onCommand?: (index: number, command: FixCheck) => void,
+      onCommand?: (index: number, command: FixCheck, where?: string) => void,
+    ): Promise<CheckResult>;
+    /**
+     * The checks after a fix: may run on a fleet node (`where`), else like `run`. Setup, builds and
+     * the baseline always use `run`: they ready this folder for local checks.
+     */
+    runFix?(
+      root: string,
+      commands: readonly FixCheck[],
+      signal: AbortSignal,
+      onCommand?: (index: number, command: FixCheck, where?: string) => void,
     ): Promise<CheckResult>;
   };
   /** Why the window can't start a run now (agent running, task sweep, autopilot, Goal), or null. */
@@ -330,11 +345,22 @@ export function createFixAllRunner(deps: FixAllRunnerDeps): FixAllRunner {
     activity = { label, since: now().toISOString() };
     if (broadcast) emit(toState());
   };
-  /** Each check command as it starts: "check 2 of 3 · pnpm test". */
+  /** Each check command as it starts: "check 2 of 3 · pnpm test", "… · on groot-pc" on a node. */
   const onCheck =
-    (count: number) =>
-    (index: number, command: FixCheck): void =>
-      doing(`check ${index + 1} of ${count} · ${checkLabel(command)}`);
+    (count: number, what = "check") =>
+    (index: number, command: FixCheck, where?: string): void =>
+      doing(
+        `${what} ${index + 1} of ${count} · ${checkLabel(command)}${where ? ` · on ${where}` : ""}`,
+      );
+  /** The fix's activity once it's on a fleet node: "the agent is fixing it on groot-pc". */
+  const fixingOn =
+    (step: "fixing" | "retrying") =>
+    (node: string): void =>
+      doing(`${STEP_ACTIVITY[step]} on ${node}`);
+  const checkFix: FixAllRunnerDeps["checks"]["run"] = (root, commands, signal, onCommand) =>
+    deps.checks.runFix
+      ? deps.checks.runFix(root, commands, signal, onCommand)
+      : deps.checks.run(root, commands, signal, onCommand);
 
   /** Only the runner driving the run knows its conversation. */
   const watch = (): string | null => (owner ? (deps.sessionPath?.() ?? null) : null);
@@ -850,8 +876,11 @@ export function createFixAllRunner(deps: FixAllRunnerDeps): FixAllRunner {
     if (since <= 0 || (!force && since < FULL_CHECKS_EVERY)) return true;
     await setStep("checking");
     doing(`full checks after ${since} ${since === 1 ? "fix" : "fixes"}`);
-    const r = await deps.checks.run(j.root, commands, checksAbort.signal, (i, c) =>
-      doing(`full check ${i + 1} of ${commands.length} · ${checkLabel(c)}`),
+    const r = await checkFix(
+      j.root,
+      commands,
+      checksAbort.signal,
+      onCheck(commands.length, "full check"),
     );
     if (stopRequested) {
       await finish("stopped", "Stopped.");
@@ -889,7 +918,7 @@ export function createFixAllRunner(deps: FixAllRunnerDeps): FixAllRunner {
     for (const f of group.findings) await deps.map.act(f.featureId, f.actionId);
     if (stopRequested || pauseRequested) return halt();
 
-    let result = await deps.session.prompt(fixGroupPrompt(group), group.title);
+    let result = await deps.session.prompt(fixGroupPrompt(group), group.title, fixingOn("fixing"));
     for (let attempt = 1; ; attempt++) {
       if (stopRequested || pauseRequested) return halt();
       if (result.planSubmitted) {
@@ -925,12 +954,7 @@ export function createFixAllRunner(deps: FixAllRunnerDeps): FixAllRunner {
       const fullSet =
         scoped.length === commands.length &&
         scoped.every((c, i) => c.command === commands[i]?.command && c.dir === commands[i]?.dir);
-      const checked = await deps.checks.run(
-        j.root,
-        scoped,
-        checksAbort.signal,
-        onCheck(scoped.length),
-      );
+      const checked = await checkFix(j.root, scoped, checksAbort.signal, onCheck(scoped.length));
       if (stopRequested || pauseRequested) return halt();
       if (!checked.ok) failure = { command: checked.command, tail: checked.tail };
       else {
@@ -974,6 +998,7 @@ export function createFixAllRunner(deps: FixAllRunnerDeps): FixAllRunner {
       result = await deps.session.prompt(
         fixRetryPrompt(failure.command, failure.tail),
         group.title,
+        fixingOn("retrying"),
       );
     }
   }

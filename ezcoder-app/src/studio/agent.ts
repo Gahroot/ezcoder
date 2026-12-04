@@ -31,6 +31,7 @@ import type {
   ChecklistSnapshot,
   FeatureMapAction,
   FeatureMapFeature,
+  FeatureMapFixResponse,
   FeatureMapKind,
   FeatureMapSnapshot,
   FeatureMapTone,
@@ -100,6 +101,7 @@ export type {
   ChecklistSnapshot,
   FeatureMapAction,
   FeatureMapFeature,
+  FeatureMapFixResponse,
   FeatureMapKind,
   FeatureMapSnapshot,
   FeatureMapTone,
@@ -484,6 +486,29 @@ export async function markFeatureMapAction(featureId: string, actionId: string):
     await logError(`agent_feature_map_act failed: ${String(e)}`);
     return false;
   }
+}
+
+/**
+ * Ask the sidecar to run a map action's fix on a free fleet node. `local` (also when the call
+ * fails) means nothing was started and the window's own agent should take it.
+ */
+export async function fixFeatureMapAction(
+  featureId: string,
+  actionId: string,
+): Promise<FeatureMapFixResponse> {
+  try {
+    await waitForReady();
+    const res = await invoke<{ ran?: unknown; node?: unknown; agentId?: unknown }>(
+      "agent_feature_map_fix",
+      { featureId, actionId },
+    );
+    if (res?.ran === "fleet" && typeof res.node === "string" && typeof res.agentId === "string") {
+      return { ran: "fleet", node: res.node, agentId: res.agentId };
+    }
+  } catch (e) {
+    await logError(`agent_feature_map_fix failed: ${String(e)}`);
+  }
+  return { ran: "local" };
 }
 
 function readFixAll(res: unknown, command: string): FixAllState {

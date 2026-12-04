@@ -86,3 +86,14 @@ export interface FeatureMapActRequest {
 export interface FeatureMapActResponse {
   readonly ok: boolean;
 }
+
+/** Run one action's fix on a fleet node when one is free. */
+export type FeatureMapFixRequest = FeatureMapActRequest;
+
+/**
+ * `fleet`: a background agent on `node` is fixing it (its edits come back into the project).
+ * `local`: no node could take it and nothing was started, so the window's own agent should.
+ */
+export type FeatureMapFixResponse =
+  | { readonly ran: "fleet"; readonly node: string; readonly agentId: string }
+  | { readonly ran: "local" };

@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/webviewWindow", () => ({
 
 import {
   controlFixAll,
+  fixFeatureMapAction,
   getFeatureMap,
   getFixAll,
   markFeatureMapAction,
@@ -60,6 +61,27 @@ describe("feature map wrappers", () => {
     });
     expect(await markFeatureMapAction("core", "split:a.ts")).toBe(true);
     expect(calls).toEqual([{ featureId: "core", actionId: "split:a.ts" }]);
+  });
+
+  it("runs a fix on the fleet, else hands it back to the window", async () => {
+    let reply: unknown = { ran: "fleet", node: "groot-pc", agentId: "agent-1" };
+    mockIPC((command) => {
+      if (command === "sidecar_port") return 12345;
+      if (command === "agent_feature_map_fix") {
+        if (reply instanceof Error) throw reply;
+        return reply;
+      }
+      return null;
+    });
+    expect(await fixFeatureMapAction("core", "split:a.ts")).toEqual({
+      ran: "fleet",
+      node: "groot-pc",
+      agentId: "agent-1",
+    });
+    reply = { ran: "local" };
+    expect(await fixFeatureMapAction("core", "split:a.ts")).toEqual({ ran: "local" });
+    reply = new Error("Fix all is working on this project.");
+    expect(await fixFeatureMapAction("core", "split:a.ts")).toEqual({ ran: "local" });
   });
 });
 
