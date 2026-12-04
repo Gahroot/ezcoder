@@ -258,7 +258,9 @@ export interface AppMarkerPayload extends RecordedPosition {
     /** The conversation opened somewhere new for its branch; `data` carries { text }. */
     | "checkout"
     /** A PR card; `data` carries { owner, repo, number, url, after? }. */
-    | "pr_card";
+    | "pr_card"
+    /** The user stopped a run; `data` carries { source } (esc, button, goal_pause, live_preview). */
+    | "run_stopped";
   afterMessageCount: number;
   /** Kind-specific display fields (reason/title/headline/nolanSent/counts/…). */
   data: Record<string, unknown>;
@@ -769,11 +771,20 @@ export class SessionManager {
     entries: SessionEntry[];
     path: string;
   }> {
-    // Resuming is a write operation, so transparently thaw a gzip archive and
-    // return the effective plain path every future append must use.
     const canonicalPath = options?.canonical
       ? sessionPath
       : ((await this.resolveCanonicalSession(sessionPath)) ?? sessionPath);
+    // An archived conversation is read in place and stays archived until
+    // something is written to it: every write (appendEntry, updateLeaf) thaws
+    // first, through the plain path returned here, whose redirect leads to the
+    // archive. Thawing on open kept the old mtime, so maintenance archived the
+    // file again and every reopen paid for both.
+    const resolved = await resolveSessionPath(canonicalPath);
+    const plain = plainSessionPath(resolved);
+    if (plain !== resolved && (await resolveSessionPath(plain).catch(() => null)) === resolved) {
+      return { ...(await this.loadPhysicalCheckpoint(resolved)), path: plain };
+    }
+    // No redirect leads to the archive: thaw now so writes have a plain file.
     const effectivePath = await thawSessionArchive(canonicalPath);
     return this.loadPhysicalCheckpoint(effectivePath);
   }
@@ -1766,7 +1777,8 @@ export class SessionManager {
             kind === "security" ||
             kind === "shell" ||
             kind === "checkout" ||
-            kind === "pr_card")
+            kind === "pr_card" ||
+            kind === "run_stopped")
         ) {
           return [
             {

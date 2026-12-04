@@ -17,6 +17,15 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.127.1",
+    date: "2026-12-04",
+    items: [
+      "`Studio` got a fresh coat: pixel icons, a `+` on the icon rail for anything new, a sidebar search that's always ready, and sessions that open noticeably faster from the sidebar.",
+      "Switching sessions now brings back exactly where you were, and any background commands a closed session left running get stopped so they don't eat your machine.",
+      "When an update relaunches the app without installing, I now tell you so instead of leaving you guessing.",
+    ],
+  },
+  {
     version: "0.127.0",
     date: "2026-12-04",
     items: [

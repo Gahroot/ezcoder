@@ -154,35 +154,62 @@
 .rgrow {
   flex: 1 1 auto;
 }
-/* Usage above Settings: the Deck meters' fill, bent into a ring. */
+/* Usage above Settings: the percent over the scorecard's ░ row with the used
+   part printed over it in ▓, cut to whole cells so no block is ever split. */
 .rusage {
   flex: none;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
   width: var(--icon-rail-btn);
-  height: var(--icon-rail-btn);
+  padding: var(--space-2) 0;
+  font-family: var(--ascii);
+  color: var(--text-secondary);
+  user-select: none;
 }
-.rusage svg {
-  transform: rotate(-90deg);
+.rusage-v {
+  font-size: var(--fs-xs);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
-.rusage circle {
-  fill: none;
-  stroke-width: 3;
+.rusage-v small {
+  font-size: 0.8em;
+  color: var(--text-dim);
 }
-.rusage-track {
-  /* The rail's hairline ink: the Deck's well vanishes on some themes' rail. */
-  stroke: rgb(var(--ink-rgb) / 0.12);
+.rusage-bar {
+  position: relative;
+  display: block;
+  width: 6ch;
+  overflow: hidden;
+  /* A whole 5px cell (Cascadia's advance is 1200/2048 em). */
+  font-size: calc(5px / 0.5859375);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-dim);
 }
-.rusage-arc {
-  stroke: var(--primary-fill);
-  transition: stroke-dasharray var(--t-out);
+.rusage-bar::after {
+  content: "░░░░░░";
+  display: block;
+  opacity: 0.6;
+}
+.rusage-bar::before {
+  content: "▓▓▓▓▓▓";
+  position: absolute;
+  inset: 0 auto 0 0;
+  overflow: hidden;
+  color: var(--text);
+  width: calc(100% * var(--p, 0) / 100);
+  width: round(nearest, calc(100% * var(--p, 0) / 100), 1ch);
+  transition: width var(--t-out);
 }
 /* Nearly full reads in the brightest ink, as the Deck's meters do. */
-.rusage[data-hot] .rusage-arc {
-  stroke: var(--bright);
+.rusage[data-hot] .rusage-v,
+.rusage[data-hot] .rusage-bar::before {
+  color: var(--bright);
 }
 @media (prefers-reduced-motion: reduce) {
-  .rusage-arc {
+  .rusage-bar::before {
     transition: none;
   }
 }
@@ -196,25 +223,47 @@
   min-height: 0;
   border-left: 1px solid var(--hairline);
 }
-.shead {
+/* The product name in pixel capitals, coral sweeping through the ink. */
+.pixel-brand {
+  flex: none;
+  display: flex;
+}
+.pixel-brand-art {
+  display: block;
+  background: linear-gradient(
+    100deg,
+    var(--bright) 0%,
+    var(--bright) 38%,
+    var(--heat) 50%,
+    var(--bright) 62%,
+    var(--bright) 100%
+  );
+  background-size: 220% 100%;
+  background-position: 180% 0;
+  -webkit-mask: var(--brand-mask) 0 0 / 100% 100% no-repeat;
+  mask: var(--brand-mask) 0 0 / 100% 100% no-repeat;
+  animation: ggshimmer 3.2s linear infinite;
+  animation-play-state: var(--loop-play-state, running);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pixel-brand-art {
+    animation: none;
+  }
+}
+/* Right of the sidebar toggle: clear of its hover square, and of the title after it. */
+:is(.lstrip, .wtop) > .brand {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  height: 36px;
-  margin-bottom: var(--space-4);
-  padding: 0 var(--space-4) 0 var(--space-8);
+  margin-left: var(--space-3);
 }
-.shead b {
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--bright);
+.wtop > .brand {
+  margin-right: var(--space-4);
 }
 /* Dev builds only: coral, so it's never mistaken for the installed app. */
 .dev-pill {
   flex: none;
-  margin-left: var(--space-2);
+  margin-left: var(--space-3);
   padding: 1px var(--space-3);
   border-radius: var(--radius-pill);
   background: var(--heat);
@@ -223,20 +272,22 @@
   font-weight: 600;
   line-height: 1.3;
 }
+/* Always open and borderless, in the rail's + row: its icon on the rows' own
+   inset below (the scroll's padding plus a row's). */
 .side-search {
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  height: 30px;
-  margin: 0 var(--space-4) var(--space-4);
-  padding: 0 var(--space-6);
-  border-radius: var(--radius-pill);
-  box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.12);
+  height: var(--icon-rail-btn);
+  margin-bottom: var(--space-4);
+  padding: 0 calc(var(--space-4) + var(--space-5));
   color: var(--text-dim);
+  cursor: text;
+  transition: color var(--t-fast);
 }
-.side-search:focus-within {
-  box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.3);
+.side-search:is(:hover, :focus-within) {
+  color: var(--text-secondary);
 }
 .side-search input {
   flex: 1 1 auto;
@@ -245,7 +296,7 @@
   border: 0;
   background: transparent;
   color: var(--text);
-  font-size: var(--fs-base);
+  font-size: var(--fs-md);
   line-height: 1.3;
   outline: none;
 }
@@ -970,6 +1021,20 @@ html.pin-grabbing * {
 .ez-tooltip[data-side="right"] {
   --enter-y: 0px;
 }
+/* A readout: a headline over quieter detail lines. */
+.ez-tooltip[data-split] {
+  display: grid;
+  gap: var(--space-1);
+  max-width: 320px;
+  padding: var(--space-4) var(--space-5);
+  line-height: 1.3;
+}
+.ez-tooltip-head {
+  font-weight: 600;
+}
+.ez-tooltip-detail {
+  color: var(--text-secondary);
+}
 
 /* ── Title row over the conversation: text scrolls up beneath it and stays
    faintly readable through a frost that fades out downward, no hard line. ── */
@@ -1076,6 +1141,10 @@ html.pin-grabbing * {
 @container studio-head (max-width: 560px) {
   :is(.head-title, .wtitle) > .badge,
   :is(.head-trail, .wtrail) .head-long {
+    display: none;
+  }
+  /* The session's title needs the room more, until the sidebar comes out. */
+  .studio-win:not([data-peek]) > .wtop > .brand {
     display: none;
   }
 }
@@ -2126,8 +2195,9 @@ html.pin-grabbing * {
   padding: 0 var(--space-6);
   border: 0;
   border-radius: var(--radius-button);
-  background: rgb(var(--ink-rgb) / 0.03);
-  box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.14);
+  /* The message box's well: a darker fill and no border. The ring is for focus. */
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px transparent;
   color: var(--text);
   font-family: var(--sans);
   font-size: var(--fs-base);
@@ -2144,7 +2214,7 @@ html.pin-grabbing * {
   opacity: 1;
 }
 .cs-field:hover {
-  box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.22);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .cs-field:focus-visible {
   box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.45);
@@ -2438,8 +2508,8 @@ button.ilink {
   padding: 0 var(--space-6);
   border: 0;
   border-radius: var(--radius-button);
-  background: rgb(var(--ink-rgb) / 0.03);
-  box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.14);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px transparent;
   font-family: var(--sans);
   font-size: var(--fs-base);
 }
@@ -2451,7 +2521,7 @@ textarea.modal-input {
   font: inherit;
 }
 .modal-input:hover {
-  box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.22);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .modal-input:focus {
   border-color: transparent;
@@ -2863,6 +2933,13 @@ textarea.modal-input {
     inset 0 0 0 1px rgb(var(--ink-rgb) / 0.1),
     0 18px 48px -12px rgb(0 0 0 / 0.55);
   color: var(--text);
+}
+/* The commit menu floats with no edge, just its shadow. */
+.pop-panel.ship-menu {
+  box-shadow: 0 18px 48px -12px rgb(0 0 0 / 0.55);
+}
+:root[data-theme="light"] .pop-panel.ship-menu {
+  box-shadow: 0 18px 48px -12px rgb(30 45 70 / 0.22);
 }
 /* A closing menu is captured solid, without its blur: WebKit leaves a
    backdrop-filter out of the snapshot's fade, so a blurred patch would sit
@@ -4077,6 +4154,10 @@ textarea.modal-input {
    grows over it; its nudge back to the opening start waits until it's gone. */
 .studio-aside:not([data-open]) {
   justify-content: flex-end;
+  /* The closed slot keeps its panel mounted at opacity 0, and a loop in it
+     (the preview's "looking for a dev server" sweep) kept every focused window
+     drawing 60 frames a second for nothing. Unseen loops rest. */
+  --loop-play-state: paused;
 }
 .studio-aside:not([data-open]) > .studio-aside-panel {
   opacity: 0;

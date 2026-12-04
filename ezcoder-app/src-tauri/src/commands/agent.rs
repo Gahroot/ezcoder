@@ -1167,7 +1167,7 @@ pub(crate) async fn agent_accept_plan(
 
 /// The plan was accepted but its "implement it now" prompt didn't go through.
 pub(crate) fn implement_error(reason: &str) -> String {
-    format!("The plan was accepted, but GG couldn't start building it: {reason}")
+    format!("The plan was accepted, but EZ Coder couldn't start building it: {reason}")
 }
 
 /// Human-readable failure for a refused `/plan/accept`: the sidecar's
@@ -1202,12 +1202,14 @@ pub(crate) fn parse_cancel_response(
 pub(crate) async fn agent_cancel(
     webview: WebviewWindow,
     client: State<'_, reqwest::Client>,
+    source: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let port = port_for(&webview).ok_or("daemon not ready")?;
     let ez_sid = session_for(&webview).ok_or("session not ready")?;
     let response = client
         .post(format!("{}/cancel", sidecar_base(port)))
         .header("x-ez-session", &ez_sid)
+        .json(&serde_json::json!({ "source": source }))
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -1641,7 +1643,7 @@ mod tests {
     fn implement_error_says_the_plan_was_accepted() {
         assert_eq!(
             implement_error("run_cancelling"),
-            "The plan was accepted, but GG couldn't start building it: run_cancelling"
+            "The plan was accepted, but EZ Coder couldn't start building it: run_cancelling"
         );
     }
 

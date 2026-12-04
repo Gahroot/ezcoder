@@ -48,6 +48,8 @@ use tauri::{
 };
 
 mod auth;
+#[cfg(feature = "bench-control")]
+mod bench_control;
 mod commands;
 mod daemon;
 mod events;
@@ -327,7 +329,7 @@ pub fn run() {
             // instances BEFORE spawning any new sidecars — they'd otherwise
             // accumulate forever across launches. Best-effort + logged.
             // Cross-platform: uses `ps` on Unix, PowerShell CIM on Windows.
-            sweep_orphan_sidecars();
+            sweep_orphan_sidecars(None);
             // macOS menu-bar / Windows notification-area presence. Built before
             // the windows so the status item is there even if window restore is
             // slow. Non-fatal: a tray failure must never stop the app launching.
@@ -362,6 +364,8 @@ pub fn run() {
                     }
                 });
             }
+            #[cfg(feature = "bench-control")]
+            bench_control::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {

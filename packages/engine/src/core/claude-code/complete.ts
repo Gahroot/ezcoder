@@ -1,8 +1,4 @@
-import {
-  query as sdkQuery,
-  type Options as SdkOptions,
-  type SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { Options as SdkOptions, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ContentPart, Message, StreamResponse, ThinkingLevel, UserMessage } from "@prestyj/ai";
 import {
   claudeCodeEnv,
@@ -21,6 +17,7 @@ import {
   toUsage,
 } from "./events.js";
 import type { ClaudeCodeQuery } from "./loop.js";
+import { claudeAgentSdk } from "./lazy-sdk.js";
 
 /** How to start Claude Code for this session. */
 export interface ClaudeCodeProcess {
@@ -142,7 +139,7 @@ export async function claudeCodeComplete(
   const content: ContentPart[] = [];
   const toolOutputs: unknown[] = [];
   let syntheticError: string | undefined;
-  const q = (opts.query ?? sdkQuery)({ prompt: input, options: sdkOptions });
+  const q = (opts.query ?? (await claudeAgentSdk()).query)({ prompt: input, options: sdkOptions });
   try {
     for await (const message of q) {
       opts.onActivity?.();

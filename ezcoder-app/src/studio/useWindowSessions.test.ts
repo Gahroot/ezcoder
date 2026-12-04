@@ -13,6 +13,12 @@ vi.mock("@tauri-apps/api/webviewWindow", () => ({
 import { NO_MARKS, sessionKey } from "./session-marks";
 import type { DiscoveredProject, GoalSummary, RecentSession, WindowSession } from "./agent";
 import {
+  pendingOpenLanded,
+  withPendingOpen,
+  withPendingOpenRows,
+  type PendingOpen,
+  type SidebarProject,
+  type SidebarSession,
   SIDEBAR_SESSIONS,
   continuedSidebar,
   prefetchLimit,
@@ -22,6 +28,7 @@ import {
   savedStatus,
   mergeModeSessions,
   mergeSidebar,
+  outcomeStatus,
   handedOff,
   reopened,
   shouldReread,
@@ -838,5 +845,129 @@ describe("reading ahead for Show more", () => {
     expect(next.sessions.get("/b")).toBe(b);
     expect(next.known.has(sessionKey(fresh[1]!.path))).toBe(true);
     expect(next.more.has("/a")).toBe(false);
+  });
+});
+
+describe("withPendingOpen (a clicked session lights up before it has opened)", () => {
+  const row = (path: string, here = false): SidebarSession => ({
+    key: path,
+    title: path,
+    path,
+    status: "ok",
+    windowLabel: null,
+    here,
+    mode: "code",
+    when: "now",
+  });
+  const project = (path: string, sessions: SidebarSession[]): SidebarProject => ({
+    name: path,
+    path,
+    sessions,
+    busy: false,
+  });
+  const pending = (session: SidebarSession, projectPath = "/p"): PendingOpen => ({
+    session,
+    projectPath,
+  });
+
+  it("makes the clicked row this window's own, and opening; no other row is", () => {
+    const projects = [project("/p", [row("/s/a", true), row("/s/b")])];
+    const out = withPendingOpen(projects, pending(row("/s/b")));
+    expect(out[0]!.sessions.map((s) => [s.path, s.here, s.opening ?? false])).toEqual([
+      ["/s/a", false, false],
+      ["/s/b", true, true],
+    ]);
+    // The lists it was given are left as they were.
+    expect(projects[0]!.sessions[0]!.here).toBe(true);
+  });
+
+  it("lists a clicked session its project doesn't show yet at the top", () => {
+    const out = withPendingOpen([project("/p", [row("/s/a", true)])], pending(row("/s/old")));
+    expect(out[0]!.sessions.map((s) => [s.path, s.here])).toEqual([
+      ["/s/old", true],
+      ["/s/a", false],
+    ]);
+  });
+
+  it("marks Chat, Motion and Goal rows too", () => {
+    const p = project("/chats", []);
+    const rows = [
+      { session: { ...row("/c/1", true), mode: "chat" as const }, project: p },
+      { session: { ...row("/c/2"), mode: "chat" as const }, project: p },
+    ];
+    const out = withPendingOpenRows(rows, pending(rows[1]!.session, "/chats"));
+    expect(out.map((r) => [r.session.path, r.session.here, r.session.opening ?? false])).toEqual([
+      ["/c/1", false, false],
+      ["/c/2", true, true],
+    ]);
+  });
+
+  it("is done once the window reports the clicked session as its own", () => {
+    const clicked = pending(row("/s/b"));
+    expect(pendingOpenLanded([project("/p", [row("/s/a", true), row("/s/b")])], [], clicked)).toBe(
+      false,
+    );
+    expect(pendingOpenLanded([project("/p", [row("/s/a"), row("/s/b", true)])], [], clicked)).toBe(
+      true,
+    );
+  });
+});
+
+describe("a background run that just ended", () => {
+  // Regression: a new session left mid-run vanished from the sidebar when its
+  // run ended before the lists had read it, and a listed one flashed ✗ (its
+  // listing still said unfinished) until the lists were read again.
+  const p = project("aurora-store");
+  const ended = (path: string, status: "ok" | "bad" | "stop") => ({
+    session: {
+      sessionId: "s1",
+      sessionPath: path,
+      cwd: p.path,
+      mode: "code" as const,
+      chatAgent: "general" as const,
+      title: "yo",
+      status: "run" as const,
+    },
+    status,
+  });
+
+  it("keeps an unlisted session's row, marked with how it ended", () => {
+    const [proj] = mergeSidebar(
+      [p],
+      new Map([[p.path, []]]),
+      [],
+      "main",
+      undefined,
+      [],
+      undefined,
+      [ended("/s/new.jsonl", "ok")],
+    );
+    expect(proj!.sessions.map((s) => [s.title, s.status])).toEqual([["yo", "ok"]]);
+  });
+
+  it("marks a listed row with how it ended, not its stale unfinished listing", () => {
+    const listed: RecentSession = {
+      ...session("old", "x"),
+      path: "/s/old.jsonl",
+      lastRun: "unfinished",
+    };
+    const [proj] = mergeSidebar(
+      [p],
+      new Map([[p.path, [listed]]]),
+      [],
+      "main",
+      undefined,
+      [],
+      undefined,
+      [ended("/s/old.jsonl", "ok")],
+    );
+    expect(proj!.sessions[0]!.status).toBe("ok");
+  });
+
+  it("maps each ending to its mark", () => {
+    expect(outcomeStatus("completed")).toBe("ok");
+    expect(outcomeStatus("unverified")).toBe("ok");
+    expect(outcomeStatus("failed")).toBe("bad");
+    expect(outcomeStatus("aborted")).toBe("stop");
   });
 });

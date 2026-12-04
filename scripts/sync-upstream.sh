@@ -211,6 +211,11 @@ replace_in_tracked_text_files() {
     [[ -f "$file" ]] || continue
     sed "${SED_INPLACE[@]}" \
       -e 's|@kenkaiiii/gg-engine|@prestyj/engine|g' \
+      -e 's|stop-ken|stop-nolan|g' \
+      -e 's|GG Chat|EZ Chat|g' \
+      -e 's|GG Goals|EZ Goals|g' \
+      -e 's|GG Motion|EZ Motion|g' \
+      -e 's|Ask GG to fix|Ask EZ Coder to fix|g' \
       -e 's|@kenkaiiii/gg-protocol|@prestyj/protocol|g' \
       -e 's|packages/gg-engine|packages/engine|g' \
       -e 's|packages/gg-protocol|packages/protocol|g' \

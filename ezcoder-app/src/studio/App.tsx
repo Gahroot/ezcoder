@@ -1,3 +1,5 @@
+import { stoppedText, type StopSource } from "./run-stopped";
+import { PixelIcon } from "./PixelIcon";
 import {
   Suspense,
   lazy,
@@ -155,23 +157,31 @@ import { HomeLead } from "./HomeLead";
 import { paradeOf } from "./CritterParade";
 import { planOutcomes } from "./plan-outcome";
 import { projectCritter } from "./critter-silhouette";
-import { StudioIcon } from "./studio-icons";
 import { SettingsModal } from "./SettingsModal";
 import { railStart, type EntryView } from "./app-entry-view";
-import { peekIsOpen, useShell } from "./useShell";
+import { useShell } from "./useShell";
 import { AppShell } from "./AppShell";
-import type { IconRailProps, StartMode } from "./IconRail";
+import { NEW_LABEL, type IconRailProps, type StartMode } from "./IconRail";
 import type { SessionSidebarProps } from "./SessionSidebar";
 import { StatusGlyph } from "./StatusGlyph";
 import {
+  pendingOpenLanded,
   useModeList,
   useSidebarProjects,
+  withPendingOpen,
+  withPendingOpenRows,
+  type PendingOpen,
   type SidebarProject,
   type SidebarSession,
   type SidebarView,
 } from "./useWindowSessions";
 import { routeSessionClick, sessionView, sidebarViewFor } from "./sidebar-routing";
 import { useSetupReady } from "./useSetupReady";
+import { benchOpenMark, useBenchOpen } from "./bench-open";
+import { useTailFirst } from "./useTailFirst";
+
+/** How long a clicked row stays marked opening after its session opened, at most. */
+const PENDING_OPEN_GRACE_MS = 3000;
 import { useSubscriptionUsage } from "./TitleUsageMeter";
 import { fullResetLabel } from "./usage-display";
 import { showsQueuedBubble, submitDisposition } from "./submit-disposition";
@@ -462,18 +472,21 @@ function App(): React.ReactElement {
     setHasFinishedRun(true);
   }, [running]);
   const cancelling = state?.runState === "cancelling";
-  const requestCancel = useCallback(() => {
-    if (cancelling) return;
-    void cancel().catch(() => {
-      // Native/sidecar transport failures may prevent the SSE cancel_failed
-      // frame; restore the owned-running affordance so retry remains possible.
-      setState((previous) =>
-        previous ? { ...previous, running: true, runState: "running" } : previous,
-      );
-      setRunning(true);
-      setStatus("cancellation failed; agent still running");
-    });
-  }, [cancelling]);
+  const requestCancel = useCallback(
+    (source: StopSource) => {
+      if (cancelling) return;
+      void cancel(source).catch(() => {
+        // Native/sidecar transport failures may prevent the SSE cancel_failed
+        // frame; restore the owned-running affordance so retry remains possible.
+        setState((previous) =>
+          previous ? { ...previous, running: true, runState: "running" } : previous,
+        );
+        setRunning(true);
+        setStatus("cancellation failed; agent still running");
+      });
+    },
+    [cancelling],
+  );
   const [status, setStatus] = useState("connecting to agent\u2026");
   const [liveToolFeed, updateLiveToolFeed] = useState<LiveToolEntry[]>([]);
   const setLiveToolFeed = useCallback(
@@ -690,6 +703,8 @@ function App(): React.ReactElement {
     jumpToNew,
     jumpToAsk,
   } = useTranscriptScroll({ items, scrollRef, chatLayout });
+  // A long reopened conversation paints its newest rows first.
+  const mountedItems = useTailFirst(visibleItems, transcriptEpoch, maybeScrollToBottom);
   // Each plan row's decision, so its PLAN MODE banner can turn into the outcome.
   const planOutcomeById = useMemo(() => planOutcomes(items), [items]);
   const timeMarkerById = useTimeMarkers(items);
@@ -1210,6 +1225,13 @@ function App(): React.ReactElement {
     onRunEnd: (run) => setLastRunStopped(run.outcome === "cancelled"),
   });
 
+  // The latest event handler, for hydrate: depending on it directly would
+  // re-run hydrate (and reload the session) every time the handler changes.
+  const handleEventRef = useRef(handleEvent);
+  useLayoutEffect(() => {
+    handleEventRef.current = handleEvent;
+  }, [handleEvent]);
+
   // Run the connect/ready flow against the current sidecar and hydrate state,
   // models, and commands. Re-invoked after a project switch respawns the
   // sidecar (its port changes, so we re-wait for readiness).
@@ -1224,20 +1246,6 @@ function App(): React.ReactElement {
     try {
       await waitForReady();
       readyRef.current = true;
-      const st = await getState().catch(() => null);
-      if (st) {
-        setState(st);
-        for (const message of takeNewBlockedSkillMessages(st.blockedSkills, localStorage)) {
-          toast(message, "warning", 8000);
-        }
-        for (const message of takeNewSecurityNotices(st.installedThreats, localStorage)) {
-          toast(message, "warning", 12000);
-        }
-        setRunning(st.running);
-        setStatus(st.runState === "cancelling" ? "cancelling..." : "ready");
-      } else {
-        setConnectError("Couldn't read this session from the agent.");
-      }
       // Retries: this is the only unprompted model load, and an empty list
       // disables the picker for the whole session (see loadModelsWithRetry).
       // Deliberately NOT awaited — nothing below needs the list, and blocking on
@@ -1253,13 +1261,37 @@ function App(): React.ReactElement {
       ).then((ok) => {
         if (!ok && hydrateGenerationRef.current === generation) setModelsFailed(true);
       });
-      const cmds = await listCommands();
+      // None of these depend on each other: fetched together, applied in one
+      // render. The transcript is fetched explicitly when resuming a session —
+      // the webview only sees live SSE events, so past messages aren't pushed.
+      const [st, cmds, projectTasks, history] = await Promise.all([
+        getState().catch(() => null),
+        listCommands(),
+        // Project task list for the Tasks modal + nav button.
+        listTasks(),
+        listHistory(),
+      ]);
+      if (st) {
+        setState(st);
+        for (const message of takeNewBlockedSkillMessages(st.blockedSkills, localStorage)) {
+          toast(message, "warning", 8000);
+        }
+        for (const message of takeNewSecurityNotices(st.installedThreats, localStorage)) {
+          toast(message, "warning", 12000);
+        }
+        setRunning(st.running);
+        setStatus(st.runState === "cancelling" ? "cancelling..." : "ready");
+        // The stream's `ready` frame usually lands before a switch clears this
+        // window's view, so this answer is applied the same way: run progress,
+        // plan steps, plan review, Nolan, background processes.
+        if (hydrateGenerationRef.current === generation) {
+          handleEventRef.current({ type: "ready", data: { ...st, fromState: true } });
+        }
+      } else {
+        setConnectError("Couldn't read this session from the agent.");
+      }
       if (cmds.length > 0) setCommands(cmds);
-      // Project task list for the Tasks modal + nav button.
-      setProjectTasks(await listTasks());
-      // Hydrate the transcript when resuming an existing session — the webview
-      // only sees live SSE events, so past messages must be fetched explicitly.
-      const history = await listHistory();
+      setProjectTasks(projectTasks);
       const pendingShellRuns = Array.isArray(st?.pendingShellRuns) ? st.pendingShellRuns : [];
       void refreshShellTrust();
       if (history.length > 0) {
@@ -1340,6 +1372,8 @@ function App(): React.ReactElement {
                 return { kind: "info", id: nextId(), text: VIDEO_CAPABILITY_WARNING };
               if (h.shell) return shellItemFromHistory(h.shell, nextId(), pendingShellRuns);
               if (h.checkoutNotice) return { kind: "info", id: nextId(), text: h.checkoutNotice };
+              if (h.stopped)
+                return { kind: "info", id: nextId(), text: stoppedText(h.stopped.source) };
               if (h.prCard) return prCardItem(h.prCard, nextId());
               // Nolan "Send to EZ Coder" prompts: restore the shimmer label, not the
               // full prompt body (matches live).
@@ -2161,7 +2195,7 @@ function App(): React.ReactElement {
     (paused: boolean) => {
       const act = paused
         ? pauseGoal().then(() => {
-            if (running) requestCancel();
+            if (running) requestCancel("goal_pause");
           })
         : resumeGoal().then((resumed) => {
             // Nothing was cut short: the goal had simply finished.
@@ -2693,6 +2727,11 @@ function App(): React.ReactElement {
     // "Brewed up a response in 14s · 800 tokens".
     setTokens(0);
     setDoneStatus(null);
+    // How the last run here ended belongs to that session, not the next one.
+    setRunning(false);
+    wasRunning.current = false;
+    setHasFinishedRun(false);
+    setLastRunStopped(false);
     setPlanReview(null);
     setClosingPlan(null);
     pendingPlanDecisionRef.current = null;
@@ -2716,7 +2755,6 @@ function App(): React.ReactElement {
   const setup = useSetupReady(homeRefreshSignal);
   const [sideQuery, setSideQuery] = useState("");
   const sidebarData = useSidebarProjects(homeRefreshSignal, sideQuery);
-  const [sideSearchOpen, setSideSearchOpen] = useState(false);
   // Settings and a picker can open over a live workspace and close back to it.
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pickerFor, setPickerFor] = useState<StartMode | null>(null);
@@ -2744,6 +2782,8 @@ function App(): React.ReactElement {
     mode: workspaceMode === "chat" || workspaceMode === "motion" ? workspaceMode : "code",
   });
   const modeList = useModeList(sidebarView, sidebarData.windows, homeRefreshSignal);
+  // A sidebar session clicked open here and still loading.
+  const [pendingOpen, setPendingOpen] = useState<PendingOpen | null>(null);
   // Settings puts its pages' list in the window's left column, in place of
   // the rail and the sessions.
   const [settingsNavSlot, setSettingsNavSlot] = useState<HTMLDivElement | null>(null);
@@ -3055,6 +3095,7 @@ function App(): React.ReactElement {
     const mode: WorkspaceMode =
       session.mode === "chat" ? "chat" : session.mode === "motion" ? "motion" : "code";
     await selectWorkspace(mode, project.path, sessionPath, session.chatAgent ?? "general");
+    benchOpenMark("ready");
     showScreen(() => {
       setWorkspaceMode(mode);
       setShowPicker(false);
@@ -3163,9 +3204,39 @@ function App(): React.ReactElement {
         setSettingsOpen(false);
       });
     } else {
-      void openHere(session, project).catch(fail("open that session"));
+      // The row lights up now, not when the agent has the session ready.
+      const pending: PendingOpen = { session, projectPath: project.path };
+      const settle = (): void => setPendingOpen((p) => (p === pending ? null : p));
+      setPendingOpen(pending);
+      void openHere(session, project).then(
+        // The window's own report normally takes over first (see below); a
+        // session that reopened under another file never matches it.
+        () => window.setTimeout(settle, PENDING_OPEN_GRACE_MS),
+        (e: unknown) => {
+          settle();
+          fail("open that session")(e);
+        },
+      );
     }
   };
+  useEffect(() => {
+    if (pendingOpen && pendingOpenLanded(sidebarData.projects, modeList.rows, pendingOpen))
+      setPendingOpen(null);
+  }, [pendingOpen, sidebarData.projects, modeList.rows]);
+  const sideProjects = useMemo(
+    () => withPendingOpen(sidebarData.projects, pendingOpen),
+    [sidebarData.projects, pendingOpen],
+  );
+  const sideModeList = useMemo(
+    () => ({ ...modeList, rows: withPendingOpenRows(modeList.rows, pendingOpen) }),
+    [modeList, pendingOpen],
+  );
+  useBenchOpen({
+    open: onSidebarSession,
+    projects: sideProjects,
+    modeRows: sideModeList.rows,
+    hydrated,
+  });
   const railUsageWindow = usage.snapshot?.windows[0];
   const railProps: IconRailProps = {
     usage:
@@ -3173,14 +3244,20 @@ function App(): React.ReactElement {
         ? {
             label: `${railUsageWindow.label} usage`,
             percent: railUsageWindow.usedPercent,
-            title: `${usage.snapshot.displayName} ${railUsageWindow.label} usage: ${Math.round(railUsageWindow.usedPercent)}% used · ${fullResetLabel(railUsageWindow.resetsAt, usage.now)}${usage.snapshot.stale ? " · last known" : ""}`,
+            title: `${railUsageWindow.label} usage · ${Math.round(railUsageWindow.usedPercent)}% used\n${usage.snapshot.displayName} · ${fullResetLabel(railUsageWindow.resetsAt, usage.now)}${usage.snapshot.stale ? " · last known" : ""}`,
           }
         : null,
     current: needsProject && entryView === "home" ? "new" : settingsShown ? "settings" : pickedMode,
-    onNewSession: goNewSession,
-    onSearch: () => {
-      setSideSearchOpen(true);
-      if (shell.layout !== "open" && !peekIsOpen()) shell.toggleSidebar();
+    newLabel: NEW_LABEL[sidebarView],
+    onNewSession: () => {
+      shell.closePeek();
+      // The key starts one of the mode the sidebar shows, which can differ
+      // from the open session's (a chat open under Code's start page).
+      const own: SidebarView | null = needsProject ? null : state?.goal ? "goal" : workspaceMode;
+      if (sidebarView === "goal") openGoalSetup();
+      else if (sidebarView === own) goNewSession();
+      else if (sidebarView === "code") showCodeHome();
+      else openFresh(sidebarView);
     },
     onMode: (mode) => {
       shell.closePeek();
@@ -3247,20 +3324,9 @@ function App(): React.ReactElement {
     );
   const sidebarProps: SessionSidebarProps = {
     view: sidebarView,
-    modeList,
-    projects: sidebarData.projects,
+    modeList: sideModeList,
+    projects: sideProjects,
     loading: sidebarData.loading,
-    homeCurrent: needsProject && entryView === "home",
-    onNewSession: () => {
-      shell.closePeek();
-      // The key starts one of the mode the sidebar shows, which can differ
-      // from the open session's (a chat open under Code's start page).
-      const own: SidebarView | null = needsProject ? null : state?.goal ? "goal" : workspaceMode;
-      if (sidebarView === "goal") openGoalSetup();
-      else if (sidebarView === own) goNewSession();
-      else if (sidebarView === "code") showCodeHome();
-      else openFresh(sidebarView);
-    },
     onSession: onSidebarSession,
     onProject: (project) => {
       shell.closePeek();
@@ -3314,11 +3380,6 @@ function App(): React.ReactElement {
     },
     query: sideQuery,
     onQuery: setSideQuery,
-    searchOpen: sideSearchOpen,
-    onSearchOpen: (open) => {
-      setSideSearchOpen(open);
-      if (!open) setSideQuery("");
-    },
     // Usage is a ring in the rail; the foot only shows an update that's out.
     footer:
       appUpdate.version && (appUpdate.phase === "available" || appUpdate.phase === "installing") ? (
@@ -3443,7 +3504,7 @@ function App(): React.ReactElement {
       <button type="button" className="start-deck" onClick={openProjectFolder}>
         <span className="ph">Open a project to start a session</span>
         <span className="send" aria-hidden="true">
-          <StudioIcon name="up" size={14} />
+          <PixelIcon name="send" />
         </span>
       </button>
     </HomeView>
@@ -3702,6 +3763,9 @@ function App(): React.ReactElement {
                         url ? { label: "Open", onClick: () => void openUrl(url) } : undefined,
                       );
                     }}
+                    onReview={
+                      hasCommit ? () => askAgentFromGit("/commit", "Committing\u2026") : undefined
+                    }
                     onAskAgent={askAgentFromGit}
                     onShowChanges={() => setDeckPanel("git")}
                   />
@@ -3836,7 +3900,7 @@ function App(): React.ReactElement {
                       ) : null)}
                     <PromptSendProvider value={sendNolanRecommendedPrompt}>
                       <LiveTextContext.Provider value={liveText}>
-                        {visibleItems.flatMap((it) => {
+                        {mountedItems.flatMap((it) => {
                           const row = (
                             <TranscriptRow
                               key={it.id}
@@ -4124,7 +4188,8 @@ function App(): React.ReactElement {
                   windowIndex !== null && (
                     <span
                       className="deck-pm"
-                      title={`Window ${windowIndex} of ${windowTotal} · ⌘\` to cycle`}
+                      title={`Window ${windowIndex} of ${windowTotal}\n⌘\` to cycle`}
+                      data-tip="split"
                     >
                       Window {windowIndex} of {windowTotal}
                     </span>
@@ -4184,6 +4249,10 @@ function App(): React.ReactElement {
                     <NolanActivityBar runStartTs={nolanRunStartTs} tokens={nolanTokens} />
                   ) : (
                     <ActivityBar
+                      // Mounted afresh once the session has loaded, with its
+                      // real progress already in hand.
+                      key={hydrated ? "session" : "opening"}
+                      opening={!hydrated}
                       running={running}
                       runStartedAt={runStartedAt}
                       activity={barActivity}

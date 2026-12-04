@@ -35,7 +35,7 @@ export const FRAME_COMMANDS: Record<string, (a: Args) => Call | { local: unknown
     path: `/api/ask/${encodeURIComponent(s(a.id))}`,
     body: { action: a.action, answers: a.answers ?? null },
   }),
-  agent_cancel: () => ({ method: "POST", path: "/api/cancel" }),
+  agent_cancel: () => ({ method: "POST", path: "/api/cancel", body: { source: "live_preview" } }),
   agent_enhance_prompt: (a) => ({
     method: "POST",
     path: "/api/enhance",
