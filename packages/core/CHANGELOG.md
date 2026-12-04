@@ -1,5 +1,11 @@
 # @prestyj/core
 
+## 5.44.1
+
+### Patch Changes
+
+- @prestyj/ai@5.44.1
+
 ## 5.44.0
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@prestyj/boss",
-  "version": "5.44.0",
+  "version": "5.44.1",
   "type": "module",
   "description": "Orchestrator agent that drives multiple ezcoder sessions across projects from a single chat",
   "license": "AGPL-3.0-only",

@@ -1,5 +1,16 @@
 # @prestyj/cli
 
+## 5.44.1
+
+### Patch Changes
+
+- Sync with the latest upstream GG Coder: background commands left behind by a closed session are stopped, session state is restored when you switch sessions, and app updates say when they relaunch without installing.
+  - @prestyj/ai@5.44.1
+  - @prestyj/agent@5.44.1
+  - @prestyj/core@5.44.1
+  - @prestyj/engine@5.44.1
+  - @prestyj/protocol@5.44.1
+
 ## 5.44.0
 
 ### Minor Changes
