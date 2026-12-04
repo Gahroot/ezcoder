@@ -1,5 +1,63 @@
 # @prestyj/cli
 
+## 7.7.4
+
+### Patch Changes
+
+- Update the in-app guide for the redesigned sidebar: the mode name beside the sidebar toggle and an always-open session search.
+  - @prestyj/ai@7.7.4
+  - @prestyj/agent@7.7.4
+  - @prestyj/core@7.7.4
+  - @prestyj/engine@7.7.4
+  - @prestyj/protocol@7.7.4
+
+## 7.7.3
+
+### Patch Changes
+
+- Update the EZ Coder guide for the + new-item button on the icon rail and sidebar-only session search.
+  - @prestyj/ai@7.7.3
+  - @prestyj/agent@7.7.3
+  - @prestyj/core@7.7.3
+  - @prestyj/engine@7.7.3
+  - @prestyj/protocol@7.7.3
+
+## 7.7.2
+
+### Patch Changes
+
+- Background commands left running after a crash or force quit are now recorded and cleaned up. The daemon and subagent workers start lighter: the TypeScript compiler and the Claude agent SDK load on first use. A stopped run now records how it was stopped, and a session's run state is restored when it is reopened.
+  - @prestyj/ai@7.7.2
+  - @prestyj/agent@7.7.2
+  - @prestyj/core@7.7.2
+  - @prestyj/engine@7.7.2
+  - @prestyj/protocol@7.7.2
+
+## 7.7.1
+
+### Patch Changes
+
+- Republish 7.7.0's changes: the registry held 7.7.0 back, so it never went live.
+  - @prestyj/ai@7.7.1
+  - @prestyj/agent@7.7.1
+  - @prestyj/core@7.7.1
+  - @prestyj/engine@7.7.1
+  - @prestyj/protocol@7.7.1
+
+## 7.7.0
+
+### Minor Changes
+
+- Open saved sessions about twice as fast (parallel git reads, a skipped git probe outside repos, a cached `/history` preview and a kept-alive Feature map), keep archived sessions archived when opened, stop re-archiving from corrupting stored images, and start each app mode straight into work.
+
+### Patch Changes
+
+- @prestyj/ai@7.7.0
+- @prestyj/agent@7.7.0
+- @prestyj/core@7.7.0
+- @prestyj/engine@7.7.0
+- @prestyj/protocol@7.7.0
+
 ## 7.6.0
 
 ### Minor Changes

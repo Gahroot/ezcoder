@@ -1,5 +1,50 @@
 # @prestyj/engine
 
+## 7.7.4
+
+### Patch Changes
+
+- @prestyj/ai@7.7.4
+- @prestyj/agent@7.7.4
+- @prestyj/core@7.7.4
+- @prestyj/protocol@7.7.4
+
+## 7.7.3
+
+### Patch Changes
+
+- @prestyj/ai@7.7.3
+- @prestyj/agent@7.7.3
+- @prestyj/core@7.7.3
+- @prestyj/protocol@7.7.3
+
+## 7.7.2
+
+### Patch Changes
+
+- @prestyj/ai@7.7.2
+- @prestyj/agent@7.7.2
+- @prestyj/core@7.7.2
+- @prestyj/protocol@7.7.2
+
+## 7.7.1
+
+### Patch Changes
+
+- @prestyj/ai@7.7.1
+- @prestyj/agent@7.7.1
+- @prestyj/core@7.7.1
+- @prestyj/protocol@7.7.1
+
+## 7.7.0
+
+### Patch Changes
+
+- @prestyj/ai@7.7.0
+- @prestyj/agent@7.7.0
+- @prestyj/core@7.7.0
+- @prestyj/protocol@7.7.0
+
 ## 7.6.0
 
 ### Patch Changes

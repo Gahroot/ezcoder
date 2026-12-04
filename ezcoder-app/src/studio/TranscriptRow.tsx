@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState } from "react";
-import { AtIcon, FileTextIcon, FilmStripIcon, XIcon } from "@phosphor-icons/react";
+import { PixelIcon } from "./PixelIcon";
 import { theme } from "./theme";
 import { ChatErrorNotice } from "./ChatErrorNotice";
 import { openImage } from "./ImageViewer";
@@ -96,25 +96,38 @@ function AssistantReply({
   segments.forEach((seg, i) => {
     if (seg.kind === "text") lastText = i;
   });
+  // A finished reply that ends in step rows keeps them inside its last block,
+  // above its time: the time closes the reply, never sits between its parts.
+  const foldTail = !streaming && lastText >= 0;
+  const stepRow = (stepNum: number, i: number, enter: boolean): React.ReactElement => (
+    <div key={i} className={`plan-step-done${enter ? " dissolve-in" : ""}`}>
+      <span className="g plan-step-check" aria-hidden="true">
+        <PixelCheck />
+      </span>
+      <span className="plan-step-label">{`Step ${stepNum} completed`}</span>
+    </div>
+  );
   return (
     <>
-      {segments.map((seg, i) =>
-        seg.kind === "done" ? (
-          <div key={i} className={`plan-step-done${i >= mountedSegments ? " dissolve-in" : ""}`}>
-            <span className="g plan-step-check" aria-hidden="true">
-              <PixelCheck />
-            </span>
-            <span className="plan-step-label">{`Step ${seg.stepNum} completed`}</span>
-          </div>
-        ) : (
+      {segments.map((seg, i) => {
+        if (seg.kind === "done")
+          return foldTail && i > lastText ? null : stepRow(seg.stepNum, i, i >= mountedSegments);
+        return (
           <div key={i} className="assistant-msg">
             <div className="assistant-text">
               <StreamingMarkdown text={seg.text} streaming={streaming} onGrow={onGrow} />
+              {foldTail &&
+                i === lastText &&
+                segments
+                  .slice(i + 1)
+                  .map((tail, j) =>
+                    tail.kind === "done" ? stepRow(tail.stepNum, i + 1 + j, false) : null,
+                  )}
               {at !== undefined && i === lastText && <MessageTime at={at} />}
             </div>
           </div>
-        ),
-      )}
+        );
+      })}
     </>
   );
 }
@@ -320,7 +333,7 @@ function userBubble(
               aria-label="Cancel queued message"
               onClick={() => onCancelQueued(queueId)}
             >
-              <XIcon size={12} weight="bold" aria-hidden="true" />
+              <PixelIcon name="close" />
             </button>
           )}
         </span>
@@ -335,17 +348,13 @@ function userBubble(
         <div className="user-files-row">
           {item.attachments?.map((a, i) => (
             <span key={`attachment-${i}`} className="user-file-chip" title={a.name}>
-              {a.kind === "video" ? (
-                <FilmStripIcon size={12} aria-hidden />
-              ) : (
-                <FileTextIcon size={12} aria-hidden />
-              )}
+              {a.kind === "video" ? <PixelIcon name="film" /> : <PixelIcon name="file" />}
               <span>{a.name}</span>
             </span>
           ))}
           {item.files?.map((p) => (
             <span key={p} className="user-file-chip" title={p}>
-              <AtIcon size={12} aria-hidden />
+              <PixelIcon name="at" />
               <span>{p}</span>
             </span>
           ))}

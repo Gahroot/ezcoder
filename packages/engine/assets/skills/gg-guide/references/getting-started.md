@@ -19,6 +19,7 @@
 
 ## First run and setup
 
+- While the app loads, a "GG" splash forms from coral dust, then dissolves as the window appears. With reduced motion, a background window or the **Home animation** switch off (**Settings** › **General** › **Effects**), it shows a still "GG" and swaps straight to the app.
 - A new window opens on Home, with "New session" in its title row.
 - Two things must be set up before you can start a session: a workspace folder and a connected AI provider. Until then, Home shows a suggestion card for the missing step:
   - **Choose the folder where your projects live.** opens **Settings** › **General**.
@@ -36,7 +37,7 @@ Every window has the same layout: a narrow icon rail on the left, the session si
 
 The icon rail, top to bottom (point at a button for its name):
 
-- **Search sessions**: opens the sidebar's search field.
+- **+**: starts something new in the mode the sidebar shows. Its name follows that mode: **New session** in Code (back to Home), **New chat** in Chat (a fresh chat), **New goal** in Goal (the **New goal** page) and **New video** in Motion (a fresh video session).
 - A divider, then the four modes:
   - **Code**: its start page, with your projects in the sidebar.
   - **Chat**: a fresh chat, straight away.
@@ -49,8 +50,9 @@ The icon rail, top to bottom (point at a button for its name):
 
 The session sidebar, top to bottom:
 
-- The mode's name: **EZ Coder**, **GG Chat**, **GG Goals** or **GG Motion**, following the mode the sidebar shows. Beside it, a search button (**Search sessions**). It shows a search field that filters projects and sessions by name. Escape clears it, and a second Escape closes it.
-- **New session**: back to Home. It's only here (and in a narrow window's title row), not on the icon rail.
+- The mode's name sits in the title row, just right of the sidebar toggle: **EZ Coder**, **GG Chat**, **GG Goals** or **GG Motion**, in pixel letters, following the mode the sidebar shows. In a very narrow window it hides while the sidebar is hidden, to leave room for the session's title.
+- A **Search** field (**Search sessions**), always open, level with the **+** on the icon rail. It filters projects and sessions by name. Escape clears it, and a second Escape leaves the field.
+- To start something new, use the **+** at the top of the icon rail. A window too narrow for the rail has the same **+** in its title row.
 - What follows depends on the mode picked on the icon rail, or the open session's mode:
   - **Chat**: **Chats**, your chats newest first.
   - **Goal**: **Goals**, by name, each with its state (working, needs you, done).
@@ -285,7 +287,7 @@ Q: Where can I find the version I'm running?
 A: Next to **What's new** on Home, at the bottom of the Settings list, and under **Your version** in **Settings** › **About**.
 
 Q: Where did Code, Chat, Goal and Motion go?
-A: They're on the icon rail on the left, under **New session** and **Search sessions**. Each opens its own list.
+A: They're on the icon rail on the left, under the **+** (**New session**). Each opens its own list.
 
 Q: How do I hide a project's sessions in the sidebar?
 A: Click the project's row. Its sessions fold away; click again to show them. The app remembers this on your computer.

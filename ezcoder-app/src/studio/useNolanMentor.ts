@@ -116,6 +116,19 @@ export function useNolanMentor(opts: {
         // ── Nolan Grout (mentor agent) ──────────────────────────────
         // Separate event family so Nolan's reply renders in its own magenta
         // bubble and never touches EZ Coder's streaming bubble / tool feed.
+        // Opening or reconnecting to a session: Nolan's state is that session's.
+        // Not consumed: the rest of the app reads `ready` too.
+        case "ready":
+          if (d.nolanRunning === true) {
+            setNolanRunning(true);
+            setNolanRunStartTs((start) => start ?? Date.now());
+          } else {
+            setNolanRunning(false);
+            endNolanStreaming();
+            finalizeNolanThinking();
+            setNolanRunStartTs(null);
+          }
+          return false;
         case "nolan_run_start":
           setNolanRunning(true);
           endNolanStreaming();

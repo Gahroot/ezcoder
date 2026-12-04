@@ -22,6 +22,44 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.136.1",
+    date: "2026-12-04",
+    items: [
+      "Your send key finally has a pulse. The pixel arrow fills up as you type, shoots out of the key with a coral trail the moment you hit send, and folds into the `Stop` square while I work. `Enhance` got the same treatment: it decodes into view, scrambles its letters when you hover, and shimmers while it rewrites your prompt.",
+      "The sidebar got a cleaner top. The `EZ Coder` name now sits right beside the sidebar toggle in every layout, and session search is always open as a quiet `Search` field lined up with the `+`, so finding an old chat is just a click and a few letters.",
+    ],
+  },
+  {
+    version: "0.136.0",
+    date: "2026-12-04",
+    items: [
+      "The whole app got a pixel makeover. Every icon, from the rail to the composer, menus and toasts, is now drawn in crisp square pixels to match the ASCII look, and the sidebar's title is set in `pixel` letters with a coral shimmer running through it.",
+      "Starting fresh is one click from anywhere. A `+` now sits at the top of the left rail and turns into `New chat`, `New goal` or `New video` to match the mode you are in, which hands the sidebar back to your actual sessions.",
+      "Hover hints finally look the part. Your plan usage, branch, model and level now show a bold headline over a softer detail line instead of one cramped sentence, and the usage ring became a little `░▓` meter with the exact percent right on it.",
+    ],
+  },
+  {
+    version: "0.135.0",
+    date: "2026-12-04",
+    items: [
+      "Committing is one click again. The `Commit` key now drops a small menu: `Review & commit` hands it to GG to run your checks, review the changes and push, or you can commit and push straight away. Leave the message blank and I write it for you after you press, so there is no more waiting on a dialog.",
+      "EZ Coder is lighter on your machine. Commands left running after a crash or a force quit are now cleaned up for you, a closed side panel stops animating in the background, and every sub-agent starts faster on about `40%` less memory.",
+      "Switching back to a session picks up exactly where it stood: run time, tokens, the current step and plan progress all come back. A run you stopped now says how, like `You stopped this run with Esc`.",
+      "Text fields across the app got the message box's calm look: a soft dark well with no outline, and a quiet ring only when you click in.",
+    ],
+  },
+  {
+    version: "0.134.0",
+    date: "2026-12-04",
+    items: [
+      "Opening a saved session is now about twice as fast, and the row lights up the instant you click it. With the `Feature map` open, hopping between Code sessions went from nearly half a second to about `70 ms`, and long conversations show their newest messages first so you are reading right away.",
+      "Every mode now drops you straight into work. `Chat` and `Motion` open a fresh session the moment you click, `Code` greets you with your recent projects, and `Goal` opens a clean setup page. Stopped runs now show a clear cross in the sidebar too.",
+      "Your screenshots stay put. I fixed a sneaky bug that could turn images in older conversations into broken pictures after you came back and kept chatting.",
+      "If an update ever fails to install, I now tell you straight away with `Retry` and a direct `Download` link, instead of quietly restarting on the old version.",
+      "EZ Coder now opens with a little flourish: `GG` condenses out of coral dust while everything loads, then melts away into your workspace.",
+    ],
+  },
+  {
     version: "0.133.0",
     date: "2026-12-03",
     items: [
