@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
-import type { Browser, BrowserContext, Page, Request, Response } from "playwright";
-import { log } from "@prestyj/core";
+import type { Browser, BrowserContext, Dialog, Page, Request, Response } from "playwright";
 import { defaultProcessRegistry, type ProcessRegistry } from "../core/process-registry.js";
 
 export const BROWSER_INSTALL_HINT =
@@ -73,6 +72,9 @@ export interface BrowserManagerOptions {
   installChromium?: () => Promise<void>;
   /** How long one call waits on that download before reporting it still running. */
   installWaitMs?: number;
+  /** Optional policy installed before the first page opens. */
+  configureContext?: (context: BrowserContext) => Promise<void>;
+  handleDialog?: (dialog: Dialog) => Promise<void>;
   /**
    * Orphan registry the launched browser is recorded in, so a crashed host's
    * headless Chromium is swept on the next start. Defaults to the host-wide one.
@@ -100,45 +102,48 @@ function loadChromium(): Promise<Chromium> {
 let installing: Promise<void> | undefined;
 // Each Playwright release pins one Chromium build, so an upgrade orphans the old download.
 function installChromium(): Promise<void> {
-  installing ??= new Promise<void>((resolve, reject) => {
-    let cli: string;
-    try {
-      const require = createRequire(import.meta.url);
-      cli = path.join(path.dirname(require.resolve("playwright/package.json")), "cli.js");
-    } catch (err) {
-      reject(err instanceof Error ? err : new Error(String(err)));
-      return;
-    }
-    log("INFO", "browser", "Downloading Chromium", { cli });
-    // --no-remove: other projects may still use older browser builds.
-    const child = spawn(
-      process.execPath,
-      [cli, "install", "--no-remove", "--no-progress", "chromium-headless-shell"],
-      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
-    );
-    let output = "";
-    const keep = (d: Buffer): void => {
-      output = (output + d.toString()).slice(-2000);
-    };
-    child.stdout.on("data", keep);
-    child.stderr.on("data", keep);
-    const timer = setTimeout(() => child.kill(), INSTALL_TIMEOUT_MS);
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) {
-        log("INFO", "browser", "Chromium downloaded");
-        resolve();
-        return;
-      }
-      const tail = output.trim().split("\n").slice(-5).join("\n");
-      log("WARN", "browser", "Chromium download failed", { code, tail });
-      reject(new Error(tail || `playwright install exited with ${code}`));
-    });
-  });
+  installing ??= import("@prestyj/core").then(
+    ({ log }) =>
+      new Promise<void>((resolve, reject) => {
+        let cli: string;
+        try {
+          const require = createRequire(import.meta.url);
+          cli = path.join(path.dirname(require.resolve("playwright/package.json")), "cli.js");
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+          return;
+        }
+        log("INFO", "browser", "Downloading Chromium", { cli });
+        // --no-remove: other projects may still use older browser builds.
+        const child = spawn(
+          process.execPath,
+          [cli, "install", "--no-remove", "--no-progress", "chromium-headless-shell"],
+          { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+        );
+        let output = "";
+        const keep = (d: Buffer): void => {
+          output = (output + d.toString()).slice(-2000);
+        };
+        child.stdout.on("data", keep);
+        child.stderr.on("data", keep);
+        const timer = setTimeout(() => child.kill(), INSTALL_TIMEOUT_MS);
+        child.on("error", (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        child.on("close", (code) => {
+          clearTimeout(timer);
+          if (code === 0) {
+            log("INFO", "browser", "Chromium downloaded");
+            resolve();
+            return;
+          }
+          const tail = output.trim().split("\n").slice(-5).join("\n");
+          log("WARN", "browser", "Chromium download failed", { code, tail });
+          reject(new Error(tail || `playwright install exited with ${code}`));
+        });
+      }),
+  );
   installing.catch(() => (installing = undefined));
   return installing;
 }
@@ -194,13 +199,23 @@ export class BrowserManager {
 
   /** The active tab, launching the browser on first use. */
   async page(): Promise<Page> {
+    if (this.launching) return this.launching;
+    const ws = await this.opts.wsEndpoint?.();
+    if (this.launching) return this.launching;
+    if (this.context && ws !== this.remoteEndpoint) {
+      // Reserve the relaunch before closing so a concurrent call cannot reuse the old browser.
+      this.launching = this.shutdown()
+        .then(() => this.launch(ws))
+        .finally(() => (this.launching = undefined));
+      return this.launching;
+    }
     if (this.current && !this.current.isClosed()) return this.current;
     if (this.context) {
       const open = this.context.pages().filter((p) => !p.isClosed());
       this.current = open.at(-1) ?? (await this.context.newPage());
       return this.current;
     }
-    this.launching ??= this.launch().finally(() => (this.launching = undefined));
+    this.launching ??= this.launch(ws).finally(() => (this.launching = undefined));
     return this.launching;
   }
 
@@ -262,7 +277,7 @@ export class BrowserManager {
     this.reported = { console: 0, network: 0, events: 0 };
   }
 
-  private async launch(): Promise<Page> {
+  private async launch(ws?: string): Promise<Page> {
     let chromium: Chromium;
     try {
       chromium = await (this.opts.loadChromium ?? loadChromium)();
@@ -273,7 +288,6 @@ export class BrowserManager {
     }
     let browser: Browser | undefined;
     let downloaded = false;
-    const ws = await this.opts.wsEndpoint?.();
     if (ws) {
       browser = await chromium.connect(ws, { timeout: 30_000 }).catch((err: unknown): never => {
         const reason = err instanceof Error ? err.message.split("\n")[0] : String(err);
@@ -315,14 +329,24 @@ export class BrowserManager {
     browser.on("disconnected", () => {
       if (this.browser === browser) this.reset();
     });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-    await context.addInitScript({ content: CHANGE_COUNTER });
-    context.on("page", (p) => this.attach(p));
-    this.browser = browser;
-    this.context = context;
-    if (!ws) void this.readBrowserPid(browser);
-    this.current = await context.newPage();
-    return this.current;
+    try {
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        ...(this.opts.configureContext ? { serviceWorkers: "block" as const } : {}),
+      });
+      await this.opts.configureContext?.(context);
+      await context.addInitScript({ content: CHANGE_COUNTER });
+      context.on("page", (p) => this.attach(p));
+      this.browser = browser;
+      this.context = context;
+      if (!ws) void this.readBrowserPid(browser);
+      this.current = await context.newPage();
+      return this.current;
+    } catch (error) {
+      await browser.close().catch(() => {});
+      this.reset();
+      throw error;
+    }
   }
 
   /** Playwright hides a launched browser's pid; Chromium's own process list reports it. */
@@ -387,6 +411,10 @@ export class BrowserManager {
     });
     // An unanswered dialog blocks the page; the click that opened it meant to go ahead.
     p.on("dialog", (d) => {
+      if (this.opts.handleDialog) {
+        void this.opts.handleDialog(d).catch(() => {});
+        return;
+      }
       this.events.push(`${d.type()} dialog "${d.message()}" was accepted`);
       void d.accept(d.type() === "prompt" ? d.defaultValue() : undefined).catch(() => {});
     });

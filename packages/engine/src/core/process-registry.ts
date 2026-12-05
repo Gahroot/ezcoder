@@ -22,7 +22,6 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { log } from "./logger.js";
 
 export interface RegistryEntry {
   pid: number;
@@ -284,8 +283,13 @@ function parseRegistryFile(raw: string): RegistryFile | null {
  */
 export async function sweepOrphanedProcesses(options: SweepOptions = {}): Promise<SweepResult> {
   const result: SweepResult = { killed: [], skipped: [], removedFiles: [] };
-  const report =
-    options.log ?? ((level, message, fields) => log(level, "processes", message, fields));
+  const report: NonNullable<SweepOptions["log"]> =
+    options.log ??
+    (await import("./logger.js").then(
+      ({ log }) =>
+        (level, message, fields) =>
+          log(level, "processes", message, fields),
+    ));
   const platform = options.platform ?? process.platform;
   if (platform === "win32") {
     result.skippedReason = "windows";

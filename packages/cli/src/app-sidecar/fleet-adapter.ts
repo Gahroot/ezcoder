@@ -3,6 +3,7 @@
 // addMachine, removeMachine, rotateMachineToken, shareAuth); doctor through
 // FleetClient.doctor; activity and logs through FleetService. This file turns
 // their answers into the app's shapes and plain-words errors.
+import { describeFleetEvidence } from "@prestyj/engine/internal/core/fleet/service.js";
 import { getAppPaths } from "@prestyj/core";
 import { FleetClientError } from "@prestyj/engine/internal/core/fleet/client.js";
 import type { FoundNode } from "@prestyj/engine/internal/core/fleet/discovery.js";
@@ -77,6 +78,7 @@ export interface FleetActivityJob {
   state: FleetJob["state"];
   node?: string;
   summary?: string;
+  evidence?: string;
   startedAt?: string;
   finishedAt?: string;
   updatedAt: string;
@@ -481,17 +483,21 @@ export function createFleetAdapter(opts: FleetAdapterOptions = {}): FleetAdapter
             (j) => !isFleetTerminal(j.state) || Date.parse(j.finishedAt ?? j.updatedAt) > recent,
           )
           .slice(-20)
-          .map((j) => ({
-            id: j.id,
-            name: j.name,
-            kind: j.kind,
-            state: j.state,
-            ...(j.node ? { node: j.node } : {}),
-            ...(j.summary ? { summary: j.summary } : {}),
-            ...(j.startedAt ? { startedAt: j.startedAt } : {}),
-            ...(j.finishedAt ? { finishedAt: j.finishedAt } : {}),
-            updatedAt: j.updatedAt,
-          })),
+          .map((j) => {
+            const evidence = describeFleetEvidence(j);
+            return {
+              id: j.id,
+              name: j.name,
+              kind: j.kind,
+              state: j.state,
+              ...(j.node ? { node: j.node } : {}),
+              ...(j.summary ? { summary: j.summary } : {}),
+              ...(evidence ? { evidence } : {}),
+              ...(j.startedAt ? { startedAt: j.startedAt } : {}),
+              ...(j.finishedAt ? { finishedAt: j.finishedAt } : {}),
+              updatedAt: j.updatedAt,
+            };
+          }),
         services: services
           .filter((s) => s.state !== "stopped")
           .map((s) => ({

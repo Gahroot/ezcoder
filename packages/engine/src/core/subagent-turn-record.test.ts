@@ -39,6 +39,23 @@ describe("subagent turn record", () => {
     expect(record).toEqual(completed);
   });
 
+  it("preserves Workbench verdicts separately from the worker outcome", async () => {
+    const sessionPath = path.join(await tempDir(), "child.jsonl");
+    const record = {
+      ...completed,
+      workbench_evidence: [
+        {
+          proof: "failed" as const,
+          origin: "http://127.0.0.1:5173",
+          error: "Missing confirmation",
+          screenshots: ["/tmp/failure.png"],
+        },
+      ],
+    };
+    await writeTurnRecord(sessionPath, record);
+    expect(await readTurnRecord(sessionPath)).toEqual(record);
+  });
+
   it("stores the record as a sibling of the session file", async () => {
     const root = await tempDir();
     const sessionPath = path.join(root, "child.jsonl");

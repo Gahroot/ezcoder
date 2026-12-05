@@ -31,12 +31,14 @@ describe("ASCII skeletons", () => {
     for (const el of lines) expect(el.textContent).toMatch(GLYPHS);
   });
 
-  it("is shaped like the conversation and stops its clock when it goes", () => {
-    const { container, unmount } = render(<TranscriptSkeleton />);
-    expect(container.querySelectorAll(".skeleton-turn")).toHaveLength(2);
-    expect(container.querySelectorAll(".skeleton-user .skeleton")).toHaveLength(2);
-    expect(ticks.size).toBeGreaterThan(0);
-    unmount();
+  it("is shaped like the conversation, held back past a usual switch, and holds still", () => {
+    const { container } = render(<TranscriptSkeleton />);
+    const turns = Array.from(container.querySelectorAll<HTMLElement>(".skeleton-turn"));
+    expect(turns).toHaveLength(5);
+    expect(container.querySelectorAll(".skeleton-user .skeleton")).toHaveLength(5);
+    const delays = new Set(turns.map((t) => parseInt(t.style.animationDelay)));
+    expect([...delays]).toEqual([700]);
+    // Its glyphs don't re-roll: no clock at all.
     expect(ticks.size).toBe(0);
   });
 });

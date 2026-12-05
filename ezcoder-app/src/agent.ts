@@ -160,6 +160,7 @@ export interface AgentState {
   chatAgent?: ChatAgentId;
   /** The session's first user prompt; a chat window's title. Absent until there is one. */
   sessionTitle?: string;
+  sessionPath?: string | null;
   running: boolean;
   runState?: "idle" | "running" | "cancelling";
   /** Current reasoning level, or null when thinking is off. May be absent on
@@ -2136,6 +2137,78 @@ export async function restoreTarget(): Promise<RestoreTarget | null> {
   }
 }
 
+// ── Close guard ─────────────────────────────────────────────────────────────
+
+/** Rust asking this window to confirm a quit or close that would stop agents. */
+export interface CloseGuardPrompt {
+  id: number;
+  kind: "quit" | "window";
+  count: number;
+  titles: string[];
+}
+
+export async function onCloseGuard(cb: (prompt: CloseGuardPrompt) => void): Promise<() => void> {
+  return await appWindow.listen<CloseGuardPrompt>("close-guard", (e) => cb(e.payload));
+}
+
+/** True when this window should show the prompt; false when it's stale or shown natively. */
+export async function ackCloseGuard(id: number): Promise<boolean> {
+  try {
+    return await invoke<boolean>("close_guard_ack", { id });
+  } catch (e) {
+    await logError(`close_guard_ack failed: ${String(e)}`);
+    return false;
+  }
+}
+
+export async function answerCloseGuard(id: number, confirm: boolean): Promise<void> {
+  try {
+    await invoke("close_guard_answer", { id, confirm });
+  } catch (e) {
+    await logError(`close_guard_answer failed: ${String(e)}`);
+  }
+}
+
+/** Held ⌘Q filled its bar: quit now. */
+export async function quitApp(): Promise<void> {
+  await invoke("quit_app");
+}
+
+/** How many agents quitting would stop; 0 when unknown. */
+export async function runningAgentCount(): Promise<number> {
+  try {
+    return await invoke<number>("running_agent_count");
+  } catch (e) {
+    await logError(`running_agent_count failed: ${String(e)}`);
+    return 0;
+  }
+}
+
+/** Window bookkeeping is native; it can run while the sidecar starts. */
+export async function reportWindowSession(report: {
+  mode: WorkspaceMode | "goal";
+  cwd: string | null;
+  sessionPath: string | null;
+  title: string | null;
+  status: "run" | "idle";
+  open: boolean;
+}): Promise<void> {
+  try {
+    await invoke("report_window_session", { report });
+  } catch (e) {
+    await logError(`report_window_session failed: ${String(e)}`);
+  }
+}
+
+/** Reveal windows opened hidden by the native shell after their first React commit. */
+export async function revealWindow(): Promise<void> {
+  try {
+    await invoke("reveal_window");
+  } catch (e) {
+    await logError(`reveal_window failed: ${String(e)}`);
+  }
+}
+
 /** Return the saved user-defined title for this window, if one exists. */
 export async function getWindowCustomTitle(): Promise<string | null> {
   return await invoke<string | null>("window_title_get");
@@ -2882,6 +2955,7 @@ export interface FleetActivityJob {
   state: FleetJobState;
   node?: string;
   summary?: string;
+  evidence?: string;
   startedAt?: string;
   finishedAt?: string;
   updatedAt: string;

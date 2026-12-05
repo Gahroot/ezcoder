@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ServiceRequest } from "../protocol.js";
 import {
   defaultSlots,
@@ -123,7 +123,11 @@ describe("job docker commands", () => {
 });
 
 describe("services (mocked docker)", () => {
-  function manager(reply?: Parameters<typeof fakeExec>[0], wsDir?: string) {
+  function manager(
+    reply?: Parameters<typeof fakeExec>[0],
+    wsDir?: string,
+    respondHttp?: (url: string) => Promise<boolean>,
+  ) {
     const dataDir = tempDir();
     const fe = fakeExec(reply);
     const svc = new ServiceManager({
@@ -131,6 +135,7 @@ describe("services (mocked docker)", () => {
       state: new StateStore(dataDir),
       exec: fe.exec,
       freePort: async () => 41234,
+      ...(respondHttp && { respondHttp }),
       prepare: async () => {
         const root = wsDir ?? fs.mkdtempSync(path.join(dataDir, "ws-"));
         return { root, cwd: root, subdir: "" };
@@ -138,6 +143,33 @@ describe("services (mocked docker)", () => {
     });
     return { svc, ...fe };
   }
+
+  it("distinguishes dev container startup from HTTP responding", async () => {
+    let ready = false;
+    const respond = vi.fn(async () => ready);
+    const { svc } = manager(
+      (_c, args) => (args[0] === "ps" ? { stdout: "web\trunning\n" } : {}),
+      undefined,
+      respond,
+    );
+    await svc.submit({
+      id: "web",
+      kind: "devenv",
+      docker: { image: "node:22" },
+      ports: [{ container: 5173, name: "app" }],
+    });
+    await svc.settled("web");
+    expect(await svc.get("web")).toMatchObject({
+      state: "running",
+      summary: expect.stringContaining("not serving HTTP yet"),
+    });
+    expect(respond).toHaveBeenCalledWith("http://127.0.0.1:41234");
+    ready = true;
+    expect(await svc.get("web")).toMatchObject({
+      state: "running",
+      summary: "app: HTTP responding",
+    });
+  });
 
   it("runs a detached, labelled container published on the bind address", async () => {
     const { svc, calls } = manager();

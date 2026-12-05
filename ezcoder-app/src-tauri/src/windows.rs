@@ -344,6 +344,33 @@ fn current_page(app: &tauri::AppHandle) -> u8 {
     (*app.state::<CurrentPage>().0.lock().unwrap()).clamp(1, pages)
 }
 
+/// Dock reopen orders in only the current page, without re-tiling it or showing
+/// off-page windows or ones still waiting for their first frame.
+#[cfg(target_os = "macos")]
+pub(crate) fn show_hidden_workspace_page(app: &tauri::AppHandle) {
+    let page = current_page(app);
+    let pages = window_page_map(app);
+    let pending = app.state::<PendingReveals>().0.lock_or_recover().clone();
+    let focused = app.state::<FocusedWindow>().0.lock_or_recover().clone();
+    let mut windows = arrangeable_windows(app);
+    windows.sort_by_key(|w| label_rank(w.label()));
+    let mut shown = Vec::new();
+    for win in windows {
+        if pages.get(win.label()) == Some(&page) && !pending.contains_key(win.label()) {
+            let _ = win.unminimize();
+            let _ = win.show();
+            shown.push(win);
+        }
+    }
+    if let Some(win) = shown
+        .iter()
+        .find(|w| Some(w.label()) == focused.as_deref())
+        .or_else(|| shown.first())
+    {
+        let _ = win.set_focus();
+    }
+}
+
 /// Queue a page switch on the MAIN thread. Every page change goes through
 /// here.
 ///
@@ -515,29 +542,48 @@ pub(crate) async fn open_session_window(
     cwd: String,
     session_path: Option<String>,
 ) -> Result<(), String> {
-    if !std::path::Path::new(&cwd).is_dir() {
-        return Err("that project folder no longer exists".into());
-    }
-    let label = next_window_label(&app);
-    // Same paging as `new_window`: on the page that's up it shows once painted;
-    // on another page it stays hidden and the page switch brings it up.
-    let target = page_for_index(arrangeable_windows(&app).len(), PAGE_SIZE);
-    let current = current_page(&app);
-    register_restore_target(
-        &mut app.state::<RestoreTargets>().map.lock_or_recover(),
-        label.clone(),
+    open_restore_window(
+        &app,
         RestoreEntry {
             mode,
             chat_agent,
-            cwd: cwd.clone(),
-            session_path: session_path.clone(),
+            cwd,
+            session_path,
             custom_title: None,
         },
+    )
+}
+
+pub(crate) fn open_restore_window(
+    app: &tauri::AppHandle,
+    entry: RestoreEntry,
+) -> Result<(), String> {
+    let RestoreEntry {
+        mode,
+        chat_agent,
+        cwd,
+        session_path,
+        ..
+    } = &entry;
+    if !std::path::Path::new(cwd).is_dir() {
+        return Err("that project folder no longer exists".into());
+    }
+    let windows = arrangeable_windows(app);
+    // Pages use label order. Append after the highest live label: filling an
+    // old label's hole could insert the reopened window onto a different page
+    // than the one we reveal and focus below.
+    let label = next_appended_label(windows.iter().map(|w| w.label()));
+    let target = page_for_index(windows.len(), PAGE_SIZE);
+    let current = current_page(app);
+    register_restore_target(
+        &mut app.state::<RestoreTargets>().map.lock_or_recover(),
+        label.clone(),
+        entry.clone(),
     );
     let built = if target == current {
-        build_hidden_app_window(&app, &label, true)
+        build_hidden_app_window(app, &label, true)
     } else {
-        build_app_window_with_visibility(&app, &label, false)
+        build_app_window_with_visibility(app, &label, false)
     };
     if let Err(error) = built {
         remove_restore_target(
@@ -549,15 +595,15 @@ pub(crate) async fn open_session_window(
     start_window_session(
         app.clone(),
         label.clone(),
-        mode,
-        chat_agent,
+        *mode,
+        *chat_agent,
         PathBuf::from(cwd),
-        session_path,
+        session_path.clone(),
     );
     if target == current {
-        broadcast_window_order(&app);
+        broadcast_window_order(app);
     } else {
-        queue_page(&app, target, None, Some(label));
+        queue_page(app, target, None, Some(label));
     }
     Ok(())
 }
@@ -1012,6 +1058,14 @@ pub(crate) async fn select_project(
     );
     snapshot_workspace(&app);
     Ok(())
+}
+
+fn next_appended_label<'a>(labels: impl Iterator<Item = &'a str>) -> String {
+    let last = labels
+        .filter_map(|label| label.strip_prefix("project-")?.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("project-{}", last + 1)
 }
 
 /// Allocate a unique `project-N` window label.
@@ -1551,6 +1605,18 @@ mod tests {
     // ── Window pages ─────────────────────────────────────────────────────────
     // Up to PAGE_SIZE windows are on screen at once; the rest are hidden on
     // later pages. These lock in the pure arithmetic the page switcher relies on.
+
+    #[test]
+    fn reopened_windows_append_without_filling_label_holes() {
+        assert_eq!(
+            next_appended_label(["main", "project-2", "project-6"].into_iter()),
+            "project-7"
+        );
+        assert_eq!(
+            next_appended_label(["main", "whatsnew"].into_iter()),
+            "project-1"
+        );
+    }
 
     #[test]
     fn page_for_index_packs_six_per_page() {

@@ -34,6 +34,26 @@ function fakeChromium(state: { installed: boolean; chrome?: boolean }): Chromium
   };
 }
 
+it("switches an open local browser to the selected Fleet backend and back", async () => {
+  let ws: string | undefined;
+  const launch = vi.fn(async () => fakeBrowser());
+  const connect = vi.fn(async () => fakeBrowser());
+  const manager = new BrowserManager({
+    wsEndpoint: async () => ws,
+    loadChromium: async () => ({ launch, connect }),
+  });
+  const local = await manager.page();
+  ws = "ws://paired.test:3000";
+  expect(await manager.page()).not.toBe(local);
+  expect(connect).toHaveBeenCalledWith(ws, expect.anything());
+  expect(manager.remoteEndpoint).toBe(ws);
+  ws = undefined;
+  await manager.page();
+  expect(launch).toHaveBeenCalledTimes(2);
+  expect(manager.remoteEndpoint).toBeUndefined();
+  await manager.shutdown();
+});
+
 describe("BrowserManager launch without a downloaded browser", () => {
   it("downloads Chromium once, then launches it", async () => {
     const state = { installed: false };

@@ -95,6 +95,7 @@ export const DEFERRED_TOOL_NAMES: readonly string[] = [
   "ui_adopt",
   "source_path",
   "browser",
+  "workbench",
   "debug",
   "generate_image",
   "tasks",

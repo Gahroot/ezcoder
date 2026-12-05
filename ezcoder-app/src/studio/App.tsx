@@ -97,7 +97,7 @@ import {
 import { glowPlacement, glowStateFor, glowVars } from "./window-glow";
 import { ActivityBar } from "./ActivityBar";
 import { autosizeComposer } from "./composer-autosize";
-import { createEntranceLifetime, dissolveInVisible } from "./transcript-motion";
+import { createEntranceLifetime, dissolveInVisible, revealWhenSettled } from "./transcript-motion";
 import { TranscriptJumpControls } from "./TranscriptJumpControls";
 import { createLiveTextStore, LiveTextContext } from "./live-text";
 import { NolanActivityBar } from "./NolanActivityBar";
@@ -213,6 +213,7 @@ import {
 import { TranscriptRow } from "./TranscriptRow";
 import { useFinalReplies, useTimeMarkers } from "./TimeMarker";
 import { nextId, lastIssuedId, type Item, type LiveToolEntry } from "./transcript-item";
+import { createTranscriptCache } from "./transcript-cache";
 import { useTranscriptScroll } from "./useTranscriptScroll";
 import { useTrayIntents } from "./useTrayIntents";
 import { useAttachments } from "./useAttachments";
@@ -232,7 +233,8 @@ import { useFixAll } from "./useFixAll";
 import { AppPreview, type PickedOnPage } from "./AppPreview";
 import { useAppPreview } from "./useAppPreview";
 import { devUrlFor, pickedLabel } from "./preview-pages";
-import { setProjectPinned } from "./session-marks";
+import { sessionKey, setProjectPinned } from "./session-marks";
+import { useUnreadViews } from "./session-unread";
 import { draftKey, useSessionDrafts } from "./session-drafts";
 import { useSessionAttachments } from "./session-attachments";
 import { dockStepped, nextDockHeight } from "./dock-height";
@@ -253,6 +255,7 @@ import { markAppReady } from "./boot";
 import "./App.css";
 import { queueIdsForBubbles } from "./queued-bubble";
 import "./Deck.css";
+import { NewProjectModal } from "./NewProjectModal";
 import "./Trophies.css";
 import "./Studio.css";
 
@@ -323,6 +326,17 @@ function folderNameOf(cwd: string | undefined): string {
   const name = cwd?.split(/[\\/]/).filter(Boolean).pop();
   return name ? ` in ${name}` : "";
 }
+
+/** A mode's last session in a window: where its rail key goes back to. */
+interface LastModeSession {
+  mode: WorkspaceMode;
+  cwd: string;
+  sessionPath: string;
+  chatAgent?: AgentState["chatAgent"];
+}
+
+/** The last few sessions this window showed, painted at once when switched back to. */
+const transcriptCache = createTranscriptCache<Item>(5);
 
 function App(): React.ReactElement {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -627,6 +641,7 @@ function App(): React.ReactElement {
   );
   // False until the boot-time workspace-restore check resolves.
   const [restoreChecked, setRestoreChecked] = useState(false);
+  const [windowCustomTitle, setWindowCustomTitle] = useState<string | null>(null);
   // Bumped on each workspace/session choice to force re-hydration.
   const [hydrateNonce, setHydrateNonce] = useState(0);
   const { activity, handleActivityEvent } = useTaskActivity(hydrateNonce);
@@ -888,25 +903,54 @@ function App(): React.ReactElement {
     [chatLayout, lastScrollTopRef, maybeScrollToBottom, scrollToBottom, stickToBottomRef],
   );
 
+  // Whether the hydrating commit brought restored history (read just below).
+  const restoredRowsRef = useRef(false);
+  // The transcript on screen while hydrating is a remembered copy (transcriptCache):
+  // the fresh one replaces it in place, with no hide-and-dissolve.
+  const cachedViewRef = useRef(false);
+  useLayoutEffect(() => {
+    restoredRowsRef.current = items.length > 0;
+  }, [items]);
+  // A long restore mounts its older rows a couple of frames late (useTailFirst).
+  const tailPendingRef = useRef(false);
+  useLayoutEffect(() => {
+    tailPendingRef.current = mountedItems.length < visibleItems.length;
+  }, [mountedItems, visibleItems]);
+
   // Settle the scroll position after a session hydrates. The single layout-effect
   // scroll above runs the instant `items` is set, but the transcript keeps
   // growing afterward — web fonts swap in (FOUT reflows text taller), code blocks
   // and markdown finish laying out — which leaves the view pinned a little above
   // the true bottom. Re-pin across the next two frames and once fonts are ready,
   // gated on stick-to-bottom so it never yanks the view if the user scrolled up.
-  useEffect(() => {
-    if (!hydrated) return;
+  // Restored history stays hidden while it settles, then dissolves in once; a
+  // layout effect, so not even its first unsettled frame is painted.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!hydrated || !el) return;
+    const fromCache = cachedViewRef.current;
+    cachedViewRef.current = false;
+    let cancelled = false;
+    const fontsReady = document.fonts?.ready;
+    void fontsReady?.then(() => {
+      if (!cancelled) maybeScrollToBottom();
+    });
+    if (restoredRowsRef.current && !fromCache) {
+      const cancelReveal = revealWhenSettled(el, maybeScrollToBottom, {
+        ready: fontsReady,
+        busy: () => tailPendingRef.current,
+      });
+      return () => {
+        cancelled = true;
+        cancelReveal();
+      };
+    }
     let raf1 = 0;
     let raf2 = 0;
     raf1 = requestAnimationFrame(() => {
       maybeScrollToBottom();
-      // After the first pin, so the rows that dissolve are the ones in view.
-      if (scrollRef.current) dissolveInVisible(scrollRef.current);
+      if (scrollRef.current && !fromCache) dissolveInVisible(scrollRef.current);
       raf2 = requestAnimationFrame(maybeScrollToBottom);
-    });
-    let cancelled = false;
-    void document.fonts?.ready.then(() => {
-      if (!cancelled) maybeScrollToBottom();
     });
     return () => {
       cancelled = true;
@@ -985,23 +1029,26 @@ function App(): React.ReactElement {
   useEffect(() => {
     const fallbackTitle = workspaceProductName(workspaceMode, Boolean(state?.goal));
     const title =
-      chatHeaderTitle !== null && !needsProject && !showPicker
-        ? `${chatHeaderTitle} · ${fallbackTitle}`
-        : !needsProject && !showPicker && state?.goal
-          ? `${state.goal.name} · ${fallbackTitle}`
-          : !needsProject && !showPicker
-            ? formatWorkspaceTitle(
-                state?.cwd,
-                state?.gitBranch,
-                fallbackTitle,
-                state?.gitDirtyFileCount,
-                state?.gitHubIssues ?? null,
-                state?.gitHubPRs ?? null,
-              )
-            : fallbackTitle;
+      !needsProject && !showPicker && windowCustomTitle
+        ? `${windowCustomTitle} · ${fallbackTitle}`
+        : chatHeaderTitle !== null && !needsProject && !showPicker
+          ? `${chatHeaderTitle} · ${fallbackTitle}`
+          : !needsProject && !showPicker && state?.goal
+            ? `${state.goal.name} · ${fallbackTitle}`
+            : !needsProject && !showPicker
+              ? formatWorkspaceTitle(
+                  state?.cwd,
+                  state?.gitBranch,
+                  fallbackTitle,
+                  state?.gitDirtyFileCount,
+                  state?.gitHubIssues ?? null,
+                  state?.gitHubPRs ?? null,
+                )
+              : fallbackTitle;
     setWindowTitle(title);
   }, [
     chatHeaderTitle,
+    windowCustomTitle,
     needsProject,
     showPicker,
     state?.cwd,
@@ -1428,6 +1475,8 @@ function App(): React.ReactElement {
         );
         // The same PR opened again in a later run keeps only its newest card.
         setItems(latestPrCards);
+      } else if (cachedViewRef.current) {
+        setItems([]);
       }
       // History keeps a question's tool call but not its card: put back the
       // ones the agent is still waiting on.
@@ -1474,6 +1523,8 @@ function App(): React.ReactElement {
       const message = err instanceof Error ? err.message : String(err);
       setStatus(`agent failed to start: ${message}`);
       setConnectError(message);
+      // A remembered copy would hide the error behind an old transcript.
+      if (cachedViewRef.current) setItems([]);
     } finally {
       // Reveal the footer + chrome now that everything we know about the
       // session is in hand — one fade-in, no staggered reflow.
@@ -1513,6 +1564,7 @@ function App(): React.ReactElement {
       .then((target) => {
         if (target) {
           setWorkspaceMode(target.mode);
+          setWindowCustomTitle(target.customTitle ?? null);
           // No crossfade on boot: there's no previous screen to fade from.
           resetForChosenProject();
         }
@@ -2707,7 +2759,12 @@ function App(): React.ReactElement {
     setDeckPanel(null);
     onProjectChosen();
   }
-  function resetForChosenProject(): void {
+  /** `nextSessionPath`: the session opening, painted at once if this window showed it lately. */
+  function resetForChosenProject(nextSessionPath?: string): void {
+    if (hydrated && state?.sessionPath && items.length > 0)
+      transcriptCache.remember(state.sessionPath, items);
+    const cached = nextSessionPath ? transcriptCache.recall(nextSessionPath) : undefined;
+    cachedViewRef.current = cached !== undefined;
     checklistFetchRef.current++;
     checklistRunRef.current = null;
     setShowChecklist(false);
@@ -2715,7 +2772,7 @@ function App(): React.ReactElement {
     setChecklistNotice(null);
     setChecklistLoad({ kind: "loading" });
     stickToBottomRef.current = true;
-    setItems([]);
+    setItems(cached ? [...cached] : []);
     // A new project has no previous layout to carry into a transaction.
     updateLiveToolFeed([]);
     setState(null);
@@ -2759,6 +2816,7 @@ function App(): React.ReactElement {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pickerFor, setPickerFor] = useState<StartMode | null>(null);
   const [pickerProject, setPickerProject] = useState<string | null>(null);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   // Bumped on every rail/sidebar pick, so a picker always opens at its top
   // list (it has no Back of its own).
   const [pickerNonce, setPickerNonce] = useState(0);
@@ -2850,6 +2908,23 @@ function App(): React.ReactElement {
     hydrateNonce,
     transcriptEpoch,
   ]);
+  // Each mode's last session in this window, so its rail key goes back to it.
+  const lastSessions = useRef<Partial<Record<StartMode, LastModeSession>>>({});
+  const stateGoal = Boolean(state?.goal);
+  useEffect(() => {
+    if (!sessionOpen || !state?.cwd) return;
+    // The sidecar's own snapshot, so a half-applied switch never files a session under the wrong mode.
+    const view: StartMode = stateGoal ? "goal" : state.mode;
+    if (state.sessionPath)
+      lastSessions.current[view] = {
+        mode: state.mode,
+        cwd: state.cwd,
+        sessionPath: state.sessionPath,
+        chatAgent: state.chatAgent,
+      };
+    // A fresh, empty one: going back means a fresh one again.
+    else delete lastSessions.current[view];
+  }, [sessionOpen, stateGoal, state?.cwd, state?.mode, state?.sessionPath, state?.chatAgent]);
 
   const settingsShown = needsProject ? entryView === "settings" : settingsOpen;
 
@@ -3003,16 +3078,19 @@ function App(): React.ReactElement {
     if (project === null) {
       const ownMode: StartMode = state?.goal ? "goal" : workspaceMode;
       const start = railStart(mode, { ownMode, needsProject });
+      const startAsUsual = (): void => {
+        if (start === "fresh") {
+          if (mode === "chat" || mode === "motion") openFresh(mode);
+        } else if (start === "goal-setup") openGoalSetup();
+        else showCodeHome();
+      };
       if (start === "return") {
         showScreen(() => {
           setShowPicker(false);
           setPickerFor(null);
           setSettingsOpen(false);
         });
-      } else if (start === "fresh") {
-        if (mode === "chat" || mode === "motion") openFresh(mode);
-      } else if (start === "goal-setup") openGoalSetup();
-      else showCodeHome();
+      } else if (!reopenLast(mode, startAsUsual)) startAsUsual();
       return;
     }
     if (!gateSetup()) return;
@@ -3028,6 +3106,37 @@ function App(): React.ReactElement {
         setShowPicker(true);
       }
     });
+  };
+  // The mode's last session in this window, reopened as a sidebar click would.
+  // False when there's none to go back to (or another window has it now).
+  const reopenLast = (mode: StartMode, fallback: () => void): boolean => {
+    const last = lastSessions.current[mode];
+    if (!last) return false;
+    const key = sessionKey(last.sessionPath);
+    const elsewhere = sidebarData.windows.some(
+      (w) => w.label !== windowLabel && w.sessionPath && sessionKey(w.sessionPath) === key,
+    );
+    if (elsewhere) return false;
+    const session: SidebarSession = {
+      key: last.sessionPath,
+      title: "",
+      path: last.sessionPath,
+      status: "ok",
+      windowLabel: null,
+      here: false,
+      mode: last.mode,
+      when: "",
+      chatAgent: last.chatAgent,
+      ...(mode === "goal" ? { goal: true } : {}),
+    };
+    const project: SidebarProject = { name: "", path: last.cwd, sessions: [session], busy: false };
+    void openHere(session, project).catch((e: unknown) => {
+      if (isSupersededSelection(e)) return;
+      // Gone since (deleted or moved): forget it and start as usual.
+      if (lastSessions.current[mode] === last) delete lastSessions.current[mode];
+      fallback();
+    });
+    return true;
   };
   // Code's start page (hero, recent projects, Open a project), with the
   // projects in the sidebar; over an open chat or goal it's an overlay.
@@ -3100,7 +3209,7 @@ function App(): React.ReactElement {
       setWorkspaceMode(mode);
       setShowPicker(false);
       setSettingsOpen(false);
-      resetForChosenProject();
+      resetForChosenProject(sessionPath);
       setLoadingView(sessionView(session));
     });
   };
@@ -3238,7 +3347,9 @@ function App(): React.ReactElement {
     hydrated,
   });
   const railUsageWindow = usage.snapshot?.windows[0];
+  const unreadViews = useUnreadViews();
   const railProps: IconRailProps = {
+    unread: unreadViews,
     usage:
       usage.snapshot && railUsageWindow
         ? {
@@ -3295,6 +3406,16 @@ function App(): React.ReactElement {
     leaveToEntry("home");
   };
   const leaveDeletedGoal = (): void => leaveToEntry("goals");
+  const newProjectEl = newProjectOpen && (
+    <NewProjectModal
+      onClose={() => setNewProjectOpen(false)}
+      onCreated={(cwd) => {
+        setNewProjectOpen(false);
+        setHomeRefreshSignal((n) => n + 1);
+        newSessionIn(cwd);
+      }}
+    />
+  );
   const sessionDialogEl =
     sessionDialog === null ? null : sessionDialog.kind === "delete-goal" ? (
       <DeleteGoalModal
@@ -3339,6 +3460,10 @@ function App(): React.ReactElement {
     onAddProject: () => {
       shell.closePeek();
       openProjectFolder();
+    },
+    onNewProject: () => {
+      shell.closePeek();
+      if (gateSetup()) setNewProjectOpen(true);
     },
     onSessionNewWindow: (session, project) => {
       void openSessionWindow({
@@ -3569,6 +3694,7 @@ function App(): React.ReactElement {
           )}
           {showTraySettings && <SettingsModal onClose={closeTraySettings} />}
           {sessionDialogEl}
+          {newProjectEl}
           <Toaster />
         </div>
       </>
@@ -3592,6 +3718,7 @@ function App(): React.ReactElement {
           )}
           {showTraySettings && <SettingsModal onClose={closeTraySettings} />}
           {sessionDialogEl}
+          {newProjectEl}
           <Toaster />
         </div>
       </>
@@ -3648,6 +3775,7 @@ function App(): React.ReactElement {
           )}
           {showTraySettings && <SettingsModal onClose={closeTraySettings} />}
           {sessionDialogEl}
+          {newProjectEl}
           {/* Tray Settings can toast a save failure over the picker. */}
           <Toaster />
         </div>
@@ -4404,6 +4532,7 @@ function App(): React.ReactElement {
           know which of the three it is showing. */}
         {showTraySettings && <SettingsModal onClose={closeTraySettings} />}
         {sessionDialogEl}
+        {newProjectEl}
 
         {/* Workspace toasts (saved transcript, Remote on/off, rank-up) need their
           own host: the one in the Home/Settings branch isn't mounted here. */}

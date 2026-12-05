@@ -47,6 +47,19 @@ describe("AddMachineModal", () => {
     );
   });
 
+  it("starts the Mac listener in Copy all before requesting a pairing code", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<AddMachineModal onClose={vi.fn()} onAdded={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "macOS" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy all as one line" }));
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'ezcoder node install && (launchctl print "gui/$(id -u)/dev.ezcoder.node" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.ezcoder.node.plist") && ezcoder node pair --code',
+      ),
+    );
+  });
+
   it("pairs by short code and shows the checks with their fixes", async () => {
     const onAdded = vi.fn();
     addMachineMock.mockResolvedValue({

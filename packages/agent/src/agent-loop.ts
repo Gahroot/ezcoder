@@ -30,7 +30,11 @@ import type {
 } from "./types.js";
 import {
   COMMENTARY_CONTINUATION_PROMPT,
+  DEFERRED_WORK_CONTINUATION_PROMPT,
   endsOnCommentary,
+  isGptModel,
+  needsUserInteraction,
+  reportsDeferredWork,
   withGptGuidance,
 } from "./gpt-guidance.js";
 import { firstEventHedgeDelayMs, hedgedStream } from "./hedged-stream.js";
@@ -789,6 +793,41 @@ export async function* agentLoop(
   // on, but only a few times in a row so a stuck model still stops.
   const MAX_COMMENTARY_CONTINUATIONS = 2;
   let commentaryContinuations = 0;
+  const gptRun = isGptModel(options.provider, options.model);
+  const MAX_DEFERRED_WORK_CONTINUATIONS = 2;
+  let deferredWorkContinuations = 0;
+  let freshToolWork = false;
+  let askedUser = false;
+  let activeHumanRequest: Message | undefined;
+  const isHumanRequest = (message: Message): boolean =>
+    message.role === "user" &&
+    (message.provenance === undefined ||
+      (message.provenance.source === "human" && message.provenance.visibility === "transcript"));
+  if (gptRun) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i]!;
+      if (isHumanRequest(message)) {
+        activeHumanRequest = message;
+        break;
+      }
+      // A new automation request is not authorization from an earlier human turn.
+      if (message.role === "user" && message.provenance?.kind === "automation") break;
+    }
+  }
+  function* injectQueuedMessages(
+    queued: Message[],
+    type: "steering_message" | "follow_up_message",
+  ): Generator<AgentEvent, void> {
+    for (const message of queued) {
+      yield { type, content: message.content };
+      messages.push(message);
+      // Track the latest explicit user scope independently of context compaction.
+      if (gptRun && isHumanRequest(message)) {
+        activeHumanRequest = message;
+        freshToolWork = false;
+      }
+    }
+  }
   // Non-streaming fallback usage, aggregated per session (see "stream_call").
   let providerCalls = 0;
   let nonStreamingCalls = 0;
@@ -948,14 +987,10 @@ export async function* agentLoop(
       // ── Initial steering poll: catch messages queued before the first LLM call ──
       if (firstTurn && options.getSteeringMessages) {
         const steering = await options.getSteeringMessages();
-        if (steering && steering.length > 0) {
-          for (const msg of steering) {
-            yield { type: "steering_message" as const, content: msg.content };
-            messages.push(msg);
-          }
-        }
+        if (steering?.length) yield* injectQueuedMessages(steering, "steering_message");
       }
       firstTurn = false;
+      if (options.signal?.aborted) break;
 
       // ── Mid-loop context transform (compaction / truncation) ──
       if (options.transformContext) {
@@ -981,6 +1016,7 @@ export async function* agentLoop(
 
       // ── Repair tool pairing: ensure every tool_use has an adjacent tool_result ──
       repairToolPairingAdjacent(messages);
+      if (options.signal?.aborted) break;
 
       // ── Call LLM with overflow recovery ──
       let response;
@@ -2074,6 +2110,8 @@ export async function* agentLoop(
       // response has no tool calls to execute, and falling into the tool path
       // would push an unpaired empty tool message into history.
       if (emptyExhausted || (response.stopReason !== "tool_use" && allToolCalls.length === 0)) {
+        if (options.signal?.aborted) break;
+        const hasNextTurn = turn < effectiveMaxTurns;
         // Honest terminal states: a max_tokens / refusal / error stop with no
         // tool calls is NOT a clean completion. For max_tokens, auto-continue
         // a bounded number of times; otherwise warn and preserve the
@@ -2088,7 +2126,7 @@ export async function* agentLoop(
           });
           yield { type: "truncated" as const, reason: "empty_response" as const, continued: false };
         } else if (response.stopReason === "max_tokens") {
-          if (maxTokensContinuations < MAX_OUTPUT_CONTINUATIONS) {
+          if (hasNextTurn && maxTokensContinuations < MAX_OUTPUT_CONTINUATIONS) {
             maxTokensContinuations++;
             diag("max_tokens_continuation", {
               attempt: maxTokensContinuations,
@@ -2097,6 +2135,7 @@ export async function* agentLoop(
               model: options.model,
             });
             yield { type: "truncated" as const, reason: "max_tokens" as const, continued: true };
+            if (options.signal?.aborted) break;
             messages.push({
               role: "user" as const,
               content: MAX_TOKENS_CONTINUATION_PROMPT,
@@ -2119,51 +2158,87 @@ export async function* agentLoop(
             continued: false,
           };
         }
-        // Check for queued steering messages — if present, inject and continue
-        // the loop instead of returning (follow-up pattern).
-        if (options.getSteeringMessages) {
-          const steering = await options.getSteeringMessages();
-          if (steering && steering.length > 0) {
-            for (const msg of steering) {
-              yield { type: "steering_message" as const, content: msg.content };
-              messages.push(msg);
-            }
-            continue; // Next iteration will call LLM with injected messages
-          }
-        }
-        // Follow-up: lower priority than steering — only when agent would otherwise stop.
-        if (options.getFollowUpMessages) {
-          const followUp = await options.getFollowUpMessages();
-          if (followUp && followUp.length > 0) {
-            for (const msg of followUp) {
-              yield { type: "follow_up_message" as const, content: msg.content };
-              messages.push(msg);
-            }
+        // Destructive polls: don't consume queued work if it cannot reach another turn.
+        if (options.signal?.aborted) break;
+        if (hasNextTurn) {
+          const steering = await options.getSteeringMessages?.();
+          if (steering?.length) {
+            yield* injectQueuedMessages(steering, "steering_message");
+            if (options.signal?.aborted) break;
             continue;
           }
+          if (options.signal?.aborted) break;
+
+          // Host-owned pre-stop hooks (verification, completion review, etc.)
+          // outrank a heuristic continuation; never replace a hook's output.
+          const followUp = await options.getFollowUpMessages?.();
+          if (followUp?.length) {
+            yield* injectQueuedMessages(followUp, "follow_up_message");
+            if (options.signal?.aborted) break;
+            continue;
+          }
+          if (options.signal?.aborted) break;
         }
-        if (
-          !emptyExhausted &&
-          response.stopReason === "end_turn" &&
-          endsOnCommentary(response.message) &&
-          commentaryContinuations < MAX_COMMENTARY_CONTINUATIONS
-        ) {
-          commentaryContinuations++;
-          diag("commentary_continuation", {
-            attempt: commentaryContinuations,
+
+        if (gptRun && !emptyExhausted && response.stopReason === "end_turn") {
+          const commentary = endsOnCommentary(response.message);
+          const continueCommentary =
+            !askedUser &&
+            commentary &&
+            commentaryContinuations < MAX_COMMENTARY_CONTINUATIONS &&
+            !needsUserInteraction(response.message);
+          const continueDeferred =
+            !askedUser &&
+            !commentary &&
+            freshToolWork &&
+            deferredWorkContinuations < MAX_DEFERRED_WORK_CONTINUATIONS &&
+            reportsDeferredWork(response.message, activeHumanRequest);
+          if (continueCommentary || continueDeferred) {
+            if (!hasNextTurn) {
+              hitMaxTurns = true;
+              break;
+            }
+            // An async pre-stop hook can wait on local checks. Give steering
+            // that arrived during that wait priority over our synthetic nudge.
+            if (options.getFollowUpMessages) {
+              const steering = await options.getSteeringMessages?.();
+              if (steering?.length) {
+                yield* injectQueuedMessages(steering, "steering_message");
+                if (options.signal?.aborted) break;
+                continue;
+              }
+              if (options.signal?.aborted) break;
+            }
+            const attempt = continueCommentary
+              ? ++commentaryContinuations
+              : ++deferredWorkContinuations;
+            if (continueDeferred) freshToolWork = false;
+            diag(
+              continueCommentary ? "commentary_continuation" : "gpt_deferred_work_continuation",
+              {
+                provider: options.provider,
+                model: options.model,
+                attempt,
+                turn,
+              },
+            );
+            messages.push({
+              role: "user",
+              content: continueCommentary
+                ? COMMENTARY_CONTINUATION_PROMPT
+                : DEFERRED_WORK_CONTINUATION_PROMPT,
+              provenance: { source: "runtime", kind: "continuation", visibility: "hidden" },
+            });
+            continue;
+          }
+          diag("gpt_run_stop", {
             provider: options.provider,
             model: options.model,
+            turn,
+            freshToolWork,
+            phase: commentary ? "commentary" : "final_or_unspecified",
+            deferredWorkContinuations,
           });
-          messages.push({
-            role: "user" as const,
-            content: COMMENTARY_CONTINUATION_PROMPT,
-            provenance: {
-              source: "runtime" as const,
-              kind: "continuation" as const,
-              visibility: "hidden" as const,
-            },
-          });
-          continue;
         }
         yield {
           type: "agent_done" as const,
@@ -2274,18 +2349,26 @@ export async function* agentLoop(
       }
 
       // Exit loop after cleaning up aborted tools
-      if (toolsAborted) break;
+      if (toolsAborted || options.signal?.aborted) break;
+      if (gptRun) {
+        // ask_user may return a soft timeout, a dismissal, or a decision that
+        // changes scope. Leave interaction flows to the model and host; the
+        // generic nudge must not resume work on the strength of the old prompt.
+        askedUser ||= toolCalls.some((call) => call.name === "ask_user");
+        if (!askedUser && !freshToolWork && !executionResult.preempted) {
+          const clientIds = new Set(toolCalls.map((call) => call.id));
+          freshToolWork = executionResult.toolResults.some(
+            (result) => !result.isError && clientIds.has(result.toolCallId),
+          );
+        }
+      }
 
       // ── Steering messages: inject user messages queued during tool execution ──
       // Polled after tools complete so the next LLM call sees them in context.
       if (options.getSteeringMessages) {
         const steering = await options.getSteeringMessages();
-        if (steering && steering.length > 0) {
-          for (const msg of steering) {
-            yield { type: "steering_message" as const, content: msg.content };
-            messages.push(msg);
-          }
-        }
+        if (steering?.length) yield* injectQueuedMessages(steering, "steering_message");
+        if (options.signal?.aborted) break;
       }
 
       // This turn ran tools and wants to continue, but the budget is spent —
@@ -2562,9 +2645,15 @@ async function executeSingleToolCall(
       const hardSignals = [callerSignal, toolTimeout].filter(
         (s): s is AbortSignal => s !== undefined,
       );
+      const hardSignal = hardSignals.length === 1 ? toolTimeout : AbortSignal.any(hardSignals);
       const raw = await abortablePromise(
-        Promise.resolve().then(() => tool.execute(parsed, ctx)),
-        hardSignals.length === 1 ? toolTimeout : AbortSignal.any(hardSignals),
+        Promise.resolve().then(() => {
+          // Racing the promise doesn't cancel its queued callback. Recheck
+          // Stop before starting any side effect (e.g. after turn_end).
+          hardSignal.throwIfAborted();
+          return tool.execute(parsed, ctx);
+        }),
+        hardSignal,
       );
       const normalized = normalizeToolResult(raw);
       endRun = normalized.endRun === true;

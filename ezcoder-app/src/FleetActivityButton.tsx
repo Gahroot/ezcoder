@@ -33,6 +33,9 @@ const SERVICE_STATE: Record<FleetActivityService["state"], string> = {
 
 type LogTarget = { kind: "job" | "service"; id: string; name: string };
 
+// The compact metadata line is normally clipped; paths and retry commands need to wrap.
+const detailStyle = { whiteSpace: "normal", overflowWrap: "anywhere" } as const;
+
 /** The last lines of a fleet job's or service's log, with Refresh. */
 export function FleetLogModal({
   target,
@@ -125,11 +128,23 @@ export function FleetActivityButton({
     meta: string,
     target: LogTarget,
     index: number,
+    summary?: string,
+    evidence?: string,
   ): React.ReactElement => (
     <li key={key} className="pop-row pop-item" style={{ "--i": index } as React.CSSProperties}>
       <span className="pop-item-text">
         <span className="pop-item-main">{name}</span>
         <span className="pop-item-meta">{meta}</span>
+        {summary && (
+          <span className="pop-item-meta" style={detailStyle}>
+            {summary}
+          </span>
+        )}
+        {evidence && (
+          <span className="pop-item-meta" style={detailStyle}>
+            {evidence}
+          </span>
+        )}
       </span>
       <button
         type="button"
@@ -152,6 +167,8 @@ export function FleetActivityButton({
       `${JOB_STATE[j.state] ?? j.state}${j.node ? ` on ${j.node}` : ""}`,
       { kind: "job", id: j.id, name: j.name },
       index,
+      j.summary,
+      j.evidence,
     );
 
   return (
@@ -210,6 +227,7 @@ export function FleetActivityButton({
                       `${SERVICE_STATE[s.state] ?? s.state} on ${s.node}`,
                       { kind: "service", id: s.id, name: s.name },
                       liveJobs.length + i,
+                      s.summary,
                     ),
                   )}
                   {recentJobs.map((j, i) => jobRow(j, liveCount + i))}

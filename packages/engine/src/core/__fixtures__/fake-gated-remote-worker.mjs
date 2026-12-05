@@ -21,7 +21,23 @@ const runTask = (task) => {
         fs.writeFileSync(path.join(process.cwd(), file), content ?? "");
       }
     }
-    emit({ type: "turn_complete", status: "completed", output: `done: ${task}`, receipt: "ok" });
+    const proof = /workbench=(failed|direct-assisted|ui-journey)/.exec(task)?.[1];
+    emit({
+      type: "turn_complete",
+      status: "completed",
+      output: `done: ${task}`,
+      receipt: "ok",
+      ...(proof && {
+        workbench_evidence: [
+          {
+            proof,
+            origin: "http://127.0.0.1:5173",
+            screenshots: ["/fixture/screenshot.png"],
+            ...(proof === "failed" && { error: "Confirmation was not visible" }),
+          },
+        ],
+      }),
+    });
   };
   if (!gate) return void setTimeout(finish, 10);
   const timer = setInterval(() => {

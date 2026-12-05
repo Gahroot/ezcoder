@@ -1,5 +1,5 @@
 // `ezcoder fleet` controller commands and the machines facade, against fake nodes.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +20,7 @@ import {
   type FakeNode,
 } from "@prestyj/engine/internal/core/fleet/__fixtures__/fake-node.js";
 import type { NodeInfo } from "@prestyj/engine/internal/core/fleet/protocol.js";
+import type { FleetJob } from "@prestyj/engine/internal/core/fleet/types.js";
 import type { Exec } from "@prestyj/engine/internal/core/validation/types.js";
 import {
   ensureFleetDaemon,
@@ -265,6 +266,59 @@ describe("discovery (S3)", () => {
     const found = await discoverNodes({ exec, dir: fleetDir, port, timeoutMs: 1000 });
     expect(found[0]!.incompatible).toMatch(/update the node/);
   });
+});
+
+describe("fleet run --wait", () => {
+  it.each([true, false])(
+    "returns a terminal verdict with or without a completed transfer (%s)",
+    async (saved) => {
+      const s = svc();
+      const job: FleetJob = {
+        id: "fj-test",
+        name: "e2e",
+        kind: "test",
+        project: tmp,
+        projectKey: "fixture",
+        git: "fixture",
+        sha: "abcdef1234",
+        command: "test",
+        timeoutMinutes: 1,
+        state: "queued",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      vi.spyOn(s, "run").mockResolvedValue({ job, messages: [] });
+      vi.spyOn(s, "start").mockImplementation(() => {});
+      const stop = vi.spyOn(s, "stop");
+      const finished: FleetJob = {
+        ...job,
+        state: saved ? "failed" : "passed",
+        artifacts: [{ path: "e2e.png", bytes: 3 }],
+      };
+      const get = vi.spyOn(s, "get").mockResolvedValue(finished);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        const waiting = fleet(["run", "e2e", "--wait"], s);
+        await vi.advanceTimersByTimeAsync(499);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(output()).not.toContain("Evidence");
+        if (saved) get.mockResolvedValue({ ...finished, artifactsDir: tmp });
+        await vi.advanceTimersByTimeAsync(saved ? 1 : 29_501);
+        await waiting;
+        expect(stop).toHaveBeenCalledOnce();
+        if (saved) {
+          expect(output()).toContain(`failed Evidence saved to ${tmp}.`);
+          expect(process.exitCode).toBe(1);
+        } else {
+          expect(output()).toContain("passed Evidence collected on the node");
+          expect(output()).toContain("ezcoder fleet artifacts fj-test");
+          expect(process.exitCode).toBeUndefined();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });
 
 describe("fleet daemon entry (a script calling runFleet must not fork itself)", () => {

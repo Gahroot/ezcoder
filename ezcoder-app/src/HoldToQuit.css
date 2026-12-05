@@ -1,0 +1,12 @@
+.classic-hold-quit {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  background: var(--panel-solid, #111317);
+  color: var(--text-dim, #b8bcc4);
+  pointer-events: none;
+}

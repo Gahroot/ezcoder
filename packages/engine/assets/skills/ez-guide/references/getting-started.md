@@ -57,9 +57,13 @@ The session sidebar, top to bottom:
   - **Chat**: **Chats**, your chats newest first.
   - **Goal**: **Goals**, by name, each with its state (working, needs you, done).
   - **Motion**: **Videos**, your video sessions.
-  - **Code** (and Home or Settings): **Projects**, below.
+  - **Code** (and Home or Settings): **Now**, **Pinned**, **Projects** and **Quiet**, below.
     Each row opens like a session row. A window that has one open shows its live state on that row.
-- **Projects**, with a + button (**Open a project**) that asks for a project folder and starts a session in it. Under it, each project shows its critter mark and its recent sessions. A project's critter walks while one of its sessions is working.
+- Each session row has two lines: its title, then its state in words (**Working**, **Needs you**, **Failed**, **Done**, **Stopped** or **Idle**) with its mark, then where it belongs and how long ago, for example "Done · 2h ago".
+- **Now** (Code only) shows at the top when something is live in any project: sessions working, waiting on you, finished while you weren't looking (bright until you open them), and new sessions not saved yet. Needs you comes first, then working, failed and done. Each row names its project. The count beside **Now** turns coral when something needs you. It shows 8 at first; **Show more** lists the rest. When nothing is live, **Now** isn't shown.
+- A session sits in one place only: in **Now** while it's live, else in **Pinned** if pinned, else under its project. A finished session leaves **Now** once you've opened it and moved on. The session open in this window stays where it was when you opened it, so it never slides away while you use it; it moves when you switch to another.
+- **Projects**, with **New** (**Create a new project folder**: name it, and it's made in your project folder and a session starts there) and a + button (**Open a project**) that asks for a project folder and starts a session in it. Under it, each project shows its critter mark and its sessions from the last two days, up to three. Older ones wait behind "N older". A project with sessions in **Now** shows how many need you (?) and how many are working beside its name. A project's critter walks while one of its sessions is working.
+- **Quiet** (folded at first) holds projects with nothing live and nothing from the last two days. Click it to open it.
 - Click the **Projects** heading to fold the whole list away, and click it again to bring it back. The sidebar remembers this.
 - **Pinned** appears at the top of the sidebar once you pin something, in every mode: pinned sessions and projects in Code, pinned chats in Chat, pinned goals in Goal, pinned videos in Motion. Pinned things stay there in the order you pinned them. A pinned session moves out of its project into **Pinned**, with its project's name beside it. The **Pinned** heading folds the same way as **Projects**, and so do the **Chats**, **Goals** and **Videos** headings.
 - Click a project's row to fold its sessions away, and click again to show them. A chevron on the row shows which way it is. The choice is remembered on this computer. A project with no sessions yet opens its session list instead.
@@ -73,7 +77,7 @@ The session sidebar, top to bottom:
 - **Delete…** asks first, then moves the whole conversation, with its saved images, to EZ Coder's trash folder (`~/.ezcoder/trash/sessions`). To bring it back, move its files back where they were. You can delete the session open in this window: the window first moves to a fresh session in the same folder (for a goal, to the **New goal** page). It's greyed out while the session is open in another window ("Close its window first") or still working ("Stop it first").
 - Opening a session keeps its done check until it starts working again, and a session's mark fades from one state to the next.
 - While you search, every match shows, even in folded projects.
-- Each open session is listed once, under its project. Its tooltip says "Open here" or "Open in another window".
+- Each open session is listed once. Its tooltip says "Open here" or "Open in another window".
 - At the bottom, your plan usage when the provider reports it, for example "5h usage 42%". While an app update is out, a green "Update ready v<version>" key takes its place (see Updates).
 
 Clicking a session in the sidebar:
@@ -148,6 +152,11 @@ In an empty code session:
   - **2 windows**, **4 windows** or **6 windows** sets the app up as a grid of that many windows.
   - **Auto-arrange all** tidies every open window into a grid.
 - Escape closes the layout menu.
+- Closing a window whose agent is still working asks **Close this window?** first; **Cancel** keeps it open and **Close window** stops the agent.
+- On macOS, closing the last window (Cmd+W or its close button) only hides it; click the Dock icon to bring it back. Cmd+Shift+T reopens the most recently closed window at its session.
+- On Windows and Linux, closing the last window quits the app, so it asks **Quit EZ Coder?** first while agents are working.
+- On macOS, Cmd+Q needs a hold: keep holding it for about 1.5 seconds while GG forms and a bar fills, and the app quits. Let go early and it stays open. While agents are working the overlay says how many will stop.
+- Choosing **Quit EZ Coder** from the app menu asks **Quit EZ Coder?** while agents are working, listing what would stop, and quits at once otherwise.
 - On relaunch (including the restart after an update), each window reopens with its mode, project folder and session, at its last position and size. A window whose folder no longer exists is skipped. If nothing can be restored, a single window opens on Home.
 
 ## Menu-bar (tray) menu
@@ -208,6 +217,9 @@ On macOS use Cmd; on Windows and Linux use Ctrl.
 | Cmd/Ctrl+`            | Next window                                                                                              |
 | Cmd/Ctrl+Shift+`      | Previous window                                                                                          |
 | Cmd/Ctrl+Shift+A      | Auto-arrange all windows                                                                                 |
+| Cmd+W (macOS)         | Close the window                                                                                         |
+| Cmd+Shift+T (macOS)   | Reopen the most recently closed window                                                                   |
+| Hold Cmd+Q (macOS)    | Quit after about 1.5 seconds                                                                             |
 | Cmd/Ctrl+B            | Show or hide the sidebar                                                                                 |
 | Cmd/Ctrl + = / - / 0  | Zoom in / out / reset                                                                                    |
 | Enter                 | Send a message (in the composer)                                                                         |
@@ -242,6 +254,9 @@ A: Press Cmd/Ctrl+N for a new window and pick the project there, or open a sessi
 
 Q: How do I tidy all my windows into a grid?
 A: Choose **Auto-arrange all** from **Arrange** in the **More** panel, or press Cmd/Ctrl+Shift+A.
+
+Q: Why doesn't Cmd+Q quit right away?
+A: On macOS it needs a short hold so a stray press can't stop your agents. Keep holding Cmd+Q until the bar fills (about 1.5 seconds). The **Quit EZ Coder** item in the app menu still works too.
 
 Q: Will my windows come back after I quit?
 A: Yes. Each window reopens with its mode, project, session, position and size, unless its folder was deleted.

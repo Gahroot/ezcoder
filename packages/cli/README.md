@@ -31,6 +31,10 @@ OAuth for Anthropic, OpenAI, and Gemini; OAuth or an API key for xAI and Moonsho
 
 ---
 
+## Workbench
+
+Run `ezcoder-workbench discover` to find supported local dev apps and named UI actions. Drive a real browser with `ezcoder-workbench batch`; direct fixture and API changes are labeled separately from user-journey evidence. See the [Workbench guide](WORKBENCH.md).
+
 ## The system prompt problem
 
 Every token in the system prompt gets processed on **every single turn**. It's not a one-time cost. It's a tax on every request.

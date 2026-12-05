@@ -15,6 +15,21 @@ const write = (rel: string, text: string) => {
 };
 
 describe("fleet project config", () => {
+  it("uses the project's e2e wrapper instead of skipping its app startup", () => {
+    write(
+      "package.json",
+      JSON.stringify({
+        scripts: { "test:e2e": "node scripts/start-and-test.js" },
+        devDependencies: { "@playwright/test": "1.50.1" },
+      }),
+    );
+    write("playwright.config.ts", "");
+    const { jobs, notes } = detectFleetDefaults(tmp);
+    expect(jobs.e2e?.command).toBe("npm install && npm run test:e2e");
+    expect(jobs.e2e?.kind).toBe("browser");
+    expect(notes.join(" ")).toContain("runs npm run test:e2e");
+  });
+
   it("detects build, e2e and dev from a node project", () => {
     write(
       "package.json",
@@ -36,6 +51,7 @@ describe("fleet project config", () => {
       kind: "browser",
       docker: { image: "mcr.microsoft.com/playwright:v1.50.1-noble" },
     });
+    expect(d.jobs.e2e!.command).toContain("npx playwright test");
     expect(d.services.dev!.docker.image).toBe("mcr.microsoft.com/devcontainers/typescript-node");
     expect(d.services.llm).toMatchObject({ kind: "inference", resources: { gpus: 1 } });
     expect(d.services.browser!.ports[0]).toMatchObject({ name: "playwright", protocol: "ws" });

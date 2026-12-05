@@ -39,7 +39,7 @@ done
 eyes_require npx
 
 OUT="$(eyes_out_dir)/screenshot-$(eyes_timestamp).png"
-ARGS=(playwright screenshot --browser=chromium --viewport-size="$VIEWPORT" --wait-for-timeout=1500)
+ARGS=(screenshot --browser=chromium --viewport-size="$VIEWPORT" --wait-for-timeout=1500)
 [ -n "$FULLPAGE" ] && ARGS+=("$FULLPAGE")
 [ -n "$WAIT_SELECTOR" ] && ARGS+=(--wait-for-selector "$WAIT_SELECTOR")
 

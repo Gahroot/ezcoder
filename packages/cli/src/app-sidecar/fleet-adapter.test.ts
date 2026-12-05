@@ -366,6 +366,16 @@ describe("activity", () => {
         { ...base, id: "j3", name: "old", state: "failed", updatedAt: old, finishedAt: old },
         {
           ...base,
+          id: "j5",
+          name: "screenshots",
+          state: "failed",
+          summary: "Missing confirmation",
+          artifactGlobs: ["out/*.png"],
+          updatedAt: now,
+          finishedAt: now,
+        },
+        {
+          ...base,
           id: "j4",
           name: "other",
           project: "/elsewhere",
@@ -388,7 +398,20 @@ describe("activity", () => {
       });
     });
     const a = await adapter.activity(project);
-    expect(a.jobs.map((j) => j.id)).toEqual(["j1", "j2"]);
+    expect(a.jobs.map((j) => j.id)).toEqual(["j1", "j2", "j5"]);
+    expect(a.jobs[2]).toMatchObject({
+      summary: "Missing confirmation",
+      evidence: "No evidence files were collected.",
+    });
+    const artifactsDir = path.join(tmp, "saved");
+    await service.jobs.update((jobs) => {
+      jobs.find((job) => job.id === "j5")!.artifactsDir = artifactsDir;
+    });
+    expect((await adapter.activity(project)).jobs[2]).toMatchObject({
+      state: "failed",
+      summary: "Missing confirmation",
+      evidence: `Evidence saved to ${artifactsDir}.`,
+    });
     expect(a.services.map((s) => s.name)).toEqual(["llm"]);
   });
 });

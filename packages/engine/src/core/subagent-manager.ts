@@ -37,6 +37,7 @@ import {
   SUB_AGENT_TIMEOUT_MS,
 } from "../tools/subagent-shared.js";
 import type { RemoteWorkerSpawn } from "./fleet/remote-agent.js";
+import { readWorkbenchEvidence, type WorkbenchEvidence } from "../workbench/evidence.js";
 import { createAgentWorker } from "./cloud/cloud-agent.js";
 
 export type SubAgentState =
@@ -61,6 +62,8 @@ export interface SubAgentSnapshot {
    * reviewer) see the child's prose unchanged.
    */
   receipt?: string;
+  /** Workbench verdicts from the last turn. Remote screenshot paths are node-only. */
+  workbench_evidence?: WorkbenchEvidence[] | undefined;
   /**
    * One-line verdict of the parent's acceptance checks for the last turn
    * (`2/3 passed, 1 unverified`); the per-check lines ride in `receipt`.
@@ -431,6 +434,7 @@ export class SubAgentManager {
       state: record.status === "completed" ? "completed" : record.status,
       output: record.output,
       receipt: record.receipt,
+      workbench_evidence: record.workbench_evidence,
       error:
         record.status === "completed"
           ? undefined
@@ -655,6 +659,7 @@ export class SubAgentManager {
     worker.taskOutput = "";
     worker.output = undefined;
     worker.receipt = undefined;
+    worker.workbench_evidence = undefined;
     worker.acceptance = undefined;
     worker.error = undefined;
     worker.collected = false;
@@ -1034,6 +1039,7 @@ export class SubAgentManager {
       current_activity: undefined,
       output: undefined,
       receipt: undefined,
+      workbench_evidence: undefined,
       error: undefined,
       collected: false,
       recovered: false,
@@ -1178,6 +1184,8 @@ export class SubAgentManager {
             : "failed";
       worker.output = boundSubAgentOutput(String(frame.output ?? worker.taskOutput));
       worker.receipt = typeof frame.receipt === "string" ? frame.receipt : undefined;
+      const proof = readWorkbenchEvidence(frame.workbench_evidence);
+      worker.workbench_evidence = proof.length ? proof : undefined;
       worker.acceptance = typeof frame.acceptance === "string" ? frame.acceptance : undefined;
       worker.error = frame.error ? String(frame.error) : undefined;
       if (typeof frame.model === "string") worker.model = frame.model;
@@ -1260,6 +1268,7 @@ export class SubAgentManager {
       token_usage: { ...worker.token_usage },
       output: worker.output,
       receipt: worker.receipt,
+      ...(worker.workbench_evidence?.length && { workbench_evidence: worker.workbench_evidence }),
       ...(worker.acceptance !== undefined && { acceptance: worker.acceptance }),
       ...(worker.pull_requests !== undefined && { pull_requests: [...worker.pull_requests] }),
       error: worker.error,

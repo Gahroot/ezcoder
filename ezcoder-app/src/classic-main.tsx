@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import ReactDOM from "react-dom/client";
 import { error as logError, attachConsole } from "@tauri-apps/plugin-log";
 import App from "./App";
@@ -6,6 +6,9 @@ import { AppErrorBoundary } from "./AppErrorBoundary";
 import { ZoomController } from "./ZoomController";
 import { TooltipLayer } from "./TooltipLayer";
 import { WhatsNewModal } from "./WhatsNewModal";
+import { CloseGuardHost } from "./CloseGuardHost";
+import { HoldToQuit } from "./HoldToQuit";
+import { revealWindow } from "./agent";
 import { tagPlatform } from "./platform";
 import { parseMode } from "./whatsnew-content";
 import { installMotionAttribute } from "./window-motion";
@@ -35,6 +38,13 @@ installMotionAttribute();
 // React render/effect failures land in the shared log file like window errors do.
 function captureReactError(culprit: string, error: unknown, componentStack?: string): void {
   void logError(`${culprit}: ${String(error)}${componentStack ? `\n${componentStack}` : ""}`);
+}
+
+function RevealOnFirstFrame(): null {
+  useEffect(() => {
+    void revealWindow();
+  }, []);
+  return null;
 }
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
@@ -70,6 +80,9 @@ if (params.get("whatsnew") === "1") {
       <ZoomController />
       <TooltipLayer />
       <WhatsNewModal />
+      <CloseGuardHost />
+      {document.documentElement.classList.contains("platform-macos") && <HoldToQuit />}
+      <RevealOnFirstFrame />
     </>,
   );
 }

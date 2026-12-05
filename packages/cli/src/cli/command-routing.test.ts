@@ -19,6 +19,7 @@ function handlers(calls: string[]): Record<CliSubcommandName, () => void> {
     fleet: () => calls.push("fleet"),
     cloud: () => calls.push("cloud"),
     goals: () => calls.push("goals"),
+    workbench: () => calls.push("workbench"),
   };
 }
 
@@ -37,7 +38,7 @@ describe("routeCliCommandInput", () => {
   });
 
   it("lets fleet-style commands show their own usage for --help", () => {
-    for (const sub of ["fleet", "node", "goals", "validate", "cloud"] as const) {
+    for (const sub of ["fleet", "node", "goals", "validate", "cloud", "workbench"] as const) {
       const argv = ["node", "ezcoder", sub, "run", "--help"];
       const calls: string[] = [];
       const printHelp = vi.fn();

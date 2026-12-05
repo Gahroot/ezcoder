@@ -204,6 +204,7 @@ function printHelp(): void {
     ["fleet", "Send jobs and services to your other machines (nodes, run, service)"],
     ["goals", "Goals from a shell; host a Goal on a fleet node (status, host, fetch, stop)"],
     ["cloud", "Claude Code / Codex cloud as extra capacity (status, on, off, when, use)"],
+    ["workbench", "Discover and drive a running dev app through its UI"],
     ["mcp", "Add and manage MCP servers"],
   ];
   for (const [name, desc] of cmds) {
@@ -304,6 +305,12 @@ function createCliSubcommandHandlers(): Record<CliSubcommandName, () => void> {
     fleet: () => runWithStandardErrorHandling(() => runFleet(), false, formatCommandError),
     goals: () => runWithStandardErrorHandling(() => runGoals(), false, formatCommandError),
     cloud: () => runWithStandardErrorHandling(() => runCloud(), false, formatCommandError),
+    workbench: () =>
+      runWithStandardErrorHandling(
+        async () => (await import("./cli/workbench.js")).runWorkbench(),
+        false,
+        formatCommandError,
+      ),
   };
 }
 

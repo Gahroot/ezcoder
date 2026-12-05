@@ -23,6 +23,8 @@ export const TOOL_PROMPT_HINTS: Record<string, string> = {
   task_output: "Process output.",
   task_stop: "Stop a process.",
   // Names the cues a request gives ("test", "click", "screenshot") so tool_search finds it.
+  workbench:
+    "Discover and batch named or structured interactions with a running dev app. Assert visible UI outcomes; state shortcuts are not UI proof.",
   browser:
     "Real browser: test a web app by script (open, click, fill, check, screenshot) with console and network errors reported.",
   debug: "Node debugger.",
@@ -141,6 +143,7 @@ export const BUILTIN_TOOL_NAMES: readonly string[] = [
   "ask_user",
   "bash",
   "browser",
+  "workbench",
   "checklist",
   "debug",
   "edit",

@@ -1238,6 +1238,35 @@
       "hash": "28a840e270717ecad54c273639f8fabebd106077fe489b6dc214b47a14c79b8a"
     },
     {
+      "name": "workbench",
+      "description": "Work on a running local dev web app. Discover framework, dev origin hints and named UI actions. Batch real UI open/click/fill/press/select/assert/inspect/snapshot/screenshot/diagnostics steps in a fresh browser. No fixture or API bypass. Assert visible outcomes, then use browser or EZ EYES for independent verification when needed.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "discover",
+              "batch"
+            ]
+          },
+          "url": {
+            "description": "Actual running dev origin on this agent’s machine; for Fleet, start the app inside this worker or job",
+            "type": "string"
+          },
+          "batch": {
+            "description": "JSON example — replace labels with your app’s: {\"steps\":[{\"op\":\"open\",\"path\":\"/\"},{\"op\":\"click\",\"target\":{\"role\":\"button\",\"name\":\"Save\"}},{\"op\":\"assert\",\"target\":{\"text\":\"Saved\",\"exact\":true}}]}",
+            "type": "string",
+            "maxLength": 262144
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "hash": "89993e16e1ee79371f8e334e8fad690ba931a695f37a6d9d7faca2e453bb5068"
+    },
+    {
       "name": "write",
       "description": "Create or fully overwrite a file (read existing files first). Creates parent dirs.",
       "schema": {

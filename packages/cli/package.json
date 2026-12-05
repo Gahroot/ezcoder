@@ -28,7 +28,8 @@
     "url": "https://github.com/Gahroot/ezcoder/issues"
   },
   "bin": {
-    "ezcoder": "./dist/cli.js"
+    "ezcoder": "./dist/cli.js",
+    "ezcoder-workbench": "./dist/workbench-cli.js"
   },
   "exports": {
     ".": {
@@ -134,7 +135,8 @@
   },
   "files": [
     "dist",
-    "assets"
+    "assets",
+    "WORKBENCH.md"
   ],
   "scripts": {
     "clean": "node --eval \"fs.rmSync('dist', { recursive: true, force: true })\"",

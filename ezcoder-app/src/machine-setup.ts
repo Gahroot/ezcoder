@@ -29,7 +29,13 @@ function setupSteps(systemd: boolean): SetupStep[] {
             command: "systemctl --user daemon-reload && systemctl --user enable --now ezcoder-node",
           },
         ]
-      : []),
+      : [
+          {
+            label: "Start the login service",
+            command:
+              '(launchctl print "gui/$(id -u)/dev.ezcoder.node" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.ezcoder.node.plist")',
+          },
+        ]),
     { label: "Get a code to type in here", command: "ezcoder node pair --code" },
   ];
 }

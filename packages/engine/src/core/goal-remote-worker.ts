@@ -149,7 +149,14 @@ export function startRemoteGoalWorker(options: {
       const notes = syncs
         .map((event) => event.result?.note ?? event.error)
         .filter((note): note is string => !!note);
-      const output = (snapshot.output ?? snapshot.error ?? "").trim();
+      const proofLines =
+        snapshot.workbench_evidence?.map(
+          ({ proof, origin, error, screenshots }) =>
+            `Workbench verdict: ${proof} at ${origin} on ${node ?? options.machine}${error ? ` — ${error}` : ""}${screenshots.length ? `; node-only screenshot paths: ${screenshots.join(", ")}` : ""}`,
+        ) ?? [];
+      const output = [...proofLines, (snapshot.output ?? snapshot.error ?? "").trim()]
+        .filter(Boolean)
+        .join("\n");
       if (conflict?.result) {
         const files = conflict.result.conflictFiles ?? conflict.result.files;
         return {

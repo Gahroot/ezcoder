@@ -6,6 +6,10 @@
 import { readFleetSettings, JsonListStore, defaultFleetDir } from "./store.js";
 import type { FleetServiceRecord } from "./types.js";
 
+export interface FleetBrowserSelection {
+  service?: string | undefined;
+}
+
 let selected: string | undefined;
 
 /** Make this process's `browser` tool use a fleet browser service (undefined = local). */
@@ -31,13 +35,17 @@ export function browserWsEndpoint(s: FleetServiceRecord): string | undefined {
 
 /** The endpoint the browser tool should connect to, or undefined to launch locally. */
 export async function resolveBrowserWsEndpoint(
-  opts: { env?: NodeJS.ProcessEnv; dir?: string } = {},
+  opts: { env?: NodeJS.ProcessEnv; dir?: string; selection?: FleetBrowserSelection } = {},
 ): Promise<string | undefined> {
   const env = opts.env ?? process.env;
-  const direct = env.EZCODER_BROWSER_WS?.trim();
+  const sessionRef = opts.selection?.service;
+  const direct = !sessionRef && env.EZCODER_BROWSER_WS?.trim();
   if (direct) return direct;
   const dir = opts.dir ?? defaultFleetDir();
-  const ref = selected ?? env.EZCODER_FLEET_BROWSER?.trim() ?? readFleetSettings(dir).browser;
+  const ref =
+    (opts.selection ? sessionRef : selected) ??
+    env.EZCODER_FLEET_BROWSER?.trim() ??
+    readFleetSettings(dir).browser;
   if (!ref) return undefined;
   const list = await new JsonListStore<FleetServiceRecord>(dir, "services.json", "services").read();
   const live = list.filter((s) => s.kind === "browser" && s.state === "running");
@@ -46,6 +54,11 @@ export async function resolveBrowserWsEndpoint(
     live.find((s) => s.id === ref) ??
     live.filter((s) => s.name === name && (!node || s.node === node)).at(-1);
   if (!rec) {
+    const pending = list.find((s) => s.id === ref && s.kind === "browser");
+    if (pending?.state === "starting")
+      throw new Error(
+        `Fleet browser on ${pending.node} is still starting; retry after fleet services reports running.`,
+      );
     throw new Error(
       `fleet browser "${ref}" isn't running; start it with \`ezcoder fleet service up browser\` or unset it to use a local browser`,
     );

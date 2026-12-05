@@ -502,10 +502,24 @@ pub(crate) fn prepare_window_session(
     cwd: &Path,
     session_path: Option<&str>,
 ) -> u64 {
+    // Startup and Reopen Closed Window register the target before building
+    // the webview. Seed the live registry atomically on its first insertion;
+    // re-pointing an existing window keeps its own title.
+    let saved_title = app
+        .state::<RestoreTargets>()
+        .map
+        .lock_or_recover()
+        .get(label)
+        .and_then(|entry| entry.custom_title.clone());
     let windows: State<Windows> = app.state();
     let generation = windows.next_generation.fetch_add(1, Ordering::SeqCst) + 1;
     let mut map = windows.map.lock_or_recover();
-    let entry = map.entry(label.to_string()).or_default();
+    let entry = map
+        .entry(label.to_string())
+        .or_insert_with(|| WindowSession {
+            custom_title: saved_title,
+            ..Default::default()
+        });
     entry.generation = generation;
     entry.mode = mode;
     entry.chat_agent = chat_agent;
@@ -707,11 +721,6 @@ pub(crate) fn restore_or_default_windows(app: &tauri::AppHandle) -> Result<(), S
             PathBuf::from(&entry.cwd),
             entry.session_path.clone(),
         );
-        // Session preparation is synchronous; attach the saved label before the
-        // snapshot can be rewritten or the webview asks for it.
-        if let Some(window) = app.state::<Windows>().map.lock().unwrap().get_mut(&label) {
-            window.custom_title = entry.custom_title.clone();
-        }
         // Apply saved geometry when present; else we tile after the loop.
         if let (Some(x), Some(y)) = (entry.x, entry.y) {
             any_geometry = true;

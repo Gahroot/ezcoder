@@ -106,6 +106,8 @@ export interface FleetJob {
   artifacts?: ArtifactInfo[];
   /** Where artifacts were downloaded. */
   artifactsDir?: string;
+  /** Why the most recent automatic download did not finish. */
+  artifactDownloadError?: string;
   /** Override for artifactsDir (`--out`). */
   outDir?: string;
   attempts?: number;

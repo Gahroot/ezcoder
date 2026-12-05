@@ -3,6 +3,7 @@
 // dispatches them to nodes with bounded concurrency, polls them, downloads
 // artifacts, requeues work lost with a node (never deploys) and records results.
 // Every process watches the shared store and tells its own sessions.
+import { discoverWorkbenchProject } from "../../workbench/project.js";
 import { buildFleetReport, fromFleetJob, fromValidationJob, type FleetReport } from "./report.js";
 import {
   jobProfileKey,
@@ -216,6 +217,36 @@ export type FleetEvent =
 const ACTIVE_JOB: ReadonlySet<FleetJobState> = new Set(["queued", "preparing", "running"]);
 const KEEP_DAYS = 14;
 const KEEP_MAX = 500;
+/** Bound the automatic handoff; a manual download keeps the longer per-file timeout. */
+export const FLEET_EVIDENCE_WAIT_MS = 30_000;
+
+class AutoArtifactClient extends FleetClient {
+  private readonly deadline = performance.now() + FLEET_EVIDENCE_WAIT_MS;
+
+  constructor(
+    node: FleetNode,
+    private readonly timeoutMsPerRequest: number,
+    fetchImpl?: typeof fetch,
+  ) {
+    super(node.name, node.url, node.token, {
+      ...(node.fingerprint ? { fingerprint: node.fingerprint } : {}),
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    });
+  }
+
+  override request(
+    method: string,
+    route: string,
+    opts: NonNullable<Parameters<FleetClient["request"]>[2]> = {},
+  ): Promise<Response> {
+    const remaining = Math.floor(this.deadline - performance.now());
+    if (remaining <= 0) throw new Error("Automatic evidence download timed out");
+    return super.request(method, route, {
+      ...opts,
+      timeoutMs: Math.min(remaining, opts.timeoutMs ?? this.timeoutMsPerRequest),
+    });
+  }
+}
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -805,13 +836,26 @@ export class FleetService {
   async downloadArtifacts(id: string, outDir?: string): Promise<{ dir: string; files: string[] }> {
     const job = await this.get(id);
     if (!job) throw new Error(`no job ${id}`);
+    return this.fetchArtifacts(job, outDir);
+  }
+
+  private async fetchArtifacts(
+    job: FleetJob,
+    outDir?: string,
+    automatic = false,
+  ): Promise<{ dir: string; files: string[] }> {
+    const { id } = job;
     if (!job.node || !job.remoteId) throw new Error(`job ${id} hasn't run yet`);
     if (cloudProviderOfNode(job.node)) {
       throw new Error(
         `job ${id} ran on ${job.node}; cloud can't send files back, so its artifacts stay in the cloud session${job.cloud ? ` (${job.cloud.handle.url})` : ""}`,
       );
     }
-    const c = await this.clientFor(job.node);
+    const node = await this.registry.get(job.node);
+    if (!node) throw new Error(`node ${job.node} is no longer paired`);
+    const c = automatic
+      ? new AutoArtifactClient(node, this.clientTimeoutMs, this.fetchImpl)
+      : this.client(node);
     const status = await c.job(job.remoteId);
     const list = status.artifacts ?? job.artifacts ?? [];
     const dir = outDir ? path.resolve(outDir) : this.defaultArtifactsDir(job);
@@ -830,7 +874,16 @@ export class FleetService {
       await c.downloadArtifact(job.remoteId, a.path, dest);
       files.push(dest);
     }
-    await this.patchJob(id, { artifacts: list, artifactsDir: dir }, undefined, true);
+    await this.patchJob(
+      id,
+      {
+        artifacts: list,
+        ...(files.length && { artifactsDir: dir }),
+        artifactDownloadError: undefined,
+      },
+      undefined,
+      true,
+    );
     return { dir, files };
   }
 
@@ -884,9 +937,33 @@ export class FleetService {
         (s.state === "running" || s.state === "starting") &&
         (!opts.node || s.node === opts.node),
     );
-    if (existing) return { service: existing, messages: [], reused: true };
-
     const messages: string[] = [];
+    const shellOnly =
+      spec.kind === "devenv" && spec.command === "sleep infinity" && !spec.ports.length;
+    if (shellOnly) {
+      messages.push(
+        "Shell only: the default dev container does not start the app or publish a port.",
+      );
+      const apps = cwd
+        ? ((await discoverWorkbenchProject(cwd).catch(() => undefined))?.suggestions ?? [])
+        : [];
+      const first = apps.length === 1 ? apps[0] : undefined;
+      if (first?.start)
+        messages.push(
+          `Detected app in ${path.relative(cwd!, first.path) || "."}; suggested start: ${first.start}. Run Workbench where the app is listening.`,
+        );
+      else
+        messages.push(
+          "Use Workbench discover to find launch hints, or configure the dev service's command and HTTP port.",
+        );
+    }
+    if (existing) {
+      if (spec.kind === "devenv")
+        messages.push(
+          "Reusing the existing checkout; newer local edits were not sent. Stop and start the dev service to refresh it.",
+        );
+      return { service: existing, messages, reused: true };
+    }
     let source: SourceSpec | undefined;
     let projectKey: string | undefined;
     if (spec.needsSource) {
@@ -1109,7 +1186,9 @@ export class FleetService {
     const active = jobs.filter((j) => ACTIVE_JOB.has(j.state));
     const liveServices = services.filter((s) => s.state === "running" || s.state === "starting");
     if (!active.length && !liveServices.length) {
-      if (!this.keepAlive) this.stop();
+      // A different process may lead the download. Keep observing until its
+      // evidence result arrives (or the notification grace period expires).
+      if (!this.keepAlive && !jobs.some(awaitingEvidenceForNotification)) this.stop();
       return;
     }
     if (!(await this.leader.lead())) return;
@@ -1302,6 +1381,14 @@ export class FleetService {
         const status = await this.client(node).submitJob(request);
         const at = nowIso();
         const state = mapState(status.state);
+        if (state !== "lost" && isFleetTerminal(state)) {
+          await this.updateJobFromNode(node, claimed, status, state, {
+            dispatchedAt: at,
+            ...(status.startedAt ? { startedAt: status.startedAt } : {}),
+            waitWarned: false,
+          });
+          continue;
+        }
         await this.patchJob(
           j.id,
           {
@@ -1466,7 +1553,16 @@ export class FleetService {
       await this.nodeLost(j, `node ${j.node} restarted and lost the job`);
       return;
     }
-    const patch: Partial<FleetJob> = {};
+    await this.updateJobFromNode(node, j, status, state);
+  }
+
+  private async updateJobFromNode(
+    node: FleetNode,
+    j: FleetJob,
+    status: JobStatus,
+    state: FleetJobState,
+    patch: Partial<FleetJob> = {},
+  ): Promise<void> {
     if (j.unreachableSince) patch.unreachableSince = undefined;
     if (j.nodeDownWarned) patch.nodeDownWarned = undefined;
     if (state !== j.state) {
@@ -1504,14 +1600,14 @@ export class FleetService {
   }
 
   private async autoDownload(j: FleetJob): Promise<void> {
-    if (!j.artifacts?.length) return;
+    if (!hasPendingFleetEvidence(j)) return;
     try {
-      await this.downloadArtifacts(j.id, j.outDir);
+      await this.fetchArtifacts(j, j.outDir, true);
     } catch (e) {
       await this.patchJob(
         j.id,
         {
-          summary: `${j.summary ?? j.state}; artifacts not downloaded: ${errText(e)}`.slice(0, 480),
+          artifactDownloadError: errText(e).slice(0, 360),
         },
         undefined,
         true,
@@ -2028,8 +2124,11 @@ export class FleetService {
   private observe(jobs: FleetJob[], services: FleetServiceRecord[]): void {
     const markJobs: Array<[string, FleetJobState]> = [];
     for (const job of jobs) {
+      // Publish one terminal notification, with the settled evidence result
+      // when possible. A later manual retrieval must not signal another failure.
+      if (awaitingEvidenceForNotification(job)) continue;
       const prev = this.seenJobs.get(job.id);
-      const key = `${job.state}|${job.requeues?.length ?? 0}|${job.nodeDownWarned ? 1 : 0}|${job.waitWarned ? 1 : 0}|${job.artifactsDir ? 1 : 0}`;
+      const key = `${job.state}|${job.requeues?.length ?? 0}|${job.nodeDownWarned ? 1 : 0}|${job.waitWarned ? 1 : 0}`;
       if (prev === key) continue;
       this.seenJobs.set(job.id, key);
       if (!this.seeded && (!isFleetTerminal(job.state) || job.notifiedState === job.state))
@@ -2081,11 +2180,45 @@ export function failTailLines(text: string): string[] {
     .map((l) => (l.length > 300 ? `${l.slice(0, 300)}…` : l));
 }
 
+function hasCollectedFleetEvidence(j: FleetJob): boolean {
+  return j.artifacts?.some((file) => !!safeArtifactPath(file.path)) ?? false;
+}
+
+export function hasPendingFleetEvidence(j: FleetJob): boolean {
+  return (
+    isFleetTerminal(j.state) &&
+    j.state !== "cancelled" &&
+    !j.artifactsDir &&
+    !j.artifactDownloadError &&
+    hasCollectedFleetEvidence(j)
+  );
+}
+
+function awaitingEvidenceForNotification(j: FleetJob): boolean {
+  return (
+    j.notifiedState !== j.state &&
+    hasPendingFleetEvidence(j) &&
+    Date.now() - Date.parse(j.updatedAt) < FLEET_EVIDENCE_WAIT_MS
+  );
+}
+
+export function describeFleetEvidence(j: FleetJob): string | undefined {
+  if (j.artifactsDir) return `Evidence saved to ${j.artifactsDir}.`;
+  if (j.artifactDownloadError)
+    return `Could not download evidence. Retry with ezcoder fleet artifacts ${j.id}. ${j.artifactDownloadError}`;
+  if (hasCollectedFleetEvidence(j))
+    return `Evidence collected on the node. Retrieve with ezcoder fleet artifacts ${j.id}.`;
+  if (j.artifactGlobs?.length && (j.state === "passed" || j.state === "failed") && !j.cloud)
+    return "No evidence files were collected.";
+  return undefined;
+}
+
 export function describeFleetJob(j: FleetJob): string {
   const where = j.node ? ` on ${j.node}` : "";
   const src = `${short(j.sha)}${j.hasPatch ? "+patch" : ""}`;
   const extra = j.summary && j.summary !== `on ${j.node}` ? ` — ${j.summary}` : "";
-  const arts = j.artifactsDir ? ` (artifacts: ${j.artifactsDir})` : "";
+  const evidence = describeFleetEvidence(j);
+  const arts = evidence ? ` ${evidence}` : "";
   return `${j.id} ${j.name} [${j.kind}] @ ${src}${where}: ${j.state}${extra}${arts}`;
 }
 
@@ -2125,10 +2258,11 @@ export function fleetJobNotification(
   j: FleetJob,
 ): { text: string; terminal: boolean; urgent: boolean } | undefined {
   const at = `${j.name} at ${short(j.sha)}${j.hasPatch ? "+patch" : ""}${j.node ? ` on ${j.node}` : ""}`;
+  const evidence = describeFleetEvidence(j);
   switch (j.state) {
     case "passed":
       return {
-        text: `Fleet job passed: ${at}${j.artifactsDir ? `; artifacts in ${j.artifactsDir}` : ""}.`,
+        text: `Fleet job passed: ${at}.${evidence ? ` ${evidence}` : ""}`,
         terminal: true,
         urgent: false,
       };
@@ -2136,6 +2270,7 @@ export function fleetJobNotification(
       return {
         text:
           `Fleet job FAILED: ${at}${j.summary ? `: ${j.summary}` : ""}.` +
+          (evidence ? ` ${evidence}` : "") +
           (j.failTail?.length
             ? ` Last ${j.failTail.length} log lines:\n${j.failTail.join("\n")}\nMore with fleet logs ${j.id} (tail/grep).`
             : ` Read the log with fleet logs ${j.id}.`),

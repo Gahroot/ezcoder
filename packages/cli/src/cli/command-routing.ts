@@ -14,7 +14,8 @@ export type CliSubcommandName =
   | "node"
   | "fleet"
   | "cloud"
-  | "goals";
+  | "goals"
+  | "workbench";
 
 export type CliCommandRouteResult =
   | { kind: "handled"; subcommand: CliSubcommandName }
@@ -47,6 +48,7 @@ const SUBCOMMANDS_WITH_OWN_HELP: ReadonlySet<CliSubcommandName> = new Set([
   "fleet",
   "cloud",
   "goals",
+  "workbench",
 ]);
 
 function isCliSubcommandName(value: string | undefined): value is CliSubcommandName {
@@ -66,7 +68,8 @@ function isCliSubcommandName(value: string | undefined): value is CliSubcommandN
     value === "node" ||
     value === "fleet" ||
     value === "cloud" ||
-    value === "goals"
+    value === "goals" ||
+    value === "workbench"
   );
 }
 

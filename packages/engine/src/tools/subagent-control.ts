@@ -47,6 +47,12 @@ function waitView(s: SubAgentSnapshot) {
     ...(s.error && { error: s.error }),
     ...(s.acceptance && { acceptance: s.acceptance }),
     ...(s.receipt && { receipt: s.receipt }),
+    ...(s.workbench_evidence?.length && {
+      workbench_evidence: s.workbench_evidence.map((proof) => ({
+        ...proof,
+        screenshot_location: s.machine ? `node-only on ${s.machine}` : "local to this workspace",
+      })),
+    }),
     ...(s.child_session_path && { transcript: s.child_session_path }),
     ...(s.cwd && { cwd: s.cwd }),
     ...(s.machine && { machine: s.machine }),

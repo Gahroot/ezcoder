@@ -50,6 +50,7 @@ const ACTIVITY: FleetActivity = {
       kind: "inference",
       state: "running",
       node: "gpu-box",
+      summary: "HTTP endpoint is ready.",
       endpoints: [],
     },
     { id: "s2", name: "gone", kind: "browser", state: "stopped", node: "gpu-box", endpoints: [] },
@@ -70,6 +71,7 @@ describe("FleetActivityButton", () => {
     expect(dialog.textContent).toContain("Running on gpu-box");
     expect(dialog.textContent).toContain("Waiting for a machine");
     expect(dialog.textContent).toContain("Passed on gpu-box");
+    expect(dialog.textContent).toContain("HTTP endpoint is ready.");
     expect(dialog.textContent).not.toContain("gone");
   });
 
@@ -79,13 +81,27 @@ describe("FleetActivityButton", () => {
     fireEvent.click(screen.getByRole("button", { name: "1 on other machines" }));
 
     rerender(
-      <FleetActivityButton activity={{ jobs: [{ ...job, state: "failed" }], services: [] }} />,
+      <FleetActivityButton
+        activity={{
+          jobs: [
+            {
+              ...job,
+              state: "failed",
+              summary: "Missing confirmation",
+              evidence: "Evidence saved to /fixture/e2e.",
+            },
+          ],
+          services: [],
+        }}
+      />,
     );
     expect(screen.getByRole("button", { name: "Recent fleet results" })).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "On other machines" }).textContent).toContain(
       "0 live \u00b7 1 recent",
     );
     expect(screen.getByText("Failed on gpu-box")).toBeTruthy();
+    expect(screen.getByText("Missing confirmation")).toBeTruthy();
+    expect(screen.getByText("Evidence saved to /fixture/e2e.")).toBeTruthy();
     logMock.mockResolvedValueOnce("test failed");
     fireEvent.click(screen.getByRole("button", { name: "View log of e2e" }));
     expect((await screen.findByLabelText("Log")).textContent).toBe("test failed");

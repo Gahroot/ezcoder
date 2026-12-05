@@ -13,6 +13,10 @@ import {
   SUB_AGENT_TIMEOUT_RECOVERY_MS,
   subAgentThinkingLevel,
 } from "@prestyj/engine/internal/tools/subagent-shared.js";
+import {
+  readWorkbenchEvidence,
+  type WorkbenchEvidence,
+} from "@prestyj/engine/internal/workbench/evidence.js";
 import { writeTurnRecord } from "@prestyj/engine/internal/core/subagent-turn-record.js";
 import { ReceiptRecorder } from "@prestyj/engine/internal/core/subagent-receipt.js";
 import {
@@ -232,6 +236,8 @@ export async function runSubagentWorkerMode(): Promise<void> {
   let producedToolCall = false;
   // Engine-side record of this turn's tool calls → the turn's receipt.
   const receipt = new ReceiptRecorder();
+  let workbenchEvidence: WorkbenchEvidence[] = [];
+  const workbenchCalls = new Set<unknown>();
   // The parent's acceptance checks for the current turn, decided at its end.
   let turnChecks: AcceptanceCheck[] = [];
   // This worker's LIFETIME totals — one initialize = one agent_id = one
@@ -272,9 +278,15 @@ export async function runSubagentWorkerMode(): Promise<void> {
           producedToolCall = true;
           const start = payload as { toolCallId?: unknown; name?: unknown; args?: unknown };
           receipt.start(start.toolCallId, start.name, start.args);
+          if (start.name === "workbench") workbenchCalls.add(start.toolCallId);
         } else if (event === "tool_call_end") {
           const end = payload as { toolCallId?: unknown; result?: unknown; isError?: unknown };
           receipt.end(end.toolCallId, end.result, end.isError);
+          if (workbenchCalls.delete(end.toolCallId)) {
+            const details = (payload as { details?: { workbenchEvidence?: unknown } }).details;
+            const proof = readWorkbenchEvidence(details?.workbenchEvidence);
+            if (proof.length) workbenchEvidence = [...workbenchEvidence, ...proof].slice(-8);
+          }
         }
         if (event === "turn_end") {
           turnCount++;
@@ -328,6 +340,8 @@ export async function runSubagentWorkerMode(): Promise<void> {
     recoveringAfterTimeout = false;
     producedToolCall = false;
     receipt.reset();
+    workbenchEvidence = [];
+    workbenchCalls.clear();
     turnChecks = checks;
     abortReason = undefined;
     controller = new AbortController();
@@ -440,6 +454,7 @@ export async function runSubagentWorkerMode(): Promise<void> {
     const receiptText = receipt.render(typeof turn.output === "string" ? turn.output : "", cwd);
     const frame: Record<string, unknown> = {
       ...turn,
+      ...(workbenchEvidence.length && { workbench_evidence: workbenchEvidence }),
       receipt: checksBlock ? `${receiptText}\n${checksBlock}` : receiptText,
       ...(checkResults.length > 0 && { acceptance: summarizeCheckResults(checkResults) }),
     };
@@ -447,6 +462,7 @@ export async function runSubagentWorkerMode(): Promise<void> {
       status: (frame.status as "completed" | "interrupted" | "failed") ?? "failed",
       output: typeof frame.output === "string" ? frame.output : undefined,
       receipt: frame.receipt as string,
+      ...(workbenchEvidence.length && { workbench_evidence: workbenchEvidence }),
       error: typeof frame.error === "string" ? frame.error : undefined,
       model: typeof frame.model === "string" ? frame.model : undefined,
       turn_count: turnCount,

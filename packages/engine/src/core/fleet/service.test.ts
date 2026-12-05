@@ -11,7 +11,7 @@ import { AgentNotificationQueue } from "../agent-notifications.js";
 import { BrowserManager, type Chromium } from "../../tools/browser-session.js";
 import { resolveBrowserWsEndpoint, selectFleetBrowser } from "./browser.js";
 import { NodeRegistry } from "./registry.js";
-import { FleetService, fleetJobNotification } from "./service.js";
+import { describeFleetEvidence, FleetService, fleetJobNotification } from "./service.js";
 import { attachFleetNotifications } from "./session-hook.js";
 import { startFakeNode, type FakeNode } from "./__fixtures__/fake-node.js";
 import type { NodeInfo } from "./protocol.js";
@@ -75,9 +75,10 @@ async function addNode(name: string, over: Partial<NodeInfo> = {}): Promise<Fake
   return n;
 }
 
-function service(): FleetService {
+function service(fetchImpl?: typeof fetch): FleetService {
   return new FleetService({
     dir: fleetDir,
+    ...(fetchImpl ? { fetch: fetchImpl } : {}),
     autoStart: false,
     pollMs: 60_000,
     clientTimeoutMs: 2000,
@@ -163,14 +164,79 @@ describe("FleetService jobs", () => {
     const svc = service();
     const { job } = await svc.run(repo, "build");
     await svc.tick();
-    Object.assign(node.jobs.get(job.id)!, { state: "failed", exitCode: 2, logBytes: 30 });
+    Object.assign(node.jobs.get(job.id)!, {
+      state: "failed",
+      exitCode: 2,
+      logBytes: 30,
+      artifacts: [{ path: "out/failure.png", bytes: 3 }],
+    });
+    node.artifacts.set(job.id, new Map([["out/failure.png", "PNG"]]));
     node.logs.set(job.id, "compiling\nError: boom in a.ts\n");
     await svc.tick();
     const j = (await svc.get(job.id))!;
     expect(j.state).toBe("failed");
     expect(j.summary).toMatch(/Error: boom/);
-    expect(fleetJobNotification(j)).toMatchObject({ urgent: true, terminal: true });
+    expect(fleetJobNotification(j)).toMatchObject({
+      urgent: true,
+      terminal: true,
+      text: expect.stringContaining("Evidence saved to"),
+    });
     expect(await svc.logs(job.id)).toContain("boom");
+  });
+
+  it("persists a failed verdict before transfer and reports it once if evidence needs a retry", async () => {
+    const node = await addNode("my-pc");
+    const observer = service();
+    const notices: string[] = [];
+    const off = observer.onEvent((e) => {
+      if (e.type === "job" && e.job.state === "failed")
+        notices.push(fleetJobNotification(e.job)!.text);
+    });
+    const artifact = "out/failure.png";
+    let sawPending = false;
+    const svc = service(async (input, init) => {
+      if (String(input).endsWith(`/artifacts/${artifact}`)) {
+        const during = await observer.get(job.id);
+        expect(during).toMatchObject({ state: "failed", exitCode: 2 });
+        expect(during?.artifactsDir).toBeUndefined();
+        await observer.tick();
+        expect(notices).toEqual([]);
+        sawPending = true;
+      }
+      return fetch(input, init);
+    });
+    const { job } = await svc.run(repo, "build");
+    // A fast or reconciled job may already be terminal in the submit response.
+    node.jobs.set(job.id, {
+      id: job.id,
+      kind: "build",
+      project: job.projectKey,
+      state: "failed",
+      exitCode: 2,
+      logBytes: 0,
+      artifacts: [{ path: artifact, bytes: 3 }],
+    });
+    node.logs.set(job.id, "Error: boom in a.ts\n");
+    await svc.tick();
+    expect(sawPending).toBe(true);
+    const failed = (await svc.get(job.id))!;
+    expect(failed.state).toBe("failed");
+    expect(failed.summary).toContain("Error: boom");
+    expect(failed.artifactDownloadError).toContain("no artifact");
+    expect(failed.artifactsDir).toBeUndefined();
+    await observer.tick();
+    expect(notices).toEqual([expect.stringContaining(`ezcoder fleet artifacts ${job.id}`)]);
+
+    node.artifacts.set(job.id, new Map([[artifact, "PNG"]]));
+    const recovered = await observer.downloadArtifacts(job.id);
+    expect(fs.readFileSync(recovered.files[0]!, "utf8")).toBe("PNG");
+    const saved = (await svc.get(job.id))!;
+    expect(saved.artifactDownloadError).toBeUndefined();
+    expect(saved.state).toBe("failed");
+    expect(describeFleetEvidence(saved)).toBe(`Evidence saved to ${recovered.dir}.`);
+    await observer.tick();
+    expect(notices).toHaveLength(1);
+    off();
   });
 
   it("requeues on node loss, away from the lost node", async () => {
@@ -293,6 +359,10 @@ describe("FleetService services", () => {
     const r = await svc.serviceUp(repo, "dev");
     expect(node.serviceRequests[0]!.source?.sha).toBe(git(repo, "rev-parse", "HEAD"));
     expect(r.service.kind).toBe("devenv");
+    expect(r.messages.join(" ")).toContain("Shell only");
+    const reused = await svc.serviceUp(repo, "dev");
+    expect(reused.reused).toBe(true);
+    expect(reused.messages.join(" ")).toContain("newer local edits were not sent");
     expect((await svc.serviceExec("dev", "ls", { cwd: repo })).output).toBe("ran: ls");
     await expect(svc.serviceExec("nope", "ls")).rejects.toThrow(/no running/);
   });
@@ -304,6 +374,16 @@ describe("FleetService services", () => {
     expect(await resolveBrowserWsEndpoint({ env: {}, dir: fleetDir })).toBeUndefined();
     selectFleetBrowser(r.service.id);
     const ws = await resolveBrowserWsEndpoint({ env: {}, dir: fleetDir });
+    expect(
+      await resolveBrowserWsEndpoint({ env: {}, dir: fleetDir, selection: {} }),
+    ).toBeUndefined();
+    expect(
+      await resolveBrowserWsEndpoint({
+        env: { EZCODER_BROWSER_WS: "ws://x:1" },
+        dir: fleetDir,
+        selection: { service: r.service.id },
+      }),
+    ).toBe(ws);
     expect(ws).toBe("ws://my-pc.tailnet.test:41000");
     expect(
       await resolveBrowserWsEndpoint({ env: { EZCODER_BROWSER_WS: "ws://x:1" }, dir: fleetDir }),

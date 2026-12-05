@@ -136,6 +136,17 @@ async function until(check: () => boolean, ms = 60_000): Promise<void> {
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `t${i + 1}`);
 
 describe("GL1: Goal workers on fleet nodes", () => {
+  it("returns the node's Workbench failure separately from normal worker completion", async () => {
+    await nodes([1]);
+    await seed(["t1"]);
+    const worker = await start("t1", "workbench=failed", "pc-0");
+    const result = await worker.done;
+    // The worker fulfilled its orchestration assignment. This is not a UI pass.
+    expect(result.status).toBe("done");
+    expect(result.summary).toContain("Workbench verdict: failed at http://127.0.0.1:5173 on pc-0");
+    expect(result.summary).toContain("Confirmation was not visible");
+    expect(result.summary).toContain("node-only screenshot paths: /fixture/screenshot.png");
+  });
   it("runs 6 workers at once on one 6-slot node, and a 7th waits for a free slot", async () => {
     const [node] = await nodes([6]);
     await seed(ids(7));

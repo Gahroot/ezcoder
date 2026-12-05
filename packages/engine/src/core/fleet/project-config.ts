@@ -218,17 +218,21 @@ export function detectFleetDefaults(cwd: string): {
       exists(cwd, `playwright.config.${e}`),
     );
     if (pwConfig) {
+      const script = ["test:e2e", "e2e"].find(
+        (name) => typeof pkg.scripts?.[name] === "string" && pkg.scripts[name].trim(),
+      );
+      const command = script ? `${pm} run ${script}` : "npx playwright test";
       const declared = (deps["@playwright/test"] ?? deps.playwright ?? "").match(/\d+\.\d+\.\d+/);
       const version = declared?.[0] ?? localPlaywrightVersion();
       jobs.e2e = {
         name: "e2e",
         kind: "browser",
-        command: `${install} && npx playwright test`,
+        command: `${install} && ${command}`,
         docker: { image: playwrightImage(version) },
         artifacts: ["playwright-report/**", "test-results/**"],
         timeoutMinutes: DEFAULT_TIMEOUT.browser,
       };
-      notes.push(`e2e: playwright.config.${pwConfig} found (image v${version}).`);
+      notes.push(`e2e: playwright.config.${pwConfig} found; runs ${command} (image v${version}).`);
     }
   }
   if (!jobs.build && exists(cwd, "Cargo.toml")) {

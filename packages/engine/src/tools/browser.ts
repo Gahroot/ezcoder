@@ -88,6 +88,7 @@ export function createBrowserTool(
       if (problems.length) text += `\n\nNew problems:\n${problems.join("\n")}`;
       if (events.length) text += `\n\nEvents:\n${events.join("\n")}`;
 
+      text = `${manager.remoteEndpoint ? `Browser: Fleet (${new URL(manager.remoteEndpoint).host})` : "Browser: local to this agent"}\n${text}`;
       if (!shots.length) return text;
       const attached = shots.slice(0, MAX_BROWSER_IMAGES);
       if (shots.length > attached.length)

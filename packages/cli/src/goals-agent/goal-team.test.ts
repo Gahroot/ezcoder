@@ -39,6 +39,21 @@ describe("EZ Goals' team", () => {
     expect(byName("checker").systemPrompt).toMatch(/run the checks again until they pass/);
   });
 
+  it("lets builders and checkers start and follow the app they are testing", () => {
+    for (const name of ["builder", "checker"]) {
+      expect(byName(name).tools).toEqual(
+        expect.arrayContaining([
+          "bash",
+          "task_output",
+          "task_stop",
+          "task_send",
+          "workbench",
+          "browser",
+        ]),
+      );
+    }
+  });
+
   it("gives the workers that build, check or research real-repo code via steroids", () => {
     for (const name of ["builder", "researcher", "checker"]) {
       expect(byName(name).tools).toContain("steroids");

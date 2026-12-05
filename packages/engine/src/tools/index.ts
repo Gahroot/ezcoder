@@ -39,10 +39,11 @@ import { createChecklistTool } from "./checklist.js";
 import { createValidateTool } from "./validate.js";
 import type { AskUserHandler } from "./ask-user.js";
 import { createFleetTool } from "./fleet.js";
-import { resolveBrowserWsEndpoint } from "../core/fleet/browser.js";
+import { resolveBrowserWsEndpoint, type FleetBrowserSelection } from "../core/fleet/browser.js";
 
 import { createSkillTool } from "./skill.js";
 import { BrowserManager, createBrowserTool } from "./browser.js";
+import { createWorkbenchTool } from "./workbench.js";
 import { createGenerateImageTool, type GenerateImageAuth } from "./generate-image.js";
 import { createEnterPlanTool } from "./enter-plan.js";
 import { createExitPlanTool } from "./exit-plan.js";
@@ -271,9 +272,12 @@ export async function createTools(
     (opts?.editImpact ?? true) && ops === localOperations ? new TestImpactIndex(cwd) : undefined;
   const debugManager = ops === localOperations ? new DebugManager() : undefined;
   // The browser runs on this machine, so it can only test pages this machine can reach.
+  const browserSelection: FleetBrowserSelection = {};
   const browserManager =
     ops === localOperations
-      ? new BrowserManager({ wsEndpoint: () => resolveBrowserWsEndpoint() })
+      ? new BrowserManager({
+          wsEndpoint: () => resolveBrowserWsEndpoint({ selection: browserSelection }),
+        })
       : undefined;
   const getDiagnostics =
     lspDiagnostics || testImpact
@@ -350,7 +354,10 @@ export async function createTools(
     ...(ops === localOperations
       ? [
           createValidateTool(cwd),
-          createFleetTool(cwd, undefined, opts?.askUser ? { ask: opts.askUser } : {}),
+          createFleetTool(cwd, undefined, {
+            browserSelection,
+            ...(opts?.askUser ? { ask: opts.askUser } : {}),
+          }),
         ]
       : []),
     ...(browserManager ? [createBrowserTool(cwd, browserManager)] : []),
@@ -360,6 +367,8 @@ export async function createTools(
       ? [createDebugTool(cwd, debugManager, ops, planModeRef, opts?.getSandboxPolicy)]
       : []),
   ];
+
+  if (browserManager) tools.push(createWorkbenchTool(cwd, planModeRef));
 
   // Local corpus of real repos; only when the CLI is actually on this machine.
   const steroidsBin = opts?.steroidsBin === undefined ? findSteroidsBinary() : opts.steroidsBin;

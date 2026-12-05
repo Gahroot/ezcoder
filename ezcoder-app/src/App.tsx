@@ -52,6 +52,7 @@ import {
   focusWindowByOffset,
   arrangeAllWindows,
   restoreTarget,
+  reportWindowSession,
   acceptPlan as acceptPlanIPC,
   subscribe,
   isSecondaryWindow,
@@ -823,6 +824,31 @@ function App(): React.ReactElement {
   // the transcript's covers a new chat before the next state refresh.
   const chatHeaderTitle =
     workspaceMode === "chat" ? chatTitle(state?.sessionTitle ?? firstUserPrompt(items)) : null;
+
+  // The native quit guard also covers Classic. Report its current run without
+  // pulling in Studio's session UI or loading the other layout's stylesheet.
+  const classicWorking = running || nolanRunning || autopilotReviewing;
+  const classicSessionOpen = hydrated && restoreChecked && !needsProject;
+  const classicSessionTitle =
+    state?.goal?.name ?? windowCustomTitle ?? state?.sessionTitle ?? firstUserPrompt(items) ?? null;
+  const classicSessionMode = state?.goal ? "goal" : workspaceMode;
+  useEffect(() => {
+    void reportWindowSession({
+      mode: classicSessionMode,
+      cwd: classicSessionOpen ? (state?.cwd ?? null) : null,
+      sessionPath: classicSessionOpen ? (state?.sessionPath ?? null) : null,
+      title: classicSessionOpen ? classicSessionTitle : null,
+      status: classicWorking ? "run" : "idle",
+      open: classicSessionOpen,
+    });
+  }, [
+    classicSessionMode,
+    classicSessionOpen,
+    classicSessionTitle,
+    classicWorking,
+    state?.cwd,
+    state?.sessionPath,
+  ]);
 
   // Keep the native window title aligned with the visible title-bar context.
   useEffect(() => {

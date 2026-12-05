@@ -1445,7 +1445,16 @@ export function useAgentEvents(deps: AgentEventsDeps): AgentEvents {
           setContextTokens(0);
           // A fresh session has no history, so nothing to re-read: drop the
           // previous chat's cold-cache notice instead of carrying it over.
-          setState((s) => (s ? { ...s, cacheExpiry: null } : s));
+          setState((s) =>
+            s
+              ? {
+                  ...s,
+                  cacheExpiry: null,
+                  sessionTitle: typeof d.sessionTitle === "string" ? d.sessionTitle : undefined,
+                  sessionPath: typeof d.sessionPath === "string" ? d.sessionPath : null,
+                }
+              : s,
+          );
           setPlanReview(null);
           planReviewContentRef.current = null;
           {
@@ -1516,6 +1525,7 @@ export function useAgentEvents(deps: AgentEventsDeps): AgentEvents {
                     d.gitHubCI !== undefined ? (d.gitHubCI as AgentState["gitHubCI"]) : s.gitHubCI,
                   projectHealth: d.projectHealth !== undefined ? d.projectHealth : s.projectHealth,
                   additionalRoots: (d.additionalRoots as string[] | undefined) ?? s.additionalRoots,
+                  sessionPath: (d.sessionPath as string | undefined) ?? s.sessionPath,
                 }
               : s,
           );

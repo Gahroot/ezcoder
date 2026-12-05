@@ -26,6 +26,8 @@ import {
   describeFleetService,
   describeNode,
   FleetService,
+  FLEET_EVIDENCE_WAIT_MS,
+  hasPendingFleetEvidence,
   short,
 } from "@prestyj/engine/internal/core/fleet/service.js";
 import { formatExpected } from "@prestyj/engine/internal/core/fleet/profiles.js";
@@ -277,16 +279,30 @@ export async function runFleet(
       for (const m of r.messages) out(`  ${m}`);
       if (wait) {
         svc.start({ keepAlive: true });
-        for (;;) {
-          const j = await svc.get(r.job.id);
-          if (!j || isFleetTerminal(j.state)) {
-            if (j) out(describeFleetJob(j));
-            if (j?.state !== "passed") process.exitCode = 1;
-            break;
+        try {
+          let evidenceDeadline: number | undefined;
+          for (;;) {
+            const j = await svc.get(r.job.id);
+            if (!j || isFleetTerminal(j.state)) {
+              // Keep the job verdict independent of the evidence transfer.
+              // If the leader is interrupted, the final line gives a manual retrieval command.
+              if (j && hasPendingFleetEvidence(j)) {
+                evidenceDeadline ??= performance.now() + FLEET_EVIDENCE_WAIT_MS;
+                const remaining = evidenceDeadline - performance.now();
+                if (remaining > 0) {
+                  await new Promise((resolve) => setTimeout(resolve, Math.min(500, remaining)));
+                  continue;
+                }
+              }
+              out(j ? describeFleetJob(j) : `No record found for Fleet job ${r.job.id}.`);
+              if (j?.state !== "passed") process.exitCode = 1;
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 5000));
           }
-          await new Promise((res) => setTimeout(res, 5000));
+        } finally {
+          svc.stop();
         }
-        svc.stop();
       } else if (await ensureFleetDaemon(svc)) {
         out("  (background daemon started)");
       }
@@ -377,6 +393,7 @@ export async function runFleet(
         });
         out(`${r.reused ? "Already running" : "Started"}: ${describeFleetService(r.service)}`);
         for (const m of r.messages) out(`  ${m}`);
+        await ensureFleetDaemon(svc);
       } else if (sub === "exec") {
         if (!args.length) throw new Error("usage: ezcoder fleet dev exec <command…>");
         const r = await svc.serviceExec("dev", args.join(" "), { cwd });

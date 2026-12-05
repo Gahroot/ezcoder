@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { z } from "zod";
 import type { AgentTool } from "@prestyj/agent";
 import type { AskUserRequest, AskUserResult } from "../core/ask-user.js";
-import { selectFleetBrowser } from "../core/fleet/browser.js";
+import { selectFleetBrowser, type FleetBrowserSelection } from "../core/fleet/browser.js";
 import { stripUrlCredentials } from "../core/fleet/git.js";
 import type { JobKind } from "../core/fleet/protocol.js";
 import {
@@ -105,6 +105,7 @@ const FleetParams = z.object({
 });
 
 export interface FleetToolOptions {
+  browserSelection?: FleetBrowserSelection;
   /** Puts a question to the user (apply_config confirmation). Without it, `approved: true` is required. */
   ask?: (request: AskUserRequest) => Promise<AskUserResult>;
   /** `git remote get-url origin` (tests). */
@@ -321,18 +322,25 @@ export function createFleetTool(
               ...(args.node ? { node: args.node } : {}),
               ...(args.uncommitted !== undefined ? { includeUncommitted: args.uncommitted } : {}),
             });
-            if (args.use && r.service.kind === "browser") selectFleetBrowser(r.service.id);
+            if (args.use && r.service.kind === "browser") {
+              if (toolOpts.browserSelection) toolOpts.browserSelection.service = r.service.id;
+              else selectFleetBrowser(r.service.id);
+            }
             return [
               `${r.reused ? "Already running" : "Started"}: ${describeFleetService(r.service)}`,
               ...r.messages,
               ...(args.use && r.service.kind === "browser"
-                ? ["The browser tool now uses this remote browser."]
+                ? [
+                    "Selected for the next browser call. It will connect once the Fleet browser is running; verify the backend in that call’s result.",
+                  ]
                 : []),
             ].join("\n");
           }
           case "service_down": {
             if (!args.name) return "Error: service_down needs name or id.";
             const s = await svc.serviceDown(args.name, cwd);
+            if (toolOpts.browserSelection?.service === s.id)
+              toolOpts.browserSelection.service = undefined;
             return `Stopped ${s.id} on ${s.node}.`;
           }
           case "services": {

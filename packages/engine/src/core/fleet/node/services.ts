@@ -59,6 +59,8 @@ export interface ServiceManagerOptions {
   /** Pick a free host port on the bind address. */
   freePort?: (host: string) => Promise<number>;
   idleCheckMs?: number;
+  /** Test the HTTP endpoint published on this node; not an app health check. */
+  respondHttp?: (url: string) => Promise<boolean>;
 }
 
 export function freePort(host: string): Promise<number> {
@@ -172,6 +174,19 @@ export function persistVolumeName(persist: string): string {
   return `ezf-vol-${persist.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-")}`;
 }
 
+async function respondHttp(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, {
+      method: "HEAD",
+      redirect: "manual",
+      signal: AbortSignal.timeout(900),
+    });
+    return response.status < 500;
+  } catch {
+    return false;
+  }
+}
+
 export class ServiceManager {
   private readonly cfg: NodeConfig;
   private readonly state: StateStore;
@@ -262,9 +277,31 @@ export class ServiceManager {
     if (changed || save) this.state.save();
   }
 
+  private async describe(rec: ServiceRecord): Promise<ServiceStatus> {
+    const status = { ...rec.status };
+    if (status.kind !== "devenv" || status.state !== "running") return status;
+    const ports = rec.ports.filter((p) => p.protocol === "http" || p.protocol === undefined);
+    if (!ports.length) {
+      status.summary = "Container running; no HTTP endpoint published.";
+      return status;
+    }
+    const bind = this.cfg.bind;
+    const host = !bind || bind === "0.0.0.0" ? "127.0.0.1" : bind === "::" ? "::1" : bind;
+    const probe = this.opts.respondHttp ?? respondHttp;
+    status.summary = (
+      await Promise.all(
+        ports.map(
+          async (p) =>
+            `${p.name}: ${(await probe(endpointUrl(host, p.hostPort))) ? "HTTP responding" : "not serving HTTP yet (check the service log)"}`,
+        ),
+      )
+    ).join("; ");
+    return status;
+  }
+
   async list(): Promise<ServiceStatus[]> {
     await this.refresh();
-    return this.records().map((r) => ({ ...r.status }));
+    return Promise.all(this.records().map((r) => this.describe(r)));
   }
 
   snapshot(): ServiceStatus[] {
@@ -275,7 +312,7 @@ export class ServiceManager {
     if (!this.find(id)) return undefined;
     await this.refresh();
     const rec = this.find(id);
-    return rec && { ...rec.status };
+    return rec && this.describe(rec);
   }
 
   validate(req: ServiceRequest): string | undefined {

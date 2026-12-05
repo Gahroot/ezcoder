@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { readWorkbenchEvidence, type WorkbenchEvidence } from "../workbench/evidence.js";
 import { log } from "@prestyj/core";
 
 /**
@@ -23,6 +24,7 @@ export interface SubagentTurnRecord {
   output?: string;
   /** Engine-built receipt of the turn's tool calls (see subagent-receipt.ts). */
   receipt?: string;
+  workbench_evidence?: WorkbenchEvidence[];
   error?: string;
   model?: string;
   turn_count: number;
@@ -40,6 +42,10 @@ function isTurnRecord(value: unknown): value is SubagentTurnRecord {
   if (!value || typeof value !== "object") return false;
   const record = value as Partial<SubagentTurnRecord>;
   return (
+    (record.workbench_evidence === undefined ||
+      (Array.isArray(record.workbench_evidence) &&
+        readWorkbenchEvidence(record.workbench_evidence).length ===
+          record.workbench_evidence.length)) &&
     (record.status === "completed" ||
       record.status === "interrupted" ||
       record.status === "failed") &&

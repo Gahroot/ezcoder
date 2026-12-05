@@ -2973,6 +2973,381 @@ describe("agentLoop truncation handling", () => {
     expect(messages[0]).toEqual({ role: "system", content: "sys" });
   });
 
+  describe("GPT stops with work still to do", () => {
+    const unfinished = "I fixed the parser.\n\n**Still to do:**\n- Run the regression tests.";
+    const verification = "I haven’t run the regression tests yet.";
+    const initial: Message = {
+      role: "user",
+      content: "Fix the parser, then run and verify the tests.",
+    };
+    const usg = { inputTokens: 1, outputTokens: 1 };
+
+    function fixture() {
+      const check = vi.fn().mockResolvedValue("ok");
+      const tools: AgentTool[] = [
+        { name: "check", description: "Check code", parameters: emptyParams, execute: check },
+      ];
+      return { check, tools, provider: "openai" as const, model: "gpt-6.2-sol" };
+    }
+
+    function step(id: string) {
+      return mockToolCallResult("check", usg, id) as unknown as ReturnType<typeof stream>;
+    }
+
+    function answer(text: string, phase?: "final_answer" | "commentary") {
+      const mock = mockOkResult(text);
+      return {
+        ...mock,
+        response: mock.response.then((r) => ({
+          ...r,
+          message: { ...r.message, content: [{ type: "text", text, ...(phase ? { phase } : {}) }] },
+        })),
+      } as unknown as ReturnType<typeof stream>;
+    }
+
+    function nudges(messages: Message[]) {
+      return messages.filter((m) => m.provenance?.kind === "continuation");
+    }
+
+    it.each([
+      [unfinished, "final_answer"],
+      ["I fixed the parser.\n\nNext up\nRun the regression tests."],
+      ["The parser fix is in place.\n\nVerification: not run.", "final_answer"],
+    ] as const)("finishes the requested check after %s", async (earlyStop, phase?) => {
+      let parse = (input: string) => input;
+      const edit = vi.fn(() => {
+        parse = (input) => input.trim();
+        return "Parser updated";
+      });
+      const verify = vi.fn(() => (parse(" token ") === "token" ? "Regression passed" : "Failed"));
+      const tools: AgentTool[] = [
+        { name: "edit_parser", description: "Edit parser", parameters: emptyParams, execute: edit },
+        { name: "run_tests", description: "Run tests", parameters: emptyParams, execute: verify },
+      ];
+      const call = (name: string, id: string) => {
+        const mock = mockToolCallResult(name, usg, id);
+        return {
+          ...mock,
+          [Symbol.asyncIterator]: async function* () {
+            yield { type: "toolcall_delta", id, name, argsJson: "{}" };
+          },
+        } as unknown as ReturnType<typeof stream>;
+      };
+      mockStream
+        .mockReturnValueOnce(call("edit_parser", "edit"))
+        .mockImplementationOnce(({ messages }) => {
+          expect(messages.at(-1)).toMatchObject({
+            role: "tool",
+            content: [{ toolCallId: "edit", content: "Parser updated" }],
+          });
+          return answer(earlyStop, phase);
+        })
+        .mockImplementationOnce(({ messages }) => {
+          expect(messages.at(-1)).toMatchObject({
+            role: "user",
+            content: expect.stringContaining("already authorized"),
+          });
+          return call("run_tests", "verify");
+        })
+        .mockImplementationOnce(({ messages }) => {
+          expect(messages.at(-1)).toMatchObject({
+            role: "tool",
+            content: [{ toolCallId: "verify", content: "Regression passed" }],
+          });
+          return answer("The parser is fixed and the regression tests passed.", "final_answer");
+        });
+      const messages: Message[] = [initial];
+      const { events, result } = await collectLoop(messages, { ...fixture(), tools });
+      expect(result.totalTurns).toBe(4);
+      expect(edit).toHaveBeenCalledOnce();
+      expect(verify).toHaveBeenCalledOnce();
+      expect(nudges(messages)).toMatchObject([
+        { provenance: { source: "runtime", visibility: "hidden" } },
+      ]);
+      expect(events.some((event) => event.type === "follow_up_message")).toBe(false);
+      expect(events.map((event) => event.type).filter((type) => type === "agent_done")).toEqual([
+        "agent_done",
+      ]);
+    });
+
+    it("runs the host pre-stop follow-up before considering a nudge", async () => {
+      const gate: Message = {
+        role: "user",
+        content: "Read the verification report before finishing.",
+        provenance: { source: "runtime", kind: "completion_gate", visibility: "hidden" },
+      };
+      mockStream
+        .mockReturnValueOnce(step("edit"))
+        .mockReturnValueOnce(answer(unfinished))
+        .mockImplementationOnce(({ messages }) => {
+          expect(messages.at(-1)).toEqual(gate);
+          return step("read-report");
+        })
+        .mockReturnValueOnce(answer("The verification report confirms the tests passed."));
+      const messages: Message[] = [initial];
+      const { events, result } = await collectLoop(messages, {
+        ...fixture(),
+        getFollowUpMessages: vi.fn().mockReturnValueOnce([gate]).mockReturnValue(null),
+      });
+      expect(result.totalTurns).toBe(4);
+      expect(events).toContainEqual({ type: "follow_up_message", content: gate.content });
+      expect(nudges(messages)).toHaveLength(0);
+    });
+
+    it.each(["during reply", "during pre-stop hook"])(
+      "honors steering arriving %s",
+      async (when) => {
+        const steering: Message = {
+          role: "user",
+          content: "Add the fallback parser case instead.",
+          provenance: { source: "human", kind: "steering", visibility: "transcript" },
+        };
+        const queue: Message[] = [];
+        const getFollowUpMessages = vi.fn(async () => null as Message[] | null);
+        if (when === "during pre-stop hook") {
+          getFollowUpMessages.mockImplementationOnce(async () => {
+            await Promise.resolve();
+            queue.push(steering);
+            return null;
+          });
+        }
+        mockStream
+          .mockReturnValueOnce(step("edit"))
+          .mockImplementationOnce(() => {
+            if (when === "during reply") queue.push(steering);
+            return answer(unfinished);
+          })
+          .mockImplementationOnce(({ messages }) => {
+            expect(messages.at(-1)).toEqual(steering);
+            // This new request cannot borrow eligibility from the earlier edit.
+            return answer("Next up: add the fallback parser case.");
+          });
+        const messages: Message[] = [initial];
+        const { result, events } = await collectLoop(messages, {
+          ...fixture(),
+          getSteeringMessages: () => queue.splice(0),
+          getFollowUpMessages,
+        });
+        expect(result.totalTurns).toBe(3);
+        expect(events).toContainEqual({ type: "steering_message", content: steering.content });
+        expect(getFollowUpMessages).toHaveBeenCalledTimes(when === "during reply" ? 1 : 2);
+        expect(nudges(messages)).toHaveLength(0);
+      },
+    );
+
+    it("does not consume queues, extend, or leave a nudge on the last turn", async () => {
+      mockStream.mockReturnValueOnce(step("edit")).mockReturnValueOnce(answer(unfinished));
+      const steering: Message = { role: "user", content: "New instruction" };
+      const getSteeringMessages = vi.fn(() =>
+        mockStream.mock.calls.length >= 2 ? [steering] : null,
+      );
+      const getFollowUpMessages = vi.fn(() => [steering]);
+      const onTurnBudgetExhausted = vi.fn(() => true);
+      const messages: Message[] = [initial];
+      const { result, events } = await collectLoop(messages, {
+        ...fixture(),
+        maxTurns: 2,
+        getSteeringMessages,
+        getFollowUpMessages,
+        onTurnBudgetExhausted,
+      });
+      expect(result.totalTurns).toBe(2);
+      expect(events).toContainEqual({ type: "max_turns", maxTurns: 2, totalTurns: 2 });
+      expect(getSteeringMessages).toHaveBeenCalledTimes(2); // initial + after edit
+      expect(getFollowUpMessages).not.toHaveBeenCalled();
+      expect(onTurnBudgetExhausted).not.toHaveBeenCalled();
+      expect(messages).not.toContain(steering);
+      expect(nudges(messages)).toHaveLength(0);
+    });
+
+    it("does not nudge when stopped during a pre-stop hook", async () => {
+      mockStream.mockReturnValueOnce(step("edit")).mockReturnValueOnce(answer(unfinished));
+      const controller = new AbortController();
+      const messages: Message[] = [initial];
+      const { result } = await collectLoop(messages, {
+        ...fixture(),
+        signal: controller.signal,
+        getFollowUpMessages: async () => {
+          await Promise.resolve();
+          controller.abort();
+          return null;
+        },
+      });
+      expect(result.totalTurns).toBe(2);
+      expect(mockStream).toHaveBeenCalledTimes(2);
+      expect(nudges(messages)).toHaveLength(0);
+    });
+
+    it("does not dispatch a continuation after Stop during context transformation", async () => {
+      mockStream.mockReturnValueOnce(step("edit")).mockReturnValueOnce(answer(unfinished));
+      const controller = new AbortController();
+      await collectLoop([initial], {
+        ...fixture(),
+        signal: controller.signal,
+        transformContext: async (messages) => {
+          await Promise.resolve();
+          if (nudges(messages).length) controller.abort();
+          return messages;
+        },
+      });
+      expect(controller.signal.aborted).toBe(true);
+      expect(mockStream).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not start a tool from a nudge if stopped before its execution", async () => {
+      mockStream
+        .mockReturnValueOnce(step("edit"))
+        .mockReturnValueOnce(answer(unfinished))
+        .mockReturnValueOnce(step("verify"));
+      const controller = new AbortController();
+      const opts = fixture();
+      for await (const event of agentLoop([initial], { ...opts, signal: controller.signal })) {
+        if (event.type === "turn_end" && event.turn === 3) controller.abort();
+      }
+      expect(controller.signal.aborted).toBe(true);
+      expect(mockStream).toHaveBeenCalledTimes(3);
+      expect(opts.check).toHaveBeenCalledOnce(); // Only the original tool ran.
+    });
+
+    it("leaves a deferred ask_user card alone even after an earlier edit", async () => {
+      const ask = vi.fn(
+        () => "No answer yet — the user has not responded. The question stays open.",
+      );
+      const opts = fixture();
+      mockStream
+        .mockReturnValueOnce(step("edit"))
+        .mockReturnValueOnce(
+          mockToolCallResult("ask_user", usg, "decision") as unknown as ReturnType<typeof stream>,
+        )
+        .mockReturnValueOnce(answer(unfinished));
+      const messages: Message[] = [initial];
+      const { result } = await collectLoop(messages, {
+        ...opts,
+        tools: [
+          ...opts.tools,
+          { name: "ask_user", description: "Ask", parameters: emptyParams, execute: ask },
+        ],
+      });
+      expect(result.totalTurns).toBe(3);
+      expect(ask).toHaveBeenCalledOnce();
+      expect(nudges(messages)).toHaveLength(0);
+    });
+
+    it("does not follow a commentary stop asking for a decision", async () => {
+      mockStream
+        .mockReturnValueOnce(step("edit"))
+        .mockReturnValueOnce(
+          answer(`${unfinished}\nShould I change the public API?`, "commentary"),
+        );
+      const messages: Message[] = [initial];
+      expect((await collectLoop(messages, fixture())).result.totalTurns).toBe(2);
+      expect(nudges(messages)).toHaveLength(0);
+    });
+
+    it("does not count a rejected tool call as fresh work", async () => {
+      mockStream
+        .mockReturnValueOnce(
+          mockToolCallResult("missing_tool", usg) as unknown as ReturnType<typeof stream>,
+        )
+        .mockReturnValueOnce(answer(unfinished));
+      const messages: Message[] = [initial];
+      expect((await collectLoop(messages, fixture())).result.totalTurns).toBe(2);
+      expect(nudges(messages)).toHaveLength(0);
+    });
+
+    it("keeps the original request in scope across context compaction", async () => {
+      mockStream
+        .mockReturnValueOnce(step("edit"))
+        .mockReturnValueOnce(answer(unfinished))
+        .mockReturnValueOnce(answer("Regression tests passed."));
+      const messages: Message[] = [initial];
+      const { result } = await collectLoop(messages, {
+        ...fixture(),
+        transformContext: (current) => (current.length === 3 ? current.slice(1) : current),
+      });
+      expect(messages).not.toContain(initial);
+      expect(nudges(messages)).toHaveLength(1);
+      expect(result.totalTurns).toBe(3);
+    });
+
+    it("does not keep asking a model that repeats its status without new tool work", async () => {
+      mockStream.mockReturnValueOnce(step("edit")).mockReturnValue(answer(verification));
+      const messages: Message[] = [initial];
+      expect((await collectLoop(messages, fixture())).result.totalTurns).toBe(3);
+      expect(nudges(messages)).toHaveLength(1);
+    });
+
+    it("caps recovery at two even if the model keeps doing more tool work", async () => {
+      mockStream
+        .mockReturnValueOnce(step("one"))
+        .mockReturnValueOnce(answer(verification))
+        .mockReturnValueOnce(step("two"))
+        .mockReturnValueOnce(answer(verification))
+        .mockReturnValueOnce(step("three"))
+        .mockReturnValueOnce(answer(verification));
+      const messages: Message[] = [initial];
+      expect((await collectLoop(messages, fixture())).result.totalTurns).toBe(6);
+      expect(nudges(messages)).toHaveLength(2);
+    });
+
+    it.each([
+      {
+        provider: "anthropic" as const,
+        model: "claude-opus-5-5",
+        request: initial,
+        reply: unfinished,
+        maxTurns: 8,
+      },
+      {
+        provider: "openai" as const,
+        model: "gpt-6.2-sol",
+        request: { role: "user" as const, content: "Review only; do not run anything." },
+        reply: verification,
+        maxTurns: 8,
+      },
+      {
+        provider: "openai" as const,
+        model: "gpt-6.2-sol",
+        request: initial,
+        reply: "I'm blocked on your credentials. I still need to run the tests.",
+        maxTurns: 8,
+      },
+      {
+        provider: "openai" as const,
+        model: "gpt-6.2-sol",
+        request: initial,
+        reply:
+          "Tests passed. If you want, I can add a benchmark.\n\nNext steps: add the benchmark.",
+        maxTurns: 8,
+      },
+      {
+        provider: "openai" as const,
+        model: "gpt-6.2-sol",
+        request: initial,
+        reply: unfinished,
+        maxTurns: 2,
+      },
+    ])(
+      "leaves normal stops, blockers, and the turn budget alone ($reply)",
+      async ({ provider, model, request, reply, maxTurns }) => {
+        mockStream.mockReturnValueOnce(step("read")).mockReturnValueOnce(answer(reply));
+        const messages: Message[] = [request];
+        expect(
+          (await collectLoop(messages, { ...fixture(), provider, model, maxTurns })).result
+            .totalTurns,
+        ).toBe(2);
+        expect(nudges(messages)).toHaveLength(0);
+      },
+    );
+
+    it("does not turn a first-reply suggestion into tool work", async () => {
+      mockStream.mockReturnValueOnce(answer(unfinished));
+      const messages: Message[] = [initial];
+      expect((await collectLoop(messages, fixture())).result.totalTurns).toBe(1);
+      expect(nudges(messages)).toHaveLength(0);
+    });
+  });
+
   it("stops after two commentary continuations in a row", async () => {
     mockStream.mockImplementation(
       () =>
