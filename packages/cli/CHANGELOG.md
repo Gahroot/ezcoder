@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 5.45.0
+
+### Minor Changes
+
+- Add Workbench UI-journey testing tool, fix GPT deferred-work continuation, and improve Fleet remote agent readiness
+
+### Patch Changes
+
+- @prestyj/ai@5.45.0
+- @prestyj/agent@5.45.0
+- @prestyj/core@5.45.0
+- @prestyj/engine@5.45.0
+- @prestyj/protocol@5.45.0
+
 ## 5.44.1
 
 ### Patch Changes

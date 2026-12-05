@@ -1,5 +1,14 @@
 # @prestyj/engine
 
+## 5.45.0
+
+### Patch Changes
+
+- @prestyj/ai@5.45.0
+- @prestyj/agent@5.45.0
+- @prestyj/core@5.45.0
+- @prestyj/protocol@5.45.0
+
 ## 5.44.1
 
 ### Patch Changes
