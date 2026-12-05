@@ -17,6 +17,16 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.128.0",
+    date: "2026-12-05",
+    items: [
+      "Your Fleet agents can now test apps the way a real user would. The new `Workbench` tool drives actual Chromium interactions — clicking buttons, filling forms, verifying visible outcomes — and only counts as a genuine user journey when the proof checks out.",
+      "GPT models no longer bail early when there's work left to do. They keep going through edits, checks, and verification instead of handing you a to-do list.",
+      "Fleet remote agents got smarter: they see whether your app is actually serving HTTP (not just running), use your project's real E2E startup script, and bring back screenshots as evidence — even when a check fails.",
+      "`Studio` picked up Ken's latest polish: smoother session switching, a hold-to-quit guard so you don't lose work, and a close confirmation when things are still running.",
+    ],
+  },
+  {
     version: "0.127.1",
     date: "2026-12-04",
     items: [
