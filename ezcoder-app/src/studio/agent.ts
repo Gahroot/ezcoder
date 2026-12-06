@@ -4,7 +4,8 @@
 //   - invoke("agent_state" | "agent_prompt" | "agent_cancel")
 //   - listen("agent-event")  ← forwarded SSE frames
 import type { StopSource } from "./run-stopped";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { AntigravityEvent, AntigravityRequest, AntigravityResponse } from "@prestyj/protocol";
 import type { ChatErrorData } from "./chat-error";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { error as logError, info as logInfo } from "@tauri-apps/plugin-log";
@@ -2907,6 +2908,16 @@ function ensureTauriListener(): void {
   void appWindow.listen<SidecarEvent>("agent-event", (e) => {
     for (const fn of localSubscribers) fn(e.payload);
   });
+}
+
+export function requestAntigravity(
+  request: AntigravityRequest,
+  listener?: (event: AntigravityEvent) => void,
+): Promise<AntigravityResponse> {
+  if (request.action !== "connect") return invoke("agent_antigravity", { request });
+  const channel = new Channel<AntigravityEvent>();
+  channel.onmessage = (event) => listener?.(event);
+  return invoke("agent_antigravity_connect", { request, channel });
 }
 
 /**

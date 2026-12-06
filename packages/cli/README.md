@@ -31,6 +31,14 @@ OAuth for Anthropic, OpenAI, and Gemini; OAuth or an API key for xAI and Moonsho
 
 ---
 
+## Google Antigravity (Gemini subscription)
+
+Install the official [Antigravity CLI](https://antigravity.google/docs/cli) first. In the Classic or Studio desktop home screen, choose **Google Antigravity**, pick a project folder, then connect. If the desktop app cannot find `agy` on its PATH, choose the executable directly. When prompted, sign in with a personal Google account. The model and thinking menus show only the options Antigravity offers to that account.
+
+In a terminal, run `ezcoder antigravity` from your project folder to launch the official interactive `agy` CLI on PATH.
+
+Google runs the agent and applies its permissions. Review permission requests before allowing them. These are separate sessions, not a model provider for regular EZ Coder sessions, Goals, or Motion. No EZ Coder API key or API-billing fallback is used.
+
 ## Workbench
 
 Run `ezcoder-workbench discover` to find supported local dev apps and named UI actions. Drive a real browser with `ezcoder-workbench batch`; direct fixture and API changes are labeled separately from user-journey evidence. See the [Workbench guide](WORKBENCH.md).

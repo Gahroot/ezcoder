@@ -7,6 +7,7 @@
 #   logs-docker.sh <container-name-or-id> [--lines N] [--since <duration>] [--grep <pattern>] [--follow --timeout S]
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$SCRIPT_DIR/_lib.sh"
 
 eyes_require docker
@@ -16,7 +17,7 @@ CONTAINER="${1:-}"
 shift
 
 LINES=200
-SINCE=""
+SINCE=()
 PATTERN=""
 FOLLOW=0
 FTIMEOUT=5
@@ -24,7 +25,7 @@ FTIMEOUT=5
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --lines) LINES="$2"; shift 2;;
-    --since) SINCE="--since $2"; shift 2;;
+    --since) SINCE=(--since "$2"); shift 2;;
     --grep) PATTERN="$2"; shift 2;;
     --follow) FOLLOW=1; shift;;
     --timeout) FTIMEOUT="$2"; shift 2;;
@@ -38,14 +39,14 @@ docker ps --format '{{.Names}}' | grep -Fxq "$CONTAINER" \
 
 if [ "$FOLLOW" -eq 1 ]; then
   if [ -n "$PATTERN" ]; then
-    eyes_timeout "$FTIMEOUT" docker logs --tail "$LINES" -f $SINCE "$CONTAINER" 2>&1 | grep --line-buffered -E "$PATTERN" | eyes_redact
+    eyes_timeout "$FTIMEOUT" docker logs --tail "$LINES" -f ${SINCE[@]+"${SINCE[@]}"} "$CONTAINER" 2>&1 | grep --line-buffered -E "$PATTERN" | eyes_redact
   else
-    eyes_timeout "$FTIMEOUT" docker logs --tail "$LINES" -f $SINCE "$CONTAINER" 2>&1 | eyes_redact
+    eyes_timeout "$FTIMEOUT" docker logs --tail "$LINES" -f ${SINCE[@]+"${SINCE[@]}"} "$CONTAINER" 2>&1 | eyes_redact
   fi
 else
   if [ -n "$PATTERN" ]; then
-    docker logs --tail "$LINES" $SINCE "$CONTAINER" 2>&1 | grep -E "$PATTERN" | eyes_redact || true
+    docker logs --tail "$LINES" ${SINCE[@]+"${SINCE[@]}"} "$CONTAINER" 2>&1 | grep -E "$PATTERN" | eyes_redact || true
   else
-    docker logs --tail "$LINES" $SINCE "$CONTAINER" 2>&1 | eyes_redact
+    docker logs --tail "$LINES" ${SINCE[@]+"${SINCE[@]}"} "$CONTAINER" 2>&1 | eyes_redact
   fi
 fi

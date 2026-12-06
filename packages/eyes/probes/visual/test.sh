@@ -6,6 +6,7 @@
 # less coverage.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$HERE/../../shared/_lib.sh"
 
 NAME="${1:-visual}"

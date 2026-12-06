@@ -10,6 +10,7 @@
 # Prints the (redacted) tail to stdout.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$SCRIPT_DIR/_lib.sh"
 
 FILE=""

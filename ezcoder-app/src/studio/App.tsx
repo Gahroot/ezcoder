@@ -55,6 +55,7 @@ import {
   restoreTarget,
   acceptPlan as acceptPlanIPC,
   subscribe,
+  requestAntigravity,
   windowLabel,
   setWindowTitle,
   workspaceProductName,
@@ -153,6 +154,7 @@ const GoalSetup = lazy(() =>
 );
 import { CHAT_PHRASES, MOTION_PHRASES } from "./AsciiHero";
 import { HomeView, type HomeCard } from "./HomeView";
+import { Modal } from "./Modal";
 import { HomeLead } from "./HomeLead";
 import { paradeOf } from "./CritterParade";
 import { planOutcomes } from "./plan-outcome";
@@ -338,7 +340,12 @@ interface LastModeSession {
 /** The last few sessions this window showed, painted at once when switched back to. */
 const transcriptCache = createTranscriptCache<Item>(5);
 
+const AntigravitySession = lazy(() =>
+  import("../AntigravitySession").then((module) => ({ default: module.AntigravitySession })),
+);
+
 function App(): React.ReactElement {
+  const [showAntigravity, setShowAntigravity] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const liveRegionRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -3625,7 +3632,12 @@ function App(): React.ReactElement {
 
   // A fresh window's Home, and Code's start page over an open chat or goal.
   const codeHome = (
-    <HomeView walkers={homeWalkers} cards={startCards} lead={<HomeLead appUpdate={appUpdate} />}>
+    <HomeView
+      walkers={homeWalkers}
+      cards={startCards}
+      lead={<HomeLead appUpdate={appUpdate} />}
+      onAntigravity={needsProject ? () => setShowAntigravity(true) : undefined}
+    >
       <button type="button" className="start-deck" onClick={openProjectFolder}>
         <span className="ph">Open a project to start a session</span>
         <span className="send" aria-hidden="true">
@@ -3695,6 +3707,15 @@ function App(): React.ReactElement {
           {showTraySettings && <SettingsModal onClose={closeTraySettings} />}
           {sessionDialogEl}
           {newProjectEl}
+          {showAntigravity && (
+            <Suspense fallback={null}>
+              <AntigravitySession
+                Modal={Modal}
+                request={requestAntigravity}
+                onClose={() => setShowAntigravity(false)}
+              />
+            </Suspense>
+          )}
           <Toaster />
         </div>
       </>

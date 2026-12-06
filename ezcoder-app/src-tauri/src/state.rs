@@ -79,6 +79,24 @@ pub(crate) struct Windows {
     pub(crate) next_generation: AtomicU64,
 }
 
+pub(crate) struct AntigravityConnection {
+    pub(crate) id: String,
+    pub(crate) prompting: bool,
+    pub(crate) _stop: tokio::sync::oneshot::Sender<()>,
+}
+
+#[derive(Default)]
+pub(crate) struct AntigravityWindows(pub(crate) Mutex<HashMap<String, AntigravityConnection>>);
+
+impl AntigravityWindows {
+    pub(crate) fn remove(&self, label: &str, id: &str) {
+        let mut active = self.0.lock_or_recover();
+        if active.get(label).is_some_and(|entry| entry.id == id) {
+            active.remove(label);
+        }
+    }
+}
+
 /// The page currently on screen (1-based). Every other page's windows are
 /// hidden. Rust owns this; the webview is told via `window_pages`.
 ///

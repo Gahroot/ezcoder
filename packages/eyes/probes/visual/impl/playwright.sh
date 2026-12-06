@@ -9,6 +9,7 @@
 # Prints the absolute PNG path to stdout.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$SCRIPT_DIR/_lib.sh"
 
 URL="${1:-}"

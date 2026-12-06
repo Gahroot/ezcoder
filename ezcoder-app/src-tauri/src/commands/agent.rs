@@ -19,6 +19,170 @@ pub(crate) async fn agent_state(
     sidecar_json(res).await
 }
 
+#[tauri::command]
+pub(crate) async fn agent_antigravity_connect(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    active: State<'_, AntigravityWindows>,
+    request: serde_json::Value,
+    channel: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let app = webview.app_handle();
+    let label = webview.label();
+    if !is_workspace_window(label) || request["action"] != "connect" {
+        return Err("Open a project window to use Antigravity.".into());
+    }
+    let id = request["connectionId"]
+        .as_str()
+        .ok_or("missing connection id")?;
+    let (stop, cancelled) = tokio::sync::oneshot::channel();
+    active.0.lock_or_recover().insert(
+        label.into(),
+        AntigravityConnection {
+            id: id.into(),
+            prompting: false,
+            _stop: stop,
+        },
+    );
+    let opened = async {
+        let port = await_daemon_port(app).await?;
+        let stream_client = app.state::<EventStreamClient>().inner().0.clone();
+        let response = stream_client
+            .get(format!("{}/antigravity/events", sidecar_base(port)))
+            .query(&[("connectionId", id)])
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((port, response))
+    };
+    // If the modal closes before headers arrive, dropping the GET closes its stream too.
+    let (opened, cancelled) = match futures_util::future::select(Box::pin(opened), cancelled).await
+    {
+        futures_util::future::Either::Left((opened, cancelled)) => (opened, cancelled),
+        futures_util::future::Either::Right(_) => {
+            return Err("Antigravity connection closed.".into())
+        }
+    };
+    let (port, response) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            active.remove(label, id);
+            return Err(error);
+        }
+    };
+    let (app, stream_label, stream_id) = (app.clone(), label.to_owned(), id.to_owned());
+    tauri::async_runtime::spawn(async move {
+        let forward = async {
+            let mut stream = response.bytes_stream();
+            let mut buffer = Vec::new();
+            while let Some(Ok(chunk)) = stream.next().await {
+                buffer.extend_from_slice(&chunk);
+                for frame in drain_sse_frames(&mut buffer) {
+                    for line in frame.lines().filter_map(|line| line.strip_prefix("data: ")) {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+                            if channel.send(value["data"].clone()).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        if let futures_util::future::Either::Left(_) =
+            futures_util::future::select(Box::pin(forward), cancelled).await
+        {
+            app.state::<AntigravityWindows>()
+                .remove(&stream_label, &stream_id);
+            let _ = channel.send(serde_json::json!({
+                "connectionId": stream_id, "update": {
+                    "type": "disconnected", "message": "The Antigravity event stream ended. Connect again to start a new session."
+                }
+            }));
+        }
+    });
+    let result = post_antigravity(&client, port, &request, 45).await;
+    if !result
+        .as_ref()
+        .is_ok_and(|value| value["ok"] == true || value["code"] == "auth_required")
+    {
+        active.remove(label, id);
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn agent_antigravity(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    active: State<'_, AntigravityWindows>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let label = webview.label();
+    let id = request["connectionId"]
+        .as_str()
+        .ok_or("missing connection id")?;
+    let action = request["action"].as_str().ok_or("missing action")?;
+    if action == "connect" {
+        return Err("Antigravity requires an event channel.".into());
+    }
+    if action == "disconnect" {
+        // Dropping the stream reaps the worker, including an in-flight connect.
+        active.remove(label, id);
+        return Ok(serde_json::json!({"ok": true}));
+    }
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    {
+        let mut entries = active.0.lock_or_recover();
+        let entry = entries
+            .get_mut(label)
+            .filter(|entry| entry.id == id)
+            .ok_or("Antigravity disconnected")?;
+        if action == "prompt" {
+            if entry.prompting {
+                return Err("Antigravity is already working on a turn.".into());
+            }
+            entry.prompting = true;
+        }
+    }
+    let seconds = match action {
+        "sign_in" => 350,
+        "prompt" => 1810,
+        _ => 30,
+    };
+    let result = post_antigravity(&client, port, &request, seconds).await;
+    if result.is_err() {
+        active.remove(label, id);
+    } else if action == "prompt" {
+        if let Some(entry) = active
+            .0
+            .lock_or_recover()
+            .get_mut(label)
+            .filter(|entry| entry.id == id)
+        {
+            entry.prompting = false;
+        }
+    }
+    result
+}
+
+async fn post_antigravity(
+    client: &reqwest::Client,
+    port: u16,
+    request: &serde_json::Value,
+    seconds: u64,
+) -> Result<serde_json::Value, String> {
+    let response = client
+        .post(format!("{}/antigravity", sidecar_base(port)))
+        .json(request)
+        .timeout(std::time::Duration::from_secs(seconds))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(response).await
+}
+
 /// Proxy: shared durable chat memories.
 #[tauri::command]
 pub(crate) async fn agent_memories(

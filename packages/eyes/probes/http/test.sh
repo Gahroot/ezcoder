@@ -4,6 +4,7 @@
 # describes the response.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$HERE/../../shared/_lib.sh"
 
 PROBE="$(eyes_root)/http.sh"

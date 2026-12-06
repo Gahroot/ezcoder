@@ -3,6 +3,7 @@
 # Only one impl (curl). Copies it into .ezcoder/eyes/http.sh.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$HERE/../../shared/_lib.sh"
 
 IMPL="${1:-curl}"

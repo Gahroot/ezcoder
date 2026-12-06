@@ -55,6 +55,7 @@ import {
   reportWindowSession,
   acceptPlan as acceptPlanIPC,
   subscribe,
+  requestAntigravity,
   isSecondaryWindow,
   windowLabel,
   setWindowTitle,
@@ -131,7 +132,6 @@ import { TasksModal } from "./TasksModal";
 import { ChecklistScreen } from "./ChecklistScreen";
 import { parseProjectHealth } from "./project-health";
 import { NotesModal } from "./NotesModal";
-import { MemoryModal } from "./MemoryModal";
 import { GoalSettingsModal } from "./GoalSettingsModal";
 import { isHiddenScroller } from "./transcript-pin";
 import { emptyTranscriptStatus } from "./transcript-status";
@@ -154,6 +154,7 @@ const GoalPicker = lazy(() =>
 );
 import { BackButton } from "./BackButton";
 import { HomeScreen } from "./HomeScreen";
+import { Modal } from "./Modal";
 import { SettingsModal } from "./SettingsModal";
 import { initialEntryView, type EntryView } from "./app-entry-view";
 import {
@@ -163,7 +164,6 @@ import {
 } from "./submit-disposition";
 import { Toaster } from "./Toaster";
 import { Confetti } from "./Confetti";
-import { ScorecardModal } from "./ScorecardModal";
 import { TitleUsageMeter } from "./TitleUsageMeter";
 import { MemoryChip } from "./MemoryChip";
 import { useWindowFocused } from "./useWindowFocused";
@@ -265,7 +265,20 @@ const SCHEDULE_COMMAND: SlashCommand = {
 
 export type { Item, TranscriptImage } from "./transcript-item";
 
+const AntigravitySession = lazy(() =>
+  import("./AntigravitySession").then((module) => ({ default: module.AntigravitySession })),
+);
+
+const ScorecardModal = lazy(() =>
+  import("./ScorecardModal").then((module) => ({ default: module.ScorecardModal })),
+);
+
+const MemoryModal = lazy(() =>
+  import("./MemoryModal").then((module) => ({ default: module.MemoryModal })),
+);
+
 function App(): React.ReactElement {
+  const [showAntigravity, setShowAntigravity] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   // Text of the reply streaming right now, grown outside `items` so each chunk
   // re-renders only that row (live-text.ts). One store for the window's life.
@@ -2713,6 +2726,7 @@ function App(): React.ReactElement {
                 setEntryView("settings");
               })
             }
+            onAntigravity={() => setShowAntigravity(true)}
             refreshSignal={homeRefreshSignal}
           />
         ) : entryView === "settings" ? (
@@ -2755,6 +2769,15 @@ function App(): React.ReactElement {
             // Every window can return to the mode-neutral home screen.
             onClose={() => withViewTransition(() => setEntryView("home"))}
           />
+        )}
+        {showAntigravity && (
+          <Suspense fallback={null}>
+            <AntigravitySession
+              Modal={Modal}
+              request={requestAntigravity}
+              onClose={() => setShowAntigravity(false)}
+            />
+          </Suspense>
         )}
         {showTraySettings && <SettingsModal onClose={closeTraySettings} />}
         <Toaster />
@@ -3285,7 +3308,9 @@ function App(): React.ReactElement {
       )}
 
       {workspaceMode === "chat" && showMemories && (
-        <MemoryModal onClose={() => setShowMemories(false)} />
+        <Suspense fallback={null}>
+          <MemoryModal onClose={() => setShowMemories(false)} />
+        </Suspense>
       )}
 
       {showNotes && (
@@ -3310,7 +3335,9 @@ function App(): React.ReactElement {
         />
       )}
       {showScorecard && progress && (
-        <ScorecardModal snapshot={progress} onClose={() => setShowScorecard(false)} />
+        <Suspense fallback={null}>
+          <ScorecardModal snapshot={progress} onClose={() => setShowScorecard(false)} />
+        </Suspense>
       )}
 
       {/* Settings reached from the menu-bar tray. Rendered in every view branch

@@ -1,0 +1,35 @@
+.modal.antigravity-session {
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.antigravity-session .modal-row {
+  flex-wrap: wrap;
+}
+
+.antigravity-path {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.antigravity-transcript {
+  max-height: 34vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.antigravity-session textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 4rem;
+  resize: vertical;
+}
+
+.antigravity-permission-details {
+  max-height: 14rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

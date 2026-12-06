@@ -6,6 +6,7 @@
 #   logs-ios.sh [--device <udid>] [--lines N] [--grep <pattern>] [--bundle <id>]
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$SCRIPT_DIR/_lib.sh"
 
 eyes_require xcrun
@@ -30,11 +31,11 @@ if [ "$DEVICE" = "booted" ]; then
     || eyes_die "no iOS simulator booted"
 fi
 
-PREDICATE=""
-[ -n "$BUNDLE" ] && PREDICATE="--predicate 'subsystem == \"$BUNDLE\"'"
+PREDICATE=()
+[ -n "$BUNDLE" ] && PREDICATE=(--predicate "subsystem == \"$BUNDLE\"")
 
 # `log show` gives historical logs; simpler and bounded than `log stream`.
-OUT="$(eyes_timeout 15 xcrun simctl spawn "$DEVICE" log show --last 3m --style compact $PREDICATE 2>/dev/null | tail -n "$LINES" || true)"
+OUT="$(eyes_timeout 15 xcrun simctl spawn "$DEVICE" log show --last 3m --style compact ${PREDICATE[@]+"${PREDICATE[@]}"} 2>/dev/null | tail -n "$LINES" || true)"
 if [ -n "$PATTERN" ]; then
   echo "$OUT" | grep -E "$PATTERN" | eyes_redact || true
 else

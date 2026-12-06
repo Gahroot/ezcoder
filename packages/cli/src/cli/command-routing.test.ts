@@ -12,6 +12,7 @@ function handlers(calls: string[]): Record<CliSubcommandName, () => void> {
     serve: () => calls.push("serve"),
     doctor: () => calls.push("doctor"),
     acp: () => calls.push("acp"),
+    antigravity: () => calls.push("antigravity"),
     "agent-home-login": () => calls.push("agent-home-login"),
     "agent-home": () => calls.push("agent-home"),
     validate: () => calls.push("validate"),
@@ -38,7 +39,15 @@ describe("routeCliCommandInput", () => {
   });
 
   it("lets fleet-style commands show their own usage for --help", () => {
-    for (const sub of ["fleet", "node", "goals", "validate", "cloud", "workbench"] as const) {
+    for (const sub of [
+      "fleet",
+      "node",
+      "goals",
+      "validate",
+      "cloud",
+      "workbench",
+      "antigravity",
+    ] as const) {
       const argv = ["node", "ezcoder", sub, "run", "--help"];
       const calls: string[] = [];
       const printHelp = vi.fn();
