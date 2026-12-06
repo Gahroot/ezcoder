@@ -1,5 +1,16 @@
 # @prestyj/cli
 
+## 5.45.1
+
+### Patch Changes
+
+- Keep GPT-family runs working until the task is actually done: strict end-turn stop gate, normalized stop reasons, deferred-work classifier hardening, blocker triage prompts, and a pre-stop completion gate for unread fleet/validation job results.
+  - @prestyj/ai@5.45.1
+  - @prestyj/agent@5.45.1
+  - @prestyj/core@5.45.1
+  - @prestyj/engine@5.45.1
+  - @prestyj/protocol@5.45.1
+
 ## 5.45.0
 
 ### Minor Changes
