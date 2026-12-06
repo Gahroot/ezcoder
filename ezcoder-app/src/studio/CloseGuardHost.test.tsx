@@ -75,11 +75,11 @@ describe("CloseGuardHost", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("Escape answers no without dismissing the underlying agent", async () => {
-    const disconnect = vi.fn();
+  it("Escape answers no without dismissing the underlying dialog", async () => {
+    const closeSettings = vi.fn();
     render(
       <>
-        <Modal title="Google Antigravity" onClose={disconnect}>
+        <Modal title="Session settings" onClose={closeSettings}>
           Working
         </Modal>
         <CloseGuardHost />
@@ -91,7 +91,7 @@ describe("CloseGuardHost", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(answerCloseGuard).toHaveBeenCalledWith(7, false);
     expect(screen.queryByRole("dialog", { name: "Quit EZ Coder?" })).toBeNull();
-    expect(disconnect).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Google Antigravity" })).toBeTruthy();
+    expect(closeSettings).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Session settings" })).toBeTruthy();
   });
 });

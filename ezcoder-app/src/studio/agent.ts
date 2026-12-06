@@ -4,8 +4,8 @@
 //   - invoke("agent_state" | "agent_prompt" | "agent_cancel")
 //   - listen("agent-event")  ← forwarded SSE frames
 import type { StopSource } from "./run-stopped";
-import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AntigravityEvent, AntigravityRequest, AntigravityResponse } from "@prestyj/protocol";
+import { invoke } from "@tauri-apps/api/core";
+import type { GeminiTarget } from "@prestyj/protocol";
 import type { ChatErrorData } from "./chat-error";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { error as logError, info as logInfo } from "@tauri-apps/plugin-log";
@@ -2205,6 +2205,7 @@ export async function selectProject(cwd: string, sessionPath?: string): Promise<
 
 /** The active project/session Rust can restore into this webview. */
 export interface RestoreTarget {
+  target?: GeminiTarget;
   customTitle?: string | null;
   mode: WorkspaceMode;
   chatAgent?: ChatAgentId;
@@ -2910,16 +2911,6 @@ function ensureTauriListener(): void {
   });
 }
 
-export function requestAntigravity(
-  request: AntigravityRequest,
-  listener?: (event: AntigravityEvent) => void,
-): Promise<AntigravityResponse> {
-  if (request.action !== "connect") return invoke("agent_antigravity", { request });
-  const channel = new Channel<AntigravityEvent>();
-  channel.onmessage = (event) => listener?.(event);
-  return invoke("agent_antigravity_connect", { request, channel });
-}
-
 /**
  * Subscribe to forwarded agent events. Synchronous add/remove against the local
  * fan-out — no async cleanup window, so exactly one render tree sees events.
@@ -2996,3 +2987,5 @@ export async function waitForReady(): Promise<void> {
 export async function retryWindowSession(): Promise<void> {
   await invoke("retry_window_session");
 }
+
+export { confirmGemini, geminiFiles, openGemini, previewGemini } from "../gemini-agent";

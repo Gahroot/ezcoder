@@ -175,6 +175,17 @@ import { NOLAN_ALLOWED_TOOLS, lastAssistantText } from "./app-sidecar/nolan-cont
 import { type ProgressManager, createProgressManager } from "./app-sidecar/progress-manager.js";
 import { type TrophyManager, createTrophyManager } from "./app-sidecar/trophy-manager.js";
 import { localTrophyDate } from "@prestyj/engine/internal/core/trophies/engine.js";
+import {
+  createGeminiSessions,
+  geminiDirectory,
+  GeminiRequestError,
+} from "./app-sidecar/gemini-subscription-sessions.js";
+import {
+  geminiBody,
+  geminiResponseError,
+  handleGeminiRoutes,
+} from "./app-sidecar/gemini-subscription-routes.js";
+import { createGeminiHandoffs } from "./app-sidecar/gemini-subscription-handoff.js";
 import { handleSessionRoutes } from "./app-sidecar/session-routes.js";
 import { chooseStartupLocalModel } from "./app-sidecar/local-model-selection.js";
 import { handleSessionFileRoutes } from "./app-sidecar/session-file-routes.js";
@@ -222,7 +233,6 @@ import {
   handleAuthRoutes,
   type OAuthAttempt,
 } from "./app-sidecar/auth-routes.js";
-import { createAntigravityRoutes } from "./app-sidecar/antigravity-routes.js";
 import { handleIntegrationRoutes } from "./app-sidecar/integration-routes.js";
 import { handleMcpRoutes } from "./app-sidecar/mcp-routes.js";
 import { finishShellRun, handleShellRoutes } from "./app-sidecar/shell-routes.js";
@@ -461,6 +471,20 @@ async function main(): Promise<void> {
   // request to its window's session via the `x-ez-session` header (and the
   // `?session=` query for the SSE /events stream).
   const sessions = new Map<string, SessionContext>();
+  const handoffs = createGeminiHandoffs((id) => {
+    const context = sessions.get(id);
+    if (!context) return;
+    const sessionPath = context.session.getState().sessionPath;
+    if (sessionPath)
+      return {
+        source: { cwd: context.cwd, sessionPath, mode: context.mode, chatAgent: context.chatAgent },
+        checkout: context.gitDir?.() ?? context.cwd,
+      };
+  });
+  const gemini = createGeminiSessions(
+    path.join(paths.agentDir, "gemini-subscription"),
+    handoffs.consume,
+  );
   // A window that moved into a worktree resumes its conversation in a new
   // session there; this note (keyed by that conversation file) tells its agent.
   const pendingMoveNotes = new Map<string, string>();
@@ -761,7 +785,6 @@ async function main(): Promise<void> {
     }
   }
 
-  const antigravity = createAntigravityRoutes();
   const server = http.createServer((req: http.IncomingMessage, res: http.ServerResponse) => {
     if (!pathReady) {
       void pathReadyPromise.then(() => handleRequest(req, res));
@@ -796,15 +819,18 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (antigravity.handle(req, res, url, method)) return;
-
     // ── Daemon-level routes (session lifecycle) ──────────────────────────
     // Create a session for a window: { mode?, cwd, sessionPath? } → { sessionId }.
     if (method === "POST" && url === "/session") {
       void daemonReadBody(req, res).then(async (raw) => {
         if (raw === null) return;
-        let body: { mode?: unknown; chatAgent?: unknown; cwd?: unknown; sessionPath?: unknown } =
-          {};
+        let body: {
+          mode?: unknown;
+          chatAgent?: unknown;
+          cwd?: unknown;
+          sessionPath?: unknown;
+          target?: unknown;
+        } = {};
         try {
           body = raw ? (JSON.parse(raw) as typeof body) : {};
         } catch {
@@ -818,6 +844,19 @@ async function main(): Promise<void> {
             : (process.env.GG_APP_CWD ?? process.cwd());
         const sessionPath =
           typeof body.sessionPath === "string" && body.sessionPath ? body.sessionPath : undefined;
+        if (body.target !== undefined && body.target !== null) {
+          try {
+            if (sessionPath || typeof body.cwd !== "string")
+              throw new GeminiRequestError(
+                400,
+                "Gemini requires its own target and working directory.",
+              );
+            daemonJson(res, 200, await gemini.open(body.cwd, body.target));
+          } catch (error) {
+            geminiResponseError(res, error);
+          }
+          return;
+        }
         // Still working in the background since a window left it: take it back.
         const liveId = sessionPath ? detached.reattach(sessionPath, mode, chatAgent) : null;
         const live = liveId ? sessions.get(liveId) : undefined;
@@ -882,6 +921,10 @@ async function main(): Promise<void> {
     if (method === "DELETE" && url.startsWith("/session/")) {
       const [rawId, query = ""] = url.slice("/session/".length).split("?");
       const id = decodeURIComponent(rawId ?? "");
+      if (gemini.close(id)) {
+        daemonJson(res, 200, { ok: true });
+        return;
+      }
       // A window closing on a Fix all run's session leaves the run working.
       if (keepOnRelease(query, sessions.get(id)?.fixAll?.()) && detachSession(id)) {
         log("INFO", "app-sidecar", "session kept in the background", {
@@ -986,9 +1029,36 @@ async function main(): Promise<void> {
 
     // ── Per-session delegation ───────────────────────────────────────────
     const id = sessionIdFromReq(req, url);
+    const subscription = id ? gemini.get(id) : undefined;
+    if (subscription) {
+      void handleGeminiRoutes(subscription, req, res, url, method);
+      return;
+    }
     const ctx = id ? sessions.get(id) : undefined;
     if (!ctx) {
       daemonJson(res, 404, { error: "unknown session" });
+      return;
+    }
+    if (
+      method === "POST" &&
+      (url === "/gemini/files" || url === "/gemini/preview" || url === "/gemini/confirm")
+    ) {
+      void (async () => {
+        const body = await geminiBody(req, res);
+        if (!body) return;
+        if (url === "/gemini/files") {
+          const query = typeof body.query === "string" ? body.query.slice(0, 256) : undefined;
+          const result =
+            query === undefined
+              ? { cwd: await geminiDirectory(ctx.gitDir?.() ?? ctx.cwd), files: [] }
+              : await handoffs.files(ctx.id, query);
+          daemonJson(res, 200, result);
+        } else if (url === "/gemini/preview") {
+          daemonJson(res, 200, await handoffs.preview(ctx.id, body.summary, body.files));
+        } else {
+          daemonJson(res, 200, await handoffs.confirm(ctx.id, body.id, body.cwd));
+        }
+      })().catch((error) => geminiResponseError(res, error));
       return;
     }
     if (handleLivePreviewRoutes(livePreview, ctx, req, res, url, method)) return;
@@ -1015,7 +1085,7 @@ async function main(): Promise<void> {
       // Before any await: background commands live outside the daemon's process
       // group, and the app force-kills that group after 3 s. If a slow session
       // teardown is still pending then, these would never be stopped.
-      antigravity.dispose();
+      gemini.closeAll();
       for (const c of sessions.values()) c.stopBackgroundProcesses();
       clearInterval(parentWatch);
       // Radio playback is app-wide (one stream across all windows).
@@ -1039,7 +1109,6 @@ async function main(): Promise<void> {
     },
   });
   process.once("exit", () => {
-    antigravity.dispose();
     stopRadio();
   });
 
@@ -3158,12 +3227,13 @@ async function createSession(
         const oauthKey = dual?.oauthKey;
         const hasOAuth = oauthKey ? await auth.hasCredentials(oauthKey) : false;
         const apiKeyKeys = p.apiKeyVariants?.map((v) => v.key) ?? [p.value];
-        const hasApiKey = p.methods.includes("apikey")
-          ? (await Promise.all(apiKeyKeys.map((k) => auth.hasCredentials(k)))).some(Boolean)
-          : false;
+        const hasApiKey =
+          p.methods.includes("apikey") &&
+          (p.value === "gemini"
+            ? await auth.hasProviderAuth(p.value)
+            : (await Promise.all(apiKeyKeys.map((k) => auth.hasCredentials(k)))).some(Boolean));
         const connectedMethods: AuthMethod[] = [];
-        // OAuth-only providers (Anthropic/OpenAI/Gemini) store under the provider
-        // id itself, so `hasProviderAuth` is what proves their OAuth connection.
+        // OAuth-only providers store the credential under their provider id.
         if (
           p.methods.includes("oauth") &&
           (hasOAuth || (!dual && (await auth.hasCredentials(p.value))))
@@ -3178,14 +3248,9 @@ async function createSession(
           ? ((await auth.getCredentials(oauthKey))?.usageExhaustedUntil ?? 0)
           : 0;
         const oauthSidelined = hasOAuth && Date.now() < exhaustedUntil && hasApiKey;
-        // Gemini resolves the API key first (model registry authStorageKeys).
-        const keyFirst = p.value === "gemini" && hasApiKey;
-        const activeMethod = keyFirst
-          ? ("apikey" as const)
-          : connectedMethods.includes("oauth")
-            ? oauthSidelined
-              ? ("apikey" as const)
-              : ("oauth" as const)
+        const activeMethod =
+          connectedMethods.includes("oauth") && oauthSidelined
+            ? ("apikey" as const)
             : connectedMethods[0];
 
         // `methodDetails` is the server-side lookup table behind

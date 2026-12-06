@@ -18,6 +18,7 @@ describe("HomeView", () => {
   it("hides the suggestions when there's nothing to suggest", () => {
     render(<HomeView walkers={paradeOf(["fox", "owl"])} cards={[]} />);
     expect(screen.queryByRole("list", { name: "Suggestions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /antigravity/i })).toBeNull();
     expect(document.querySelectorAll(".walker")).toHaveLength(2);
   });
 

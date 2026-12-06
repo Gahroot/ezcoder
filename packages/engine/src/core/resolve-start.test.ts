@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Provider } from "@prestyj/ai";
-import { getDefaultModel } from "@prestyj/core";
+import { GEMINI_API_KEY, getDefaultModel } from "@prestyj/core";
 import { resolveStartOrFallback, type ProviderAuthLookup } from "./resolve-start.js";
 
 const ALL: Provider[] = [
@@ -85,8 +85,14 @@ describe("resolveStartOrFallback", () => {
 
   it("picks the first connected provider in registry order", async () => {
     // Both gemini and glm connected; ALL lists gemini before glm.
-    const res = await resolveStartOrFallback(auth("glm", "gemini"), ALL, "anthropic", undefined);
+    const res = await resolveStartOrFallback(
+      authKeys(["glm", "gemini"], ["glm", GEMINI_API_KEY]),
+      ALL,
+      "anthropic",
+      undefined,
+    );
     expect(res.provider).toBe("gemini");
+    expect(res.loggedIn).toBe(true);
   });
 
   it("keeps Ultra Speed with only the Token Plan connected", async () => {

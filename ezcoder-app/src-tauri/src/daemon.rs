@@ -369,13 +369,15 @@ pub(crate) async fn daemon_create_session(
     chat_agent: ChatAgent,
     cwd: &Path,
     session_path: Option<&str>,
-) -> Result<(String, Option<String>), String> {
+    target: Option<&SessionTarget>,
+) -> Result<(String, Option<String>, Option<PathBuf>), String> {
     let client = app.state::<reqwest::Client>().inner().clone();
     let body = serde_json::json!({
         "mode": mode,
         "chatAgent": chat_agent,
         "cwd": cwd.to_string_lossy(),
         "sessionPath": session_path,
+        "target": target,
     });
     let res = client
         .post(format!("{}/session", sidecar_base(port)))
@@ -400,7 +402,14 @@ pub(crate) async fn daemon_create_session(
         .and_then(|session_id| session_id.as_str())
         .map(|session_id| session_id.to_string())
         .ok_or_else(|| "agent daemon returned no session id".to_string())?;
-    Ok((id, json_session_path(&value)))
+    Ok((
+        id,
+        json_session_path(&value),
+        value
+            .get("cwd")
+            .and_then(|cwd| cwd.as_str())
+            .map(PathBuf::from),
+    ))
 }
 
 /// The conversation file a daemon response names, if any.
@@ -451,6 +460,7 @@ pub(crate) fn publish_window_session(
         return false;
     }
     entry.session_id = Some(session_id);
+    entry.gemini_activity = Default::default();
     // Remember the conversation the daemon opened (a fresh one has no path
     // until now), so a daemon respawn reopens it instead of starting empty.
     if session_path.is_some() {
@@ -501,6 +511,7 @@ pub(crate) fn prepare_window_session(
     chat_agent: ChatAgent,
     cwd: &Path,
     session_path: Option<&str>,
+    target: Option<SessionTarget>,
 ) -> u64 {
     // Startup and Reopen Closed Window register the target before building
     // the webview. Seed the live registry atomically on its first insertion;
@@ -526,6 +537,8 @@ pub(crate) fn prepare_window_session(
     entry.cwd = Some(cwd.to_path_buf());
     entry.session_path = session_path.map(str::to_string);
     entry.session_id = None;
+    entry.target = target;
+    entry.gemini_activity = Default::default();
     entry.start_error = None;
     log::info!(
         "window session starting label={label} generation={generation} mode={mode:?} cwd={} elapsed_ms=0",
@@ -560,13 +573,23 @@ pub(crate) async fn finish_window_session(
         }
     };
 
-    let (id, opened_path) = match daemon_create_session(
+    let target = app
+        .state::<Windows>()
+        .map
+        .lock_or_recover()
+        .get(&label)
+        .filter(|window| window.generation == generation)
+        .ok_or("session selection was superseded")?
+        .target
+        .clone();
+    let (id, opened_path, opened_cwd) = match daemon_create_session(
         &app,
         port,
         mode,
         chat_agent,
         &cwd,
         session_path.as_deref(),
+        target.as_ref(),
     )
     .await
     {
@@ -585,7 +608,24 @@ pub(crate) async fn finish_window_session(
     let published = {
         let windows: State<Windows> = app.state();
         let mut map = windows.map.lock_or_recover();
-        publish_window_session(&mut map, &label, generation, id.clone(), opened_path)
+        let published =
+            publish_window_session(&mut map, &label, generation, id.clone(), opened_path);
+        if published && target.is_some() {
+            if let Some(cwd) = opened_cwd {
+                if let Some(window) = map.get_mut(&label) {
+                    window.cwd = Some(cwd.clone());
+                }
+                if let Some(entry) = app
+                    .state::<RestoreTargets>()
+                    .map
+                    .lock_or_recover()
+                    .get_mut(&label)
+                {
+                    entry.cwd = cwd.to_string_lossy().into_owned();
+                }
+            }
+        }
+        published
     };
     if !published {
         log::warn!(
@@ -616,6 +656,12 @@ pub(crate) fn start_window_session(
     cwd: PathBuf,
     session_path: Option<String>,
 ) {
+    let target = app
+        .state::<RestoreTargets>()
+        .map
+        .lock_or_recover()
+        .get(&label)
+        .and_then(|entry| entry.target.clone());
     let generation = prepare_window_session(
         &app,
         &label,
@@ -623,6 +669,7 @@ pub(crate) fn start_window_session(
         chat_agent,
         &cwd,
         session_path.as_deref(),
+        target,
     );
     tauri::async_runtime::spawn(async move {
         let _ = finish_window_session(app, label, mode, chat_agent, cwd, session_path, generation)
@@ -699,6 +746,7 @@ pub(crate) fn restore_or_default_windows(app: &tauri::AppHandle) -> Result<(), S
                     chat_agent: entry.chat_agent,
                     cwd: entry.cwd.clone(),
                     session_path: entry.session_path.clone(),
+                    target: entry.target.clone(),
                     custom_title: entry.custom_title.clone(),
                 },
             );
@@ -753,8 +801,14 @@ pub(crate) fn restore_or_default_windows(app: &tauri::AppHandle) -> Result<(), S
 /// How long the quit snapshot waits, in total, for the daemon to answer.
 pub(crate) const QUIT_REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(400);
 
-/// What one window's re-read `/state` said: `(label, session_path, cwd)`.
-type LiveSession = (String, Option<String>, Option<PathBuf>);
+// Window label and session ID, followed by native path, cwd, and Gemini record.
+type LiveSession = (
+    String,
+    String,
+    Option<String>,
+    Option<PathBuf>,
+    Option<String>,
+);
 
 /// Re-read every window's `/state` on the daemon at `port`, all at once: the
 /// whole round trip is bounded by one `deadline`, however many windows are
@@ -788,7 +842,12 @@ async fn read_live_sessions(
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from);
-            Some((label, session_path, cwd))
+            let record = body
+                .get("record")
+                .and_then(|v| v.as_str())
+                .filter(|record| !record.is_empty())
+                .map(str::to_owned);
+            Some((label, sid, session_path, cwd, record))
         }
     }))
     .await
@@ -804,8 +863,20 @@ fn record_live_sessions(
     map: &mut HashMap<String, WindowSession>,
     results: impl IntoIterator<Item = LiveSession>,
 ) {
-    for (label, session_path, cwd) in results {
-        if let Some(inst) = map.get_mut(&label) {
+    for (label, sid, session_path, cwd, record) in results {
+        if let Some(inst) = map
+            .get_mut(&label)
+            .filter(|w| w.session_id.as_deref() == Some(sid.as_str()))
+        {
+            if let Some(target) = inst.target.as_mut() {
+                if let Some(record) = record {
+                    *target = SessionTarget::GeminiSubscription {
+                        launch: None,
+                        record: Some(record),
+                    };
+                }
+                continue;
+            }
             if let Some(session_path) = session_path {
                 inst.session_path = Some(session_path);
             }
@@ -822,6 +893,14 @@ fn record_live_sessions(
 /// CURRENT session, not the one it was created with. Best-effort + time-boxed:
 /// any window we can't reach keeps its last-known session_path.
 pub(crate) fn refresh_live_sessions(app: &tauri::AppHandle) {
+    refresh_live_sessions_for(app, None);
+}
+
+pub(crate) fn refresh_closing_gemini_session(app: &tauri::AppHandle, label: &str) {
+    refresh_live_sessions_for(app, Some(label));
+}
+
+fn refresh_live_sessions_for(app: &tauri::AppHandle, closing: Option<&str>) {
     let Some(port) = *app.state::<Daemon>().port.lock_or_recover() else {
         return;
     };
@@ -829,6 +908,12 @@ pub(crate) fn refresh_live_sessions(app: &tauri::AppHandle) {
         let state: State<Windows> = app.state();
         let map = state.map.lock_or_recover();
         map.iter()
+            .filter(|(label, w)| {
+                closing.is_none_or(|closing| {
+                    label.as_str() == closing
+                        && w.target.as_ref().is_some_and(|target| !target.has_record())
+                })
+            })
             .filter_map(|(label, w)| w.session_id.clone().map(|id| (label.clone(), id)))
             .collect()
     };
@@ -861,6 +946,7 @@ mod tests {
         let mut map = HashMap::from([(
             "main".to_string(),
             WindowSession {
+                session_id: Some("native".into()),
                 session_path: Some("old.jsonl".into()),
                 cwd: Some(PathBuf::from("/old")),
                 ..Default::default()
@@ -870,14 +956,61 @@ mod tests {
             &mut map,
             [
                 // Answered, but without a session path: the old one stays.
-                ("main".to_string(), None, Some(PathBuf::from("/new"))),
+                (
+                    "main".into(),
+                    "native".into(),
+                    None,
+                    Some(PathBuf::from("/new")),
+                    None,
+                ),
                 // A window that closed meanwhile is skipped.
-                ("closed".to_string(), Some("x.jsonl".into()), None),
+                (
+                    "closed".into(),
+                    "closed".into(),
+                    Some("x.jsonl".into()),
+                    None,
+                    None,
+                ),
             ],
         );
         assert_eq!(map["main"].session_path.as_deref(), Some("old.jsonl"));
         assert_eq!(map["main"].cwd, Some(PathBuf::from("/new")));
         assert_eq!(map.len(), 1);
+    }
+
+    #[test]
+    fn close_and_quit_refresh_recover_a_record_before_the_sse_event() {
+        let pending = SessionTarget::GeminiSubscription {
+            launch: Some("approval".into()),
+            record: None,
+        };
+        let mut map = HashMap::from([(
+            "gemini".into(),
+            WindowSession {
+                session_id: Some("current".into()),
+                target: Some(pending.clone()),
+                ..Default::default()
+            },
+        )]);
+        let answer = |sid: &str| {
+            (
+                "gemini".into(),
+                sid.into(),
+                None,
+                None,
+                Some("published".into()),
+            )
+        };
+        record_live_sessions(&mut map, [answer("stale")]);
+        assert_eq!(map["gemini"].target.as_ref(), Some(&pending));
+        record_live_sessions(&mut map, [answer("current")]);
+        assert_eq!(
+            map["gemini"].target,
+            Some(SessionTarget::GeminiSubscription {
+                launch: None,
+                record: Some("published".into()),
+            })
+        );
     }
 
     /// A stand-in daemon on loopback taking three sessions. `slow` is answered
@@ -972,7 +1105,7 @@ mod tests {
         };
         let mut by_label: HashMap<String, _> = results
             .into_iter()
-            .map(|(label, path, cwd)| (label, (path, cwd)))
+            .map(|(label, _, path, cwd, _)| (label, (path, cwd)))
             .collect();
         assert_eq!(by_label.remove("main"), session("slow"));
         assert_eq!(by_label.remove("project-1"), session("fast-a"));
@@ -1082,7 +1215,9 @@ mod tests {
                 session_path: Some("/s/a.jsonl".into()),
                 custom_title: None,
                 generation: 1,
+                target: None,
                 start_error: None,
+                gemini_activity: Default::default(),
             },
         );
         let w = map.get("main").unwrap();
@@ -1108,7 +1243,9 @@ mod tests {
                 session_path: None,
                 custom_title: Some("Auth cleanup".into()),
                 generation: 1,
+                target: None,
                 start_error: None,
+                gemini_activity: Default::default(),
             },
         );
         // select_project takes the old id so the old SSE bridge retires.
@@ -1170,6 +1307,7 @@ mod tests {
             cwd: "/project".into(),
             session_path: Some("/sessions/one.jsonl".into()),
             custom_title: Some("Auth cleanup".into()),
+            target: None,
         };
 
         register_restore_target(&mut targets, "main".into(), entry);

@@ -14,7 +14,6 @@ import {
   providerStorageKeys,
   readStoredBaseUrlSync,
 } from "./auth-storage.js";
-import { isHiddenProvider } from "./hidden-providers.js";
 
 const refreshOpenAIToken = vi.hoisted(() => vi.fn());
 vi.mock("./oauth/openai.js", () => ({ refreshOpenAIToken }));
@@ -85,7 +84,7 @@ describe("AuthStorage — shared-file concurrency", () => {
     await staleSession.clearCredentials("anthropic");
 
     const reloaded = new AuthStorage(filePath);
-    expect(await reloaded.listProviders()).toEqual(["openai", "gemini"]);
+    expect(await reloaded.listProviders()).toEqual(["openai"]);
   });
 
   it("uses a concurrent re-login instead of refreshing and deleting the rejected old token", async () => {
@@ -389,55 +388,38 @@ describe("AuthStorage — Xiaomi dual credential (Token Plan vs. API Credits)", 
     expect(creds.accessToken).toBe("fresh");
   });
 
-  it("uses a Gemini API key first, and still refreshes the Google sign-in when it is the only one", async () => {
-    const keys = [GEMINI_API_KEY, "gemini"];
-    const both = await makeStorage();
-    await both.setCredentials("gemini", oauthCreds("oauth-token"));
-    await both.setCredentials(GEMINI_API_KEY, {
-      accessToken: "aistudio-key",
-      refreshToken: "",
-      expiresAt: Date.now() + 1_000_000,
-      baseUrl: GEMINI_API_KEY_BASE_URL,
-    });
-    const picked = await both.resolveCredentials("gemini", { storageKeys: keys });
-    // The key carries the public API base URL — the transport routes on it.
-    expect(picked).toMatchObject({ accessToken: "aistudio-key", baseUrl: GEMINI_API_KEY_BASE_URL });
-    // Credentials still resolve while Gemini is hidden; it just isn't "connected".
-    expect(await both.hasProviderAuth("gemini")).toBe(!isHiddenProvider("gemini"));
-
-    // OAuth only, and expired: reached through the list, it must still refresh.
-    const oauthOnly = await makeStorage();
-    await oauthOnly.setCredentials("gemini", {
-      accessToken: "stale",
-      refreshToken: "g-refresh",
-      expiresAt: Date.now() - 1_000,
-    });
-    refreshGeminiToken.mockResolvedValueOnce({
-      accessToken: "fresh",
-      refreshToken: "g-refresh-2",
-      expiresAt: Date.now() + 1_000_000,
-    });
-    const refreshed = await oauthOnly.resolveCredentials("gemini", { storageKeys: keys });
-    expect(refreshGeminiToken).toHaveBeenCalledTimes(1);
-    expect(refreshed.accessToken).toBe("fresh");
-
-    // API key only satisfies hasProviderAuth too.
-    const keyOnly = await makeStorage();
-    await keyOnly.setCredentials(GEMINI_API_KEY, oauthCreds("k", ""));
-    expect(await keyOnly.hasProviderAuth("gemini")).toBe(!isHiddenProvider("gemini"));
-  });
-
-  it("reports a hidden provider as not connected even with credentials on disk", async () => {
-    // Pickers and startup filter on hasProviderAuth, so this is what keeps a
-    // hidden provider (Gemini, for now) out of them for users with old logins.
-    expect(isHiddenProvider("gemini")).toBe(true);
+  it("ignores legacy Gemini OAuth and pins the AI Studio key to the public endpoint", async () => {
     const storage = await makeStorage();
-    await storage.setCredentials("gemini", oauthCreds("oauth-token"));
-    await storage.setCredentials(GEMINI_API_KEY, oauthCreds("k", ""));
+    const legacy = oauthCreds("oauth-token");
+    const staleKeys = [GEMINI_API_KEY, "gemini"];
+    await storage.setCredentials("gemini", legacy);
+    expect(providerStorageKeys("gemini")).toEqual([GEMINI_API_KEY]);
     expect(await storage.hasProviderAuth("gemini")).toBe(false);
-    // Other providers are unaffected.
-    await storage.setCredentials("anthropic", oauthCreds("a"));
-    expect(await storage.hasProviderAuth("anthropic")).toBe(true);
+    expect(await storage.listProviders()).not.toContain("gemini");
+    expect(storage.getStoredBaseUrl("gemini")).toBeUndefined();
+    await expect(storage.resolveCredentials("gemini")).rejects.toBeInstanceOf(NotLoggedInError);
+    await expect(
+      storage.resolveCredentials("gemini", { storageKeys: staleKeys, forceRefresh: true }),
+    ).rejects.toBeInstanceOf(NotLoggedInError);
+    expect(refreshGeminiToken).not.toHaveBeenCalled();
+
+    await storage.setCredentials(GEMINI_API_KEY, {
+      ...oauthCreds("aistudio-key", ""),
+      baseUrl: "https://example.test",
+    });
+    expect(await storage.hasProviderAuth("gemini")).toBe(true);
+    expect(await storage.listProviders()).toEqual(["gemini"]);
+    expect(storage.getStoredBaseUrl("gemini")).toBe(GEMINI_API_KEY_BASE_URL);
+    for (const options of [undefined, { storageKeys: staleKeys }, { storageKeys: ["gemini"] }]) {
+      await expect(storage.resolveCredentials("gemini", options)).resolves.toMatchObject({
+        accessToken: "aistudio-key",
+        baseUrl: GEMINI_API_KEY_BASE_URL,
+      });
+    }
+    await storage.clearAll();
+    expect(await storage.hasProviderAuth("gemini")).toBe(false);
+    expect(await storage.getCredentials("gemini")).toEqual(legacy);
+    expect(await storage.getCredentials(GEMINI_API_KEY)).toBeUndefined();
   });
 
   it("resolveCredentials prefers the first storageKey, falling back to the next when only that's configured", async () => {

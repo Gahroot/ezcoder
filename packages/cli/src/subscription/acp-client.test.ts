@@ -3,14 +3,14 @@ import { createConnection } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AntigravityUpdate } from "@prestyj/protocol";
-import { fakeAntigravity } from "../test-support/fake-antigravity.js";
-import { connectAntigravity } from "./acp-client.js";
-import { findAntigravity } from "./executable.js";
+import type { GeminiAcpUpdate } from "@prestyj/protocol";
+import { fakeGeminiAcp } from "../test-support/fake-gemini-acp.js";
+import { connectGemini } from "./acp-client.js";
+import { findAgy } from "./executable.js";
 
 let cwd: string;
-let client: ReturnType<typeof connectAntigravity> | undefined;
-let updates: AntigravityUpdate[];
+let client: ReturnType<typeof connectGemini> | undefined;
+let updates: GeminiAcpUpdate[];
 
 beforeEach(async () => {
   cwd = await mkdtemp(path.join(os.tmpdir(), "ez-antigravity-"));
@@ -23,10 +23,10 @@ afterEach(async () => {
   await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-const onUpdate = (update: AntigravityUpdate) => updates.push(update);
+const onUpdate = (update: GeminiAcpUpdate) => updates.push(update);
 
 async function connect(scenario?: string) {
-  client = connectAntigravity({ cwd, binary: await fakeAntigravity(cwd, scenario), onUpdate });
+  client = connectGemini({ cwd, binary: await fakeGeminiAcp(cwd, scenario), onUpdate });
   return client;
 }
 
@@ -46,10 +46,8 @@ describe("Antigravity ACP", () => {
   it("resolves the default launcher from absolute PATH entries only", async () => {
     const executable = path.join(cwd, process.platform === "win32" ? "agy.exe" : "agy");
     await writeFile(executable, "fixture", { mode: 0o700 });
-    expect(
-      findAntigravity({ Path: [".", "", "relative-bin"].join(path.delimiter) }),
-    ).toBeUndefined();
-    expect(findAntigravity({ Path: [".", cwd].join(path.delimiter) })).toBe(executable);
+    expect(findAgy({ Path: [".", "", "relative-bin"].join(path.delimiter) })).toBeUndefined();
+    expect(findAgy({ Path: [".", cwd].join(path.delimiter) })).toBe(executable);
   });
 
   it("signs in, configures Neon and thinking, streams two turns, and relays allow and deny", async () => {
@@ -125,10 +123,10 @@ describe("Antigravity ACP", () => {
   it("reports an incompatible CLI, a missing CLI, and an invalid binary path", async () => {
     const acp = await connect("v2");
     await expect(acp.startSession()).rejects.toMatchObject({ code: "incompatible" });
-    expect(() => connectAntigravity({ cwd, binary: "relative/agy", onUpdate })).toThrowError(
+    expect(() => connectGemini({ cwd, binary: "relative/agy", onUpdate })).toThrowError(
       expect.objectContaining({ code: "unavailable" }),
     );
-    client = connectAntigravity({ cwd, binary: path.join(cwd, "missing-agy"), onUpdate });
+    client = connectGemini({ cwd, binary: path.join(cwd, "missing-agy"), onUpdate });
     await expect(client.startSession()).rejects.toMatchObject({ code: "unavailable" });
   });
 
@@ -169,4 +167,29 @@ describe("Antigravity ACP", () => {
       }),
     );
   });
+});
+
+it("loads the same ACP session only when advertised", async () => {
+  const acp = await connect("no-load");
+  await expect(acp.startSession({ resume: "fake-acp-session" })).rejects.toMatchObject({
+    code: "incompatible",
+  });
+  acp.close();
+  const restored = await connect("preauthorized");
+  await restored.startSession({ resume: "fake-acp-session" });
+  expect(restored.sessionId).toBe("fake-acp-session");
+});
+
+it("reaps a child that ignores turn cancellation", async () => {
+  client = connectGemini({
+    cwd,
+    binary: await fakeGeminiAcp(cwd, "hung"),
+    onUpdate,
+    timeouts: { cancel: 25 },
+  });
+  await client.startSession();
+  const turn = client.prompt("hung");
+  client.cancel();
+  await expect(turn).rejects.toMatchObject({ code: "closed" });
+  expect(updates.at(-1)).toMatchObject({ type: "disconnected" });
 });

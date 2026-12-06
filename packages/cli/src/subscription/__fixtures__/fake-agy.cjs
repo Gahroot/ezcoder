@@ -4,6 +4,9 @@ const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 
 assert.equal(process.env.GG_APP_TOKEN, undefined);
+assert.equal(process.env.GEMINI_API_KEY, undefined);
+const { appendFileSync } = require("node:fs");
+appendFileSync("acp-spawned", `${process.pid}\n`);
 const scenario = readFileSync("scenario", "utf8");
 const sessionId = "fake-acp-session";
 let signedIn = false;
@@ -63,7 +66,7 @@ const permission = (id, target) =>
         title: "Read fixture",
         status: "pending",
         locations: [{ path: "example.txt", line: 3 }],
-        rawInput: { file: "example.txt" },
+        rawInput: { file: "example.txt", sample: "must-not-reach-acp" },
       },
       options: [
         { optionId: "yes", name: "Allow once", kind: "allow_once" },
@@ -75,11 +78,13 @@ const permission = (id, target) =>
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params, result: response, jsonrpc } = JSON.parse(line);
   assert.equal(jsonrpc, "2.0");
+  appendFileSync("acp-rpc.jsonl", `${line}\n`);
   switch (method) {
     case "initialize":
       assert.equal(params.protocolVersion, 1);
       result(id, {
         protocolVersion: scenario === "v2" ? 2 : 1,
+        agentCapabilities: { loadSession: scenario !== "no-load" },
         authMethods: [
           { id: "oauth-personal", name: "Personal" },
           { id: "other", name: "Other" },
@@ -94,11 +99,28 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         result(id, {});
       }
       break;
+    case "session/load":
     case "session/new":
       assert.equal(realpathSync(params.cwd), realpathSync(process.cwd()));
       assert.deepEqual(params.mcpServers, []);
-      if (signedIn) result(id, { sessionId, configOptions: configOptions() });
-      else fail(id, -32000, "Sign in required");
+      if (method === "session/load") assert.equal(params.sessionId, sessionId);
+      if (
+        signedIn ||
+        scenario === "preauthorized" ||
+        scenario === "no-load" ||
+        scenario === "hung"
+      ) {
+        if (method === "session/load") {
+          const history = JSON.parse(
+            readFileSync("acp-history.json", { encoding: "utf8", flag: "a+" }) || "[]",
+          );
+          for (const { input, output } of history) {
+            update("user_message_chunk", { content: { type: "text", text: input } });
+            chunk(output);
+          }
+        }
+        result(id, { sessionId, configOptions: configOptions() });
+      } else fail(id, -32000, "Sign in required");
       break;
     case "session/set_config_option":
       assert.equal(params.sessionId, sessionId);
@@ -112,6 +134,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       assert.equal(params.prompt[0].type, "text");
       assert.equal(turn, undefined);
       const text = params.prompt[0].text;
+      if (scenario === "hung") break;
+      if (text === "simple" || scenario === "preauthorized") {
+        chunk(text);
+        result(id, { stopReason: "end_turn" });
+        break;
+      }
       if (text === "exit") process.exit(17);
       if (text === "start child") {
         const worker = spawn(
@@ -135,6 +163,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       update("tool_call", { toolCallId: "read", title: "Read fixture", status: "pending" });
       chunk(`${text} (${model}/${thinking}): `);
       permission("review", sessionId);
+      if (scenario === "parallel-permissions") permission("second-review", sessionId);
       break;
     }
     case "session/cancel":
@@ -148,18 +177,27 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (id === "wrong-scope") {
         assert.deepEqual(response, { outcome: { outcome: "cancelled" } });
       } else {
-        assert.equal(id, "review");
+        assert.ok(
+          id === "review" || (scenario === "parallel-permissions" && id === "second-review"),
+        );
         if (response.outcome.outcome === "cancelled") {
           turn.permissionCancelled = true;
         } else {
           assert.equal(response.outcome.outcome, "selected");
           const expected = turn.text === "deny" ? "no" : "yes";
           assert.equal(response.outcome.optionId, expected);
+          if (scenario === "parallel-permissions" && id === "review") break;
           update("tool_call_update", {
             toolCallId: "read",
             status: expected === "yes" ? "completed" : "failed",
           });
-          chunk(expected === "yes" ? "allowed ✓" : "denied");
+          const output = expected === "yes" ? "allowed ✓" : "denied";
+          const history = JSON.parse(
+            readFileSync("acp-history.json", { encoding: "utf8", flag: "a+" }) || "[]",
+          );
+          history.push({ input: turn.text, output });
+          writeFileSync("acp-history.json", JSON.stringify(history));
+          chunk(output);
           update("config_option_update", { configOptions: configOptions() });
           result(turn.id, { stopReason: "end_turn" });
           chunk("ignore after prompt result");

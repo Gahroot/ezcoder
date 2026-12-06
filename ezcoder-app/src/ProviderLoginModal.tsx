@@ -287,6 +287,7 @@ export function ProviderLoginModal({
   const savesBaseUrlOnly = provider.connected && !apiKey.trim() && baseUrlChanged;
   const connectedMethods = provider.connectedMethods ?? [];
   const guidance = provider.methodGuidance ?? [];
+  const keyGuidance = single ? guidance.find((g) => g.method === "apikey") : undefined;
 
   return (
     <Modal title={`Connect ${provider.label}`} onClose={() => void dismiss()}>
@@ -383,6 +384,11 @@ export function ProviderLoginModal({
           <div className="modal-label" style={{ color: theme.textMuted }}>
             {apiKeyLabel} API key
           </div>
+          {keyGuidance?.when && (
+            <div className="login-method-note">
+              {keyGuidance.billing} {keyGuidance.when}
+            </div>
+          )}
           <input
             className="modal-input"
             style={{ color: theme.text, background: theme.inputBackground }}

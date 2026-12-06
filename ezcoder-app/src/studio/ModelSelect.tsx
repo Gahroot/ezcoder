@@ -1,3 +1,4 @@
+import { GEMINI_LABEL } from "../gemini-label";
 import { useEffect, useId, useRef, useState } from "react";
 import { theme } from "./theme";
 import { FloatingSurface } from "./FloatingSurface";
@@ -27,9 +28,11 @@ interface Props {
   /** The model list failed to load. With no models, the locked picker says
    *  so instead of claiming it is still connecting. */
   loadFailed?: boolean;
+  onOpenGemini?: () => void;
 }
 
 const FOLLOW_VALUE = "__follow__";
+const GEMINI_ACTION = "__open_gemini_subscription__";
 
 /** Backoff before each attempt, in ms. First try is immediate. */
 const MODEL_LOAD_RETRIES = [0, 400, 1200, 2500];
@@ -106,6 +109,7 @@ export function ModelSelect({
   followActive,
   followLabel = "EZ Coder",
   loadFailed,
+  onOpenGemini,
 }: Props): React.ReactElement {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
@@ -116,7 +120,7 @@ export function ModelSelect({
   const following = Boolean(onSelectFollow && followActive);
   const value = following ? FOLLOW_VALUE : currentModel;
   const known = models.some((model) => model.id === currentModel);
-  const unavailable = Boolean(disabled || models.length === 0);
+  const unavailable = Boolean(!onOpenGemini && (disabled || models.length === 0));
   // A locked picker has to SAY it is locked. Both controls render the model as
   // plain footer text, so without this the disabled state is invisible: the
   // label looks identical, the click does nothing, and the tooltip still
@@ -143,7 +147,8 @@ export function ModelSelect({
   const activeLocal = models.find((model) => model.id === currentModel && model.local);
   // Which machine/server is answering matters when a local model is active.
   const triggerTitle =
-    unavailableReason ?? (activeLocal?.endpoint ? `${title}\n${activeLocal.endpoint}` : title);
+    (unavailable ? unavailableReason : null) ??
+    (activeLocal?.endpoint ? `${title}\n${activeLocal.endpoint}` : title);
   // Dim to match every other disabled control in the footer, so "you can't use
   // this right now" is visible before the click rather than after it.
   //
@@ -200,7 +205,7 @@ export function ModelSelect({
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>("[role='menuitemradio']"),
+      event.currentTarget.querySelectorAll<HTMLElement>("[role^='menuitem']:not(:disabled)"),
     );
     if (items.length === 0) return;
     const current = items.indexOf(document.activeElement as HTMLElement);
@@ -224,7 +229,7 @@ export function ModelSelect({
         className="model-menu-item"
         role="menuitemradio"
         aria-checked={active}
-        disabled={toolless}
+        disabled={toolless || disabled}
         data-active={active || undefined}
         data-toolless={toolless || undefined}
         onClick={() => chooseModel(model.id)}
@@ -258,7 +263,8 @@ export function ModelSelect({
           aria-label={title}
           onChange={(event) => {
             const next = event.target.value;
-            if (next === FOLLOW_VALUE) onSelectFollow?.();
+            if (next === GEMINI_ACTION) onOpenGemini?.();
+            else if (next === FOLLOW_VALUE) onSelectFollow?.();
             else if (next) onSelect(next);
           }}
         >
@@ -267,8 +273,9 @@ export function ModelSelect({
               {"\u2026"}
             </option>
           )}
+          {onOpenGemini && <option value={GEMINI_ACTION}>{GEMINI_LABEL}</option>}
           {onSelectFollow && (
-            <option value={FOLLOW_VALUE}>
+            <option value={FOLLOW_VALUE} disabled={disabled}>
               {following
                 ? `Follow ${followLabel} (${modelDisplayName(models, currentModel)})`
                 : `Follow ${followLabel}`}
@@ -281,7 +288,7 @@ export function ModelSelect({
                 <option
                   key={`${model.provider}:${model.id}`}
                   value={model.id}
-                  disabled={model.supportsTools === false}
+                  disabled={disabled || model.supportsTools === false}
                 >
                   {model.supportsTools === false
                     ? `${model.name} — no tool calling`
@@ -326,12 +333,27 @@ export function ModelSelect({
               {title}
             </div>
             <div ref={scrollRef} className="pop-scroll model-menu-scroll" onScroll={onScroll}>
+              {onOpenGemini && (
+                <button
+                  type="button"
+                  className="model-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    triggerRef.current?.focus();
+                    onOpenGemini();
+                  }}
+                >
+                  {GEMINI_LABEL}
+                </button>
+              )}
               {onSelectFollow && (
                 <button
                   className="model-menu-item model-menu-follow"
                   role="menuitemradio"
                   aria-checked={following}
                   data-active={following || undefined}
+                  disabled={disabled}
                   onClick={chooseFollow}
                   title={`Use whatever model ${followLabel} is using`}
                 >

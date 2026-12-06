@@ -25,7 +25,6 @@ export function HomeView({
   walkers,
   cards,
   lead,
-  onAntigravity,
   children,
 }: {
   /** The hero's phrases and heading, when this page isn't the code one (AsciiHero). */
@@ -35,7 +34,6 @@ export function HomeView({
   readonly cards: readonly HomeCard[];
   /** Left of the cards' header row (version, What's new). */
   readonly lead?: ReactNode;
-  readonly onAntigravity?: () => void;
   readonly children?: ReactNode;
 }): React.ReactElement {
   return (
@@ -62,11 +60,6 @@ export function HomeView({
           </div>
         )}
         {children}
-        {onAntigravity && (
-          <button type="button" className="modal-btn" onClick={onAntigravity}>
-            Google Antigravity
-          </button>
-        )}
       </div>
     </div>
   );

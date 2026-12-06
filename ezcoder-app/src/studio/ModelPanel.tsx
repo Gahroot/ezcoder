@@ -1,3 +1,4 @@
+import { GEMINI_LABEL } from "../gemini-label";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { PixelIcon } from "./PixelIcon";
 import { authStatus, openUrl, setThinkingLevel, type AgentState, type ModelOption } from "./agent";
@@ -80,6 +81,8 @@ export function ModelPanel({
   modelsFailed,
   running,
   onSelectModel,
+  onOpenGemini,
+  onContinueGemini,
   second,
   onClose,
 }: {
@@ -88,6 +91,8 @@ export function ModelPanel({
   modelsFailed: boolean;
   running: boolean;
   onSelectModel: (modelId: string, options?: { confirmPaid?: boolean }) => void;
+  onOpenGemini?: () => void;
+  onContinueGemini?: () => void;
   second: SecondAgent | null;
   onClose: () => void;
 }): React.ReactElement {
@@ -323,6 +328,20 @@ export function ModelPanel({
             Manage usage
           </a>
         </p>
+      )}
+      {!forSecond && !pendingPaid && (onOpenGemini || onContinueGemini) && (
+        <div className="deck-prow">
+          {onOpenGemini && (
+            <button type="button" className="key key-sm" onClick={onOpenGemini}>
+              {GEMINI_LABEL}
+            </button>
+          )}
+          {onContinueGemini && (
+            <button type="button" className="key key-sm" onClick={onContinueGemini}>
+              Continue with Gemini
+            </button>
+          )}
+        </div>
       )}
       {currentBilling && !pendingPaid && (
         <p className="deck-note" data-paid={currentBilling.paid || undefined}>

@@ -190,13 +190,12 @@ function printHelp(): void {
   console.log(primary("Commands:"));
   const cmds: [string, string][] = [
     ["login", "Log in to an AI provider (Anthropic, OpenAI, Gemini)"],
-    ["logout", "Log out and clear stored credentials"],
+    ["logout", "Disconnect all providers, or use logout gemini to remove only the Gemini key"],
     ["doctor", "Diagnose and fix auth/config issues"],
     ["sessions", "Browse and resume previous sessions"],
     ["continue", "Resume the most recent session"],
     ["serve", "Start the HTTP/WebSocket API server"],
     ["acp", "Serve as an Agent Client Protocol agent on stdio"],
-    ["antigravity", "Launch Google Antigravity CLI in the current project"],
     ["telegram", "Configure Telegram bot integration"],
     ["agent-home-login", "Configure Agent Home relay connection"],
     ["agent-home", "Connect to Agent Home as a remote agent"],
@@ -293,13 +292,6 @@ function createCliSubcommandHandlers(): Record<CliSubcommandName, () => void> {
     telegram: () => runWithStandardErrorHandling(runTelegramSetup),
     serve: () => runWithStandardErrorHandling(runServe),
     acp: () => runWithStandardErrorHandling(runAcp),
-    antigravity: () =>
-      runWithStandardErrorHandling(
-        async () =>
-          (await import("./antigravity/terminal.js")).runAntigravityTerminal(process.argv.slice(2)),
-        false,
-        formatCommandError,
-      ),
     doctor: () => {
       runDoctor().catch((err) => {
         process.stderr.write(formatUserError(err) + "\n");

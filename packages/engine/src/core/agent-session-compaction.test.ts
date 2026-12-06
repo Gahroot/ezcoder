@@ -6,7 +6,7 @@ import type { Message, Provider, Usage } from "@prestyj/ai";
 import type { TransformContextOptions } from "@prestyj/agent";
 import type * as CompactorModule from "./compaction/compactor.js";
 import type * as GgAgentModule from "@prestyj/agent";
-import { MODELS } from "@prestyj/core";
+import { GEMINI_API_KEY, MODELS } from "@prestyj/core";
 import { estimateConversationTokens } from "./compaction/token-estimator.js";
 import type * as McpModule from "./mcp/index.js";
 import { useFakeHome } from "../test-support/fake-home.js";
@@ -92,7 +92,7 @@ beforeEach(async () => {
     "openai",
     "sakana",
     "xai",
-    "gemini",
+    GEMINI_API_KEY,
     "moonshot",
     "glm",
     "glm-coding",
@@ -112,7 +112,7 @@ beforeEach(async () => {
         provider,
         {
           accessToken: `test-${provider}-token`,
-          refreshToken: `test-${provider}-refresh`,
+          refreshToken: provider === GEMINI_API_KEY ? "" : `test-${provider}-refresh`,
           expiresAt: Date.now() + 3_600_000,
           ...(provider === "openai" ? { accountId: "chatgpt-account" } : {}),
         },

@@ -5,18 +5,19 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { killProcessTree } from "@prestyj/engine/internal/utils/process.js";
-import { findAntigravity } from "./executable.js";
+import { findAgy } from "./executable.js";
 
 import type {
-  AntigravityConfig,
-  AntigravityErrorCode,
-  AntigravityPermission,
-  AntigravityUpdate,
+  GeminiAcpConfig,
+  GeminiAcpErrorCode,
+  GeminiAcpPermission,
+  GeminiAcpUpdate,
+  GeminiDiff,
 } from "@prestyj/protocol";
 
-export class AntigravityError extends Error {
+export class GeminiAcpError extends Error {
   constructor(
-    readonly code: AntigravityErrorCode,
+    readonly code: GeminiAcpErrorCode,
     message: string,
   ) {
     super(message);
@@ -43,7 +44,7 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function configOptions(value: unknown): AntigravityConfig[] {
+function configOptions(value: unknown): GeminiAcpConfig[] {
   return list(value).flatMap((entry) => {
     const { id, name, category, currentValue, type, options } = object(entry);
     if (
@@ -69,6 +70,15 @@ function configOptions(value: unknown): AntigravityConfig[] {
         }),
       },
     ];
+  });
+}
+
+function diffs(value: unknown): GeminiDiff[] {
+  return list(value).flatMap((part) => {
+    const { type, path, oldText, newText } = object(part);
+    return type === "diff" && typeof path === "string" && typeof newText === "string"
+      ? [{ path, oldText: text(oldText), newText }]
+      : [];
   });
 }
 
@@ -106,17 +116,14 @@ ${text(entry.newText) ?? ""}`;
 }
 
 const incompatible = () =>
-  new AntigravityError(
+  new GeminiAcpError(
     "incompatible",
     "This Antigravity CLI does not support ACP v1. Check `agy acp --help` or update Antigravity CLI.",
   );
 const authRequired = () =>
-  new AntigravityError(
-    "auth_required",
-    "Sign in with a personal Google account to use Antigravity.",
-  );
+  new GeminiAcpError("auth_required", "Sign in with a personal Google account to use Antigravity.");
 const closed = () =>
-  new AntigravityError("closed", "Antigravity disconnected. Connect again to start a new session.");
+  new GeminiAcpError("closed", "Antigravity disconnected. Connect again to start a new session.");
 
 function recordWorker(pid: number, startedAt: number): () => void {
   // The desktop sweeper uses this ownership record if it cannot run teardown.
@@ -143,28 +150,38 @@ function recordWorker(pid: number, startedAt: number): () => void {
   return () => forget(file);
 }
 
-export function connectAntigravity({
+export function validSessionId(value: unknown): value is string {
+  return typeof value === "string" && /^[\x21-\x7e]{1,256}$/.test(value);
+}
+
+export function connectGemini({
   cwd,
   binary,
   trackWorker = false,
   onUpdate,
+  timeouts,
 }: {
   cwd: string;
   binary?: string;
   trackWorker?: boolean;
-  onUpdate: (update: AntigravityUpdate) => void;
+  onUpdate: (update: GeminiAcpUpdate) => void;
+  timeouts?: { request?: number; cancel?: number };
 }) {
   if (binary !== undefined && (!isAbsolute(binary) || binary.includes("\0"))) {
-    throw new AntigravityError("unavailable", "Choose an absolute path to the agy executable.");
+    throw new GeminiAcpError("unavailable", "Choose an absolute path to the agy executable.");
   }
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "GG_APP_TOKEN"),
+    Object.entries(process.env).filter(([key]) =>
+      /^(PATH|HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|LOCALAPPDATA|APPDATA|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|LANG|LC_[A-Z_]+|DISPLAY|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|DBUS_SESSION_BUS_ADDRESS|USER|LOGNAME|PROGRAMFILES(?:\(X86\))?|PROGRAMDATA|COMSPEC|PATHEXT)$/i.test(
+        key,
+      ),
+    ),
   );
-  const executable = binary ?? findAntigravity(env);
+  const executable = binary ?? findAgy(env);
   if (!executable)
-    throw new AntigravityError(
+    throw new GeminiAcpError(
       "unavailable",
-      "Could not find Antigravity CLI. Install it and add agy to PATH, or choose the absolute executable path.",
+      "Could not find Antigravity CLI. Install it and add agy to PATH.",
     );
   const startedAt = Date.now();
   const child = spawn(executable, ["acp"], {
@@ -177,9 +194,12 @@ export function connectAntigravity({
   });
   const forgetWorker = trackWorker && child.pid ? recordWorker(child.pid, startedAt) : undefined;
   let sequence = 0;
-  let stopped: AntigravityError | undefined;
+  let stopped: GeminiAcpError | undefined;
   let sessionId: string | undefined;
-  let config: AntigravityConfig[] = [];
+  let loadingId: string | undefined;
+  let starting = false;
+  let configuring = false;
+  let config: GeminiAcpConfig[] = [];
   let cancelled = false;
   let promptRequest: number | undefined;
   let prompting = false;
@@ -194,7 +214,7 @@ export function connectAntigravity({
   >();
   const permissions = new Map<
     number,
-    { rpcId: number | string; options: AntigravityPermission["options"] }
+    { rpcId: number | string; options: GeminiAcpPermission["options"] }
   >();
 
   function send(message: Record<string, unknown>): void {
@@ -225,7 +245,7 @@ export function connectAntigravity({
     for (const id of permissions.keys()) answerPermission(id);
   }
 
-  function close(error?: AntigravityError): void {
+  function close(error?: GeminiAcpError): void {
     if (stopped) return;
     clearPermissions();
     stopped = error ?? closed();
@@ -262,12 +282,12 @@ export function connectAntigravity({
       const timer = setTimeout(
         () =>
           close(
-            new AntigravityError(
+            new GeminiAcpError(
               "failed",
               "Antigravity did not respond in time. Connect again to start a new session.",
             ),
           ),
-        timeoutMs,
+        timeouts?.request ?? timeoutMs,
       );
       timer.unref();
       pending.set(id, { resolve, reject, timer });
@@ -302,15 +322,12 @@ export function connectAntigravity({
         send({ id, error: { code: -32601, message: "Method not supported" } });
         return;
       }
-      const options: AntigravityPermission["options"] = list(params.options).flatMap((entry) => {
+      const options: GeminiAcpPermission["options"] = list(params.options).flatMap((entry) => {
         const { optionId, name, kind } = object(entry);
         if (
           typeof optionId !== "string" ||
           typeof name !== "string" ||
-          (kind !== "allow_once" &&
-            kind !== "allow_always" &&
-            kind !== "reject_once" &&
-            kind !== "reject_always")
+          (kind !== "allow_once" && kind !== "reject_once")
         )
           return [];
         return [{ id: optionId, name, kind }];
@@ -332,25 +349,32 @@ export function connectAntigravity({
       });
       return;
     }
-    if (method !== "session/update" || !current) return;
+    if (method !== "session/update" || (!current && (!loadingId || params.sessionId !== loadingId)))
+      return;
     const update = object(params.update);
     if (update.sessionUpdate === "config_option_update") {
       config = configOptions(update.configOptions);
       onUpdate({ type: "config", config });
     } else if (
-      promptRequest !== undefined &&
+      (promptRequest !== undefined || loadingId !== undefined) &&
       (update.sessionUpdate === "agent_message_chunk" ||
-        update.sessionUpdate === "agent_thought_chunk")
+        update.sessionUpdate === "agent_thought_chunk" ||
+        (loadingId !== undefined && update.sessionUpdate === "user_message_chunk"))
     ) {
       const content = object(update.content);
       if (content.type === "text" && typeof content.text === "string") {
         onUpdate({
-          type: update.sessionUpdate === "agent_message_chunk" ? "text" : "thought",
+          type:
+            update.sessionUpdate === "user_message_chunk"
+              ? "user"
+              : update.sessionUpdate === "agent_message_chunk"
+                ? "text"
+                : "thought",
           text: content.text,
         });
       }
     } else if (
-      promptRequest !== undefined &&
+      (promptRequest !== undefined || loadingId !== undefined) &&
       (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
       typeof update.toolCallId === "string"
     ) {
@@ -359,6 +383,7 @@ export function connectAntigravity({
         id: update.toolCallId,
         title: text(update.title),
         status: text(update.status),
+        diffs: Array.isArray(update.content) ? diffs(update.content) : undefined,
       });
     }
   }
@@ -380,9 +405,9 @@ export function connectAntigravity({
   let initialized = false;
   child.once("error", () =>
     close(
-      new AntigravityError(
+      new GeminiAcpError(
         "unavailable",
-        "Could not start Antigravity CLI. Install it and add agy to PATH, or choose the absolute executable path.",
+        "Could not start Antigravity CLI. Check that agy is installed and executable on PATH.",
       ),
     ),
   );
@@ -401,76 +426,115 @@ export function connectAntigravity({
     .then((result) => {
       if (result.protocolVersion !== 1) throw incompatible();
       initialized = true;
-      return list(result.authMethods).some((entry) => object(entry).id === "oauth-personal");
+      return {
+        personalLogin: list(result.authMethods).some(
+          (entry) => object(entry).id === "oauth-personal",
+        ),
+        canLoad: object(result.agentCapabilities).loadSession === true,
+      };
     })
     .catch((error: unknown) => {
-      const reason = error instanceof AntigravityError ? error : incompatible();
+      const reason = error instanceof GeminiAcpError ? error : incompatible();
       close(reason);
       throw reason;
     });
   void ready.catch(() => {});
 
   return {
-    async startSession({ signIn = false }: { signIn?: boolean } = {}) {
-      const personalLogin = await ready;
-      if (signIn) {
-        if (!personalLogin)
-          throw new AntigravityError(
+    async startSession({ signIn = false, resume }: { signIn?: boolean; resume?: string } = {}) {
+      if (starting) throw new GeminiAcpError("failed", "Antigravity is already connecting.");
+      starting = true;
+      try {
+        const { personalLogin, canLoad } = await ready;
+        if (resume && (!validSessionId(resume) || !canLoad)) {
+          throw new GeminiAcpError(
             "incompatible",
-            "This Antigravity CLI did not offer personal Google sign-in. Try signing in with `agy` in a terminal.",
-          );
-        try {
-          await request("authenticate", { methodId: "oauth-personal" }, 5 * 60_000);
-        } catch (error) {
-          if (error instanceof AntigravityError) throw error;
-          throw new AntigravityError(
-            "login_failed",
-            "Google sign-in did not complete. Try again or sign in with `agy` in a terminal.",
+            "This Antigravity CLI cannot reopen the saved session.",
           );
         }
-      }
-      if (!sessionId) {
-        let result;
-        try {
-          result = await request("session/new", { cwd, mcpServers: [] }, 30_000);
-        } catch (error) {
-          if (error instanceof RpcError && error.code === -32000) throw authRequired();
-          if (error instanceof AntigravityError) throw error;
-          throw new AntigravityError(
-            "failed",
-            "Antigravity could not open a session in this project.",
-          );
+        if (signIn) {
+          if (!personalLogin)
+            throw new GeminiAcpError(
+              "incompatible",
+              "Personal Google sign-in is unavailable. Try signing in with `agy` in a terminal.",
+            );
+          try {
+            await request("authenticate", { methodId: "oauth-personal" }, 5 * 60_000);
+          } catch (error) {
+            if (error instanceof GeminiAcpError) throw error;
+            throw new GeminiAcpError(
+              "login_failed",
+              "Google sign-in did not complete. Try again or sign in with `agy` in a terminal.",
+            );
+          }
         }
-        sessionId = text(result.sessionId);
         if (!sessionId) {
-          close(incompatible());
-          throw incompatible();
+          let result;
+          loadingId = resume;
+          try {
+            result = await request(
+              resume ? "session/load" : "session/new",
+              {
+                cwd,
+                mcpServers: [],
+                ...(resume ? { sessionId: resume } : {}),
+              },
+              30_000,
+            );
+          } catch (error) {
+            if (error instanceof RpcError && error.code === -32000) throw authRequired();
+            if (error instanceof GeminiAcpError) throw error;
+            throw new GeminiAcpError(
+              "failed",
+              resume
+                ? "Antigravity could not reopen the saved session."
+                : "Antigravity could not open a session in this project.",
+            );
+          }
+          const returned = result.sessionId ?? resume;
+          if (!validSessionId(returned) || (resume && returned !== resume)) {
+            close(incompatible());
+            throw incompatible();
+          }
+          sessionId = returned;
+          if (Array.isArray(result.configOptions)) config = configOptions(result.configOptions);
         }
-        config = configOptions(result.configOptions);
+        return config;
+      } finally {
+        loadingId = undefined;
+        starting = false;
       }
-      return config;
+    },
+    get sessionId() {
+      return sessionId;
     },
     async setConfig(id: string, value: string) {
       if (
         !sessionId ||
         prompting ||
+        configuring ||
         !config.some(
           (option) => option.id === id && option.options.some((choice) => choice.value === value),
         )
       ) {
-        throw new AntigravityError("failed", "This Antigravity setting is not available now.");
+        throw new GeminiAcpError("failed", "This Antigravity setting is not available now.");
       }
-      const result = await request(
-        "session/set_config_option",
-        { sessionId, configId: id, value },
-        15_000,
-      );
-      config = configOptions(result.configOptions);
-      return config;
+      configuring = true;
+      try {
+        const result = await request(
+          "session/set_config_option",
+          { sessionId, configId: id, value },
+          15_000,
+        );
+        config = configOptions(result.configOptions);
+        return config;
+      } finally {
+        configuring = false;
+      }
     },
     async prompt(input: string) {
-      if (!sessionId || prompting)
-        throw new AntigravityError("failed", "Antigravity is not ready for another turn.");
+      if (!sessionId || prompting || configuring)
+        throw new GeminiAcpError("failed", "Antigravity is not ready for another turn.");
       prompting = true;
       cancelled = false;
       try {
@@ -482,7 +546,8 @@ export function connectAntigravity({
         return { stopReason: cancelled ? "cancelled" : (text(result.stopReason) ?? "end_turn") };
       } catch (error) {
         if (error instanceof RpcError && error.code === -32000) throw authRequired();
-        throw error;
+        if (error instanceof GeminiAcpError) throw error;
+        throw new GeminiAcpError("failed", "Antigravity could not complete the turn.");
       } finally {
         clearTimeout(cancelTimer);
         clearPermissions();
@@ -498,12 +563,12 @@ export function connectAntigravity({
       cancelTimer = setTimeout(
         () =>
           close(
-            new AntigravityError(
+            new GeminiAcpError(
               "closed",
               "Antigravity did not stop after cancellation. Connect again to start a new session.",
             ),
           ),
-        5000,
+        timeouts?.cancel ?? 5000,
       );
       cancelTimer.unref();
     },

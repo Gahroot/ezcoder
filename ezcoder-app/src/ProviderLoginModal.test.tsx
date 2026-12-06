@@ -56,6 +56,51 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it("offers Gemini only as a Google AI Studio key and explains credits and overages", async () => {
+  authApiKeyMock.mockResolvedValue(undefined);
+  render(
+    <ProviderLoginModal
+      provider={{
+        value: "gemini",
+        label: "Gemini",
+        description: "Gemini",
+        methods: ["apikey"],
+        apiKeyLabel: "Google AI Studio",
+        connected: false,
+        connectedMethods: [],
+        methodGuidance: [
+          {
+            method: "apikey",
+            label: "Google AI Studio API key",
+            billing:
+              "Eligible Google Developer Program credits may offset Gemini API charges; usage beyond those credits can cost extra.",
+            when: "Create a Google AI Studio API key. EZ Coder does not set up billing.",
+          },
+        ],
+      }}
+      onClose={vi.fn()}
+      onChanged={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Google AI Studio API key")).toBeTruthy();
+  expect(screen.getByText(/Google Developer Program credits.*can cost extra/)).toBeTruthy();
+  expect(screen.getByText(/does not set up billing/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
+  fireEvent.change(screen.getByPlaceholderText("Paste your API key"), {
+    target: { value: "test-ai-studio-key" },
+  });
+  fireEvent.click(screen.getByText("Connect"));
+  await waitFor(() =>
+    expect(authApiKeyMock).toHaveBeenCalledWith(
+      "gemini",
+      "test-ai-studio-key",
+      undefined,
+      undefined,
+    ),
+  );
+  expect(authOAuthStart).not.toHaveBeenCalled();
+});
+
 describe("ProviderLoginModal — custom base URL", () => {
   it("sends the typed base URL with a new key", async () => {
     authApiKeyMock.mockResolvedValue(undefined);

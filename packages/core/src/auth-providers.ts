@@ -110,9 +110,9 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
     value: "gemini",
     label: "Gemini",
     description:
-      "Gemini 4 Hydrogen, 4 Argon, 4 Carbon, 3.8 Flash, 3.6 Flash, 3.5 Flash Lite, 3.1 Flash Lite, 3.5 Flash, 3.1 Pro (Preview)",
-    methods: ["oauth", "apikey"],
-    apiKeyLabel: "Gemini",
+      "Gemini 4 Hydrogen, 4 Neon, 4 Carbon, 3.8 Flash, 3.6 Flash, 3.5 Flash Lite, 3.1 Flash Lite, 3.1 Pro (Preview)",
+    methods: ["apikey"],
+    apiKeyLabel: "Google AI Studio",
     apiKeyBaseUrl: GEMINI_API_KEY_BASE_URL,
     // Stored under its own key so it never overwrites the `gemini` OAuth login.
     apiKeyVariants: [
@@ -120,22 +120,18 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
         key: GEMINI_API_KEY,
         label: "Google AI Studio",
         kind: "payg",
-        billing: "Pay per token, from Google AI Studio.",
+        billing:
+          "Eligible Google Developer Program credits may offset Gemini API charges; usage beyond those credits can cost extra.",
         baseUrl: GEMINI_API_KEY_BASE_URL,
       },
     ],
     methodDetails: {
-      oauth: {
-        method: "oauth",
-        label: "Sign in with Google",
-        billing: "Gemini Code Assist Standard or Enterprise licence.",
-        when: "Personal Google accounts are no longer served here (Google ended it on June 18, 2026).",
-      },
       apikey: {
         method: "apikey",
-        label: "Gemini API key",
-        billing: "Pay-per-token from a Google AI Studio key.",
-        when: "Used first whenever it is set.",
+        label: "Google AI Studio API key",
+        billing:
+          "Eligible Google Developer Program credits may offset Gemini API charges; usage beyond those credits can cost extra.",
+        when: "Create a Google AI Studio API key. EZ Coder does not set up billing.",
       },
     },
   },
@@ -344,11 +340,6 @@ export function describeAuthMethods(provider: string): AuthMethodMeta[] {
  * @prestyj/core (`DUAL_AUTH_PROVIDERS`) — it is the user-facing description of it.
  */
 export function authPriorityNote(provider: string): string | undefined {
-  // Gemini resolves the other way round (model registry `authStorageKeys`):
-  // Code Assist OAuth refuses personal accounts, so a key the user added wins.
-  if (provider === "gemini") {
-    return "Uses the Gemini API key first when one is set; otherwise the Google sign-in.";
-  }
   const dual = dualAuthProvider(provider);
   if (dual) {
     return `Uses ${dual.oauthLabel} first; the ${dual.apiKeyLabel} takes over when it runs out, then switches back.`;

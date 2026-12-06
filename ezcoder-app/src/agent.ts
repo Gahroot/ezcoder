@@ -3,8 +3,8 @@
 // sidecar's plain-HTTP endpoints directly (mixed-content). Rust proxies for us:
 //   - invoke("agent_state" | "agent_prompt" | "agent_cancel")
 //   - listen("agent-event")  ← forwarded SSE frames
-import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AntigravityEvent, AntigravityRequest, AntigravityResponse } from "@prestyj/protocol";
+import { invoke } from "@tauri-apps/api/core";
+import type { GeminiTarget } from "@prestyj/protocol";
 import type { ChatErrorData } from "./chat-error";
 import type { HostedGoalRun } from "./goal-hosted";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -2117,6 +2117,7 @@ export async function selectProject(cwd: string, sessionPath?: string): Promise<
 
 /** The active project/session Rust can restore into this webview. */
 export interface RestoreTarget {
+  target?: GeminiTarget;
   mode: WorkspaceMode;
   chatAgent?: ChatAgentId;
   cwd: string;
@@ -2818,16 +2819,6 @@ export async function getLivePreviewStatus(): Promise<LivePreviewStatus> {
   return invoke<LivePreviewStatus>("live_preview_status");
 }
 
-export function requestAntigravity(
-  request: AntigravityRequest,
-  listener?: (event: AntigravityEvent) => void,
-): Promise<AntigravityResponse> {
-  if (request.action !== "connect") return invoke("agent_antigravity", { request });
-  const channel = new Channel<AntigravityEvent>();
-  channel.onmessage = (event) => listener?.(event);
-  return invoke("agent_antigravity_connect", { request, channel });
-}
-
 export function subscribe(onEvent: (e: SidecarEvent) => void): () => void {
   ensureTauriListener();
   localSubscribers.add(onEvent);
@@ -3055,3 +3046,5 @@ export async function getFleetLog(
   const res = await fleetCall<{ text: string }>("POST", "/fleet/log", { kind, id, tail });
   return res.text;
 }
+
+export { confirmGemini, geminiFiles, openGemini, previewGemini } from "./gemini-agent";

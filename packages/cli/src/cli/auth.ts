@@ -10,7 +10,6 @@ import {
   AuthStorage,
   loginAnthropic,
   loginOpenAI,
-  loginGemini,
   loginKimi,
   loginXai,
   GEMINI_API_KEY,
@@ -107,23 +106,14 @@ export async function runLogin(): Promise<void> {
       useOAuth = choice === "" || choice === "1";
     }
 
-    // Gemini: a Google AI Studio API key (default — Code Assist sign-in now
-    // refuses personal accounts) or the Code Assist Google sign-in. They are
-    // stored under different keys, so connecting both is fine.
-    let geminiOAuth = false;
     if (provider === "gemini") {
-      for (const detail of describeAuthMethods(provider).reverse()) {
-        const n = detail.method === "apikey" ? "1" : "2";
-        console.log(chalk.hex("#a78bfa")(`  (${n}) ${detail.label}`));
-        console.log(chalk.hex("#6b7280")(`      ${detail.billing}`));
-        if (detail.when) console.log(chalk.hex("#6b7280")(`      ${detail.when}`));
-      }
-      const choice = (
-        await rl.question(
-          chalk.hex("#60a5fa")("Use (1) a Gemini API key [default] or (2) Sign in with Google? "),
-        )
-      ).trim();
-      geminiOAuth = choice === "2";
+      const [guidance] = describeAuthMethods(provider);
+      console.log(chalk.hex("#6b7280")(`  ${guidance!.billing}`));
+      console.log(
+        chalk.hex("#6b7280")(
+          "  Create a key at https://aistudio.google.com/apikey. EZ Coder does not set up billing.",
+        ),
+      );
     }
 
     // Xiaomi splits API-key auth across two distinct endpoints: the Token Plan
@@ -141,8 +131,6 @@ export async function runLogin(): Promise<void> {
     if (dual && useOAuth) {
       creds = provider === "moonshot" ? await loginKimi(callbacks) : await loginXai(callbacks);
       storageKey = dual.oauthKey;
-    } else if (provider === "gemini" && geminiOAuth) {
-      creds = await loginGemini(callbacks);
     } else if (getAuthProvider(provider)?.methods.includes("apikey")) {
       // Key label comes from AUTH_PROVIDERS so the CLI and the desktop app can
       // never drift on what a provider's key is called.
@@ -171,11 +159,7 @@ export async function runLogin(): Promise<void> {
       if (provider === "gemini") storageKey = GEMINI_API_KEY;
     } else {
       creds =
-        provider === "anthropic"
-          ? await loginAnthropic(callbacks)
-          : provider === "gemini"
-            ? await loginGemini(callbacks)
-            : await loginOpenAI(callbacks);
+        provider === "anthropic" ? await loginAnthropic(callbacks) : await loginOpenAI(callbacks);
     }
 
     await authStorage.setCredentials(storageKey, creds);
@@ -447,13 +431,18 @@ export async function runDoctor(): Promise<void> {
 }
 
 export async function runLogout(): Promise<void> {
+  const provider = process.argv[3];
+  if (provider !== undefined && provider !== "gemini") {
+    throw new Error("Usage: ezcoder logout [gemini]");
+  }
   const paths = await ensureAppDirs();
   initLogger(paths.logFile, { version: CLI_VERSION });
   log("INFO", "auth", "Logout requested");
 
   const authStorage = new AuthStorage();
   await authStorage.load();
-  await authStorage.clearAll();
+  if (provider === "gemini") await authStorage.clearCredentials(GEMINI_API_KEY);
+  else await authStorage.clearAll();
   log("INFO", "auth", "Logout succeeded");
   closeLogger();
   console.log(chalk.green("Logged out successfully."));

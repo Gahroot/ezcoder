@@ -66,10 +66,45 @@ pub(crate) struct WindowSession {
     pub(crate) session_path: Option<String>,
     /// User-defined label for this app window. None uses the project directory.
     pub(crate) custom_title: Option<String>,
+    pub(crate) target: Option<SessionTarget>,
     pub(crate) generation: u64,
     /// Why the current generation's session start failed. `sidecar_port`
     /// reports it so the webview shows the real cause instead of timing out.
     pub(crate) start_error: Option<String>,
+    pub(crate) gemini_activity: GeminiActivity,
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct GeminiActivity {
+    submitting: Option<String>,
+    busy: bool,
+}
+
+impl GeminiActivity {
+    pub(crate) fn start(&mut self, id: String) -> bool {
+        if self.running() {
+            return false;
+        }
+        self.submitting = Some(id);
+        true
+    }
+
+    pub(crate) fn finish(&mut self, id: Option<&str>) {
+        if self.submitting.as_deref() == id {
+            self.submitting = None;
+        }
+    }
+
+    pub(crate) fn observe(&mut self, busy: bool, id: Option<&str>) {
+        self.busy = busy;
+        if !busy {
+            self.finish(id);
+        }
+    }
+
+    pub(crate) fn running(&self) -> bool {
+        self.busy || self.submitting.is_some()
+    }
 }
 
 /// Per-window session registry, keyed by window label.
@@ -77,24 +112,7 @@ pub(crate) struct WindowSession {
 pub(crate) struct Windows {
     pub(crate) map: Mutex<HashMap<String, WindowSession>>,
     pub(crate) next_generation: AtomicU64,
-}
-
-pub(crate) struct AntigravityConnection {
-    pub(crate) id: String,
-    pub(crate) prompting: bool,
-    pub(crate) _stop: tokio::sync::oneshot::Sender<()>,
-}
-
-#[derive(Default)]
-pub(crate) struct AntigravityWindows(pub(crate) Mutex<HashMap<String, AntigravityConnection>>);
-
-impl AntigravityWindows {
-    pub(crate) fn remove(&self, label: &str, id: &str) {
-        let mut active = self.0.lock_or_recover();
-        if active.get(label).is_some_and(|entry| entry.id == id) {
-            active.remove(label);
-        }
-    }
+    pub(crate) next_gemini_prompt: AtomicU64,
 }
 
 /// The page currently on screen (1-based). Every other page's windows are
@@ -130,6 +148,39 @@ impl AppExiting {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub(crate) enum SessionTarget {
+    GeminiSubscription {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record: Option<String>,
+    },
+}
+
+impl SessionTarget {
+    pub(crate) fn has_record(&self) -> bool {
+        matches!(
+            self,
+            Self::GeminiSubscription {
+                launch: None,
+                record: Some(_)
+            }
+        )
+    }
+
+    pub(crate) fn pending_handoff(&self) -> bool {
+        matches!(
+            self,
+            Self::GeminiSubscription {
+                launch: Some(_),
+                ..
+            }
+        )
+    }
+}
+
 /// One window's active target (mode, cwd, and optional session), returned by
 /// `window_restore_target` so the webview can recover without showing Home.
 #[derive(Clone, serde::Serialize)]
@@ -140,8 +191,29 @@ pub(crate) struct RestoreEntry {
     pub(crate) cwd: String,
     #[serde(rename = "sessionPath")]
     pub(crate) session_path: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_window_target"
+    )]
+    pub(crate) target: Option<SessionTarget>,
     #[serde(rename = "customTitle")]
     pub(crate) custom_title: Option<String>,
+}
+
+fn serialize_window_target<S: serde::Serializer>(
+    target: &Option<SessionTarget>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::Serialize;
+    if target.as_ref().is_some_and(SessionTarget::pending_handoff) {
+        Some(SessionTarget::GeminiSubscription {
+            launch: None,
+            record: None,
+        })
+        .serialize(serializer)
+    } else {
+        target.serialize(serializer)
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -210,6 +282,22 @@ pub(crate) struct MoveDebounce(pub(crate) Mutex<Option<std::time::Instant>>);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gemini_stays_protected_until_its_own_prompt_settles() {
+        let mut activity = super::GeminiActivity::default();
+        assert!(activity.start("2".into()));
+        activity.observe(false, Some("1"));
+        assert!(activity.running());
+        assert!(!activity.start("3".into()));
+        activity.observe(true, Some("2"));
+        assert!(activity.running());
+        activity.observe(false, Some("2"));
+        assert!(!activity.running());
+        assert!(activity.start("3".into()));
+        activity.finish(Some("3"));
+        assert!(!activity.running());
+    }
 
     #[test]
     fn the_quit_work_runs_once_whichever_exit_event_comes_first() {

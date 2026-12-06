@@ -12,7 +12,7 @@ import type * as GgAgentModule from "@prestyj/agent";
 import type * as McpModule from "./mcp/index.js";
 import { useFakeHome } from "../test-support/fake-home.js";
 import { stream, StreamResult, type StreamEvent, type StreamResponse } from "@prestyj/ai";
-import { getModel, AuthStorage } from "@prestyj/core";
+import { getModel, AuthStorage, GEMINI_API_KEY, GEMINI_API_KEY_BASE_URL } from "@prestyj/core";
 import { outputCapForRequest } from "./agent-session.js";
 import { getAllMcpServers } from "./mcp/index.js";
 
@@ -77,11 +77,10 @@ beforeEach(async () => {
   await fs.writeFile(
     path.join(tempHome, ".ezcoder", "auth.json"),
     JSON.stringify({
-      gemini: {
-        accessToken: "test-gemini-token",
-        refreshToken: "test-gemini-refresh",
+      [GEMINI_API_KEY]: {
+        accessToken: "test-gemini-key",
+        refreshToken: "",
         expiresAt: Date.now() + 3_600_000,
-        projectId: "test-google-project",
       },
       anthropic: { accessToken: "t", refreshToken: "t", expiresAt: Date.now() + 3_600_000 },
       openai: { accessToken: "t", refreshToken: "t", expiresAt: Date.now() + 3_600_000 },
@@ -199,7 +198,11 @@ describe("AgentSession model switch", () => {
           expect(request.userAgent).toMatch(/^claude-cli\//);
         }
         if (provider === "gemini") {
-          expect(request.projectId).toBe("test-google-project");
+          expect(request).toMatchObject({
+            apiKey: "test-gemini-key",
+            baseUrl: GEMINI_API_KEY_BASE_URL,
+          });
+          expect(request.projectId).toBeUndefined();
         }
       }
     } finally {

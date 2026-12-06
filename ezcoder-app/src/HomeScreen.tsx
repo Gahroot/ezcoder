@@ -50,7 +50,6 @@ interface Props {
   onGoals: () => void;
   onChat: () => void;
   onMotion: () => void;
-  onAntigravity?: () => void;
   /** Opens full-screen Settings, optionally on a given tab. */
   onSettings: (tab?: SettingsTabId, resume?: () => void) => void;
   /**
@@ -71,7 +70,6 @@ export function HomeScreen({
   onGoals,
   onChat,
   onMotion,
-  onAntigravity,
   onSettings,
   refreshSignal = 0,
 }: Props): React.ReactElement {
@@ -272,11 +270,6 @@ export function HomeScreen({
           <FilmSlateIcon size={18} weight="bold" aria-hidden="true" />
           Motion
         </button>
-        {onAntigravity && (
-          <button type="button" className="btn home-action" onClick={onAntigravity}>
-            Google Antigravity
-          </button>
-        )}
       </div>
       <button
         type="button"

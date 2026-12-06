@@ -450,9 +450,15 @@ pub(crate) fn open_tray_session(app: tauri::AppHandle, n: usize) {
             session_path,
         } => {
             tauri::async_runtime::spawn(async move {
-                if let Err(e) =
-                    crate::windows::open_session_window(app, mode, chat_agent, cwd, session_path)
-                        .await
+                if let Err(e) = crate::windows::open_session_window(
+                    app,
+                    mode,
+                    chat_agent,
+                    cwd,
+                    session_path,
+                    None,
+                )
+                .await
                 {
                     log::warn!("tray: open session window failed: {e}");
                 }

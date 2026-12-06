@@ -1,7 +1,7 @@
 import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 
-export function findAntigravity(env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function findAgy(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const search = Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1];
   const name = process.platform === "win32" ? "agy.exe" : "agy";
   for (const entry of search?.split(path.delimiter) ?? []) {

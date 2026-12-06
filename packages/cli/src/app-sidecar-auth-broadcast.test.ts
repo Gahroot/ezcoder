@@ -6,11 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bundleFromSource } from "./test-support/source-bundle.js";
-import { fakeAntigravity } from "./test-support/fake-antigravity.js";
-import type { AntigravityEvent, AntigravityRequest } from "@prestyj/protocol";
 import { realpathNative } from "@prestyj/engine/internal/utils/git.js";
 
 /**
@@ -42,8 +40,8 @@ const openStreams: http.IncomingMessage[] = [];
 const extraDirs: string[] = [];
 
 /** Start the daemon on an ephemeral port and wait for its listening handshake. */
-async function startDaemon(): Promise<void> {
-  daemon = spawn(process.execPath, [SIDECAR], {
+async function startDaemon(entry = SIDECAR): Promise<void> {
+  daemon = spawn(process.execPath, [entry], {
     cwd: tmpProject,
     env: {
       ...process.env,
@@ -121,7 +119,6 @@ function request(
 /** Open a window's SSE stream and collect the events it receives. */
 function openEventStream(
   session: string,
-  url = `/events?session=${session}`,
 ): Promise<{ types: string[]; frames: { type: string; data?: Record<string, unknown> }[] }> {
   return new Promise((resolve, reject) => {
     const types: string[] = [];
@@ -130,7 +127,7 @@ function openEventStream(
       {
         host: "127.0.0.1",
         port,
-        path: url,
+        path: `/events?session=${session}`,
         method: "GET",
         headers: { "x-ez-token": token },
       },
@@ -167,9 +164,9 @@ function openEventStream(
   });
 }
 
-async function createSession(): Promise<string> {
+async function createSession(mode = "code", cwd = tmpProject): Promise<string> {
   const res = await request("POST", "/session", {
-    body: { mode: "code", cwd: tmpProject },
+    body: { mode, cwd },
   });
   expect(res.status).toBe(200);
   return res.json.sessionId as string;
@@ -789,21 +786,21 @@ describe("OAuth login across windows", () => {
   }, 90_000);
 });
 
+async function providerStatus(session: string, value: string): Promise<Record<string, unknown>> {
+  const res = await request("GET", "/auth/status", { session });
+  expect(res.status).toBe(200);
+  const providers = res.json.providers as Record<string, unknown>[];
+  const found = providers.find((p) => p.value === value);
+  expect(found).toBeDefined();
+  return found!;
+}
+
 /**
  * Providers that accept subscription OAuth AND an API key (Kimi, Grok) hold two
  * independent credentials. The app renders a per-method comparison and per-method
  * disconnect from this payload, so a single "connected" bit is not enough.
  */
 describe("dual-auth providers (OAuth + API key)", () => {
-  async function providerStatus(session: string, value: string): Promise<Record<string, unknown>> {
-    const res = await request("GET", "/auth/status", { session });
-    expect(res.status).toBe(200);
-    const providers = res.json.providers as Record<string, unknown>[];
-    const found = providers.find((p) => p.value === value);
-    expect(found).toBeDefined();
-    return found!;
-  }
-
   it("offers Grok both methods, with guidance and the priority rule", async () => {
     const session = await createSession();
     const xai = await providerStatus(session, "xai");
@@ -864,29 +861,6 @@ describe("dual-auth providers (OAuth + API key)", () => {
     const after = await providerStatus(session, "xai");
     expect(after.connectedMethods).toEqual(["oauth"]);
     expect(after.connected).toBe(true);
-  }, 90_000);
-
-  // Gemini is hidden (@prestyj/core hidden-providers.ts): Google no longer serves
-  // personal accounts over sign-in. Restore the dual-method test from git
-  // history ("adds a Gemini API key beside the Google sign-in") when un-hiding.
-  it("hides Gemini from the provider list and the model picker, even with a login on disk", async () => {
-    const session = await createSession();
-    await fs.writeFile(
-      path.join(tmpHome, ".ezcoder", "auth.json"),
-      JSON.stringify({
-        gemini: { accessToken: "oauth", refreshToken: "r", expiresAt: Date.now() + 1_000_000 },
-        "gemini-api": { accessToken: "k", refreshToken: "", expiresAt: Date.now() + 1_000_000 },
-      }),
-    );
-    const status = await request("GET", "/auth/status", { session });
-    expect(status.status).toBe(200);
-    const values = (status.json.providers as { value: string }[]).map((p) => p.value);
-    expect(values).not.toContain("gemini");
-    expect(values).toContain("xai");
-
-    const models = await request("GET", "/models", { session });
-    const providers = (models.json.models as { provider: string }[]).map((m) => m.provider);
-    expect(providers).not.toContain("gemini");
   }, 90_000);
 
   it("marks models the connected keys can't run, with the key they need", async () => {
@@ -1144,119 +1118,216 @@ describe("a run started right at boot", () => {
   }, 90_000);
 });
 
-describe("Antigravity across windows", () => {
-  it("requires an attached stream, keeps workspace SSE separate, and closes only the disconnected worker", async () => {
-    const native = await openEventStream(await createSession());
-    const binary = await fakeAntigravity(tmpProject);
-    const first = "first-antigravity";
-    const second = "second-antigravity";
-    const send = (body: AntigravityRequest) =>
-      request("POST", "/antigravity", { body }).then((res) => {
-        expect(res.status).toBe(200);
-        return res.json;
-      });
-    const connect = (connectionId: string) =>
-      send({ connectionId, action: "connect", cwd: tmpProject, binary });
-    await expect(connect(first)).resolves.toMatchObject({ code: "closed" });
-    const attach = (id: string) => openEventStream("", `/antigravity/events?connectionId=${id}`);
-    const firstStream = await attach(first);
-    const secondStream = await attach(second);
-    const events = (stream: Awaited<ReturnType<typeof openEventStream>>) =>
-      stream.frames
-        .filter((frame) => frame.type === "antigravity")
-        .map((frame) => frame.data as unknown as AntigravityEvent);
-    const review = (stream: Awaited<ReturnType<typeof openEventStream>>) =>
-      events(stream).find(({ update }) => update.type === "permission");
-    for (const connectionId of [first, second]) {
-      await expect(connect(connectionId)).resolves.toMatchObject({ code: "auth_required" });
-      await expect(send({ connectionId, action: "sign_in" })).resolves.toMatchObject({ ok: true });
-    }
-    const ledgerDir = path.join(tmpHome, ".ezcoder", "bg", "ledger");
-    const entries = await fs.readdir(ledgerDir);
-    const workers = entries.filter((file) => file.includes("-antigravity-"));
-    expect(workers).toHaveLength(2);
-    for (const file of workers) {
-      const ledger = JSON.parse(await fs.readFile(path.join(ledgerDir, file), "utf8"));
-      expect(ledger).toMatchObject({
-        owner: daemon?.pid,
-        processes: [{ pid: expect.any(Number), startedAt: expect.any(Number) }],
-      });
-    }
-    await expect(
-      send({ connectionId: first, action: "cancel", turnId: "early-turn" }),
-    ).resolves.toEqual({ ok: true });
-    await expect(
-      send({ connectionId: first, action: "prompt", turnId: "early-turn", text: "exit" }),
-    ).resolves.toEqual({ ok: true, stopReason: "cancelled" });
-    expect(events(firstStream).filter(({ turnId }) => turnId === "early-turn")).toEqual([]);
-    const firstTurn = send({
-      connectionId: first,
-      action: "prompt",
-      turnId: "first-turn",
-      text: "allow",
-    });
-    const secondTurn = send({
-      connectionId: second,
-      action: "prompt",
-      turnId: "second-turn",
-      text: "deny",
-    });
-    await waitFor(() => !!review(firstStream) && !!review(secondStream));
-    const firstReview = review(firstStream);
-    const secondReview = review(secondStream);
-    expect(firstReview).toMatchObject({ connectionId: first, turnId: "first-turn" });
-    expect(secondReview).toMatchObject({ connectionId: second, turnId: "second-turn" });
-    if (firstReview?.update.type !== "permission" || secondReview?.update.type !== "permission")
-      throw new Error("missing permission requests");
-    expect(firstReview.update.permission.details).toContain("example.txt:3");
-    const answer = (connectionId: string, id: number, optionId: string) =>
-      send({ connectionId, action: "permission", id, optionId });
-    await expect(answer(first, firstReview.update.permission.id, "yes")).resolves.toEqual({
-      ok: true,
-    });
-    await expect(answer(second, secondReview.update.permission.id, "no")).resolves.toEqual({
-      ok: true,
-    });
-    await expect(Promise.all([firstTurn, secondTurn])).resolves.toEqual([
-      { ok: true, stopReason: "end_turn" },
-      { ok: true, stopReason: "end_turn" },
-    ]);
-    const reply = (stream: Awaited<ReturnType<typeof openEventStream>>) =>
-      events(stream)
-        .map(({ update }) => (update.type === "text" ? update.text : ""))
-        .join("");
-    await waitFor(
-      () => reply(firstStream).includes("allowed") && reply(secondStream).includes("denied"),
-    );
-    expect(reply(firstStream)).toBe("allow (hydrogen/low): allowed ✓");
-    expect(reply(secondStream)).toBe("deny (hydrogen/low): denied");
-    expect(new Set(events(firstStream).map(({ connectionId }) => connectionId))).toEqual(
-      new Set([first]),
-    );
-    expect(new Set(events(secondStream).map(({ connectionId }) => connectionId))).toEqual(
-      new Set([second]),
-    );
-    expect(events(native)).toEqual([]);
+it("no longer exposes standalone Antigravity routes", async () => {
+  expect((await request("POST", "/antigravity", { body: { action: "connect" } })).status).toBe(404);
+  expect((await request("GET", "/antigravity/events?connectionId=retired")).status).toBe(404);
+});
 
-    const pending = send({
-      connectionId: first,
-      action: "prompt",
-      turnId: "third-turn",
-      text: "disconnect",
+describe("Gemini AI Studio", () => {
+  const neon = "gemini-4-neon";
+
+  it("ignores legacy OAuth, preserves it on connect and logout, and leaves the current model alone", async () => {
+    const existing = {
+      gemini: {
+        accessToken: "legacy-gemini-token",
+        refreshToken: "r",
+        expiresAt: Date.now() + 1_000_000,
+      },
+      xai: { accessToken: "other-key", refreshToken: "", expiresAt: Date.now() + 1_000_000 },
+    };
+    const authPath = path.join(tmpHome, ".ezcoder", "auth.json");
+    await fs.writeFile(authPath, JSON.stringify(existing));
+    const session = await createSession();
+    const state = await request("GET", "/state", { session });
+    expect(state.json.provider).toBe("xai");
+    const geminiModels = async () => {
+      const res = await request("GET", "/models", { session });
+      expect(res.status).toBe(200);
+      return (res.json.models as { provider: string; id: string }[])
+        .filter((m) => m.provider === "gemini")
+        .map((m) => m.id);
+    };
+    expect(await providerStatus(session, "gemini")).toMatchObject({
+      methods: ["apikey"],
+      connected: false,
+      connectedMethods: [],
     });
-    await waitFor(
-      () => events(firstStream).filter(({ update }) => update.type === "permission").length === 2,
-    );
-    openStreams.at(1)?.destroy();
-    await expect(pending).resolves.toMatchObject({ code: "closed" });
+    expect(await geminiModels()).toEqual([]);
     expect(
-      (await fs.readdir(ledgerDir)).filter((file) => file.includes("-antigravity-")),
-    ).toHaveLength(1);
-    await expect(
-      send({ connectionId: second, action: "config", id: "model", value: "neon" }),
-    ).resolves.toMatchObject({ ok: true });
-    await expect(send({ connectionId: second, action: "disconnect" })).resolves.toEqual({
-      ok: true,
+      (
+        await request("POST", "/auth/oauth/start", {
+          session,
+          body: { provider: "gemini", attemptId: "retired-oauth" },
+        })
+      ).status,
+    ).toBe(400);
+
+    const otherWindow = await createSession();
+    const stream = await openEventStream(otherWindow);
+    const connected = await request("POST", "/auth/apikey", {
+      session,
+      body: { provider: "gemini", key: "test-ai-studio-key" },
     });
-  });
+    expect(connected.status).toBe(200);
+    await waitFor(() => stream.types.includes("models_change"));
+    expect(await providerStatus(otherWindow, "gemini")).toMatchObject({
+      methods: ["apikey"],
+      connected: true,
+      connectedMethods: ["apikey"],
+      activeMethod: "apikey",
+      methodGuidance: [
+        expect.objectContaining({ billing: expect.stringMatching(/credits.*cost extra/) }),
+      ],
+    });
+    expect(await geminiModels()).toContain(neon);
+    expect((await request("GET", "/state", { session })).json).toMatchObject({
+      provider: "xai",
+      model: state.json.model,
+    });
+    const stored = JSON.parse(await fs.readFile(authPath, "utf8"));
+    expect(stored).toMatchObject({
+      ...existing,
+      "gemini-api": {
+        accessToken: "test-ai-studio-key",
+        refreshToken: "",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      },
+    });
+
+    expect(
+      (
+        await request("POST", "/auth/logout", {
+          session,
+          body: { provider: "gemini", method: "oauth" },
+        })
+      ).status,
+    ).toBe(400);
+    expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toEqual(stored);
+    stream.types.length = 0;
+    expect(
+      (await request("POST", "/auth/logout", { session, body: { provider: "gemini" } })).status,
+    ).toBe(200);
+    await waitFor(() => stream.types.includes("models_change"));
+    expect(await providerStatus(otherWindow, "gemini")).toMatchObject({
+      connected: false,
+      connectedMethods: [],
+    });
+    expect(await geminiModels()).toEqual([]);
+    expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toEqual(existing);
+  }, 90_000);
+
+  it("runs Gemini in Code, Goals, Chat and Motion through the normal picker and tool loop", async () => {
+    const running = daemon!;
+    await new Promise<void>((resolve) => {
+      running.once("close", () => resolve());
+      running.kill("SIGKILL");
+    });
+    const entry = path.join(path.dirname(SIDECAR), "with-gemini-fixture.mjs");
+    // Install after the bundled transport captures the real fetch, before any sessions open.
+    await fs.writeFile(
+      entry,
+      `await import(${JSON.stringify(pathToFileURL(SIDECAR).href)});\nawait import(${JSON.stringify(new URL("./test-support/gemini-fetch.mjs", import.meta.url).href)});\n`,
+    );
+    const authPath = path.join(tmpHome, ".ezcoder", "auth.json");
+    const legacy = {
+      accessToken: "legacy-gemini-token",
+      refreshToken: "legacy-refresh",
+      expiresAt: Date.now() + 1_000_000,
+    };
+    await fs.writeFile(authPath, JSON.stringify({ gemini: legacy }));
+    await fs.writeFile(path.join(tmpProject, "gemini-fixture.txt"), "local fixture\n");
+    await startDaemon(entry);
+    const code = await createSession();
+    const goalResponse = await request("POST", "/goals", {
+      session: code,
+      body: { name: "Gemini fixture", goal: "Exercise the existing model picker." },
+    });
+    expect(goalResponse.status).toBe(200);
+    const goal = await createSession("code", (goalResponse.json.goal as { path: string }).path);
+    const pin = () =>
+      request("POST", "/goal/critter-model", { session: goal, body: { model: neon } });
+    expect(await pin()).toMatchObject({
+      status: 400,
+      json: { error: expect.stringMatching(/Connect gemini first/) },
+    });
+
+    const loggedOut = await openEventStream(code);
+    // Even a caller bypassing the picker cannot run with an OAuth-only auth file.
+    expect((await request("POST", "/model", { session: code, body: { model: neon } })).status).toBe(
+      200,
+    );
+    expect(
+      (await request("POST", "/prompt", { session: code, body: { text: "Check missing key." } }))
+        .status,
+    ).toBe(202);
+    await waitFor(() => loggedOut.types.includes("run_end"));
+    expect(loggedOut.frames.find((frame) => frame.type === "run_end")?.data?.failed).toBe(true);
+    expect(loggedOut.frames.find((frame) => frame.type === "error")?.data).toEqual(
+      expect.objectContaining({ message: expect.stringMatching(/not logged in to gemini/i) }),
+    );
+    expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toEqual({ gemini: legacy });
+
+    expect(
+      (
+        await request("POST", "/auth/apikey", {
+          session: code,
+          body: { provider: "gemini", key: "test-ai-studio-key" },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await pin()).toMatchObject({ status: 200, json: { critterModel: neon } });
+
+    for (const [workspace, session] of [
+      ["Code", code],
+      ["Goals", goal],
+      ["Chat", await createSession("chat")],
+      ["Motion", await createSession("motion")],
+    ] as const) {
+      const models = await request("GET", "/models", { session });
+      expect(models.status, workspace).toBe(200);
+      expect(models.json.models, workspace).toContainEqual({
+        id: neon,
+        name: "Gemini 4 Neon",
+        provider: "gemini",
+      });
+      expect(
+        await request("POST", "/model", { session, body: { model: neon } }),
+        workspace,
+      ).toMatchObject({
+        status: 200,
+        json: { provider: "gemini", model: neon },
+      });
+      const stream = await openEventStream(session);
+      const isCode = workspace === "Code";
+      const prompt = await request("POST", "/prompt", {
+        session,
+        body: { text: isCode ? "Run the fixture tool call." : "Stream the fixture reply." },
+      });
+      expect(prompt.status, workspace).toBe(202);
+      await waitFor(() => stream.types.includes("run_end"));
+      expect(
+        stream.frames.filter((frame) => frame.type === "error"),
+        workspace,
+      ).toEqual([]);
+      expect(stream.frames.find((frame) => frame.type === "run_end")?.data?.failed, workspace).toBe(
+        false,
+      );
+      expect(
+        stream.frames
+          .filter((frame) => frame.type === "text_delta")
+          .map((frame) => frame.data?.text)
+          .join(""),
+        workspace,
+      ).toContain("Gemini fixture complete.");
+      if (isCode) {
+        expect(stream.frames.find((frame) => frame.type === "tool_call_start")?.data).toMatchObject(
+          { name: "read", toolCallId: "fixture-read" },
+        );
+        expect(stream.frames.find((frame) => frame.type === "tool_call_end")?.data).toMatchObject({
+          isError: false,
+          result: expect.stringContaining("local fixture"),
+        });
+      }
+    }
+  }, 120_000);
 });

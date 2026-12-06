@@ -99,6 +99,8 @@ export interface DeckProps {
   models: readonly ModelOption[];
   modelsFailed: boolean;
   onSelectModel: (modelId: string) => void;
+  onOpenGemini?: () => void;
+  onContinueGemini?: () => void;
   /** Nolan (code) or the critters (Goal); null in chat and motion. */
   second: SecondAgent | null;
   tasks: BackgroundTask[];
@@ -411,6 +413,8 @@ function PanelBody(
           modelsFailed={props.modelsFailed}
           running={props.running}
           onSelectModel={props.onSelectModel}
+          onOpenGemini={props.onOpenGemini}
+          onContinueGemini={props.onContinueGemini}
           second={props.second}
           onClose={close}
         />

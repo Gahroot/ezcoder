@@ -27,17 +27,13 @@ ezcoder login    # Pick provider, authenticate
 ezcoder          # Start coding
 ```
 
-OAuth for Anthropic, OpenAI, and Gemini; OAuth or an API key for xAI and Moonshot (log in once, auto-refresh, no key to leak). API keys for the rest. Up and running in seconds either way. Auth lives in `~/.ezcoder/auth.json` and is shared with `ezboss`.
+OAuth for Anthropic and OpenAI; OAuth or an API key for xAI and Moonshot (log in once, auto-refresh, no key to leak). API keys for the rest. Up and running in seconds either way. Auth lives in `~/.ezcoder/auth.json` and is shared with `ezboss`.
 
 ---
 
-## Google Antigravity (Gemini subscription)
+## Google Gemini
 
-Install the official [Antigravity CLI](https://antigravity.google/docs/cli) first. In the Classic or Studio desktop home screen, choose **Google Antigravity**, pick a project folder, then connect. If the desktop app cannot find `agy` on its PATH, choose the executable directly. When prompted, sign in with a personal Google account. The model and thinking menus show only the options Antigravity offers to that account.
-
-In a terminal, run `ezcoder antigravity` from your project folder to launch the official interactive `agy` CLI on PATH.
-
-Google runs the agent and applies its permissions. Review permission requests before allowing them. These are separate sessions, not a model provider for regular EZ Coder sessions, Goals, or Motion. No EZ Coder API key or API-billing fallback is used.
+Run `ezcoder login` and choose Gemini, or connect it under Providers in Classic or Studio. Use a [Google AI Studio API key](https://aistudio.google.com/apikey), then pick a Gemini model in an existing session. Google sign-in and Antigravity quota do not apply. Eligible [Google Developer Program credits](https://developers.google.com/program/plans-and-pricing) may offset Gemini API charges; usage beyond those credits can cost extra. EZ Coder does not set up billing for you.
 
 ## Workbench
 
@@ -83,7 +79,7 @@ Switch mid-conversation with `/model`. Not locked to anyone.
 | ----------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------- |
 | **Anthropic**     | Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5 (Fable and Opus have Fast variants)                             | OAuth            |
 | **OpenAI**        | GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra, GPT-6 Luna (each with a Fast variant)                                  | OAuth            |
-| **Gemini**        | Gemini 4 Hydrogen, Argon, Carbon, Gemini 3.1 Pro (Preview), 3.8 Flash, 3.6 Flash, 3.5 Flash, 3.5 / 3.1 Flash Lite | OAuth            |
+| **Gemini**        | Gemini 4 Hydrogen, Neon, Carbon, Gemini 3.1 Pro (Preview), 3.8 Flash, 3.6 Flash, 3.5 / 3.1 Flash Lite                | AI Studio API key |
 | **xAI (Grok)**    | Grok 4.7                                                                                                          | OAuth or API key |
 | **Moonshot**      | Kimi K3, K2.8 Preview (Kimi sign-in), K2.7 Code, K2.7 Code HighSpeed                                              | OAuth or API key |
 | **Z.AI (GLM)**    | GLM-5.4, GLM-5.3, GLM-5.3-Flash                                                                                   | API key          |

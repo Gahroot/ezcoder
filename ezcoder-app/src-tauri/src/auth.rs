@@ -82,8 +82,8 @@ pub(crate) struct ProviderMeta {
 /// Providers left out of the app's provider list (and so its login and
 /// settings screens). Their rows stay below so logout and stored keys still
 /// resolve. Mirrors @prestyj/core's `HIDDEN_PROVIDERS` (hidden-providers.ts) — keep
-/// in sync. Gemini: Google no longer serves personal accounts over sign-in.
-pub(crate) const HIDDEN_PROVIDERS: &[&str] = &["gemini"];
+/// in sync.
+pub(crate) const HIDDEN_PROVIDERS: &[&str] = &[];
 
 /// Providers whose API key may point at a compatible gateway instead of the
 /// vendor endpoint, with the default the transport uses (@prestyj/ai's
@@ -147,30 +147,18 @@ pub(crate) const AUTH_PROVIDERS: &[ProviderMeta] = &[
     ProviderMeta {
         value: "gemini",
         label: "Gemini",
-        description: "Gemini 4 Hydrogen, 4 Argon, 4 Carbon, 3.8 Flash, 3.6 Flash, 3.5 Flash Lite, 3.1 Flash Lite, 3.5 Flash, 3.1 Pro (Preview)",
-        // Google sign-in (Code Assist, stored under `gemini`) or an AI Studio
-        // key stored under its own `gemini-api` key — mirrors @prestyj/core's
-        // AUTH_PROVIDERS. Not a dual-auth provider: the API key is used first.
-        methods: &["oauth", "apikey"],
+        description: "Gemini 4 Hydrogen, 4 Neon, 4 Carbon, 3.8 Flash, 3.6 Flash, 3.5 Flash Lite, 3.1 Flash Lite, 3.1 Pro (Preview)",
+        methods: &["apikey"],
         oauth_key: None,
         oauth_label: None,
-        method_details: &[
-            MethodDetail {
-                method: "oauth",
-                label: "Sign in with Google",
-                billing: "Gemini Code Assist Standard or Enterprise licence.",
-                when: "Personal Google accounts are no longer served here (Google ended it on June 18, 2026).",
-                requires: None,
-            },
-            MethodDetail {
-                method: "apikey",
-                label: "Gemini API key",
-                billing: "Pay-per-token from a Google AI Studio key.",
-                when: "Used first whenever it is set.",
-                requires: None,
-            },
-        ],
-        api_key_label: Some("Gemini"),
+        method_details: &[MethodDetail {
+            method: "apikey",
+            label: "Google AI Studio API key",
+            billing: "Eligible Google Developer Program credits may offset Gemini API charges; usage beyond those credits can cost extra.",
+            when: "Create a Google AI Studio API key. EZ Coder does not set up billing.",
+            requires: None,
+        }],
+        api_key_label: Some("Google AI Studio"),
         api_key_base_url: Some("https://generativelanguage.googleapis.com/v1beta"),
         api_key_variants: &[ApiKeyVariant {
             key: "gemini-api",
@@ -438,8 +426,14 @@ pub(crate) fn auth_status_snapshot(creds: Option<&serde_json::Value>) -> serde_j
         if !p.methods.contains(&"apikey") {
             return false;
         }
-        // With variants, the variant keys are the API-key keys: the provider id
-        // may hold something else (Gemini keeps its OAuth login there).
+        if p.value == "gemini" {
+            return creds.and_then(|v| v.get("gemini-api")).is_some_and(|key| {
+                key["accessToken"]
+                    .as_str()
+                    .is_some_and(|token| !token.trim().is_empty())
+                    && key["refreshToken"].as_str().unwrap_or("").is_empty()
+            });
+        }
         if p.api_key_variants.is_empty() {
             has_key(p.value)
         } else {
@@ -487,11 +481,7 @@ pub(crate) fn auth_status_snapshot(creds: Option<&serde_json::Value>) -> serde_j
                 }
                 _ => None,
             };
-            // Gemini resolves its API key first (@prestyj/core model registry
-            // authStorageKeys); every other provider prefers OAuth.
-            let active_method = if p.value == "gemini" && api_key {
-                Some("apikey")
-            } else if oauth {
+            let active_method = if oauth {
                 if sidelined_until.is_some() {
                     Some("apikey")
                 } else {
@@ -537,13 +527,8 @@ pub(crate) fn auth_status_snapshot(creds: Option<&serde_json::Value>) -> serde_j
                 obj["methodGuidance"] = serde_json::json!(guidance);
             }
             // Only a provider with two methods has a priority to explain. Keep the
-            // wording in sync with @prestyj/core's DUAL_AUTH_PROVIDERS resolution order
-            // (and authPriorityNote, which words Gemini's key-first order).
-            if p.value == "gemini" {
-                obj["priorityNote"] = serde_json::json!(
-                    "Uses the Gemini API key first when one is set; otherwise the Google sign-in."
-                );
-            } else if let (Some(oauth_label), Some(key_label)) = (p.oauth_label, p.api_key_label) {
+            // wording in sync with @prestyj/core's DUAL_AUTH_PROVIDERS.
+            if let (Some(oauth_label), Some(key_label)) = (p.oauth_label, p.api_key_label) {
                 obj["priorityNote"] = serde_json::json!(format!(
                     "Uses {oauth_label} first; the {key_label} API key takes over when it runs out, then switches back."
                 ));
@@ -721,6 +706,15 @@ pub(crate) fn apply_logout(
     method: Option<&str>,
 ) -> Result<String, String> {
     let mut root = parse_auth_object(existing)?;
+    if provider == "gemini" {
+        if method == Some("oauth") {
+            return Err("Gemini does not support OAuth".into());
+        }
+        if let Some(map) = root.as_object_mut() {
+            map.remove("gemini-api");
+        }
+        return serde_json::to_string_pretty(&root).map_err(|e| e.to_string());
+    }
     let meta = AUTH_PROVIDERS.iter().find(|p| p.value == provider);
     if let Some(map) = root.as_object_mut() {
         if method != Some("apikey") {
@@ -737,9 +731,7 @@ pub(crate) fn apply_logout(
         }
         if method != Some("oauth") {
             // Covers single-credential providers and a dual provider's API key,
-            // plus every variant key (Xiaomi's two, Gemini's one). A provider
-            // that also signs in with OAuth under its own id (Gemini) keeps
-            // that key when only the API key is removed.
+            // plus any API-key variants.
             let oauth_under_provider_id = meta
                 .map(|m| m.methods.contains(&"oauth") && m.oauth_key.is_none())
                 .unwrap_or(false);
@@ -1273,24 +1265,33 @@ mod tests {
     }
 
     #[test]
-    fn apply_logout_gemini_methods_are_separate() {
-        // Gemini's Google sign-in lives under `gemini`, its AI Studio key under
-        // `gemini-api`: removing one must keep the other.
-        let existing = r#"{ "gemini": { "accessToken": "o", "refreshToken": "r", "expiresAt": 1 }, "gemini-api": { "accessToken": "k", "refreshToken": "", "expiresAt": 1 } }"#;
-        let key_only = apply_logout(Some(existing), "gemini", Some("apikey")).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&key_only).unwrap();
-        assert!(v.get("gemini").is_some());
-        assert!(v.get("gemini-api").is_none());
-
-        let oauth_only = apply_logout(Some(existing), "gemini", Some("oauth")).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&oauth_only).unwrap();
-        assert!(v.get("gemini").is_none());
-        assert!(v.get("gemini-api").is_some());
-
-        let both = apply_logout(Some(existing), "gemini", None).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&both).unwrap();
-        assert!(v.get("gemini").is_none());
-        assert!(v.get("gemini-api").is_none());
+    fn gemini_status_and_logout_ignore_legacy_oauth() {
+        let legacy = serde_json::json!({ "accessToken": "old", "refreshToken": "old-refresh" });
+        let mut creds =
+            serde_json::json!({ "gemini": legacy, "openai": { "accessToken": "other" } });
+        let gemini = |creds: &serde_json::Value| {
+            auth_status_snapshot(Some(creds))["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["value"] == "gemini")
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(gemini(&creds)["connected"], false);
+        assert_eq!(gemini(&creds)["methods"], serde_json::json!(["apikey"]));
+        creds["gemini-api"] = serde_json::json!({ "accessToken": "key", "refreshToken": "" });
+        assert_eq!(gemini(&creds)["activeMethod"], "apikey");
+        let input = creds.to_string();
+        assert!(apply_logout(Some(&input), "gemini", Some("oauth")).is_err());
+        for method in [None, Some("apikey")] {
+            let out = apply_logout(Some(&input), "gemini", method).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["gemini"], legacy);
+            assert_eq!(v["openai"], creds["openai"]);
+            assert!(v.get("gemini-api").is_none());
+            assert_eq!(gemini(&v)["connected"], false);
+        }
     }
 
     #[test]

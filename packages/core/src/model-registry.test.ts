@@ -628,27 +628,25 @@ describe("model registry context windows", () => {
     expect(getAuthStorageKey("xiaomi", "mimo-v2.6-pro-ultraspeed")).toBe("xiaomi");
   });
 
-  it("registers a Code Assist-supported Gemini default", () => {
+  it("lists Gemini models on the public API", () => {
     expect(getDefaultModel("gemini")).toMatchObject({
       id: "gemini-3.1-flash-lite",
       name: "Gemini 3.1 Flash Lite",
       provider: "gemini",
     });
-    // New public GA releases are opt-in: retain the working OAuth default.
     expect(getModelsForProvider("gemini").map((model) => model.id)).toEqual([
       "gemini-3.1-flash-lite",
       "gemini-4-hydrogen",
-      "gemini-4-argon",
+      "gemini-4-neon",
       "gemini-4-carbon",
       "gemini-3.8-flash",
       "gemini-3.6-flash",
       "gemini-3.5-flash-lite",
-      "gemini-3-flash",
       "gemini-3.1-pro-preview",
     ]);
     for (const id of [
       "gemini-4-hydrogen",
-      "gemini-4-argon",
+      "gemini-4-neon",
       "gemini-4-carbon",
       "gemini-3.8-flash",
       "gemini-3.6-flash",
@@ -667,7 +665,8 @@ describe("model registry context windows", () => {
     // Retired: Google routes gemini-3.7-flash to 3.8 Flash since 2026-10-08.
     expect(getModel("gemini-3.7-flash")).toBeUndefined();
     expect(getContextWindow("gemini-3.1-flash-lite", { provider: "gemini" })).toBe(1_048_576);
-    expect(getContextWindow("gemini-3-flash", { provider: "gemini" })).toBe(1_048_576);
+    expect(getModel("gemini-3-flash")).toBeUndefined();
+    expect(getModel("gemini-4-argon")).toBeUndefined();
   });
 
   it("retargets deepseek-v4-pro to the 0813 stable build under the same id", () => {

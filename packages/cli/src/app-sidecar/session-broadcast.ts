@@ -8,6 +8,10 @@ export interface BroadcastClient {
   readonly res: { write(chunk: string): unknown };
 }
 
+export function redactSessionData<T>(data: T, env = process.env): T {
+  return redactValue(data, { secrets: environmentSecrets(env) });
+}
+
 export function createSessionBroadcast(opts: {
   clients: Iterable<BroadcastClient>;
   /** Every event, already redacted. */
@@ -15,10 +19,7 @@ export function createSessionBroadcast(opts: {
   env?: Record<string, string | undefined>;
 }): (type: string, data: unknown) => void {
   return (type, data) => {
-    const safe = redactValue(
-      { type, data },
-      { secrets: environmentSecrets(opts.env ?? process.env) },
-    );
+    const safe = redactSessionData({ type, data }, opts.env);
     opts.onEvent?.(safe.type, safe.data);
     const frame = `data: ${JSON.stringify(safe)}\n\n`;
     for (const c of opts.clients) c.res.write(frame);

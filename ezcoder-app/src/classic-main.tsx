@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import ReactDOM from "react-dom/client";
 import { error as logError, attachConsole } from "@tauri-apps/plugin-log";
 import App from "./App";
+import { GeminiWindow } from "./GeminiSubscription";
 import { AppErrorBoundary } from "./AppErrorBoundary";
 import { ZoomController } from "./ZoomController";
 import { TooltipLayer } from "./TooltipLayer";
@@ -75,7 +76,9 @@ if (params.get("whatsnew") === "1") {
   root.render(
     <>
       <AppErrorBoundary>
-        <App />
+        <GeminiWindow>
+          <App />
+        </GeminiWindow>
       </AppErrorBoundary>
       <ZoomController />
       <TooltipLayer />

@@ -120,6 +120,7 @@ describe("HomeScreen", () => {
       />,
     );
 
+    expect(screen.queryByRole("button", { name: /antigravity/i })).toBeNull();
     const names = ["Code", "Goals", "Chat", "Motion"];
     const buttons = names.map((name) => screen.getByRole("button", { name }));
     for (let i = 1; i < buttons.length; i++) {

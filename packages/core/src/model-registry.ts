@@ -75,9 +75,7 @@ export interface ModelInfo {
    *     every MiMo model, so a Credits-only user still reaches these).
    *   - `mimo-v2.6-pro-ultraspeed`: same order — Token Plan Pro/Max serve it
    *     (limited-time, since 2026-11-19), and API Credits serve it on any plan.
-   *   - every Gemini model: `[GEMINI_API_KEY, "gemini"]` — an AI Studio API key
-   *     first (the user chose to pay per token, and Code Assist OAuth now
-   *     refuses personal accounts), then the Code Assist OAuth login.
+   *   - every Gemini model: `[GEMINI_API_KEY]` — Google AI Studio only.
    * Falls back to `[provider]` — the normal single-credential case — when
    * unset. Read via `getAuthStorageKeys()` / `getAuthStorageKey()`.
    */
@@ -144,8 +142,7 @@ const CODEX_FAST_BILLING: ModelBilling = {
 
 // Provider display order — mirrors `PROVIDERS` in ui/login.tsx so the
 // /model selector and login selector sort models identically.
-/** Gemini credential order: an AI Studio API key first, then Code Assist OAuth. */
-const GEMINI_AUTH_KEYS = [GEMINI_API_KEY, "gemini"];
+const GEMINI_AUTH_KEYS = [GEMINI_API_KEY];
 
 export const MODELS: ModelInfo[] = [
   // ── Anthropic ──────────────────────────────────────────
@@ -527,8 +524,7 @@ export const MODELS: ModelInfo[] = [
     maxThinkingLevel: "high",
     authStorageKeys: GEMINI_AUTH_KEYS,
   },
-  // Keep 3.1 Flash Lite first for the working OAuth default and fast-model routing.
-  // New GA models are opt-in; Code Assist access varies by account.
+  // Keep 3.1 Flash Lite first for the default and fast-model routing.
   // Gemini 4 (GA Nov 2026, ai.google.dev/gemini-api/docs/changelog): a unified 1M window and
   // 64K synchronous output. Hydrogen also takes an `xhigh` thinking level; the ladder here
   // stops at `high` like the other Gemini models.
@@ -548,9 +544,8 @@ export const MODELS: ModelInfo[] = [
     authStorageKeys: GEMINI_AUTH_KEYS,
   },
   {
-    // Paid tier only ($4 / $20 per 1M from Dec 1, 2026).
-    id: "gemini-4-argon",
-    name: "Gemini 4 Argon",
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon",
     provider: "gemini",
     contextWindow: 1_048_576,
     maxOutputTokens: 65_536,
@@ -625,26 +620,6 @@ export const MODELS: ModelInfo[] = [
     authStorageKeys: GEMINI_AUTH_KEYS,
   },
   {
-    // Wire name `gemini-3-flash` — the Code Assist (OAuth) backend rejects the
-    // display string `gemini-3.5-flash` with a 404, so gemini-cli keeps this
-    // alternative name (SECONDARY_GEMINI_3_5_FLASH_MODEL) for that endpoint.
-    id: "gemini-3-flash",
-    name: "Gemini 3.5 Flash",
-    provider: "gemini",
-    contextWindow: 1_048_576,
-    maxOutputTokens: 65_536,
-    supportsThinking: true,
-    supportsImages: true,
-    supportsVideo: true,
-    maxVideoBytes: 20 * 1024 * 1024,
-    costTier: "low",
-    maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_AUTH_KEYS,
-  },
-  {
-    // Gemini 3.1 Pro is public preview — gated behind Code Assist preview
-    // enablement, so free/personal OAuth accounts 404 on it (see
-    // ACCOUNT_GATED_MODELS in @prestyj/ai's gemini provider).
     id: "gemini-3.1-pro-preview",
     name: "Gemini 3.1 Pro (Preview)",
     provider: "gemini",
@@ -1245,7 +1220,7 @@ export function withoutPaidTier(modelId: string): string {
  */
 export function getAuthStorageKeys(provider: Provider, modelId: string): string[] {
   const model = getAllModels().find((m) => m.id === modelId && m.provider === provider);
-  return model?.authStorageKeys ?? [provider];
+  return model?.authStorageKeys ?? (provider === "gemini" ? GEMINI_AUTH_KEYS : [provider]);
 }
 
 /** The preferred (first) auth-storage key for `(provider, model)` — see `getAuthStorageKeys()`. */

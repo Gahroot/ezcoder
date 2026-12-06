@@ -157,7 +157,6 @@ pub fn run() {
             ..Default::default()
         })
         .manage(Windows::default())
-        .manage(AntigravityWindows::default())
         .manage(CurrentPage::default())
         .manage(windows::PendingReveals::default())
         .manage(RestoreTargets::default())
@@ -187,8 +186,7 @@ pub fn run() {
             commands::files::save_chat_image,
             commands::files::open_url,
             commands::agent::agent_state,
-            commands::agent::agent_antigravity,
-            commands::agent::agent_antigravity_connect,
+            commands::agent::gemini_action,
             commands::agent::agent_memories,
             commands::agent::agent_delete_memory,
             commands::agent::agent_jiwa,
@@ -389,10 +387,6 @@ pub fn run() {
             }
             tauri::WindowEvent::Destroyed => {
                 let app = window.app_handle();
-                app.state::<AntigravityWindows>()
-                    .0
-                    .lock_or_recover()
-                    .remove(window.label());
                 // A target can remain pending when a webview closes before mount.
                 let target = remove_restore_target(
                     &mut app.state::<RestoreTargets>().map.lock_or_recover(),
@@ -403,6 +397,7 @@ pub fn run() {
                 // AppExiting flag is set, so the snapshot is preserved intact.
                 let exiting = app.state::<AppExiting>().0.load(Ordering::SeqCst);
                 if !exiting {
+                    refresh_closing_gemini_session(app, window.label());
                     remove_window_from_workspace(app, window.label());
                     // Remembered (before its state goes) so ⌘⇧T can reopen it.
                     let daemon_window = window

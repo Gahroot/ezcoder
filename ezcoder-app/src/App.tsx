@@ -1,3 +1,4 @@
+import { GeminiHandoffDialog } from "./GeminiHandoffDialog";
 import {
   Activity,
   Suspense,
@@ -55,7 +56,6 @@ import {
   reportWindowSession,
   acceptPlan as acceptPlanIPC,
   subscribe,
-  requestAntigravity,
   isSecondaryWindow,
   windowLabel,
   setWindowTitle,
@@ -154,7 +154,6 @@ const GoalPicker = lazy(() =>
 );
 import { BackButton } from "./BackButton";
 import { HomeScreen } from "./HomeScreen";
-import { Modal } from "./Modal";
 import { SettingsModal } from "./SettingsModal";
 import { initialEntryView, type EntryView } from "./app-entry-view";
 import {
@@ -265,10 +264,6 @@ const SCHEDULE_COMMAND: SlashCommand = {
 
 export type { Item, TranscriptImage } from "./transcript-item";
 
-const AntigravitySession = lazy(() =>
-  import("./AntigravitySession").then((module) => ({ default: module.AntigravitySession })),
-);
-
 const ScorecardModal = lazy(() =>
   import("./ScorecardModal").then((module) => ({ default: module.ScorecardModal })),
 );
@@ -278,7 +273,7 @@ const MemoryModal = lazy(() =>
 );
 
 function App(): React.ReactElement {
-  const [showAntigravity, setShowAntigravity] = useState(false);
+  const [geminiDialog, setGeminiDialog] = useState<"blank" | "linked">();
   const [items, setItems] = useState<Item[]>([]);
   // Text of the reply streaming right now, grown outside `items` so each chunk
   // re-renders only that row (live-text.ts). One store for the window's life.
@@ -2726,7 +2721,6 @@ function App(): React.ReactElement {
                 setEntryView("settings");
               })
             }
-            onAntigravity={() => setShowAntigravity(true)}
             refreshSignal={homeRefreshSignal}
           />
         ) : entryView === "settings" ? (
@@ -2769,15 +2763,6 @@ function App(): React.ReactElement {
             // Every window can return to the mode-neutral home screen.
             onClose={() => withViewTransition(() => setEntryView("home"))}
           />
-        )}
-        {showAntigravity && (
-          <Suspense fallback={null}>
-            <AntigravitySession
-              Modal={Modal}
-              request={requestAntigravity}
-              onClose={() => setShowAntigravity(false)}
-            />
-          </Suspense>
         )}
         {showTraySettings && <SettingsModal onClose={closeTraySettings} />}
         <Toaster />
@@ -3083,6 +3068,13 @@ function App(): React.ReactElement {
                                     : onSelectModel
                                 }
                                 disabled={running || nolanRunning || autopilotReviewing}
+                                onOpenGemini={
+                                  state?.cwd &&
+                                  it.scope !== "nolan_error" &&
+                                  it.scope !== "autopilot_error"
+                                    ? () => setGeminiDialog("blank")
+                                    : undefined
+                                }
                                 title={
                                   it.scope === "nolan_error" || it.scope === "autopilot_error"
                                     ? "Switch Nolan's model"
@@ -3244,6 +3236,10 @@ function App(): React.ReactElement {
         />
 
         <AppFooter
+          onOpenGemini={state?.cwd && hydrated ? () => setGeminiDialog("blank") : undefined}
+          onContinueGemini={
+            state?.sessionPath && hydrated ? () => setGeminiDialog("linked") : undefined
+          }
           hydrated={hydrated}
           workspaceMode={workspaceMode}
           state={state}
@@ -3265,6 +3261,12 @@ function App(): React.ReactElement {
         <UpdateBanner appUpdate={appUpdate} />
       </Activity>
 
+      {geminiDialog && (
+        <GeminiHandoffDialog
+          linked={geminiDialog === "linked"}
+          onClose={() => setGeminiDialog(undefined)}
+        />
+      )}
       {workspaceMode === "code" && showInitGit && (
         <InitGitModal
           defaultName={defaultRepoName}

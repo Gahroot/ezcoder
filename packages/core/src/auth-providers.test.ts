@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Provider } from "@prestyj/ai";
-import { getListedModels, getModelsForProvider, isHiddenProvider } from "./model-registry.js";
-import { AUTH_PROVIDERS, requiredKeyLabel } from "./auth-providers.js";
+import { getListedModels, getModelsForProvider } from "./model-registry.js";
+import {
+  AUTH_PROVIDERS,
+  describeAuthMethods,
+  getAuthProvider,
+  requiredKeyLabel,
+} from "./auth-providers.js";
 
 /**
  * The login screen advertises each provider's models in prose. Nothing else
@@ -56,16 +61,16 @@ describe("AUTH_PROVIDERS descriptions match the model registry", () => {
   });
 });
 
-describe("hidden providers", () => {
-  it("are left out of the login list and the unfiltered model lists", () => {
-    // Gemini is hidden until a sign-in path works for personal accounts.
-    expect(isHiddenProvider("gemini")).toBe(true);
-    expect(AUTH_PROVIDERS.map((p) => p.value)).not.toContain("gemini");
-    expect(getListedModels().some((m) => m.provider === "gemini")).toBe(false);
-    // The registry itself keeps the models, so un-hiding is a one-line change.
-    expect(getModelsForProvider("gemini").length).toBeGreaterThan(0);
-    expect(AUTH_PROVIDERS.map((p) => p.value)).toContain("anthropic");
-  });
+it("lists Gemini as API-key only and explains API billing", () => {
+  expect(getAuthProvider("gemini")?.methods).toEqual(["apikey"]);
+  expect(getListedModels().some((m) => m.provider === "gemini")).toBe(true);
+  expect(describeAuthMethods("gemini")).toEqual([
+    expect.objectContaining({
+      method: "apikey",
+      label: "Google AI Studio API key",
+      billing: expect.stringMatching(/developer program credits.*can cost extra/i),
+    }),
+  ]);
 });
 
 describe("API key variants", () => {

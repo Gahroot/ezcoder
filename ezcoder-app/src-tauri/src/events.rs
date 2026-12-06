@@ -125,6 +125,39 @@ pub(crate) fn start_event_bridge(
                                     if let Ok(value) =
                                         serde_json::from_str::<serde_json::Value>(payload)
                                     {
+                                        if value["type"] == "gemini_state" {
+                                            let data = &value["data"];
+                                            let windows: State<Windows> = app.state();
+                                            let mut map = windows.map.lock_or_recover();
+                                            if let Some(window) = map.get_mut(&label).filter(|w| {
+                                                w.session_id.as_deref() == Some(session_id.as_str())
+                                                    && w.target.is_some()
+                                            }) {
+                                                if let Some(busy) = data["busy"].as_bool() {
+                                                    window
+                                                        .gemini_activity
+                                                        .observe(busy, data["promptId"].as_str());
+                                                }
+                                                if let Some(record) = data["record"].as_str() {
+                                                    let target =
+                                                        Some(SessionTarget::GeminiSubscription {
+                                                            launch: None,
+                                                            record: Some(record.into()),
+                                                        });
+                                                    if window.target != target {
+                                                        window.target = target.clone();
+                                                        if let Some(entry) = app
+                                                            .state::<RestoreTargets>()
+                                                            .map
+                                                            .lock_or_recover()
+                                                            .get_mut(&label)
+                                                        {
+                                                            entry.target = target;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         let state: State<Windows> = app.state();
                                         let emitted = emit_to_current_session(
                                             &state.map,

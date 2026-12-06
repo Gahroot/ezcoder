@@ -6,7 +6,6 @@ import {
   dualAuthProvider,
   loginAnthropic,
   loginOpenAI,
-  loginGemini,
   loginKimi,
   loginXai,
   AUTH_PROVIDERS,
@@ -211,7 +210,6 @@ export function handleAuthRoutes(
           let storageKey = provider;
           if (provider === "anthropic") creds = await loginAnthropic(cb);
           else if (provider === "openai") creds = await loginOpenAI(cb);
-          else if (provider === "gemini") creds = await loginGemini(cb);
           else if (provider === "moonshot" || provider === "xai") {
             // Subscription OAuth (Kimi plan / SuperGrok-X Premium) stores under
             // a distinct key so it can coexist with the provider's API key.
@@ -392,6 +390,17 @@ export function handleAuthRoutes(
         json(res, 400, { error: "invalid JSON body" });
         return;
       }
+      if (provider === "gemini") {
+        if (logoutMethod === "oauth") {
+          json(res, 400, { error: "Gemini does not support OAuth" });
+          return;
+        }
+        await ctx.auth.clearCredentials(GEMINI_API_KEY);
+        ctx.broadcastAll("auth_change", { provider });
+        ctx.broadcastAll("models_change", {});
+        json(res, 200, { ok: true });
+        return;
+      }
       const dual = dualAuthProvider(provider);
       // A dual-auth provider can be disconnected one method at a time: dropping
       // a spent API key should not sign the user out of their subscription, and
@@ -401,12 +410,7 @@ export function handleAuthRoutes(
         await ctx.auth.clearCredentials(dual ? dual.oauthKey : provider);
       }
       if (logoutMethod !== "oauth") {
-        // Non-dual providers store their only credential under the provider id,
-        // so this covers both them and a dual provider's API key — except
-        // Gemini, whose provider id holds the OAuth login and whose API key
-        // lives under its own key.
-        if (provider === "gemini") await ctx.auth.clearCredentials(GEMINI_API_KEY);
-        else await ctx.auth.clearCredentials(provider);
+        await ctx.auth.clearCredentials(provider);
         // Xiaomi's API Credits credential lives under a distinct key — clear it
         // too so "disconnect" fully removes both the Token Plan and Credits keys.
         if (provider === "xiaomi") await ctx.auth.clearCredentials(XIAOMI_CREDITS_KEY);

@@ -541,6 +541,7 @@ pub(crate) async fn open_session_window(
     chat_agent: ChatAgent,
     cwd: String,
     session_path: Option<String>,
+    target: Option<SessionTarget>,
 ) -> Result<(), String> {
     open_restore_window(
         &app,
@@ -549,6 +550,7 @@ pub(crate) async fn open_session_window(
             chat_agent,
             cwd,
             session_path,
+            target,
             custom_title: None,
         },
     )
@@ -1027,6 +1029,7 @@ pub(crate) async fn select_project(
         chat_agent,
         cwd: cwd.clone(),
         session_path: session_path.clone(),
+        target: None,
         custom_title,
     };
     let cwd = PathBuf::from(cwd);
@@ -1037,6 +1040,7 @@ pub(crate) async fn select_project(
         chat_agent,
         &cwd,
         session_path.as_deref(),
+        None,
     );
     finish_window_session(
         app.clone(),

@@ -12,7 +12,6 @@ function handlers(calls: string[]): Record<CliSubcommandName, () => void> {
     serve: () => calls.push("serve"),
     doctor: () => calls.push("doctor"),
     acp: () => calls.push("acp"),
-    antigravity: () => calls.push("antigravity"),
     "agent-home-login": () => calls.push("agent-home-login"),
     "agent-home": () => calls.push("agent-home"),
     validate: () => calls.push("validate"),
@@ -25,6 +24,19 @@ function handlers(calls: string[]): Record<CliSubcommandName, () => void> {
 }
 
 describe("routeCliCommandInput", () => {
+  it("no longer dispatches Antigravity as a subcommand", () => {
+    const calls: string[] = [];
+    expect(
+      routeCliCommandInput({
+        argv: ["node", "ezcoder", "antigravity"],
+        printHelp: vi.fn(),
+        exit: vi.fn() as never,
+        handlers: handlers(calls),
+      }),
+    ).toEqual({ kind: "main", subcommand: "antigravity" });
+    expect(calls).toEqual([]);
+  });
+
   it("prints top-level help before dispatching subcommands", () => {
     const argv = ["node", "ezcoder", "login", "--help"];
     const printHelp = vi.fn();
@@ -39,15 +51,7 @@ describe("routeCliCommandInput", () => {
   });
 
   it("lets fleet-style commands show their own usage for --help", () => {
-    for (const sub of [
-      "fleet",
-      "node",
-      "goals",
-      "validate",
-      "cloud",
-      "workbench",
-      "antigravity",
-    ] as const) {
+    for (const sub of ["fleet", "node", "goals", "validate", "cloud", "workbench"] as const) {
       const argv = ["node", "ezcoder", sub, "run", "--help"];
       const calls: string[] = [];
       const printHelp = vi.fn();

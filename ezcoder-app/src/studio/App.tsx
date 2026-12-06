@@ -1,3 +1,4 @@
+import { GeminiHandoffDialog } from "../GeminiHandoffDialog";
 import { stoppedText, type StopSource } from "./run-stopped";
 import { PixelIcon } from "./PixelIcon";
 import {
@@ -55,7 +56,6 @@ import {
   restoreTarget,
   acceptPlan as acceptPlanIPC,
   subscribe,
-  requestAntigravity,
   windowLabel,
   setWindowTitle,
   workspaceProductName,
@@ -154,7 +154,6 @@ const GoalSetup = lazy(() =>
 );
 import { CHAT_PHRASES, MOTION_PHRASES } from "./AsciiHero";
 import { HomeView, type HomeCard } from "./HomeView";
-import { Modal } from "./Modal";
 import { HomeLead } from "./HomeLead";
 import { paradeOf } from "./CritterParade";
 import { planOutcomes } from "./plan-outcome";
@@ -340,12 +339,8 @@ interface LastModeSession {
 /** The last few sessions this window showed, painted at once when switched back to. */
 const transcriptCache = createTranscriptCache<Item>(5);
 
-const AntigravitySession = lazy(() =>
-  import("../AntigravitySession").then((module) => ({ default: module.AntigravitySession })),
-);
-
 function App(): React.ReactElement {
-  const [showAntigravity, setShowAntigravity] = useState(false);
+  const [geminiDialog, setGeminiDialog] = useState<"blank" | "linked">();
   const scrollRef = useRef<HTMLDivElement>(null);
   const liveRegionRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -3632,12 +3627,7 @@ function App(): React.ReactElement {
 
   // A fresh window's Home, and Code's start page over an open chat or goal.
   const codeHome = (
-    <HomeView
-      walkers={homeWalkers}
-      cards={startCards}
-      lead={<HomeLead appUpdate={appUpdate} />}
-      onAntigravity={needsProject ? () => setShowAntigravity(true) : undefined}
-    >
+    <HomeView walkers={homeWalkers} cards={startCards} lead={<HomeLead appUpdate={appUpdate} />}>
       <button type="button" className="start-deck" onClick={openProjectFolder}>
         <span className="ph">Open a project to start a session</span>
         <span className="send" aria-hidden="true">
@@ -3707,15 +3697,6 @@ function App(): React.ReactElement {
           {showTraySettings && <SettingsModal onClose={closeTraySettings} />}
           {sessionDialogEl}
           {newProjectEl}
-          {showAntigravity && (
-            <Suspense fallback={null}>
-              <AntigravitySession
-                Modal={Modal}
-                request={requestAntigravity}
-                onClose={() => setShowAntigravity(false)}
-              />
-            </Suspense>
-          )}
           <Toaster />
         </div>
       </>
@@ -4080,6 +4061,13 @@ function App(): React.ReactElement {
                                         : onSelectModel
                                     }
                                     disabled={running || nolanRunning || autopilotReviewing}
+                                    onOpenGemini={
+                                      state?.cwd &&
+                                      it.scope !== "nolan_error" &&
+                                      it.scope !== "autopilot_error"
+                                        ? () => setGeminiDialog("blank")
+                                        : undefined
+                                    }
                                     title={
                                       it.scope === "nolan_error" || it.scope === "autopilot_error"
                                         ? "Switch Nolan's model"
@@ -4151,6 +4139,10 @@ function App(): React.ReactElement {
               <div ref={liveRegionRef} className="liveregion"></div>
 
               <Deck
+                onOpenGemini={state?.cwd && hydrated ? () => setGeminiDialog("blank") : undefined}
+                onContinueGemini={
+                  state?.sessionPath && hydrated ? () => setGeminiDialog("linked") : undefined
+                }
                 state={state}
                 hydrated={hydrated}
                 // A Goal works in a git repo too: its branch key opens the Git panel.
@@ -4500,6 +4492,12 @@ function App(): React.ReactElement {
                     ? (cwd, sessionPath) => void moveToWorktree(cwd, sessionPath)
                     : undefined
                 }
+              />
+            )}
+            {geminiDialog && (
+              <GeminiHandoffDialog
+                linked={geminiDialog === "linked"}
+                onClose={() => setGeminiDialog(undefined)}
               />
             )}
             {/* Covers the chat panel only: the sidebar and preview stay in reach. */}

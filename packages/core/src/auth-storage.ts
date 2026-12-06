@@ -5,7 +5,6 @@ import { getAppPaths } from "./paths.js";
 import type { OAuthCredentials } from "./oauth/types.js";
 import { refreshAnthropicToken } from "./oauth/anthropic.js";
 import { refreshOpenAIToken } from "./oauth/openai.js";
-import { refreshGeminiToken } from "./oauth/gemini.js";
 import { refreshKimiToken } from "./oauth/kimi.js";
 import { refreshXaiToken } from "./oauth/xai.js";
 import { withFileLock } from "./file-lock.js";
@@ -107,6 +106,7 @@ export function oauthStorageKey(provider: string): string | undefined {
  * (OAuth first). Single-method providers yield just their own key.
  */
 export function providerStorageKeys(provider: string): string[] {
+  if (provider === "gemini") return [GEMINI_API_KEY];
   const dual = dualAuthProvider(provider);
   return dual ? [dual.oauthKey, dual.provider] : [provider];
 }
@@ -135,17 +135,19 @@ function withXiaomiHost(key: string, creds: OAuthCredentials): OAuthCredentials 
   return creds;
 }
 
-/**
- * Storage key for a Gemini API key (Google AI Studio, billed per token), served
- * by the public Gemini API at {@link GEMINI_API_KEY_BASE_URL}. Kept distinct from
- * the `gemini` entry, which holds the Code Assist OAuth login: Google stopped
- * serving Code Assist to personal accounts on 2026-06-18, so an API key is how
- * those accounts reach Gemini at all, and a licensed account may hold both.
- */
+// The legacy `gemini` OAuth entry is intentionally neither used nor migrated.
 export const GEMINI_API_KEY = "gemini-api";
 
 /** Public Gemini API (AI Studio key). The transport routes on this base URL. */
 export const GEMINI_API_KEY_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+
+function geminiApiKey(data: AuthData): OAuthCredentials | undefined {
+  const creds = data[GEMINI_API_KEY];
+  if (typeof creds?.accessToken !== "string" || !creds.accessToken.trim() || creds.refreshToken) {
+    return undefined;
+  }
+  return { ...creds, baseUrl: GEMINI_API_KEY_BASE_URL };
+}
 
 /**
  * Prefix for local-endpoint credentials (`local:ollama`, `local:lmstudio`, …).
@@ -167,6 +169,7 @@ const LOCAL_CREDENTIAL_LIFETIME_MS = 100 * 365 * 24 * 60 * 60 * 1000;
  * so both paths agree on the active endpoint.
  */
 function activeBaseUrlEntry(data: AuthData, provider: string): OAuthCredentials | undefined {
+  if (provider === "gemini") return geminiApiKey(data);
   const dual = dualAuthProvider(provider);
   if (dual) {
     const oauth = data[dual.oauthKey];
@@ -296,7 +299,11 @@ export class AuthStorage {
   /** List provider keys with stored credentials. */
   async listProviders(): Promise<string[]> {
     await this.ensureFresh();
-    return Object.keys(this.data);
+    return Object.keys(this.data).flatMap((key) => {
+      if (key === "gemini") return [];
+      if (key === GEMINI_API_KEY) return geminiApiKey(this.data) ? ["gemini"] : [];
+      return [key];
+    });
   }
 
   /** True if credentials exist for `provider`. */
@@ -335,7 +342,7 @@ export class AuthStorage {
       return Boolean(this.data["xiaomi"] || this.data[XIAOMI_CREDITS_KEY]);
     }
     if (provider === "gemini") {
-      return Boolean(this.data["gemini"] || this.data[GEMINI_API_KEY]);
+      return Boolean(geminiApiKey(this.data));
     }
     // The optional Claude Code route signs in with a marker, not a token.
     if (provider === "anthropic" && isClaudeCodeAuthMarker(this.data[CLAUDE_CODE_AUTH_KEY])) {
@@ -636,10 +643,10 @@ export class AuthStorage {
   }
 
   async clearAll(): Promise<void> {
-    await this.ensureLoaded();
-    await withFileLock(this.filePath, async () => {
-      this.data = {};
-      await atomicWriteFile(this.filePath, JSON.stringify(this.data, null, 2));
+    await this.mutateLatest((latest) => {
+      for (const key of Object.keys(latest)) {
+        if (key !== "gemini") delete latest[key];
+      }
     });
   }
 
@@ -670,6 +677,14 @@ export class AuthStorage {
       rejectedToken?: string;
     },
   ): Promise<OAuthCredentials> {
+    // Even an old model's storage-key list cannot opt back into Code Assist.
+    if (provider === "gemini" || provider === GEMINI_API_KEY) {
+      await this.ensureFresh();
+      const creds = geminiApiKey(this.data);
+      if (!creds) throw new NotLoggedInError("gemini");
+      return creds;
+    }
+
     // Pick up a rotation performed by another process before serving a cached
     // token. Long-lived processes (the desktop sidecar runs for days) would
     // otherwise keep handing out an access token that a sibling's refresh
@@ -714,9 +729,7 @@ export class AuthStorage {
             ...(opts.rejectedToken !== undefined ? { rejectedToken: opts.rejectedToken } : {}),
           });
         }
-        // The provider's own key in an ordered list (Gemini: API key first,
-        // then the `gemini` Code Assist OAuth login) may be a refreshable OAuth
-        // credential — resolve it through the normal path so it refreshes.
+        // The provider's own key may still need OAuth refresh.
         if (key === provider) {
           return await this.resolveCredentials(provider, {
             ...(opts.forceRefresh ? { forceRefresh: true } : {}),
@@ -857,13 +870,11 @@ export class AuthStorage {
       const refreshFn =
         provider === "anthropic"
           ? refreshAnthropicToken
-          : provider === "gemini"
-            ? refreshGeminiToken
-            : provider === MOONSHOT_OAUTH_KEY
-              ? refreshKimiToken
-              : provider === XAI_OAUTH_KEY
-                ? refreshXaiToken
-                : refreshOpenAIToken;
+          : provider === MOONSHOT_OAUTH_KEY
+            ? refreshKimiToken
+            : provider === XAI_OAUTH_KEY
+              ? refreshXaiToken
+              : refreshOpenAIToken;
       let refreshed: OAuthCredentials;
       try {
         refreshed = await refreshFn(latestCreds.refreshToken);

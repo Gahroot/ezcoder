@@ -409,6 +409,8 @@ pub(crate) struct WorkspaceEntry {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) session_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) target: Option<SessionTarget>,
     #[serde(
         rename = "customTitle",
         default,
@@ -539,6 +541,13 @@ fn workspace_entries(
         if !keep_for_snapshot(selected_labels.contains(label), cwd) {
             continue;
         }
+        if inst
+            .target
+            .as_ref()
+            .is_some_and(|target| !target.has_record())
+        {
+            continue;
+        }
         let (x, y, width, height) = geometry(label);
         entries.push(WorkspaceEntry {
             mode: inst.mode,
@@ -548,6 +557,7 @@ fn workspace_entries(
                 .to_string_lossy()
                 .to_string(),
             session_path: inst.session_path.clone(),
+            target: inst.target.clone(),
             custom_title: inst.custom_title.clone(),
             x,
             y,
@@ -572,25 +582,42 @@ pub(crate) fn remove_window_from_workspace(app: &tauri::AppHandle, label: &str) 
                     window.chat_agent,
                     cwd.to_string_lossy().to_string(),
                     window.custom_title.clone(),
+                    window.target.clone(),
                 )
             })
         })
     };
-    let Some((mode, chat_agent, cwd, custom_title)) = target else {
+    let Some((mode, chat_agent, cwd, custom_title, target)) = target else {
         return;
     };
+    if target.as_ref().is_some_and(|target| !target.has_record()) {
+        return;
+    }
     let mut ws = read_workspace();
-    // Remove one exact identity. Identically named duplicate windows are
-    // interchangeable; differently named duplicates must remain independent.
+    if remove_snapshot_entry(&mut ws, mode, chat_agent, &cwd, &custom_title, &target) {
+        write_workspace(&ws);
+    }
+}
+
+fn remove_snapshot_entry(
+    ws: &mut Workspace,
+    mode: WorkspaceMode,
+    chat_agent: ChatAgent,
+    cwd: &str,
+    custom_title: &Option<String>,
+    target: &Option<SessionTarget>,
+) -> bool {
     if let Some(idx) = ws.windows.iter().position(|window| {
         window.mode == mode
             && window.chat_agent == chat_agent
             && window.cwd == cwd
-            && window.custom_title == custom_title
+            && &window.custom_title == custom_title
+            && &window.target == target
     }) {
         ws.windows.remove(idx);
-        write_workspace(&ws);
+        return true;
     }
+    false
 }
 
 /// Hand the calling webview its active workspace target so it can skip Home and
@@ -664,6 +691,31 @@ pub(crate) fn window_title_set(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_gemini_keeps_the_untitled_native_source_at_the_same_checkout() {
+        let source = WorkspaceEntry {
+            cwd: "/project".into(),
+            ..Default::default()
+        };
+        let mut gemini = source.clone();
+        gemini.target = Some(SessionTarget::GeminiSubscription {
+            launch: None,
+            record: Some("published".into()),
+        });
+        let mut ws = Workspace {
+            windows: vec![source.clone(), gemini.clone()],
+        };
+        assert!(remove_snapshot_entry(
+            &mut ws,
+            gemini.mode,
+            gemini.chat_agent,
+            &gemini.cwd,
+            &None,
+            &gemini.target,
+        ));
+        assert_eq!(ws.windows, vec![source]);
+    }
 
     fn facts(key: &str, primary: bool, builtin: bool, area: f64) -> MonitorFacts {
         MonitorFacts {
@@ -803,6 +855,7 @@ mod tests {
                     custom_title: Some("Auth cleanup".into()),
                     x: Some(0),
                     y: Some(25),
+                    target: None,
                     width: Some(1280),
                     height: Some(800),
                 },
@@ -852,6 +905,7 @@ mod tests {
     #[test]
     fn restore_target_serializes_mode_and_session_path() {
         let target = RestoreEntry {
+            target: None,
             mode: WorkspaceMode::Chat,
             chat_agent: ChatAgent::Therapist,
             cwd: "/p/a".into(),

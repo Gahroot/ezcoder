@@ -2,10 +2,11 @@ import { lazy, Suspense, useEffect } from "react";
 import ReactDOM from "react-dom/client";
 import { error as logError, attachConsole } from "@tauri-apps/plugin-log";
 import App from "./App";
+import { GeminiWindow } from "../GeminiSubscription";
 import { revealWindow } from "./agent";
 import { AppErrorBoundary } from "./AppErrorBoundary";
 import { BootSplash } from "./BootSplash";
-import { markWindowShown } from "./boot";
+import { markAppReady, markWindowShown } from "./boot";
 import { ZoomController } from "./ZoomController";
 import { TooltipLayer } from "./TooltipLayer";
 import { ImageViewerHost } from "./ImageViewer";
@@ -96,7 +97,9 @@ if (params.get("whatsnew") === "1") {
   root.render(
     <>
       <AppErrorBoundary>
-        <App />
+        <GeminiWindow onReady={markAppReady}>
+          <App />
+        </GeminiWindow>
       </AppErrorBoundary>
       <ZoomController />
       <TooltipLayer />

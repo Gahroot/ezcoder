@@ -9,8 +9,8 @@ use std::time::Duration;
 use tauri::{Emitter, EventTarget, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::state::{AntigravityWindows, AppExiting, RestoreEntry, WindowSession as DaemonWindow};
-use crate::tray::{path_key, row_title, TrayBackground, TrayState};
+use crate::state::{AppExiting, RestoreEntry, WindowSession as DaemonWindow, Windows};
+use crate::tray::{path_key, row_title, TrayBackground, TrayState, TrayStatus};
 use crate::window_sessions::{SessionStatus, WindowSession as WinEntry};
 use crate::windows::is_workspace_window;
 use crate::LockExt;
@@ -122,9 +122,14 @@ pub(crate) fn closed_entry(
         entry.mode = w.mode;
         entry.chat_agent = w.chat_agent;
         entry.custom_title = w.custom_title.clone();
+        entry.target = w.target.clone();
         if let Some(cwd) = &w.cwd {
             entry.cwd = cwd.to_string_lossy().into_owned();
         }
+    }
+    if let Some(target) = &entry.target {
+        // Never replay an unconsumed or spent launch reference from Reopen Closed Window.
+        return target.has_record().then_some(entry);
     }
     match reported.filter(|r| r.cwd.is_some()) {
         // A hydrated webview's report is current, including an explicit new
@@ -394,34 +399,44 @@ pub(crate) fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
-fn include_antigravity(action: CloseAction, is_last: bool, count: usize) -> CloseAction {
-    match action {
-        _ if count == 0 => action,
-        CloseAction::Hide => CloseAction::Hide,
-        CloseAction::ConfirmQuit(existing) => CloseAction::ConfirmQuit(existing + count),
-        _ if is_last => CloseAction::ConfirmQuit(count),
-        _ => CloseAction::ConfirmWindow,
+fn close_status(app: &tauri::AppHandle) -> TrayStatus {
+    let mut status = app.state::<TrayState>().0.lock_or_recover().clone();
+    let windows = app.state::<Windows>();
+    for (label, window) in windows.map.lock_or_recover().iter() {
+        if window.target.is_none() {
+            continue;
+        }
+        let activity = if window.gemini_activity.running() {
+            SessionStatus::Run
+        } else {
+            SessionStatus::Idle
+        };
+        if let Some(row) = status.windows.iter_mut().find(|row| row.label == *label) {
+            row.status = activity;
+        } else if activity == SessionStatus::Run {
+            status.windows.push(WinEntry {
+                label: label.clone(),
+                mode: "code".into(),
+                cwd: window
+                    .cwd
+                    .as_ref()
+                    .map(|cwd| cwd.to_string_lossy().into_owned()),
+                session_path: None,
+                title: Some("Gemini — Google subscription".into()),
+                status: activity,
+                ez_worktree_of: None,
+                unverified: false,
+            });
+        }
     }
-}
-
-fn antigravity_titles(app: &tauri::AppHandle, only_label: Option<&str>) -> Vec<String> {
-    app.state::<AntigravityWindows>()
-        .0
-        .lock_or_recover()
-        .iter()
-        .filter(|(label, entry)| {
-            entry.prompting && only_label.is_none_or(|only| only == label.as_str())
-        })
-        .map(|_| "Google Antigravity".into())
-        .collect()
+    status
 }
 
 /// How many agents a quit would stop, for the hold-to-quit caption.
 #[tauri::command]
 pub(crate) fn running_agent_count(app: tauri::AppHandle) -> usize {
-    let state = app.state::<TrayState>();
-    let status = state.0.lock_or_recover();
-    running_count(&status.windows, &status.background) + antigravity_titles(&app, None).len()
+    let status = close_status(&app);
+    running_count(&status.windows, &status.background)
 }
 
 #[cfg(target_os = "macos")]
@@ -436,11 +451,8 @@ fn focused_window(app: &tauri::AppHandle) -> Option<tauri::Window> {
 #[cfg(target_os = "macos")]
 pub(crate) fn request_quit(app: &tauri::AppHandle) {
     let titles = {
-        let state = app.state::<TrayState>();
-        let status = state.0.lock_or_recover();
-        let mut titles = running_titles(&status.windows, &status.background, None);
-        titles.extend(antigravity_titles(app, None));
-        titles
+        let status = close_status(app);
+        running_titles(&status.windows, &status.background, None)
     };
     if titles.is_empty() {
         app.exit(0);
@@ -627,8 +639,7 @@ pub(crate) fn on_close_requested(window: &tauri::Window, api: &tauri::CloseReque
         .keys()
         .any(|l| l != window.label() && is_workspace_window(l));
     let (action, titles) = {
-        let state = app.state::<TrayState>();
-        let status = state.0.lock_or_recover();
+        let status = close_status(app);
         let action = close_action(
             window.label(),
             is_last,
@@ -637,11 +648,10 @@ pub(crate) fn on_close_requested(window: &tauri::Window, api: &tauri::CloseReque
             &status.background,
         );
         let only = (!is_last).then(|| window.label());
-        let mut titles = running_titles(&status.windows, &status.background, only);
-        let extra = antigravity_titles(app, only);
-        let action = include_antigravity(action, is_last, extra.len());
-        titles.extend(extra);
-        (action, titles)
+        (
+            action,
+            running_titles(&status.windows, &status.background, only),
+        )
     };
     match action {
         CloseAction::Allow => {}
@@ -709,32 +719,37 @@ mod tests {
             mode: WorkspaceMode::Code,
             chat_agent: ChatAgent::General,
             cwd: cwd.into(),
+            target: None,
             session_path: None,
             custom_title: None,
         }
     }
 
     #[test]
-    fn a_live_antigravity_turn_participates_in_the_close_guard() {
+    fn reopening_gemini_uses_only_a_published_record() {
+        let mut entry = target("/p/g");
+        entry.target = Some(crate::SessionTarget::GeminiSubscription {
+            launch: Some("one-use".into()),
+            record: None,
+        });
+        assert!(closed_entry(Some(entry.clone()), None, None).is_none());
+        let mut fresh = entry.clone();
+        fresh.target = Some(crate::SessionTarget::GeminiSubscription {
+            launch: None,
+            record: None,
+        });
+        assert!(closed_entry(Some(fresh), None, None).is_none());
+        let target = Some(crate::SessionTarget::GeminiSubscription {
+            launch: None,
+            record: Some("record".into()),
+        });
+        let live = DaemonWindow {
+            target: target.clone(),
+            ..Default::default()
+        };
         assert_eq!(
-            include_antigravity(CloseAction::Allow, false, 1),
-            CloseAction::ConfirmWindow
-        );
-        assert_eq!(
-            include_antigravity(CloseAction::Allow, true, 1),
-            CloseAction::ConfirmQuit(1)
-        );
-        assert_eq!(
-            include_antigravity(CloseAction::ConfirmQuit(2), true, 1),
-            CloseAction::ConfirmQuit(3)
-        );
-        assert_eq!(
-            include_antigravity(CloseAction::Hide, true, 1),
-            CloseAction::Hide
-        );
-        assert_eq!(
-            include_antigravity(CloseAction::Allow, false, 0),
-            CloseAction::Allow
+            closed_entry(Some(entry), Some(&live), None).unwrap().target,
+            target
         );
     }
 

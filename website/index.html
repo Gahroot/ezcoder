@@ -455,9 +455,12 @@ At the end, show a table of every tool with its version and whether you installe
           <details>
             <summary>Do I need an API key?</summary>
             <p>
-              Not for the big ones. You can sign in with your existing Claude or ChatGPT
-              subscription via OAuth. Gemini, Grok, OpenRouter and Groq take an API key if you want
-              them. Everything is stored locally under <code>~/.ezcoder/</code>.
+              Claude and ChatGPT support subscription sign-in. Gemini subscriptions use Google’s
+              Antigravity CLI in a separate conversation; swapping to Gemini within an existing
+              conversation uses a Google AI Studio API key. Grok, OpenRouter and Groq use API keys.
+              EZ Coder stores app settings and session links locally under <code>~/.ezcoder/</code>.
+              Antigravity sends your prompts and included files to Google under the
+              <a href="https://antigravity.google/terms">Antigravity terms</a>.
             </p>
           </details>
           <details>

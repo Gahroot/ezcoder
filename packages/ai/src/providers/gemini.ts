@@ -142,9 +142,7 @@ interface GeminiRequestPlan {
  * its base URL; the Code Assist OAuth login has none. Route on that, so the
  * credential decides the backend, not a flag threaded through every caller.
  */
-function isGeminiApiKeyRoute(options: StreamOptions): boolean {
-  return options.baseUrl?.includes("generativelanguage.googleapis.com") === true;
-}
+const PUBLIC_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
 interface GeminiCandidate {
   content?: GeminiContent;
@@ -597,10 +595,9 @@ function buildApiKeyRequestPlan(options: StreamOptions, method: string): GeminiR
     buildGenerateRequest(options),
     options.providerOptions,
   );
-  const base = (options.baseUrl ?? "").replace(/\/+$/, "");
   return {
     url: new URL(
-      `${base}/models/${encodeURIComponent(API_KEY_MODEL_IDS[options.model] ?? options.model)}:${method}`,
+      `${PUBLIC_GEMINI_BASE_URL}/models/${encodeURIComponent(API_KEY_MODEL_IDS[options.model] ?? options.model)}:${method}`,
     ),
     headers: {
       "Content-Type": "application/json",
@@ -612,7 +609,12 @@ function buildApiKeyRequestPlan(options: StreamOptions, method: string): GeminiR
 }
 
 function buildRequestPlan(options: StreamOptions, method: string): GeminiRequestPlan {
-  if (isGeminiApiKeyRoute(options)) return buildApiKeyRequestPlan(options, method);
+  if (options.baseUrl) {
+    if (options.baseUrl.replace(/\/+$/, "") !== PUBLIC_GEMINI_BASE_URL) {
+      throw new ProviderError("gemini", "Gemini API keys require Google's public API endpoint.");
+    }
+    return buildApiKeyRequestPlan(options, method);
+  }
   if (!CODE_ASSIST_SUPPORTED_MODELS.has(options.model)) {
     throw new ProviderError("gemini", formatUnsupportedModelMessage(options.model));
   }
@@ -728,6 +730,7 @@ async function fetchCodeAssist(plan: GeminiRequestPlan, options: StreamOptions):
     const response = await providerFetch(plan.url, {
       method: "POST",
       headers: plan.headers,
+      ...(plan.route === "api-key" ? { redirect: "error" as const } : {}),
       body: JSON.stringify(plan.body),
       signal: options.signal,
     });

@@ -30,10 +30,10 @@ it("shows the guard in Classic and defaults to cancelling the native request", a
     deliver = fn;
     return () => {};
   });
-  const disconnect = vi.fn();
+  const closeSettings = vi.fn();
   render(
     <>
-      <Modal title="Google Antigravity" onClose={disconnect}>
+      <Modal title="Session settings" onClose={closeSettings}>
         Working
       </Modal>
       <CloseGuardHost />
@@ -48,8 +48,8 @@ it("shows the guard in Classic and defaults to cancelling the native request", a
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(answerCloseGuard).toHaveBeenCalledExactlyOnceWith(5, false);
-  expect(disconnect).not.toHaveBeenCalled();
-  expect(screen.getByRole("dialog", { name: "Google Antigravity" })).toBeTruthy();
+  expect(closeSettings).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog", { name: "Session settings" })).toBeTruthy();
 });
 
 it("shows and cancels Classic's Cmd+Q hold without invoking quit", async () => {
