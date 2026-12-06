@@ -1171,6 +1171,24 @@ describe("Antigravity across windows", () => {
       await expect(connect(connectionId)).resolves.toMatchObject({ code: "auth_required" });
       await expect(send({ connectionId, action: "sign_in" })).resolves.toMatchObject({ ok: true });
     }
+    const ledgerDir = path.join(tmpHome, ".ezcoder", "bg", "ledger");
+    const entries = await fs.readdir(ledgerDir);
+    const workers = entries.filter((file) => file.includes("-antigravity-"));
+    expect(workers).toHaveLength(2);
+    for (const file of workers) {
+      const ledger = JSON.parse(await fs.readFile(path.join(ledgerDir, file), "utf8"));
+      expect(ledger).toMatchObject({
+        owner: daemon?.pid,
+        processes: [{ pid: expect.any(Number), startedAt: expect.any(Number) }],
+      });
+    }
+    await expect(
+      send({ connectionId: first, action: "cancel", turnId: "early-turn" }),
+    ).resolves.toEqual({ ok: true });
+    await expect(
+      send({ connectionId: first, action: "prompt", turnId: "early-turn", text: "exit" }),
+    ).resolves.toEqual({ ok: true, stopReason: "cancelled" });
+    expect(events(firstStream).filter(({ turnId }) => turnId === "early-turn")).toEqual([]);
     const firstTurn = send({
       connectionId: first,
       action: "prompt",
@@ -1231,6 +1249,9 @@ describe("Antigravity across windows", () => {
     );
     openStreams.at(1)?.destroy();
     await expect(pending).resolves.toMatchObject({ code: "closed" });
+    expect(
+      (await fs.readdir(ledgerDir)).filter((file) => file.includes("-antigravity-")),
+    ).toHaveLength(1);
     await expect(
       send({ connectionId: second, action: "config", id: "model", value: "neon" }),
     ).resolves.toMatchObject({ ok: true });

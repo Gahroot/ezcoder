@@ -10,6 +10,7 @@ type Stream = {
   client?: ReturnType<typeof connectAntigravity>;
   busy: boolean;
   turnId?: string;
+  pendingCancels: Set<string>;
 };
 
 const validId = (value: unknown): value is string =>
@@ -31,7 +32,7 @@ export function createAntigravityRoutes() {
       json(res, 409, { error: "Cannot open this Antigravity event stream." });
       return;
     }
-    const stream: Stream = { response: res, busy: false };
+    const stream: Stream = { response: res, busy: false, pendingCancels: new Set() };
     streams.set(id, stream);
     res.once("close", () => {
       if (streams.get(id) === stream) streams.delete(id);
@@ -51,8 +52,14 @@ export function createAntigravityRoutes() {
       return { ok: true };
     }
     if (!stream || stream.response.destroyed || stream.response.writableEnded) throw closed();
-    if (action === "cancel" && stream.client) {
-      stream.client.cancel();
+    if (action === "cancel" && stream.client && validId(body.turnId)) {
+      if (stream.turnId === body.turnId) stream.client.cancel();
+      else {
+        // Stop and Send use independent requests and can arrive out of order.
+        const oldest = stream.pendingCancels.values().next().value;
+        if (stream.pendingCancels.size >= 32 && oldest) stream.pendingCancels.delete(oldest);
+        stream.pendingCancels.add(body.turnId);
+      }
       return { ok: true };
     }
     if (action === "permission" && stream.client) {
@@ -98,6 +105,7 @@ export function createAntigravityRoutes() {
         stream.client = connectAntigravity({
           cwd,
           binary,
+          trackWorker: true,
           onUpdate: (update) => emit(stream, { connectionId: id, turnId: stream.turnId, update }),
         });
       }
@@ -115,6 +123,7 @@ export function createAntigravityRoutes() {
         typeof body.text === "string" &&
         body.text.trim()
       ) {
+        if (stream.pendingCancels.delete(body.turnId)) return { ok: true, stopReason: "cancelled" };
         stream.turnId = body.turnId;
         return { ok: true, ...(await client.prompt(body.text)) };
       }

@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
-import { isAbsolute } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { killProcessTree } from "@prestyj/engine/internal/utils/process.js";
 import { findAntigravity } from "./executable.js";
@@ -115,13 +118,40 @@ const authRequired = () =>
 const closed = () =>
   new AntigravityError("closed", "Antigravity disconnected. Connect again to start a new session.");
 
+function recordWorker(pid: number, startedAt: number): () => void {
+  // The desktop sweeper uses this ownership record if it cannot run teardown.
+  const dir = join(homedir(), ".ezcoder", "bg", "ledger");
+  const file = join(dir, `${process.pid}-antigravity-${randomUUID()}.json`);
+  const temp = `${file}.tmp`;
+  const forget = (path: string) => {
+    try {
+      rmSync(path, { force: true });
+    } catch {
+      // Best-effort; the desktop uses start time to reject recycled PIDs.
+    }
+  };
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(temp, JSON.stringify({ owner: process.pid, processes: [{ pid, startedAt }] }), {
+      flag: "wx",
+      mode: 0o600,
+    });
+    renameSync(temp, file);
+  } catch {
+    forget(temp);
+  }
+  return () => forget(file);
+}
+
 export function connectAntigravity({
   cwd,
   binary,
+  trackWorker = false,
   onUpdate,
 }: {
   cwd: string;
   binary?: string;
+  trackWorker?: boolean;
   onUpdate: (update: AntigravityUpdate) => void;
 }) {
   if (binary !== undefined && (!isAbsolute(binary) || binary.includes("\0"))) {
@@ -136,6 +166,7 @@ export function connectAntigravity({
       "unavailable",
       "Could not find Antigravity CLI. Install it and add agy to PATH, or choose the absolute executable path.",
     );
+  const startedAt = Date.now();
   const child = spawn(executable, ["acp"], {
     cwd,
     env,
@@ -144,6 +175,7 @@ export function connectAntigravity({
     windowsHide: true,
     stdio: ["pipe", "pipe", "ignore"],
   });
+  const forgetWorker = trackWorker && child.pid ? recordWorker(child.pid, startedAt) : undefined;
   let sequence = 0;
   let stopped: AntigravityError | undefined;
   let sessionId: string | undefined;
@@ -214,6 +246,7 @@ export function connectAntigravity({
         }
       }
     }
+    forgetWorker?.();
     onUpdate({ type: "disconnected", message: error?.message });
   }
 

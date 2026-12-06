@@ -166,6 +166,8 @@ export function AntigravitySession({ Modal, request, onClose }: Props): React.Re
       if (connection.current !== connectionId) return;
       setTurns([]);
       setPermissions([]);
+      let starting = true;
+      let earlyDisconnect: { message?: string } | undefined;
       const response = await request(
         {
           connectionId,
@@ -173,9 +175,19 @@ export function AntigravitySession({ Modal, request, onClose }: Props): React.Re
           cwd,
           binary: binary || undefined,
         },
-        onEvent,
+        (event) => {
+          if (starting && event.update.type === "disconnected") earlyDisconnect = event.update;
+          else onEvent(event);
+        },
       );
+      starting = false;
       if (connection.current === connectionId) {
+        if (earlyDisconnect && (response.ok || response.code === "auth_required")) {
+          resetConnection(
+            earlyDisconnect.message ?? "Antigravity disconnected. Try connecting again.",
+          );
+          return;
+        }
         apply(response, "ready");
         if (
           !response.ok &&
@@ -415,9 +427,10 @@ export function AntigravitySession({ Modal, request, onClose }: Props): React.Re
                 disabled={stopping}
                 onClick={() => {
                   const connectionId = connection.current;
-                  if (!connectionId) return;
+                  const turnId = activeTurn.current;
+                  if (!connectionId || !turnId) return;
                   setStopping(true);
-                  void sendControl({ connectionId, action: "cancel" });
+                  void sendControl({ connectionId, action: "cancel", turnId });
                 }}
               >
                 {stopping ? "Stopping…" : "Stop"}

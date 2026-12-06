@@ -1,5 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 
+const activeDialogs: HTMLElement[] = [];
+
 const FOCUSABLE_SELECTOR = [
   "button:not([disabled])",
   "a[href]",
@@ -32,6 +34,8 @@ export function useDialogFocus(
     const returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = dialogRef.current;
+    if (!dialog) return;
+    activeDialogs.push(dialog);
     const initialFocus =
       dialog?.querySelector<HTMLElement>("[data-modal-initial-focus]") ??
       dialog?.querySelector<HTMLElement>("[role='tab'][aria-selected='true']") ??
@@ -40,6 +44,7 @@ export function useDialogFocus(
     initialFocus?.focus();
 
     const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || activeDialogs[activeDialogs.length - 1] !== dialog) return;
       if (event.key === "Escape") {
         const handler = onEscapeRef.current;
         if (!handler) return;
@@ -47,7 +52,7 @@ export function useDialogFocus(
         handler();
         return;
       }
-      if (event.key !== "Tab" || !dialog) return;
+      if (event.key !== "Tab") return;
       const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
         (element) => !element.hidden && element.getAttribute("aria-hidden") !== "true",
       );
@@ -72,7 +77,10 @@ export function useDialogFocus(
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
-      returnFocus?.focus();
+      const index = activeDialogs.lastIndexOf(dialog);
+      const wasTop = index === activeDialogs.length - 1;
+      if (index >= 0) activeDialogs.splice(index, 1);
+      if (wasTop) returnFocus?.focus();
     };
   }, [dialogRef]);
 }

@@ -29,7 +29,8 @@ export type AntigravityEvent = { connectionId: string; turnId?: string; update: 
 
 export type AntigravityRequest = { connectionId: string } & (
   | { action: "connect"; cwd: string; binary?: string }
-  | { action: "sign_in" | "cancel" | "disconnect" }
+  | { action: "sign_in" | "disconnect" }
+  | { action: "cancel"; turnId: string }
   | { action: "config"; id: string; value: string }
   | { action: "prompt"; turnId: string; text: string }
   | { action: "permission"; id: number; optionId: string }

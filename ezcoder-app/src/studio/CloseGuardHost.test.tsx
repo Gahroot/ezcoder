@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {} from "vitest/jsdom";
 import { ackCloseGuard, answerCloseGuard, type CloseGuardPrompt } from "./agent";
 import { CloseGuardHost } from "./CloseGuardHost";
+import { Modal } from "./Modal";
 
 const bus = vi.hoisted(() => ({ cb: null as ((p: CloseGuardPrompt) => void) | null }));
 vi.mock("./agent", () => ({
@@ -74,10 +75,23 @@ describe("CloseGuardHost", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("Escape answers no", async () => {
-    await ask(quit);
+  it("Escape answers no without dismissing the underlying agent", async () => {
+    const disconnect = vi.fn();
+    render(
+      <>
+        <Modal title="Google Antigravity" onClose={disconnect}>
+          Working
+        </Modal>
+        <CloseGuardHost />
+      </>,
+    );
+    await act(async () => {
+      bus.cb?.(quit);
+    });
     fireEvent.keyDown(document, { key: "Escape" });
     expect(answerCloseGuard).toHaveBeenCalledWith(7, false);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Quit EZ Coder?" })).toBeNull();
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Google Antigravity" })).toBeTruthy();
   });
 });

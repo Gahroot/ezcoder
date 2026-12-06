@@ -127,7 +127,7 @@ it("signs in, uses advertised settings, and scopes streamed turns and controls t
   expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(await screen.findByText("Turn ended: cancelled")).toBeTruthy();
-  expect(request).toHaveBeenCalledWith({ connectionId, action: "cancel" });
+  expect(request).toHaveBeenCalledWith({ connectionId, action: "cancel", turnId: first.turnId });
   fireEvent.change(screen.getByRole("textbox", { name: "Prompt" }), {
     target: { value: "Another turn" },
   });
@@ -151,4 +151,22 @@ it("signs in, uses advertised settings, and scopes streamed turns and controls t
   expect(screen.queryByRole("button", { name: "Stale approval" })).toBeNull();
   unmount();
   expect(request).toHaveBeenLastCalledWith({ connectionId, action: "disconnect" });
+});
+
+it("preserves an actionable Connect error when the event stream closes first", async () => {
+  const request = vi.fn<Props["request"]>(async (body, listener) => {
+    if (body.action !== "connect") return { ok: true };
+    listener?.({
+      connectionId: body.connectionId,
+      update: { type: "disconnected", message: "The event stream ended." },
+    });
+    return { ok: false, code: "unavailable", message: "Install agy or choose its executable." };
+  });
+  vi.mocked(open).mockResolvedValueOnce("/fixture/project");
+  render(<AntigravitySession Modal={Modal} request={request} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose project folder" }));
+  await screen.findByText("/fixture/project");
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(await screen.findByText("Install agy or choose its executable.")).toBeTruthy();
+  expect(screen.queryByText("The event stream ended.")).toBeNull();
 });

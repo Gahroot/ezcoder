@@ -10,6 +10,7 @@ import {
 } from "./agent";
 import { CloseGuardHost } from "./CloseGuardHost";
 import { HoldToQuit } from "./HoldToQuit";
+import { Modal } from "./Modal";
 
 vi.mock("./agent", () => ({
   ackCloseGuard: vi.fn(async () => true),
@@ -29,7 +30,15 @@ it("shows the guard in Classic and defaults to cancelling the native request", a
     deliver = fn;
     return () => {};
   });
-  render(<CloseGuardHost />);
+  const disconnect = vi.fn();
+  render(
+    <>
+      <Modal title="Google Antigravity" onClose={disconnect}>
+        Working
+      </Modal>
+      <CloseGuardHost />
+    </>,
+  );
   await act(async () => {
     deliver({ id: 5, kind: "quit", count: 2, titles: ["Release prep", "Tests"] });
   });
@@ -39,6 +48,8 @@ it("shows the guard in Classic and defaults to cancelling the native request", a
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(answerCloseGuard).toHaveBeenCalledExactlyOnceWith(5, false);
+  expect(disconnect).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog", { name: "Google Antigravity" })).toBeTruthy();
 });
 
 it("shows and cancels Classic's Cmd+Q hold without invoking quit", async () => {
