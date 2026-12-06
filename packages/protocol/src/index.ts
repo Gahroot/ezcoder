@@ -1,4 +1,5 @@
 // Types for the HTTP contract between the EZ Coder desktop app and its sidecar.
+export type * from "./antigravity.js";
 export type * from "./chat.js";
 export type * from "./checklist.js";
 export type * from "./feature-map.js";

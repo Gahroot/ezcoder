@@ -222,6 +222,7 @@ import {
   handleAuthRoutes,
   type OAuthAttempt,
 } from "./app-sidecar/auth-routes.js";
+import { createAntigravityRoutes } from "./app-sidecar/antigravity-routes.js";
 import { handleIntegrationRoutes } from "./app-sidecar/integration-routes.js";
 import { handleMcpRoutes } from "./app-sidecar/mcp-routes.js";
 import { finishShellRun, handleShellRoutes } from "./app-sidecar/shell-routes.js";
@@ -760,6 +761,7 @@ async function main(): Promise<void> {
     }
   }
 
+  const antigravity = createAntigravityRoutes();
   const server = http.createServer((req: http.IncomingMessage, res: http.ServerResponse) => {
     if (!pathReady) {
       void pathReadyPromise.then(() => handleRequest(req, res));
@@ -793,6 +795,8 @@ async function main(): Promise<void> {
       daemonJson(res, 401, { error: "unauthorized" });
       return;
     }
+
+    if (antigravity.handle(req, res, url, method)) return;
 
     // ── Daemon-level routes (session lifecycle) ──────────────────────────
     // Create a session for a window: { mode?, cwd, sessionPath? } → { sessionId }.
@@ -1011,6 +1015,7 @@ async function main(): Promise<void> {
       // Before any await: background commands live outside the daemon's process
       // group, and the app force-kills that group after 3 s. If a slow session
       // teardown is still pending then, these would never be stopped.
+      antigravity.dispose();
       for (const c of sessions.values()) c.stopBackgroundProcesses();
       clearInterval(parentWatch);
       // Radio playback is app-wide (one stream across all windows).
@@ -1033,7 +1038,10 @@ async function main(): Promise<void> {
       });
     },
   });
-  process.once("exit", stopRadio);
+  process.once("exit", () => {
+    antigravity.dispose();
+    stopRadio();
+  });
 
   // Tauri can disappear without delivering a signal (force-quit, dev runner
   // teardown, crash). Detect reparenting or a dead shell so the daemon and its

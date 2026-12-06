@@ -9,6 +9,7 @@
 #   visual-window.sh                            (captures the frontmost window / full screen as fallback)
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$SCRIPT_DIR/_lib.sh"
 
 APP=""

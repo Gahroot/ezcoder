@@ -4,6 +4,7 @@
 # For adb-logcat / simctl / docker we just verify the tool responds (no target to guarantee).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$HERE/../../shared/_lib.sh"
 
 NAME="${1:-logs}"

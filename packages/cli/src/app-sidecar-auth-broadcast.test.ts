@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -8,6 +9,8 @@ import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bundleFromSource } from "./test-support/source-bundle.js";
+import { fakeAntigravity } from "./test-support/fake-antigravity.js";
+import type { AntigravityEvent, AntigravityRequest } from "@prestyj/protocol";
 import { realpathNative } from "@prestyj/engine/internal/utils/git.js";
 
 /**
@@ -48,6 +51,7 @@ async function startDaemon(): Promise<void> {
       USERPROFILE: tmpHome,
       GG_APP_CWD: tmpProject,
       GG_APP_PORT: "0",
+      GG_APP_TOKEN: randomUUID(),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -117,6 +121,7 @@ function request(
 /** Open a window's SSE stream and collect the events it receives. */
 function openEventStream(
   session: string,
+  url = `/events?session=${session}`,
 ): Promise<{ types: string[]; frames: { type: string; data?: Record<string, unknown> }[] }> {
   return new Promise((resolve, reject) => {
     const types: string[] = [];
@@ -125,7 +130,7 @@ function openEventStream(
       {
         host: "127.0.0.1",
         port,
-        path: `/events?session=${session}`,
+        path: url,
         method: "GET",
         headers: { "x-ez-token": token },
       },
@@ -1137,4 +1142,121 @@ describe("a run started right at boot", () => {
       await new Promise<void>((resolve) => gateway.close(() => resolve()));
     }
   }, 90_000);
+});
+
+describe("Antigravity across windows", () => {
+  it("requires an attached stream, keeps workspace SSE separate, and closes only the disconnected worker", async () => {
+    const native = await openEventStream(await createSession());
+    const binary = await fakeAntigravity(tmpProject);
+    const first = "first-antigravity";
+    const second = "second-antigravity";
+    const send = (body: AntigravityRequest) =>
+      request("POST", "/antigravity", { body }).then((res) => {
+        expect(res.status).toBe(200);
+        return res.json;
+      });
+    const connect = (connectionId: string) =>
+      send({ connectionId, action: "connect", cwd: tmpProject, binary });
+    await expect(connect(first)).resolves.toMatchObject({ code: "closed" });
+    const attach = (id: string) => openEventStream("", `/antigravity/events?connectionId=${id}`);
+    const firstStream = await attach(first);
+    const secondStream = await attach(second);
+    const events = (stream: Awaited<ReturnType<typeof openEventStream>>) =>
+      stream.frames
+        .filter((frame) => frame.type === "antigravity")
+        .map((frame) => frame.data as unknown as AntigravityEvent);
+    const review = (stream: Awaited<ReturnType<typeof openEventStream>>) =>
+      events(stream).find(({ update }) => update.type === "permission");
+    for (const connectionId of [first, second]) {
+      await expect(connect(connectionId)).resolves.toMatchObject({ code: "auth_required" });
+      await expect(send({ connectionId, action: "sign_in" })).resolves.toMatchObject({ ok: true });
+    }
+    const ledgerDir = path.join(tmpHome, ".ezcoder", "bg", "ledger");
+    const entries = await fs.readdir(ledgerDir);
+    const workers = entries.filter((file) => file.includes("-antigravity-"));
+    expect(workers).toHaveLength(2);
+    for (const file of workers) {
+      const ledger = JSON.parse(await fs.readFile(path.join(ledgerDir, file), "utf8"));
+      expect(ledger).toMatchObject({
+        owner: daemon?.pid,
+        processes: [{ pid: expect.any(Number), startedAt: expect.any(Number) }],
+      });
+    }
+    await expect(
+      send({ connectionId: first, action: "cancel", turnId: "early-turn" }),
+    ).resolves.toEqual({ ok: true });
+    await expect(
+      send({ connectionId: first, action: "prompt", turnId: "early-turn", text: "exit" }),
+    ).resolves.toEqual({ ok: true, stopReason: "cancelled" });
+    expect(events(firstStream).filter(({ turnId }) => turnId === "early-turn")).toEqual([]);
+    const firstTurn = send({
+      connectionId: first,
+      action: "prompt",
+      turnId: "first-turn",
+      text: "allow",
+    });
+    const secondTurn = send({
+      connectionId: second,
+      action: "prompt",
+      turnId: "second-turn",
+      text: "deny",
+    });
+    await waitFor(() => !!review(firstStream) && !!review(secondStream));
+    const firstReview = review(firstStream);
+    const secondReview = review(secondStream);
+    expect(firstReview).toMatchObject({ connectionId: first, turnId: "first-turn" });
+    expect(secondReview).toMatchObject({ connectionId: second, turnId: "second-turn" });
+    if (firstReview?.update.type !== "permission" || secondReview?.update.type !== "permission")
+      throw new Error("missing permission requests");
+    expect(firstReview.update.permission.details).toContain("example.txt:3");
+    const answer = (connectionId: string, id: number, optionId: string) =>
+      send({ connectionId, action: "permission", id, optionId });
+    await expect(answer(first, firstReview.update.permission.id, "yes")).resolves.toEqual({
+      ok: true,
+    });
+    await expect(answer(second, secondReview.update.permission.id, "no")).resolves.toEqual({
+      ok: true,
+    });
+    await expect(Promise.all([firstTurn, secondTurn])).resolves.toEqual([
+      { ok: true, stopReason: "end_turn" },
+      { ok: true, stopReason: "end_turn" },
+    ]);
+    const reply = (stream: Awaited<ReturnType<typeof openEventStream>>) =>
+      events(stream)
+        .map(({ update }) => (update.type === "text" ? update.text : ""))
+        .join("");
+    await waitFor(
+      () => reply(firstStream).includes("allowed") && reply(secondStream).includes("denied"),
+    );
+    expect(reply(firstStream)).toBe("allow (hydrogen/low): allowed ✓");
+    expect(reply(secondStream)).toBe("deny (hydrogen/low): denied");
+    expect(new Set(events(firstStream).map(({ connectionId }) => connectionId))).toEqual(
+      new Set([first]),
+    );
+    expect(new Set(events(secondStream).map(({ connectionId }) => connectionId))).toEqual(
+      new Set([second]),
+    );
+    expect(events(native)).toEqual([]);
+
+    const pending = send({
+      connectionId: first,
+      action: "prompt",
+      turnId: "third-turn",
+      text: "disconnect",
+    });
+    await waitFor(
+      () => events(firstStream).filter(({ update }) => update.type === "permission").length === 2,
+    );
+    openStreams.at(1)?.destroy();
+    await expect(pending).resolves.toMatchObject({ code: "closed" });
+    expect(
+      (await fs.readdir(ledgerDir)).filter((file) => file.includes("-antigravity-")),
+    ).toHaveLength(1);
+    await expect(
+      send({ connectionId: second, action: "config", id: "model", value: "neon" }),
+    ).resolves.toMatchObject({ ok: true });
+    await expect(send({ connectionId: second, action: "disconnect" })).resolves.toEqual({
+      ok: true,
+    });
+  });
 });

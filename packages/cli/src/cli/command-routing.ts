@@ -8,6 +8,7 @@ export type CliSubcommandName =
   | "serve"
   | "doctor"
   | "acp"
+  | "antigravity"
   | "agent-home-login"
   | "agent-home"
   | "validate"
@@ -49,6 +50,7 @@ const SUBCOMMANDS_WITH_OWN_HELP: ReadonlySet<CliSubcommandName> = new Set([
   "cloud",
   "goals",
   "workbench",
+  "antigravity",
 ]);
 
 function isCliSubcommandName(value: string | undefined): value is CliSubcommandName {
@@ -62,6 +64,7 @@ function isCliSubcommandName(value: string | undefined): value is CliSubcommandN
     value === "serve" ||
     value === "doctor" ||
     value === "acp" ||
+    value === "antigravity" ||
     value === "agent-home-login" ||
     value === "agent-home" ||
     value === "validate" ||

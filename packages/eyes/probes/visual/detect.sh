@@ -32,7 +32,7 @@ if [ -f "$ROOT/mix.exs" ] && grep -q 'phoenix' "$ROOT/mix.exs" 2>/dev/null; then
 if [ -d "$ROOT/android" ] \
    || [ -f "$ROOT/AndroidManifest.xml" ] \
    || find "$ROOT" -maxdepth 3 -name "AndroidManifest.xml" 2>/dev/null | head -1 | grep -q . \
-   || { find "$ROOT" -maxdepth 3 -name "build.gradle*" 2>/dev/null | xargs grep -l 'com.android' 2>/dev/null | head -1 | grep -q .; }; then
+   || { find "$ROOT" -maxdepth 3 -name "build.gradle*" -print0 2>/dev/null | xargs -0 grep -l 'com.android' 2>/dev/null | head -1 | grep -q .; }; then
   add adb
 fi
 # iOS
@@ -50,7 +50,7 @@ if [ -f "$ROOT/src-tauri/tauri.conf.json" ] \
   add window
 fi
 # GTK / Qt / wxWidgets
-if find "$ROOT" -maxdepth 2 -name "*.pro" -o -name "CMakeLists.txt" 2>/dev/null | xargs grep -l 'Qt\|gtk\|wx' 2>/dev/null | head -1 | grep -q .; then
+if find "$ROOT" -maxdepth 2 \( -name "*.pro" -o -name "CMakeLists.txt" \) -print0 2>/dev/null | xargs -0 grep -l 'Qt\|gtk\|wx' 2>/dev/null | head -1 | grep -q .; then
   add window
 fi
 

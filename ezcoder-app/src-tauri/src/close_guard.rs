@@ -9,7 +9,7 @@ use std::time::Duration;
 use tauri::{Emitter, EventTarget, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::state::{AppExiting, RestoreEntry, WindowSession as DaemonWindow};
+use crate::state::{AntigravityWindows, AppExiting, RestoreEntry, WindowSession as DaemonWindow};
 use crate::tray::{path_key, row_title, TrayBackground, TrayState};
 use crate::window_sessions::{SessionStatus, WindowSession as WinEntry};
 use crate::windows::is_workspace_window;
@@ -394,12 +394,34 @@ pub(crate) fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+fn include_antigravity(action: CloseAction, is_last: bool, count: usize) -> CloseAction {
+    match action {
+        _ if count == 0 => action,
+        CloseAction::Hide => CloseAction::Hide,
+        CloseAction::ConfirmQuit(existing) => CloseAction::ConfirmQuit(existing + count),
+        _ if is_last => CloseAction::ConfirmQuit(count),
+        _ => CloseAction::ConfirmWindow,
+    }
+}
+
+fn antigravity_titles(app: &tauri::AppHandle, only_label: Option<&str>) -> Vec<String> {
+    app.state::<AntigravityWindows>()
+        .0
+        .lock_or_recover()
+        .iter()
+        .filter(|(label, entry)| {
+            entry.prompting && only_label.is_none_or(|only| only == label.as_str())
+        })
+        .map(|_| "Google Antigravity".into())
+        .collect()
+}
+
 /// How many agents a quit would stop, for the hold-to-quit caption.
 #[tauri::command]
 pub(crate) fn running_agent_count(app: tauri::AppHandle) -> usize {
     let state = app.state::<TrayState>();
     let status = state.0.lock_or_recover();
-    running_count(&status.windows, &status.background)
+    running_count(&status.windows, &status.background) + antigravity_titles(&app, None).len()
 }
 
 #[cfg(target_os = "macos")]
@@ -416,7 +438,9 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
     let titles = {
         let state = app.state::<TrayState>();
         let status = state.0.lock_or_recover();
-        running_titles(&status.windows, &status.background, None)
+        let mut titles = running_titles(&status.windows, &status.background, None);
+        titles.extend(antigravity_titles(app, None));
+        titles
     };
     if titles.is_empty() {
         app.exit(0);
@@ -612,8 +636,11 @@ pub(crate) fn on_close_requested(window: &tauri::Window, api: &tauri::CloseReque
             &status.windows,
             &status.background,
         );
-        let only = matches!(action, CloseAction::ConfirmWindow).then(|| window.label());
-        let titles = running_titles(&status.windows, &status.background, only);
+        let only = (!is_last).then(|| window.label());
+        let mut titles = running_titles(&status.windows, &status.background, only);
+        let extra = antigravity_titles(app, only);
+        let action = include_antigravity(action, is_last, extra.len());
+        titles.extend(extra);
         (action, titles)
     };
     match action {
@@ -685,6 +712,30 @@ mod tests {
             session_path: None,
             custom_title: None,
         }
+    }
+
+    #[test]
+    fn a_live_antigravity_turn_participates_in_the_close_guard() {
+        assert_eq!(
+            include_antigravity(CloseAction::Allow, false, 1),
+            CloseAction::ConfirmWindow
+        );
+        assert_eq!(
+            include_antigravity(CloseAction::Allow, true, 1),
+            CloseAction::ConfirmQuit(1)
+        );
+        assert_eq!(
+            include_antigravity(CloseAction::ConfirmQuit(2), true, 1),
+            CloseAction::ConfirmQuit(3)
+        );
+        assert_eq!(
+            include_antigravity(CloseAction::Hide, true, 1),
+            CloseAction::Hide
+        );
+        assert_eq!(
+            include_antigravity(CloseAction::Allow, false, 0),
+            CloseAction::Allow
+        );
     }
 
     #[test]

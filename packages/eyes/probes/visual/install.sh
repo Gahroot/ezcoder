@@ -6,6 +6,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$HERE/../../shared/_lib.sh"
 
 IMPL="${1:-}"
@@ -23,7 +24,11 @@ done
 IMPL_FILE="$HERE/impl/$IMPL.sh"
 if [ ! -f "$IMPL_FILE" ]; then
   echo "no impl '$IMPL'. available:" >&2
-  ls "$HERE/impl/" | sed 's/\.sh$//' | sed 's/^/  - /' >&2
+  for impl in "$HERE"/impl/*.sh; do
+    [ -f "$impl" ] || continue
+    impl="${impl##*/}"
+    printf '  - %s\n' "${impl%.sh}" >&2
+  done
   exit 1
 fi
 

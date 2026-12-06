@@ -8,6 +8,7 @@
 # Ports are written to .ezcoder/eyes/state/mailpit.smtp_port and .ezcoder/eyes/state/mailpit.http_port.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$HERE/../../shared/_lib.sh"
 
 IMPL="${1:-mailpit}"

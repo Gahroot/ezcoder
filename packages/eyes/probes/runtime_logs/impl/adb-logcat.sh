@@ -6,6 +6,7 @@
 #   logs-android.sh [--device <serial>] [--tag <tag>] [--lines N] [--grep <pattern>] [--level V|D|I|W|E|F]
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=packages/eyes/shared/_lib.sh
 source "$SCRIPT_DIR/_lib.sh"
 
 eyes_require adb
@@ -30,15 +31,15 @@ done
 DEV_ARGS=()
 [ -n "$DEVICE" ] && DEV_ARGS+=(-s "$DEVICE")
 
-adb "${DEV_ARGS[@]}" get-state >/dev/null 2>&1 || eyes_die "no android device/emulator connected"
+adb ${DEV_ARGS[@]+"${DEV_ARGS[@]}"} get-state >/dev/null 2>&1 || eyes_die "no android device/emulator connected"
 
-FILTER=""
+FILTER=()
 if [ -n "$TAG" ]; then
-  FILTER="$TAG:$LEVEL *:S"
+  FILTER=("$TAG:$LEVEL" "*:S")
 fi
 
 # -d = dump and exit, -t N = last N lines
-OUT="$(eyes_timeout 10 adb "${DEV_ARGS[@]}" logcat -d -t "$LINES" $FILTER 2>/dev/null || true)"
+OUT="$(eyes_timeout 10 adb ${DEV_ARGS[@]+"${DEV_ARGS[@]}"} logcat -d -t "$LINES" ${FILTER[@]+"${FILTER[@]}"} 2>/dev/null || true)"
 if [ -n "$PATTERN" ]; then
   echo "$OUT" | grep -E "$PATTERN" | eyes_redact || true
 else

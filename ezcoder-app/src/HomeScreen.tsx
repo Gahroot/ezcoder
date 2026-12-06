@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties } from "react";
+import { Suspense, lazy, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import {
   CodeIcon,
   ChatCircleTextIcon,
@@ -32,9 +32,12 @@ import {
   type ProgressSnapshot,
 } from "./agent";
 import { RankBadge } from "./RankBadge";
-import { ScorecardModal } from "./ScorecardModal";
 import { useAppUpdate } from "./update";
 import { toast } from "./toast";
+
+const ScorecardModal = lazy(() =>
+  import("./ScorecardModal").then((module) => ({ default: module.ScorecardModal })),
+);
 
 // A failed setup check leaves the workspace buttons dimmed, so leave a trace in
 // the app log instead of failing silently. The next focus retries.
@@ -47,6 +50,7 @@ interface Props {
   onGoals: () => void;
   onChat: () => void;
   onMotion: () => void;
+  onAntigravity?: () => void;
   /** Opens full-screen Settings, optionally on a given tab. */
   onSettings: (tab?: SettingsTabId, resume?: () => void) => void;
   /**
@@ -67,6 +71,7 @@ export function HomeScreen({
   onGoals,
   onChat,
   onMotion,
+  onAntigravity,
   onSettings,
   refreshSignal = 0,
 }: Props): React.ReactElement {
@@ -267,6 +272,11 @@ export function HomeScreen({
           <FilmSlateIcon size={18} weight="bold" aria-hidden="true" />
           Motion
         </button>
+        {onAntigravity && (
+          <button type="button" className="btn home-action" onClick={onAntigravity}>
+            Google Antigravity
+          </button>
+        )}
       </div>
       <button
         type="button"
@@ -330,7 +340,9 @@ export function HomeScreen({
       </div>
 
       {showScorecard && progress && (
-        <ScorecardModal snapshot={progress} onClose={() => setShowScorecard(false)} />
+        <Suspense fallback={null}>
+          <ScorecardModal snapshot={progress} onClose={() => setShowScorecard(false)} />
+        </Suspense>
       )}
     </div>
   );
