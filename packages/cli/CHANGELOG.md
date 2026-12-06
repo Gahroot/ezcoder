@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 5.46.0
+
+### Minor Changes
+
+- 97d1e6e: Add separate Google Antigravity coding sessions and the `ezcoder antigravity` launcher. Fix shell argument handling in Eyes runtime and visual probes.
+
+### Patch Changes
+
+- @prestyj/ai@5.46.0
+- @prestyj/agent@5.46.0
+- @prestyj/core@5.46.0
+- @prestyj/engine@5.46.0
+- @prestyj/protocol@5.46.0
+
 ## 5.45.1
 
 ### Patch Changes
