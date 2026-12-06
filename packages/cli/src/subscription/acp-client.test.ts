@@ -77,6 +77,8 @@ describe("Antigravity ACP", () => {
       expect(acp.answerPermission(review.id, optionId)).toBe(true);
       expect(acp.answerPermission(review.id, optionId)).toBe(false);
       await expect(turn).resolves.toEqual({ stopReason: "end_turn" });
+      // The mock writes its late notification before reading the next RPC.
+      await acp.setConfig("effort", "high");
       expect(
         updates.flatMap((update) => (update.type === "text" ? [update.text] : [])).join(""),
       ).toBe(`${text} (neon/high): ${ending}`);
