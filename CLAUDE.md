@@ -232,12 +232,10 @@ that are easy to get wrong from an agent shell:
    Then `open` the printed `https://www.npmjs.com/auth/cli/…` URL (or send ENTER to the
    task's stdin). One browser approval authorizes the whole publish queue.
 
-**Verifying a publish**: the registry packument can lag the real publish by a few
-minutes (CDN). Confirm with the raw version manifest
-(`https://registry.npmjs.org/@prestyj%2Fcli/<version>` → HTTP 200), retrying for a few
-minutes before treating a publish as failed. `npm view` and `npm install` are unreliable
-verifiers here: EZ Coder's 2-day release-age cooldown (`packageCooldownDays`) hides
-freshly published versions from them.
+**Verifying a publish**: `npm view` and packument reads can lag briefly after publish
+(registry CDN propagation), so retry for a few minutes or confirm directly with the raw
+version manifest (`https://registry.npmjs.org/@prestyj%2Fcli/<version>` → HTTP 200)
+before treating a publish as failed.
 
 **Pre-publish smoke test**: `pnpm pack` every package you just bumped *and its workspace
 deps* (ai, agent, core, protocol, engine, pixel, voice, editor, boss, cli) into a temp
