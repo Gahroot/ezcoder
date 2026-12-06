@@ -17,6 +17,14 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.128.1",
+    date: "2026-12-06",
+    items: [
+      "Your `GPT` models now actually finish what they start. I taught them to shrug off those sneaky 'almost done' notes, never claim victory over work they haven't done, and fix blockers they can fix themselves instead of punting the task back to you.",
+      "A run can no longer end with `Fleet` jobs and check results still sitting unread. I collect every result and close the whole chain before I call it done.",
+    ],
+  },
+  {
     version: "0.128.0",
     date: "2026-12-05",
     items: [
