@@ -212,6 +212,38 @@ Commit the version bump **before** `pnpm changeset publish` — publish creates 
 at `HEAD`, so an uncommitted bump tags the wrong commit and publishes from a dirty tree.
 `pnpm changeset status` shows the pending release graph at any time.
 
+### npm publish auth + 2FA
+
+`pnpm changeset publish` runs from a developer machine and needs two interactive steps
+that are easy to get wrong from an agent shell:
+
+1. **Login.** A stale `~/.npmrc` token surfaces as `npm whoami` 401 and publish
+   `PUT … 404` (npm masks bad auth as 404 on publish). Refresh with the web flow: run
+   `npm login --auth-type=web` in a **background task**, then `open` the login URL it
+   prints so the user can approve in their browser. The process exits when npm gets the
+   callback and writes the new token.
+2. **2FA.** Direct publishes are gated by npm web-2FA. Without a TTY the publish fails
+   with `ERR_PNPM_OTP_NON_INTERACTIVE` and prints an `authUrl`. Give pnpm a real PTY:
+
+   ```bash
+   python3 -c "import pty; pty.spawn(['pnpm','changeset','publish'])"   # background task
+   ```
+
+   Then `open` the printed `https://www.npmjs.com/auth/cli/…` URL (or send ENTER to the
+   task's stdin). One browser approval authorizes the whole publish queue.
+
+**Verifying a publish**: the registry packument can lag the real publish by a few
+minutes (CDN). Confirm with the raw version manifest
+(`https://registry.npmjs.org/@prestyj%2Fcli/<version>` → HTTP 200), retrying for a few
+minutes before treating a publish as failed. `npm view` and `npm install` are unreliable
+verifiers here: EZ Coder's 2-day release-age cooldown (`packageCooldownDays`) hides
+freshly published versions from them.
+
+**Pre-publish smoke test**: `pnpm pack` every package you just bumped *and its workspace
+deps* (ai, agent, core, protocol, engine, pixel, voice, editor, boss, cli) into a temp
+dir, `npm install ./*.tgz`, run `./node_modules/.bin/ezcoder --version`. Leaving any
+dep out makes npm fetch the unpublished bumped version and fail.
+
 ### Track B — ezcoder-app desktop (tag-triggered)
 
 The desktop version lives in **four files that must stay in lockstep**:

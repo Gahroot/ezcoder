@@ -58,9 +58,11 @@ if [[ -n "$NPM_CHANGES" ]]; then printf '%s\n' "$NPM_CHANGES"; else echo "(no np
 > **Pixel trap (5.42.0 shipped broken):** `@prestyj/cli` depends on `@prestyj/pixel`. If
 > `packages/pixel/src` changed since the last pixel tag AND the CLI uses it, add
 > `"@prestyj/pixel": patch` to the changeset too, or npm users get the old pixel and the
-> CLI crashes at startup. Always smoke-test before publishing: `pnpm pack` ai, agent,
-> core, pixel, voice, editor and cli into a temp dir, `npm install ./*.tgz`, then run
-> `./node_modules/.bin/ezcoder --version`.
+> CLI crashes at startup. Always smoke-test before publishing: `pnpm pack` every package
+> you just bumped and its workspace deps (ai, agent, core, protocol, engine, pixel,
+> voice, editor, boss, cli) into a temp dir, `npm install ./*.tgz`, then run
+> `./node_modules/.bin/ezcoder --version`. Leaving any dep out makes npm fetch the
+> unpublished bumped version and fail.
 
 Exclude the `ez-pixel` SDK (not on the spine) from the Track A detection, generated changelogs, pure tests,
 and package manifests whose only change is version noise from the previous publish.
