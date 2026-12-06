@@ -15,6 +15,7 @@ import {
   serverResetDelayMs,
 } from "./agent-loop.js";
 import type { AgentEvent, AgentResult, AgentTool, TransformContextOptions } from "./types.js";
+import { COMMENTARY_CONTINUATION_PROMPT } from "./gpt-guidance.js";
 import type { Message, StreamOptions, ToolResult, Usage } from "@prestyj/ai";
 
 // ── Mock stream ────────────────────────────────────────────
@@ -2973,6 +2974,29 @@ describe("agentLoop truncation handling", () => {
     expect(messages[0]).toEqual({ role: "system", content: "sys" });
   });
 
+  it("continues when GPT closes on a progress note with no phase metadata", async () => {
+    mockStream
+      .mockReturnValueOnce(
+        mockOkResult(
+          "I'll verify order access first, then check the inbox.",
+        ) as unknown as ReturnType<typeof stream>,
+      )
+      .mockReturnValueOnce(
+        mockOkResult("Order access is verified and the inbox is clear.") as unknown as ReturnType<
+          typeof stream
+        >,
+      );
+    const messages: Message[] = [{ role: "user", content: "Check order access and the inbox." }];
+    const { result } = await collectLoop(messages, {
+      provider: "openai",
+      model: "gpt-6.2-sol",
+    });
+    expect(result.totalTurns).toBe(2);
+    expect(
+      messages.filter((m) => m.provenance?.kind === "continuation").map((m) => m.content),
+    ).toEqual([COMMENTARY_CONTINUATION_PROMPT]);
+  });
+
   describe("GPT stops with work still to do", () => {
     const unfinished = "I fixed the parser.\n\n**Still to do:**\n- Run the regression tests.";
     const verification = "I haven’t run the regression tests yet.";
@@ -3277,17 +3301,18 @@ describe("agentLoop truncation handling", () => {
       expect(nudges(messages)).toHaveLength(1);
     });
 
-    it("caps recovery at two even if the model keeps doing more tool work", async () => {
+    it("resets the deferred-work budget after fresh tool work", async () => {
       mockStream
         .mockReturnValueOnce(step("one"))
         .mockReturnValueOnce(answer(verification))
         .mockReturnValueOnce(step("two"))
         .mockReturnValueOnce(answer(verification))
         .mockReturnValueOnce(step("three"))
-        .mockReturnValueOnce(answer(verification));
+        .mockReturnValueOnce(answer(verification))
+        .mockReturnValueOnce(answer("All checks pass and the inbox is clear."));
       const messages: Message[] = [initial];
-      expect((await collectLoop(messages, fixture())).result.totalTurns).toBe(6);
-      expect(nudges(messages)).toHaveLength(2);
+      expect((await collectLoop(messages, fixture())).result.totalTurns).toBe(7);
+      expect(nudges(messages)).toHaveLength(3);
     });
 
     it.each([

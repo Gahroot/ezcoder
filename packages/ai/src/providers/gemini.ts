@@ -640,7 +640,9 @@ function normalizeGeminiStopReason(reason: string | undefined): StreamResponse["
     case "MAX_TOKENS":
       return "max_tokens";
     case "STOP":
-      return "stop_sequence";
+      // Gemini reports "STOP" for any natural finish, stop-sequence hits
+      // included and not distinguishable; treat it as a natural end of turn.
+      return "end_turn";
     case "SAFETY":
     case "RECITATION":
     case "BLOCKLIST":

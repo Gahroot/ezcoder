@@ -2180,6 +2180,8 @@ export async function* agentLoop(
           if (options.signal?.aborted) break;
         }
 
+        // The gate stays strict ("end_turn" only): the truncated states above
+        // fall through here and must never be nudged past their budget.
         if (gptRun && !emptyExhausted && response.stopReason === "end_turn") {
           const commentary = endsOnCommentary(response.message);
           const continueCommentary =
@@ -2252,6 +2254,8 @@ export async function* agentLoop(
         };
       }
       commentaryContinuations = 0;
+      // Fresh tool work resets both continuation budgets.
+      deferredWorkContinuations = 0;
       const toolCalls: ToolCall[] = [];
       const toolResults: ToolResult[] = [];
 

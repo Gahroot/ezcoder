@@ -124,6 +124,12 @@ export class AgentNotificationQueue {
     return false;
   }
 
+  /** True while at least one undrained notification of this kind is waiting. */
+  hasPending(kind: NotificationKind): boolean {
+    for (const entry of this.entries.values()) if (entry.kind === kind) return true;
+    return false;
+  }
+
   /** Discard any pending notification for one producer (e.g. on reap). */
   clear(kind: NotificationKind, id: string): void {
     this.entries.delete(AgentNotificationQueue.key(kind, id));

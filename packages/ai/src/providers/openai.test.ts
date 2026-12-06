@@ -827,7 +827,8 @@ describe("streamOpenAI silent-partial truncation guard", () => {
     for await (const event of result) {
       if (event.type === "text_delta") text += event.text;
     }
-    await expect(result.response).resolves.toMatchObject({ stopReason: "stop_sequence" });
+    // OpenAI `stop` is a natural end of turn.
+    await expect(result.response).resolves.toMatchObject({ stopReason: "end_turn" });
     expect(text).toBe("Hello");
   });
 });
@@ -1056,7 +1057,8 @@ describe("streamOpenAI text-form tool calls", () => {
     const markup = '<tool_call>{"name": "delete_repo", "arguments": {}}</tool_call>';
     const { text, response } = await run(textStream(["Here: ", markup]));
     expect(text).toBe(`Here: ${markup}`);
-    expect(response.stopReason).toBe("stop_sequence");
+    // OpenAI `stop` is a natural end of turn.
+    expect(response.stopReason).toBe("end_turn");
   });
 
   it("leaves text alone when the model also sent structured calls", async () => {

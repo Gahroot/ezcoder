@@ -732,6 +732,9 @@ function sharedLockfileScan(
   return promise;
 }
 
+/** Pre-stop pending-job gate injections per run; a wedged gate goes silent. */
+const MAX_JOB_GATE_INJECTIONS = 2;
+
 export class AgentSession {
   readonly eventBus = new EventBus();
   readonly slashCommands = new SlashCommandRegistry();
@@ -799,6 +802,8 @@ export class AgentSession {
   private runStartedAt = 0;
   /** Gate injections spent this run, capped by MAX_PROCESS_GATE_INJECTIONS. */
   private processGateInjected = 0;
+  /** Pending-job gate injections this run, capped by MAX_JOB_GATE_INJECTIONS. */
+  private jobGateInjected = 0;
   /** Plan-submission reminders spent this run (plan-submission-gate.ts). */
   private planSubmissionNudges = 0;
   /** Tool calls this run, so the pre-stop gates can tell acting from replying. */
@@ -2296,6 +2301,7 @@ export class AgentSession {
     this.regroundingInjected = false;
     this.runStartedAt = Date.now();
     this.processGateInjected = 0;
+    this.jobGateInjected = 0;
     this.planSubmissionNudges = 0;
     this.runToolCalls = 0;
     this.verificationGate.beginRun();
@@ -2886,14 +2892,45 @@ export class AgentSession {
       });
     }
 
-    // Child agents and background processes ride one forced turn together
-    // (with any diagnostics). Diagnostics alone fall through, so the
-    // verification gate below can join them in that same turn.
-    if (childCompletionFollowUp.length > 0 || processFollowUp.length > 0) {
+    // Fleet/validation job updates land on the steering path, which a run
+    // about to stop never reaches — the same contract as the process gate
+    // above. The forced turn's steering drain delivers the queued results
+    // with it, so one nudge collects them and finishes the chain.
+    const jobResultsFollowUp: Message[] =
+      this.jobGateInjected < MAX_JOB_GATE_INJECTIONS &&
+      (this.notifications.hasPending("fleet") || this.notifications.hasPending("validation"))
+        ? [
+            {
+              role: "user",
+              content: "[job results ready — collect them and finish the chain]",
+              provenance: {
+                source: "runtime",
+                kind: "completion_gate",
+                visibility: "hidden",
+              },
+            },
+          ]
+        : [];
+    if (jobResultsFollowUp.length > 0) {
+      this.jobGateInjected += 1;
+      log("INFO", "job-gate", "Injecting pending-job completion gate", {
+        injected: String(this.jobGateInjected),
+      });
+    }
+
+    // Child agents, background processes and unread job results ride one
+    // forced turn together (with any diagnostics). Diagnostics alone fall
+    // through, so the verification gate below can join them in that same turn.
+    if (
+      childCompletionFollowUp.length > 0 ||
+      processFollowUp.length > 0 ||
+      jobResultsFollowUp.length > 0
+    ) {
       const gateMessages = mergeCompletionGateFollowUps(
         diagnosticMessages,
         childCompletionFollowUp,
         processFollowUp,
+        jobResultsFollowUp,
       );
       if (gateMessages) return gateMessages;
     }

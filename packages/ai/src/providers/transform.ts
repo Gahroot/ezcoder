@@ -1799,7 +1799,9 @@ export function normalizeOpenAIStopReason(reason: string | null): StopReason {
     case "length":
       return "max_tokens";
     case "stop":
-      return "stop_sequence";
+      // Chat Completions has no stop-sequence finish reason; "stop" is a
+      // natural end of turn. "stop_sequence" means a true stop-sequence hit.
+      return "end_turn";
     default:
       return "end_turn";
   }

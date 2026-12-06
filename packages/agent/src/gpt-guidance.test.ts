@@ -108,3 +108,63 @@ describe("GPT deferred work", () => {
     ).toBe(false);
   });
 });
+
+describe("GPT progress-note heuristic (replies with no phase metadata)", () => {
+  const note = (text: string) =>
+    endsOnCommentary({ role: "assistant", content: [{ type: "text", text }] });
+
+  it.each([
+    "I'll verify order access first, then check the inbox.",
+    "Now I'll continue wiring the fetcher, then rerun the parser tests.",
+  ])("keeps working after an in-flight progress note: %s", (text) => {
+    expect(note(text)).toBe(true);
+  });
+
+  it.each([
+    // Completion markers anywhere in the reply abort: a real final summary.
+    "Done — installed Docker, tailscale, ripgrep.",
+    // User hand-off (and a question) in the closing paragraph aborts.
+    "Next I'll need you to reboot — ok?",
+    // Completed work anywhere in the reply aborts.
+    "Implemented the parser and added regression tests. Next I'll update the docs.",
+    "Here's the migration report: summary of the findings. Next I'll keep an eye on the logs.",
+    // Asking for permission aborts the same in-flight plan.
+    "I'll verify order access first, then check the inbox. Does that work for you?",
+    // No in-flight closer at all.
+    "Everything is wired up and the suite passes.",
+  ])("does not rescue a real final answer: %s", (text) => {
+    expect(note(text)).toBe(false);
+  });
+
+  it("stays with phase metadata when any part carries it", () => {
+    expect(
+      endsOnCommentary({
+        role: "assistant",
+        content: [
+          { type: "text", text: "I'll verify order access first, then check the inbox." },
+          { type: "text", text: "All done.", phase: "final_answer" },
+        ],
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("GPT deferred-work classifier hardening", () => {
+  const request: Message = {
+    role: "user",
+    content: "Fix the type error and run the full test suite.",
+  };
+
+  it.each([
+    // A done claim cannot suppress evidence of an unrun check.
+    ["All requested work is complete.\nVerification: not run.", true],
+    // A real question is a hand-off, not deferred work.
+    ["Which machine should I use?", false],
+    // A blocker the reply keeps working past is deferred work.
+    ["Docker is blocked, continuing with the rest.", true],
+    // Promised verification is deferred work even after completed steps.
+    ["Fixed the type error. Now I'll run the full test suite.", true],
+  ])("classifies %s as deferred work: %s", (content, expected) => {
+    expect(reportsDeferredWork({ role: "assistant", content }, request)).toBe(expected);
+  });
+});
