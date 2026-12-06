@@ -2987,5 +2987,3 @@ export async function waitForReady(): Promise<void> {
 export async function retryWindowSession(): Promise<void> {
   await invoke("retry_window_session");
 }
-
-export { confirmGemini, geminiFiles, openGemini, previewGemini } from "../gemini-agent";

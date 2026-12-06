@@ -3046,5 +3046,3 @@ export async function getFleetLog(
   const res = await fleetCall<{ text: string }>("POST", "/fleet/log", { kind, id, tail });
   return res.text;
 }
-
-export { confirmGemini, geminiFiles, openGemini, previewGemini } from "./gemini-agent";

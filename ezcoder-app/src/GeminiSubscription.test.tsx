@@ -8,7 +8,7 @@ import { ModelSelect as ClassicPicker } from "./ModelSelect";
 import { ModelSelect as StudioPicker } from "./studio/ModelSelect";
 import { GeminiHandoffDialog, GEMINI_ACCESS_NOTICE } from "./GeminiHandoffDialog";
 import { GEMINI_LABEL } from "./gemini-label";
-import { GeminiWindow } from "./GeminiSubscription";
+import { GeminiWindow } from "./GeminiWindow";
 import type * as Agent from "./agent";
 
 const bridge = vi.hoisted(() => ({ listen: vi.fn() }));

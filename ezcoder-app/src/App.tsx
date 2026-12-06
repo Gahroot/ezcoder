@@ -1,4 +1,3 @@
-import { GeminiHandoffDialog } from "./GeminiHandoffDialog";
 import {
   Activity,
   Suspense,
@@ -114,6 +113,14 @@ import {
   type GoalFinish,
   type GoalRun,
 } from "./goal-finish";
+const InitGitModal = lazy(() =>
+  import("./InitGitModal").then((module) => ({ default: module.InitGitModal })),
+);
+
+const GeminiHandoffDialog = lazy(() =>
+  import("./GeminiHandoffDialog").then((module) => ({ default: module.GeminiHandoffDialog })),
+);
+
 // The farm (its art, map and simulation) loads on demand, so it adds nothing
 // to the app's start-up bundle; it is only needed once a goal has started.
 const GoalWorld = lazy(() =>
@@ -138,7 +145,6 @@ import { emptyTranscriptStatus } from "./transcript-status";
 import { WakeScreen } from "./WakeScreen";
 import { MotionStarters } from "./MotionStarters";
 import { ConfirmModal } from "./ConfirmModal";
-import { InitGitModal } from "./InitGitModal";
 import type { PlanDecision } from "./PlanDecisionNotice";
 import { NolanPowerBanner } from "./NolanPowerBanner";
 import { ExportChatButton } from "./ExportChatButton";
@@ -3262,20 +3268,24 @@ function App(): React.ReactElement {
       </Activity>
 
       {geminiDialog && (
-        <GeminiHandoffDialog
-          linked={geminiDialog === "linked"}
-          onClose={() => setGeminiDialog(undefined)}
-        />
+        <Suspense fallback={null}>
+          <GeminiHandoffDialog
+            linked={geminiDialog === "linked"}
+            onClose={() => setGeminiDialog(undefined)}
+          />
+        </Suspense>
       )}
       {workspaceMode === "code" && showInitGit && (
-        <InitGitModal
-          defaultName={defaultRepoName}
-          onClose={() => setShowInitGit(false)}
-          onInitialize={(prompt) => {
-            setShowInitGit(false);
-            submitText(prompt, "Initializing Git\u2026");
-          }}
-        />
+        <Suspense fallback={null}>
+          <InitGitModal
+            defaultName={defaultRepoName}
+            onClose={() => setShowInitGit(false)}
+            onInitialize={(prompt) => {
+              setShowInitGit(false);
+              submitText(prompt, "Initializing Git\u2026");
+            }}
+          />
+        </Suspense>
       )}
 
       {confirmNewSession && (

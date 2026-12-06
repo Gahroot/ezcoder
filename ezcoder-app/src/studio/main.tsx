@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import ReactDOM from "react-dom/client";
 import { error as logError, attachConsole } from "@tauri-apps/plugin-log";
 import App from "./App";
-import { GeminiWindow } from "../GeminiSubscription";
+import { GeminiWindow } from "../GeminiWindow";
 import { revealWindow } from "./agent";
 import { AppErrorBoundary } from "./AppErrorBoundary";
 import { BootSplash } from "./BootSplash";

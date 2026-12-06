@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpIcon, SquareIcon } from "@phosphor-icons/react";
 import type { GeminiAcpUpdate, GeminiState } from "@prestyj/protocol";
-import { reportWindowSession, restoreTarget, retryWindowSession, waitForReady } from "./agent";
+import { reportWindowSession, retryWindowSession, waitForReady } from "./agent";
 import {
   geminiActions,
   listenGeminiState,
@@ -14,30 +14,6 @@ import { Markdown } from "./Markdown";
 import { TranscriptRow } from "./TranscriptRow";
 import { autosizeComposer } from "./composer-autosize";
 import { WorkingBeam } from "./WorkingBeam";
-
-export function GeminiWindow({
-  children,
-  onReady,
-}: {
-  children: ReactNode;
-  onReady?: () => void;
-}): React.ReactElement | null {
-  const [kind, setKind] = useState<"local" | "gemini">();
-  useEffect(() => {
-    let active = true;
-    void restoreTarget().then((target) => {
-      if (active) setKind(target?.target?.kind === "gemini-subscription" ? "gemini" : "local");
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-  useLayoutEffect(() => {
-    if (kind === "gemini") onReady?.();
-  }, [kind, onReady]);
-  if (!kind) return null;
-  return kind === "gemini" ? <GeminiSubscription /> : <>{children}</>;
-}
 
 const visible = { visible: true };
 const noEntrance = () => false;

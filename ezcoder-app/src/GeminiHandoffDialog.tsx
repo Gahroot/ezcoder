@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { GeminiPreview } from "@prestyj/protocol";
 import { Modal } from "./Modal";
-import { confirmGemini, geminiFiles, openGemini, previewGemini } from "./agent";
+import { confirmGemini, geminiFiles, openGemini, previewGemini } from "./gemini-agent";
 import { GEMINI_LABEL } from "./gemini-label";
 import "./GeminiSubscription.css";
 

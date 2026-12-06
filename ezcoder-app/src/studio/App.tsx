@@ -1,4 +1,3 @@
-import { GeminiHandoffDialog } from "../GeminiHandoffDialog";
 import { stoppedText, type StopSource } from "./run-stopped";
 import { PixelIcon } from "./PixelIcon";
 import {
@@ -140,7 +139,6 @@ import { isHiddenScroller } from "./transcript-pin";
 import { emptyTranscriptStatus } from "./transcript-status";
 import { MOTION_STARTERS } from "./motion-starters";
 import { ConfirmModal } from "./ConfirmModal";
-import { InitGitModal } from "./InitGitModal";
 import type { PlanDecision } from "./PlanDecisionNotice";
 import { AsciiNotice, NolanPowerBanner } from "./NolanPowerBanner";
 import { PlanReviewModal } from "./PlanReviewModal";
@@ -148,6 +146,14 @@ import { McpElicitModal } from "./McpElicitModal";
 import { ProjectPicker } from "./ProjectPicker";
 import { type DraftEnhancement, followDraftEdit, rebaseSegments } from "./PromptEnhancement";
 import { chatWorkspacePath, motionWorkspacePath } from "./motion-workspace";
+const InitGitModal = lazy(() =>
+  import("./InitGitModal").then((module) => ({ default: module.InitGitModal })),
+);
+
+const GeminiHandoffDialog = lazy(() =>
+  import("../GeminiHandoffDialog").then((module) => ({ default: module.GeminiHandoffDialog })),
+);
+
 // The New goal page loads on demand: it is only needed once someone opens Goals.
 const GoalSetup = lazy(() =>
   import("./GoalSetup").then((module) => ({ default: module.GoalSetup })),
@@ -4495,10 +4501,12 @@ function App(): React.ReactElement {
               />
             )}
             {geminiDialog && (
-              <GeminiHandoffDialog
-                linked={geminiDialog === "linked"}
-                onClose={() => setGeminiDialog(undefined)}
-              />
+              <Suspense fallback={null}>
+                <GeminiHandoffDialog
+                  linked={geminiDialog === "linked"}
+                  onClose={() => setGeminiDialog(undefined)}
+                />
+              </Suspense>
             )}
             {/* Covers the chat panel only: the sidebar and preview stay in reach. */}
             {workspaceMode === "code" && (planReview ?? closingPlan) !== null && (
@@ -4518,14 +4526,16 @@ function App(): React.ReactElement {
         )}
 
         {workspaceMode === "code" && showInitGit && (
-          <InitGitModal
-            defaultName={defaultRepoName}
-            onClose={() => setShowInitGit(false)}
-            onInitialize={(prompt) => {
-              setShowInitGit(false);
-              submitText(prompt, "Initializing Git\u2026");
-            }}
-          />
+          <Suspense fallback={null}>
+            <InitGitModal
+              defaultName={defaultRepoName}
+              onClose={() => setShowInitGit(false)}
+              onInitialize={(prompt) => {
+                setShowInitGit(false);
+                submitText(prompt, "Initializing Git\u2026");
+              }}
+            />
+          </Suspense>
         )}
 
         {confirmNewSession && (
