@@ -1,5 +1,21 @@
 # @prestyj/cli
 
+## 6.0.0
+
+### Major Changes
+
+- Connect Google AI Studio with an API key to switch to Gemini models in an existing conversation. In the desktop app, Google subscription sessions open separately through the official Antigravity CLI and only receive a conversation handoff after explicit review and Send.
+
+  Breaking: the `ezcoder antigravity` launcher is removed. Run Google's `agy` executable directly for the standalone terminal experience, or select Gemini — Google subscription in the EZ Coder desktop model picker.
+
+### Patch Changes
+
+- @prestyj/ai@6.0.0
+- @prestyj/agent@6.0.0
+- @prestyj/core@6.0.0
+- @prestyj/engine@6.0.0
+- @prestyj/protocol@6.0.0
+
 ## 5.46.0
 
 ### Minor Changes
