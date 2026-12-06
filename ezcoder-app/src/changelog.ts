@@ -17,6 +17,15 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.129.0",
+    date: "2026-12-06",
+    items: [
+      "Google Antigravity sessions are here. Hit `Google Antigravity` on the home screen, pick a project, sign in with your personal Google account, and let Google's coding agent tear through your work. It rides your `Google subscription`, so there is no extra API key or bill to think about: permission requests pop up right in the app for a one-click allow or reject, and the menus only show the picks your account actually has.",
+      "Prefer a terminal? `ezcoder antigravity` fires up the official `agy` CLI right from your project folder.",
+      "I also hardened the `Eyes` probes so tricky file paths and arguments no longer trip them up. Your background checks just work.",
+    ],
+  },
+  {
     version: "0.128.1",
     date: "2026-12-06",
     items: [
