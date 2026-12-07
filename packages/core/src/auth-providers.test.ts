@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureAppDataDir } from "./paths.js";
 import type { Provider } from "@prestyj/ai";
-import { getListedModels, getModelsForProvider } from "./model-registry.js";
+import { getListedModels, getModelsForProvider, isModelOffered } from "./model-registry.js";
 import {
   AUTH_PROVIDERS,
   describeAuthMethods,
@@ -34,7 +34,7 @@ describe("AUTH_PROVIDERS descriptions match the model registry", () => {
   it.each(AUTH_PROVIDERS.map((p) => [p.value, p.description] as const))(
     "%s lists every registered model",
     (provider, description) => {
-      const models = getModelsForProvider(provider as Provider);
+      const models = getModelsForProvider(provider as Provider).filter(isModelOffered);
       expect(models.length, `${provider} has no registered models`).toBeGreaterThan(0);
       for (const model of models) {
         expect(mentions(description, model.name), `${provider} omits ${model.name}`).toBe(true);
@@ -130,6 +130,9 @@ describe("requiredKeyLabel", () => {
   it("asks for an AI Studio key for Gemini models the sign-in can't serve", () => {
     expect(requiredKeyLabel("gemini", ["gemini-api"])).toBe("Needs a Google AI Studio key");
     expect(requiredKeyLabel("gemini", ["gemini-antigravity", "gemini-api"])).toBeUndefined();
+  });
+  it("asks for the Google sign-in for Claude through Google", () => {
+    expect(requiredKeyLabel("gemini", ["gemini-antigravity"])).toBe("Needs the Google sign-in");
   });
   it("explains Gemini's sign-in-first order", () => {
     withAntigravityClient();

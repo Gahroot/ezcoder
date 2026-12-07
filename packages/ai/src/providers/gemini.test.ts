@@ -855,6 +855,40 @@ describe("streamGemini", () => {
       },
     );
 
+    it.each([
+      [undefined, "claude-opus-5-5-low"],
+      ["low", "claude-opus-5-5-low"],
+      ["medium", "claude-opus-5-5-medium"],
+      ["high", "claude-opus-5-5-high"],
+      ["max", "claude-opus-5-5-high"],
+    ] as const)(
+      "sends Claude through Google at thinking %s as %s, without a thinkingConfig",
+      async (thinking, wire) => {
+        const fetchMock = vi.fn().mockResolvedValue(okSse());
+        globalThis.fetch = fetchMock;
+        await streamGemini({
+          ...agOptions("google-claude-opus-5-5"),
+          maxTokens: 1024,
+          ...(thinking ? { thinking } : {}),
+        }).response;
+        const body = JSON.parse((fetchMock.mock.calls[0] as [URL, RequestInit])[1].body as string);
+        expect(body.model).toBe(wire);
+        expect(body.request.generationConfig).toEqual({ maxOutputTokens: 1024 });
+      },
+    );
+
+    it("keeps Gemini's thinkingConfig on the sign-in", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(okSse());
+      globalThis.fetch = fetchMock;
+      await streamGemini({ ...agOptions(), thinking: "medium" }).response;
+      const body = JSON.parse((fetchMock.mock.calls[0] as [URL, RequestInit])[1].body as string);
+      expect(body.model).toBe("gemini-4-hydrogen-sonar");
+      expect(body.request.generationConfig.thinkingConfig).toEqual({
+        includeThoughts: true,
+        thinkingLevel: "MEDIUM",
+      });
+    });
+
     it("refuses an unmapped model without calling fetch", async () => {
       const fetchMock = vi.fn();
       globalThis.fetch = fetchMock;

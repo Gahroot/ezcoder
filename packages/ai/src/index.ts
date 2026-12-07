@@ -137,6 +137,8 @@ export {
   ANTIGRAVITY_BASE_URL,
   ANTIGRAVITY_DEFAULT_VERSION,
   ANTIGRAVITY_WIRE_MODELS,
+  antigravityCatalogueHas,
+  antigravityThinkingInModelId,
   antigravityUserAgent,
   antigravityVersion,
   antigravityWireModel,

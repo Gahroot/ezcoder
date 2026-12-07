@@ -10,7 +10,12 @@ import type {
   ToolResultContent,
 } from "../types.js";
 import { ProviderError, isUsageLimitError } from "../errors.js";
-import { ANTIGRAVITY_BASE_URL, antigravityUserAgent, antigravityWireModel } from "./antigravity.js";
+import {
+  ANTIGRAVITY_BASE_URL,
+  antigravityThinkingInModelId,
+  antigravityUserAgent,
+  antigravityWireModel,
+} from "./antigravity.js";
 import { StreamResult } from "../utils/event-stream.js";
 import { downgradeUnsupportedImages, downgradeUnsupportedVideos } from "./transform.js";
 import { resolveToolSchema } from "../utils/zod-to-json-schema.js";
@@ -628,7 +633,7 @@ const ANTIGRAVITY_FORBIDDEN_HINT = "Sign in again under Gemini, or add a Google 
 
 function buildAntigravityRequestPlan(options: StreamOptions, method: string): GeminiRequestPlan {
   // Never guess: a registry id without a confirmed wire id is not sent.
-  const wireModel = antigravityWireModel(options.model);
+  const wireModel = antigravityWireModel(options.model, options.thinking);
   if (!wireModel) {
     throw new ProviderError("gemini", `${options.model} has no Antigravity model id`);
   }
@@ -637,7 +642,9 @@ function buildAntigravityRequestPlan(options: StreamOptions, method: string): Ge
   }
   // `session_id` is gemini-cli's Code Assist field; the IDE's envelope doesn't send it.
   const { session_id: _sessionId, ...request } = mergeProviderOptions(
-    buildGenerateRequest(options),
+    antigravityThinkingInModelId(options.model)
+      ? buildGenerateRequest({ ...options, thinking: undefined })
+      : buildGenerateRequest(options),
     options.providerOptions,
   );
   return {

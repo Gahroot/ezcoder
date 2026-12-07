@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ANTIGRAVITY_WIRE_MODELS, FAST_MODE_SUFFIX, resolveFastModeModel } from "@prestyj/ai";
 import { GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY, XIAOMI_CREDITS_KEY } from "./auth-storage.js";
+import { configureAppDataDir } from "./paths.js";
 import {
   MODELS,
   type ModelInfo,
@@ -16,6 +20,8 @@ import {
   getModelsForProvider,
   getSummaryModel,
   getToolResultCharLimit,
+  getListedModels,
+  isModelOffered,
   isPaidModel,
   usesOpenAICodexTransport,
   withoutPaidTier,
@@ -640,6 +646,50 @@ describe("model registry context windows", () => {
     }
   });
 
+  it("serves Claude through Google from the sign-in only, apart from the Anthropic models", () => {
+    expect(ANTIGRAVITY_WIRE_MODELS["google-claude-opus-5-5"]).toBe("claude-opus-5-5");
+    expect(ANTIGRAVITY_WIRE_MODELS["google-claude-sonnet-5-5"]).toBe("claude-sonnet-5-5");
+    for (const [id, name] of [
+      ["google-claude-opus-5-5", "Claude Opus 5.5 (Google)"],
+      ["google-claude-sonnet-5-5", "Claude Sonnet 5.5 (Google)"],
+    ] as const) {
+      expect(getModel(id)).toMatchObject({
+        name,
+        provider: "gemini",
+        contextWindow: 1_000_000,
+        maxOutputTokens: 128_000,
+        supportsImages: true,
+        supportsVideo: false,
+        maxThinkingLevel: "high",
+      });
+      expect(getAuthStorageKeys("gemini", id)).toEqual([GEMINI_ANTIGRAVITY_KEY]);
+    }
+    // The Anthropic entries are untouched and keep their own login.
+    expect(getModel("claude-opus-5-5")?.provider).toBe("anthropic");
+    expect(getModel("claude-sonnet-5-5")?.provider).toBe("anthropic");
+  });
+
+  it("hides Claude through Google where the Google sign-in can't be set up", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ez-registry-"));
+    configureAppDataDir(dir);
+    try {
+      vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "");
+      vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "");
+      expect(isModelOffered(getModel("google-claude-opus-5-5")!)).toBe(false);
+      expect(isModelOffered(getModel("gemini-4-hydrogen")!)).toBe(true);
+      expect(isModelOffered(getModel("claude-opus-5-5")!)).toBe(true);
+      expect(getListedModels().map((m) => m.id)).not.toContain("google-claude-sonnet-5-5");
+      vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "test-client-id");
+      vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "test-client-secret");
+      expect(isModelOffered(getModel("google-claude-opus-5-5")!)).toBe(true);
+      expect(getListedModels().map((m) => m.id)).toContain("google-claude-sonnet-5-5");
+    } finally {
+      vi.unstubAllEnvs();
+      configureAppDataDir(undefined);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("lists only the Gemini 4 models on the public API", () => {
     expect(getDefaultModel("gemini")).toMatchObject({
       id: "gemini-4-hydrogen",
@@ -650,6 +700,8 @@ describe("model registry context windows", () => {
       "gemini-4-hydrogen",
       "gemini-4-neon",
       "gemini-4-carbon",
+      "google-claude-opus-5-5",
+      "google-claude-sonnet-5-5",
     ]);
     for (const id of ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]) {
       expect(getModel(id)).toMatchObject({

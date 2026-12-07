@@ -32,6 +32,7 @@ import {
   getMaxThinkingLevel,
   getModel,
   closeLogger,
+  isModelOffered,
 } from "@prestyj/core";
 import {
   AgentSession,
@@ -630,6 +631,7 @@ function configOptionsFor(session: AcpAgentSession): ConfigOption[] {
       // (Claude fast mode) is never offered here unless it's already current.
       options: getAllModels()
         .filter((entry) => entry.billing?.paid !== true || entry.id === model)
+        .filter((entry) => isModelOffered(entry) || entry.id === model)
         .map((entry) => ({
           value: entry.id,
           name: entry.name,

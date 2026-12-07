@@ -3,6 +3,7 @@ import type { Provider, ThinkingLevel } from "@prestyj/ai";
 import {
   findProbedModel,
   getAuthStorageKeys,
+  isModelOffered,
   localModelShortName,
   parseLocalModelId,
   requiredKeyLabel,
@@ -126,6 +127,7 @@ export function handleRunControlRoutes(
       const unavailable = await unavailableReasons(ctx, loggedIn);
       const models = getAllModels()
         .filter((m) => m.provider === "local" || loggedIn.includes(m.provider))
+        .filter(isModelOffered)
         .map((m) => {
           if (m.provider !== "local") {
             const reason = unavailable(m.id, m.provider);

@@ -16,7 +16,12 @@ import {
   CLAUDE_CODE_AUTH_MARKER,
   isClaudeCodeAuthMarker,
 } from "./claude-code/runtime.js";
-import { ANTIGRAVITY_WIRE_MODELS, LOCAL_NO_API_KEY, ProviderError } from "@prestyj/ai";
+import {
+  ANTIGRAVITY_WIRE_MODELS,
+  antigravityCatalogueHas,
+  LOCAL_NO_API_KEY,
+  ProviderError,
+} from "@prestyj/ai";
 import { detectMiniMaxBaseUrl } from "./minimax-region.js";
 import { XIAOMI_TOKEN_PLAN_BASE_URLS, detectXiaomiTokenPlanBaseUrl } from "./xiaomi-region.js";
 
@@ -1045,11 +1050,14 @@ export class AuthStorage {
           );
         }
       }
-      const wire = model ? ANTIGRAVITY_WIRE_MODELS[model] : undefined;
-      if (!wire || creds.antigravityModels?.includes(wire)) return creds;
+      if (!model || antigravityCatalogueHas(creds.antigravityModels ?? [], model)) return creds;
       const key = apiKey(`${model} isn't in this Google account's Antigravity model list`);
       if (key) return key;
-      throw new GeminiModelNeedsApiKeyError(model!);
+      // Sign-in-only models (Claude through Google) can't fall back to an AI Studio key.
+      if (!keys.includes(GEMINI_API_KEY)) {
+        throw new NotLoggedInError("gemini", `${model} isn't in this Google account's model list.`);
+      }
+      throw new GeminiModelNeedsApiKeyError(model);
     }
 
     const key = keys.includes(GEMINI_API_KEY) ? geminiApiKey(this.data) : undefined;

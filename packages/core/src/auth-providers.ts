@@ -111,8 +111,12 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
   {
     value: "gemini",
     label: "Gemini",
-    description:
-      "Gemini 4 Hydrogen, 4 Neon, 4 Carbon, 3.8 Flash, 3.6 Flash, 3.5 Flash Lite, 3.1 Flash Lite, 3.1 Pro (Preview)",
+    // Claude through Google exists only where the Google sign-in can be set up.
+    get description(): string {
+      return isAntigravityConfigured()
+        ? "Gemini 4 Hydrogen, 4 Neon, 4 Carbon, Claude Opus 5.5 (Google), Sonnet 5.5 (Google)"
+        : "Gemini 4 Hydrogen, 4 Neon, 4 Carbon";
+    },
     // The Google sign-in is offered only where this machine has Antigravity's client set up.
     get methods(): AuthMethod[] {
       return isAntigravityConfigured() ? ["oauth", "apikey"] : ["apikey"];
@@ -135,7 +139,7 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
         method: "oauth",
         label: "Sign in with Google (Antigravity)",
         billing: "Your Google AI plan's quota",
-        when: "Gemini 3.8 Flash, 3.6 Flash and 3.1 Pro (Preview) only; other models need the API key.",
+        when: "Gemini 4 Hydrogen, Claude Opus 5.5 and Sonnet 5.5; Neon and Carbon need the API key.",
         requires: ANTIGRAVITY_RISK_WARNING,
       },
       apikey: {
@@ -300,6 +304,9 @@ export function requiredKeyLabel(provider: string, storageKeys: string[]): strin
   // Gemini models without an Antigravity wire id can't use the Google sign-in.
   if (provider === "gemini" && !storageKeys.includes(GEMINI_ANTIGRAVITY_KEY)) {
     return "Needs a Google AI Studio key";
+  }
+  if (provider === "gemini" && !storageKeys.includes(GEMINI_API_KEY)) {
+    return "Needs the Google sign-in";
   }
   const variants = ALL_AUTH_PROVIDERS.find((p) => p.value === provider)?.apiKeyVariants ?? [];
   const needed = variants.filter((v) => storageKeys.includes(v.key));

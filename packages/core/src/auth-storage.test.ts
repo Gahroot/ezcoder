@@ -920,6 +920,36 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
     ).resolves.toMatchObject({ accessToken: "aistudio-key", baseUrl: GEMINI_API_KEY_BASE_URL });
   });
 
+  it("serves Claude through Google from the sign-in, never the AI Studio key", async () => {
+    const storage = await makeStorage();
+    await storage.setCredentials(GEMINI_API_KEY, aiStudioKey());
+    const claude = ["claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high"];
+    await storage.setCredentials(GEMINI_ANTIGRAVITY_KEY, signIn({ antigravityModels: claude }));
+    await expect(
+      storage.resolveCredentials("gemini", {
+        storageKeys: [GEMINI_ANTIGRAVITY_KEY],
+        model: "google-claude-opus-5-5",
+      }),
+    ).resolves.toMatchObject({ accessToken: "ag-token", projectId: "proj-1" });
+
+    // Every thinking level must be listed; a missing one would 404 mid-session.
+    await storage.setCredentials(
+      GEMINI_ANTIGRAVITY_KEY,
+      signIn({ antigravityModels: claude.slice(0, 2) }),
+    );
+    const err = await storage
+      .resolveCredentials("gemini", {
+        storageKeys: [GEMINI_ANTIGRAVITY_KEY],
+        model: "google-claude-opus-5-5",
+      })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NotLoggedInError);
+    expect(err).not.toBeInstanceOf(GeminiModelNeedsApiKeyError);
+    expect((err as Error).message).toBe(
+      "google-claude-opus-5-5 isn't in this Google account's model list.",
+    );
+  });
+
   it("asks for an AI Studio key when an unmapped model has none", async () => {
     const storage = await makeStorage();
     await storage.setCredentials(GEMINI_ANTIGRAVITY_KEY, signIn());
