@@ -251,7 +251,7 @@ import {
   startObjectiveJob,
 } from "./play-service/objective-captain.js";
 import { createPlayDesktopApprovals } from "./play-service/desktop.js";
-import { PLAY_TEST_MODEL, playTestMode } from "./play-service/test-mode.js";
+import { PLAY_TEST_CREDENTIALS, PLAY_TEST_MODEL, playTestMode } from "./play-service/test-mode.js";
 import { runGh } from "./app-sidecar/git-ship.js";
 import {
   buildPlayState,
@@ -1075,7 +1075,11 @@ async function main(): Promise<void> {
   // planning turn, and the scheduler running authorized jobs (play-service/wiring.ts).
   // EZ_PLAY_TEST=1 + EZ_PLAY_TEST_SCRIPT: scripted captains and coders; a bad script fails here.
   const playTest = playTestMode();
-  if (playTest) log("WARN", "play-service", "Play TEST MODE: scripted palsu captains and coders");
+  if (playTest) {
+    log("WARN", "play-service", "Play TEST MODE: scripted palsu captains and coders");
+    // Sessions read auth.json: the scripted provider needs a (fake) sign-in. Test HOMEs only.
+    await auth.setCredentials(PLAY_TEST_MODEL.provider, PLAY_TEST_CREDENTIALS);
+  }
   const playObjectives =
     playService.ledger && playService.broker
       ? createPlayObjectiveWiring({

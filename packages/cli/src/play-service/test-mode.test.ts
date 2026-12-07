@@ -4,6 +4,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Message } from "@prestyj/ai";
 import {
+  PLAY_TEST_CREDENTIALS,
+  PLAY_TEST_MODEL,
   parsePlayTestScript,
   playTestMode,
   playTestResponse,
@@ -110,5 +112,10 @@ describe("Play test mode responses", () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "play-test-")), "s.json");
     fs.writeFileSync(file, JSON.stringify(SCRIPT));
     expect(playTestMode({ EZ_PLAY_TEST_SCRIPT: file })).toBeNull();
+  });
+
+  it("signs the scripted provider in with a fake, non-expiring credential", () => {
+    expect(PLAY_TEST_MODEL.provider).toBe("palsu");
+    expect(PLAY_TEST_CREDENTIALS.expiresAt).toBeGreaterThan(Date.now() + 365 * 86_400_000);
   });
 });

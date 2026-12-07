@@ -28,6 +28,12 @@ export const PLAY_TEST_ENV = "EZ_PLAY_TEST";
 export const PLAY_TEST_SCRIPT_ENV = "EZ_PLAY_TEST_SCRIPT";
 /** A real model id so registry lookups succeed; palsu ignores it. */
 export const PLAY_TEST_MODEL = { provider: "palsu" as const, model: "claude-sonnet-5" };
+/** A fake sign-in for the scripted provider (written to the test HOME's auth.json). */
+export const PLAY_TEST_CREDENTIALS = {
+  accessToken: "play-test",
+  refreshToken: "play-test",
+  expiresAt: Date.UTC(2100, 0, 1),
+};
 
 export interface PlayTestStep {
   tool: string;
