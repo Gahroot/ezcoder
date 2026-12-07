@@ -139,7 +139,9 @@ For end-to-end runs only. Honoured only when **both** are set on the service:
 
 Every Play session (captains and coders) then runs on the scripted `palsu` provider;
 project readers are skipped (targets are described by their names). Other sessions are
-untouched. Script format (`packages/cli/src/play-service/test-mode.ts`):
+untouched. Test mode writes a fake `palsu` sign-in into the HOME's `auth.json`, so only use it
+with an isolated HOME. A full run against the real service is
+`~/.ezcoder/goals/intel-execute/e2e/ezcoder-smoke.mjs` (outside the repo). Script format (`packages/cli/src/play-service/test-mode.ts`):
 
 ```json
 {
