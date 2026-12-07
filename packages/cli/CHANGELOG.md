@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 6.2.0
+
+### Minor Changes
+
+- b49f806: Gemini now lists only Gemini 4 (Hydrogen, Neon, Carbon); the Gemini 3.x models are removed. Gemini 4 Hydrogen is the default and runs on the Google sign-in. Gemini's thinking picker offers low, medium and high instead of high only.
+
+### Patch Changes
+
+- @prestyj/ai@6.2.0
+- @prestyj/agent@6.2.0
+- @prestyj/core@6.2.0
+- @prestyj/engine@6.2.0
+- @prestyj/protocol@6.2.0
+
 ## 6.1.0
 
 ### Minor Changes
