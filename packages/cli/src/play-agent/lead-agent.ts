@@ -220,20 +220,34 @@ export type LeadAgentOptions = Omit<
   | "planSubmissionGate"
   | "coreTools"
   | "withoutTools"
-> & { name: string; tools: LeadToolDeps };
+> & {
+  name: string;
+  tools: LeadToolDeps;
+  /** An objective channel's captain: its extra tools (propose_plan, request_scope, …). */
+  objectiveTools?: AgentTool[];
+  /** Tools it must never have on top of LEAD_WITHOUT_TOOLS (fleet, goals, …). */
+  extraWithoutTools?: readonly string[];
+};
 
 /** Create a channel's captain session. Stored like coding sessions, keyed by the channel's folder. */
 export function createLeadAgentSession(options: LeadAgentOptions): AgentSession {
-  const { name, tools, additionalTools = [], ...sessionOptions } = options;
+  const {
+    name,
+    tools,
+    additionalTools = [],
+    objectiveTools = [],
+    extraWithoutTools = [],
+    ...sessionOptions
+  } = options;
   return new AgentSession({
     ...sessionOptions,
-    additionalTools: [...additionalTools, ...createLeadTools(tools)],
+    additionalTools: [...additionalTools, ...createLeadTools(tools), ...objectiveTools],
     agentPrompt: leadSystemPrompt(name),
     agentRole: "primary",
     // Its folder holds no codebase; projects are read by path.
     agentContext: "none",
     promptCacheKeyPrefix: "ggplay",
-    coreTools: LEAD_CORE_TOOLS,
-    withoutTools: LEAD_WITHOUT_TOOLS,
+    coreTools: [...LEAD_CORE_TOOLS, ...objectiveTools.map((t) => t.name)],
+    withoutTools: [...LEAD_WITHOUT_TOOLS, ...extraWithoutTools],
   });
 }

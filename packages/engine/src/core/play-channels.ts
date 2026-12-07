@@ -93,6 +93,8 @@ const channelSchema = z.object({
   watch: watchSchema.optional(),
   projectWatch: z.record(z.string().min(1), watchSchema).optional(),
   leadSessionPath: z.string().min(1).optional(),
+  objectiveId: z.string().min(1).max(80).optional(),
+  archived: z.boolean().optional(),
   createdAt: z.string(),
 });
 type StoredChannel = z.infer<typeof channelSchema>;
@@ -319,6 +321,73 @@ export async function createChannel(
     };
     await writeChannels(root, [...channels, channel]);
     return { ok: true, value: channel };
+  });
+}
+
+/**
+ * The channel of a Play service objective (`po_…`): named `o-<short>`, its
+ * projects the objective's targets, watchers off (the objective's scheduler
+ * drives its work). Idempotent: an objective keeps its one channel. At the
+ * channel cap, the oldest archived objective channel makes room.
+ */
+export async function createObjectiveChannel(
+  root: string,
+  input: { objectiveId: string; folders: readonly string[] },
+  now = new Date(),
+  random: () => number = Math.random,
+): Promise<PlayResult<PlayChannel>> {
+  const short = input.objectiveId
+    .replace(/^[a-z]+_/, "")
+    .slice(-8)
+    .toLowerCase();
+  if (!/^[a-z0-9]{1,8}$/.test(short)) return { ok: false, error: "Invalid objective id" };
+  const folders = [...new Set(input.folders.map((f) => path.resolve(f)))];
+  if (folders.length === 0 || folders.length > PLAY_CHANNEL_FOLDERS_MAX) {
+    return { ok: false, error: "An objective channel needs 1 to 20 projects" };
+  }
+  return withChannelsLock(root, async (): Promise<PlayResult<PlayChannel>> => {
+    let channels = await readChannels(root);
+    const existing = channels.find((c) => c.objectiveId === input.objectiveId);
+    if (existing) return { ok: true, value: existing };
+    if (channels.length >= PLAY_CHANNELS_MAX) {
+      const oldest = channels
+        .filter((c) => c.objectiveId && c.archived)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+      if (!oldest) return { ok: false, error: `There are already ${PLAY_CHANNELS_MAX} channels` };
+      channels = channels.filter((c) => c.id !== oldest.id);
+    }
+    let name = `o-${short}`;
+    for (let n = 2; channels.some((c) => c.name.toLowerCase() === name); n++) {
+      name = `o${n}-${short.slice(0, 6)}`;
+    }
+    let id = playSlug(name);
+    for (let n = 2; channels.some((c) => c.id === id); n++) id = `${playSlug(name)}-${n}`;
+    const channel: PlayChannel = {
+      id,
+      name,
+      lead: pickLead(channels, random),
+      folders,
+      about: {},
+      jobs: [],
+      watch: { ci: false, pr: false },
+      projectWatch: {},
+      objectiveId: input.objectiveId,
+      createdAt: now.toISOString(),
+    };
+    await writeChannels(root, [...channels, channel]);
+    return { ok: true, value: channel };
+  });
+}
+
+/** Archive (or restore) a channel: an objective channel whose objective ended keeps its history. */
+export function setChannelArchived(
+  root: string,
+  id: string,
+  archived: boolean,
+): Promise<PlayResult<PlayChannel>> {
+  return changeChannel(root, id, (current) => {
+    const { archived: _was, ...rest } = current;
+    return { ok: true, value: archived ? { ...rest, archived: true } : rest };
   });
 }
 

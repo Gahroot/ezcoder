@@ -52,6 +52,14 @@ export interface PlayRoutesDeps {
   readProjects?: (channelId: string, folders: readonly string[]) => void;
   /** A channel's projects in a reader right now. */
   readingFor?: (channelId: string) => string[];
+  /** The Play service's objectives, pending approvals and history (lease holder only). */
+  objectives?: () => Pick<PlayState, "objectives" | "approvals" | "history"> | null;
+  /** Answer an objective approval from the desktop (Play mints the via:"desktop" grant). */
+  answerApproval?: (
+    approvalId: string,
+    decision: "approve" | "deny",
+    answer?: string,
+  ) => { ok: true } | { ok: false; status: number; error: string };
 }
 
 function samePath(a: string, b: string): boolean {
@@ -126,7 +134,8 @@ export async function buildPlayState(deps: PlayRoutesDeps): Promise<PlayState> {
         }))
       : [],
   );
-  return { channels: channelStates, requests };
+  const objectives = deps.objectives?.() ?? null;
+  return { channels: channelStates, requests, ...(objectives ?? {}) };
 }
 
 function parse(raw: string): Record<string, unknown> | null {
@@ -304,6 +313,30 @@ export function handlePlayRoutes(
       deps.projectsChanged?.(id);
       deps.changed();
       daemonJson(res, 200, { about: set.value.about });
+    });
+    return true;
+  }
+  if (method === "POST" && url === "/play/approval") {
+    // An objective approval answered in the app: an operator click (via:"desktop").
+    withBody(async (body) => {
+      const approvalId = typeof body.approvalId === "string" ? body.approvalId : "";
+      const decision =
+        body.decision === "approve" || body.decision === "deny" ? body.decision : null;
+      if (!approvalId || !decision || !deps.answerApproval) {
+        daemonJson(res, 400, { error: "approvalId and decision (approve|deny) required" });
+        return;
+      }
+      const out = deps.answerApproval(
+        approvalId,
+        decision,
+        typeof body.answer === "string" ? body.answer.slice(0, 2000) : undefined,
+      );
+      if (!out.ok) {
+        daemonJson(res, out.status, { error: out.error });
+        return;
+      }
+      deps.changed();
+      daemonJson(res, 200, { ok: true });
     });
     return true;
   }

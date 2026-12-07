@@ -243,6 +243,14 @@ import {
 import { createPlayMail, type PlayHint, type PlayMailTarget } from "./app-sidecar/play-mail.js";
 import { createPlayWatchers } from "./play-agent/watchers.js";
 import { createPlayServiceRuntime } from "./play-service/runtime.js";
+import type { AgentTool } from "@prestyj/agent";
+import { createPlayObjectiveWiring } from "./play-service/wiring.js";
+import {
+  OBJECTIVE_LEAD_WITHOUT_TOOLS,
+  createObjectiveLeadTools,
+  startObjectiveJob,
+} from "./play-service/objective-captain.js";
+import { createPlayDesktopApprovals } from "./play-service/desktop.js";
 import { runGh } from "./app-sidecar/git-ship.js";
 import {
   buildPlayState,
@@ -689,6 +697,8 @@ async function main(): Promise<void> {
       playProject?: string;
       /** An objective job's coder: approvals go through the broker and wait (job-gate.ts). */
       playJob?: PlayJobGateInput;
+      /** An objective job's own tools (report_evidence). */
+      playJobTools?: AgentTool[];
     },
     { preview = false }: { preview?: boolean } = {},
   ): Promise<SessionContext> => {
@@ -716,6 +726,7 @@ async function main(): Promise<void> {
         pendingCheckoutNotices,
         syncMcpServer,
         playLeadTools,
+        playObjective: playObjectiveHooks,
         onPlayChange: announcePlayState,
         // The preview's own session isn't a project window: it gets no map.
         featureMaps: preview ? null : featureMaps,
@@ -901,10 +912,15 @@ async function main(): Promise<void> {
     confirm: Pick<LeadToolDeps, "confirmFolders">,
     channelId: string,
     leadName: string,
+    objectiveId?: string,
   ): LeadToolDeps {
     return {
       channelId,
-      startJob: (input) => playMail.startJob(channelId, input, leadName),
+      // An objective channel's jobs go through the ledger: scope-aware follow-ups the scheduler runs.
+      startJob: (input) =>
+        objectiveId
+          ? Promise.resolve(startObjectiveJob(playService.ledger, objectiveId, input))
+          : playMail.startJob(channelId, input, leadName),
       channelStatus: async () => {
         const state = await buildPlayState(playRoutes);
         const channel = state.channels.find((c) => c.id === channelId);
@@ -1034,6 +1050,8 @@ async function main(): Promise<void> {
     projectsChanged: (id) => void playProjectsChanged(id),
     readProjects: (id, folders) => projectReaders.queue(id, folders),
     readingFor: (id) => projectReaders.readingFor(id),
+    objectives: () => playDesktop.state(),
+    answerApproval: (id, decision, answer) => playDesktop.answer(id, decision, answer),
   };
   // The Play service (`/play/v1`): ledger + approvals, only in the lease holder (play-service/).
   const playService = createPlayServiceRuntime({
@@ -1050,6 +1068,86 @@ async function main(): Promise<void> {
     // Single instance: another Play service holds the lease.
     process.stderr.write("EZ_PLAY_SERVICE_BUSY another Play service holds the lease\n");
     process.exit(3);
+  }
+
+  // Play objectives (lease holder only): a channel per objective, its captain's
+  // planning turn, and the scheduler running authorized jobs (play-service/wiring.ts).
+  const playObjectives =
+    playService.ledger && playService.broker
+      ? createPlayObjectiveWiring({
+          ledger: playService.ledger,
+          broker: playService.broker,
+          playDir,
+          worktreesRoot: path.join(paths.agentDir, "worktrees"),
+          readProjects: (id, folders) => projectReaders.queue(id, folders),
+          notifyLead: (id, from, text) => playMail.notifyLead(id, from, text),
+          isLeaseHolder: () => playService.runsPlayLoops(),
+          secrets: () => [authToken],
+          onChange: announcePlayState,
+          log: (message, data) => log("WARN", "play-service", message, data),
+          openCoder: async ({ objective, job, worktree, prompt, playJob, tools }) => {
+            if (!objective.channelId) throw new Error("The objective has no channel yet.");
+            const ctx = await openSession({
+              mode: "code",
+              chatAgent: parseChatAgentId(undefined),
+              cwd: worktree.path,
+              playChannelId: objective.channelId,
+              playProject: job.project,
+              playJob: { ...playJob, channelId: objective.channelId },
+              playJobTools: tools,
+            });
+            headlessPlay.add(ctx.id);
+            const target = playTarget(ctx);
+            const sessionPath = target.sessionPath() ?? null;
+            if (sessionPath) {
+              await recordJob(playDir, objective.channelId, {
+                project: job.project,
+                sessionPath,
+                title: job.title,
+                startedAt: new Date().toISOString(),
+              });
+            }
+            const done = target
+              .prompt(prompt, {
+                playMessage: { from: "Play", messageId: job.jobId, title: job.title },
+              })
+              .then(
+                () => ({ ok: true, answer: target.lastAnswer() }),
+                (error: unknown) => ({ ok: false, error: String(error) }),
+              );
+            return {
+              sessionId: ctx.session.getState().sessionId,
+              sessionPath,
+              done,
+              abort: () => ctx.abortRun?.(),
+            };
+          },
+        })
+      : null;
+  playObjectives?.start();
+  // The desktop tray answers objective approvals through the ledger (via:"desktop").
+  const playDesktop = createPlayDesktopApprovals({
+    playDir,
+    ledger: () => playService.ledger,
+    history: 50,
+  });
+  function playObjectiveHooks(
+    objectiveId: string,
+    channelId: string,
+    sessionId: () => string,
+  ): { tools: AgentTool[]; brief: () => string } | null {
+    if (!playObjectives) return null;
+    return {
+      tools: createObjectiveLeadTools({
+        ledger: () => playService.ledger,
+        objectiveId,
+        channelId,
+        sessionId,
+        secrets: () => [authToken],
+        onChange: announcePlayState,
+      }),
+      brief: () => playObjectives.captainBrief(objectiveId),
+    };
   }
 
   // Live preview: one per window, each with its own session in the window's project.
@@ -1429,6 +1527,8 @@ async function main(): Promise<void> {
       for (const c of sessions.values()) c.stopBackgroundProcesses();
       clearInterval(parentWatch);
       playWatchers.stop();
+      // Live objective coders stop; the ledger marks their jobs interrupted.
+      void playObjectives?.stop(true);
       playService.close();
       // Radio playback is app-wide (one stream across all windows), so it stops
       // at the daemon level, not per session.
@@ -1557,7 +1657,14 @@ async function createSession(
       confirm: Pick<LeadToolDeps, "confirmFolders">,
       channelId: string,
       leadName: string,
+      objectiveId?: string,
     ) => LeadToolDeps;
+    /** An objective channel's captain: its extra tools and per-turn objective brief (play-service/). */
+    playObjective?: (
+      objectiveId: string,
+      channelId: string,
+      sessionId: () => string,
+    ) => { tools: AgentTool[]; brief: () => string } | null;
     /** A Play session's questions changed: the requests tray updates. */
     onPlayChange: () => void;
   },
@@ -1570,6 +1677,7 @@ async function createSession(
     playChannelId?: string;
     playProject?: string;
     playJob?: PlayJobGateInput;
+    playJobTools?: AgentTool[];
   },
 ): Promise<SessionContext> {
   const {
@@ -2062,9 +2170,21 @@ async function createSession(
     };
     // Its projects, fixed at start; changes arrive as notes.
     const channelTail = channelPromptTail(playChannel);
+    // An objective's captain: plans and coordinates it; its view comes from the ledger each turn.
+    const objective = playChannel.objectiveId
+      ? (deps.playObjective?.(
+          playChannel.objectiveId,
+          playChannel.id,
+          () => session.getState().sessionId,
+        ) ?? null)
+      : null;
     session = createLeadAgentSession({
       ...baseSessionOptions,
-      getSystemPromptTail: () => channelTail,
+      getSystemPromptTail: () =>
+        objective ? `${channelTail}\n\n${objective.brief()}` : channelTail,
+      ...(objective
+        ? { objectiveTools: objective.tools, extraWithoutTools: OBJECTIVE_LEAD_WITHOUT_TOOLS }
+        : {}),
       additionalTools: [askUserTool],
       name: playChannel.lead.name,
       tools: deps.playLeadTools(
@@ -2080,13 +2200,17 @@ async function createSession(
         },
         playChannel.id,
         playChannel.lead.name,
+        playChannel.objectiveId,
       ),
     });
   } else {
     const startLivePreview = deps.livePreview;
     // A Play coder's project, channel and captain, fixed for the session's life.
     const coderTail = playCoder
-      ? coderPromptTail(playCoder.project, playCoder.channel, playCoder.channel.lead.name)
+      ? coderPromptTail(playCoder.project, playCoder.channel, playCoder.channel.lead.name) +
+        (opts.playJob
+          ? `\n\nThis is a Play objective job: work only in its git worktree ${cwd} (your working directory), on its branch. Never change ${playCoder.project}'s main checkout.`
+          : "")
       : null;
     session = new AgentSession({
       ...baseSessionOptions,
@@ -2104,9 +2228,13 @@ async function createSession(
               : {}),
           }
         : {}),
-      additionalTools: startLivePreview
-        ? [askUserTool, createLivePreviewTool((args) => startLivePreview(opts.id, args))]
-        : [askUserTool],
+      additionalTools: [
+        ...(startLivePreview
+          ? [askUserTool, createLivePreviewTool((args) => startLivePreview(opts.id, args))]
+          : [askUserTool]),
+        // An objective job's coder reports its evidence (play-service/report-evidence.ts).
+        ...(playCoder ? (opts.playJobTools ?? []) : []),
+      ],
       // Built-in tools that need the user's own answer (fleet apply_config) ask here too.
       askUser: (request) => asks.park(request),
       // A run must not end mid-plan with nothing submitted: nobody could review it.
@@ -4321,6 +4449,7 @@ async function createSession(
     },
     playChannelId: playChannel?.id ?? playCoder?.channel.id ?? null,
     playProject: playCoder?.project ?? null,
+    abortRun: abortOwnedWork,
     asks,
     ...(isPlaySession
       ? { playPrompt, lastAnswer: () => lastAssistantText(session.getMessages()) }

@@ -72,6 +72,8 @@ export interface SessionContext {
   playPrompt?: (text: string, hint: PlayHint) => Promise<void>;
   /** Play sessions: the final assistant text of the latest run. */
   lastAnswer?: () => string;
+  /** Stop the session's current run (Play: a cancelled, paused or overdue objective job). */
+  abortRun?: () => void;
 }
 
 /** The sidecar's running `ollama pull`: the wire state plus its process. */

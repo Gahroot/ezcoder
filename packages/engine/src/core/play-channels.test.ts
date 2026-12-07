@@ -9,6 +9,7 @@ import {
   channelIdOfDir,
   coderThreadOf,
   createChannel,
+  createObjectiveChannel,
   ensureChannelLeads,
   pickLead,
   playChannelDir,
@@ -17,7 +18,9 @@ import {
   recordJob,
   removeChannel,
   removeChannelFolder,
+  PLAY_CHANNELS_MAX,
   setChannelAbout,
+  setChannelArchived,
   setChannelLeadSession,
   setChannelWatch,
   unreadProjects,
@@ -309,5 +312,65 @@ describe("play channels", () => {
     expect(channelIdOfDir(tmp, playChannelDir(tmp, "crew"))).toBe("crew");
     expect(channelIdOfDir(tmp, path.join(tmp, "play"))).toBeNull();
     expect(channelIdOfDir(tmp, project)).toBeNull();
+  });
+});
+
+describe("objective channels", () => {
+  let tmp: string;
+  let root: string;
+
+  beforeEach(async () => {
+    tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ez-play-obj-ch-"));
+    root = path.join(tmp, "play");
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmp, { recursive: true, force: true });
+  });
+
+  it("opens one channel per objective, its projects the targets, watchers off", async () => {
+    const input = { objectiveId: "po_0123456789abcdefghjkmnpqrs", folders: ["/r/app", "/r/api"] };
+    const first = await createObjectiveChannel(root, input);
+    const again = await createObjectiveChannel(root, input);
+    expect(first.ok && again.ok).toBe(true);
+    if (!first.ok || !again.ok) return;
+    expect(again.value.id).toBe(first.value.id);
+    expect(first.value).toMatchObject({
+      name: "o-jkmnpqrs",
+      objectiveId: input.objectiveId,
+      folders: ["/r/app", "/r/api"],
+      watch: { ci: false, pr: false },
+    });
+    expect(await readChannels(root)).toHaveLength(1);
+    expect((await readChannels(root))[0]?.objectiveId).toBe(input.objectiveId);
+  });
+
+  it("archives, and at the cap makes room by dropping the oldest archived objective channel", async () => {
+    const made: string[] = [];
+    for (let i = 0; i < PLAY_CHANNELS_MAX; i++) {
+      const r = await createObjectiveChannel(
+        root,
+        { objectiveId: `po_obj${String(i).padStart(4, "0")}`, folders: ["/r/app"] },
+        new Date(Date.UTC(2026, 0, 1, 0, i)),
+      );
+      if (r.ok) made.push(r.value.id);
+    }
+    expect(made).toHaveLength(PLAY_CHANNELS_MAX);
+    const full = await createObjectiveChannel(root, {
+      objectiveId: "po_late0001",
+      folders: ["/r/x"],
+    });
+    expect(full.ok).toBe(false);
+    await setChannelArchived(root, made[3]!, true);
+    await setChannelArchived(root, made[1]!, true);
+    expect((await readChannels(root)).find((c) => c.id === made[1])?.archived).toBe(true);
+    const fits = await createObjectiveChannel(root, {
+      objectiveId: "po_late0001",
+      folders: ["/r/x"],
+    });
+    expect(fits.ok).toBe(true);
+    const ids = (await readChannels(root)).map((c) => c.id);
+    expect(ids).not.toContain(made[1]);
+    expect(ids).toContain(made[3]);
   });
 });
