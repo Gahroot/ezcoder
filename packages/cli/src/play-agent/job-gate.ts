@@ -41,6 +41,8 @@ export interface PlayGateJob {
   broker: PlayApprovalBroker;
   /** How long the job waits for an answer (default 24 h). */
   ttlMs?: number;
+  /** A class was denied (or expired) in this job: the captain hears it. */
+  onDenied?: (risk: PlayRisk) => void;
 }
 
 /** What the Play service's scheduler passes when it opens an objective job's coder. */
@@ -153,6 +155,7 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
     if (outcome === "cancelled")
       return `Error: Blocked by Play: the job was stopped before ${risk.step} was answered.`;
     deps.onDenied?.(risk);
+    job.onDenied?.(risk);
     const how = outcome === "expired" ? "not answered in time, so it is " : "";
     return `Error: Blocked by Play: ${risk.step} (${risk.cls}) was ${how}${PLAY_DENIED_MESSAGE}.`;
   };
