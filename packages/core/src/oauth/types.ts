@@ -9,6 +9,8 @@ export interface OAuthCredentials {
   accountId?: string; // OpenAI chatgpt_account_id from JWT
   projectId?: string; // Google Cloud/Code Assist project ID for Gemini OAuth
   baseUrl?: string; // Custom API base URL (e.g. Xiaomi token plan endpoint)
+  /** Antigravity wire model ids the account's catalogue listed at sign-in/refresh. */
+  antigravityModels?: string[];
   /** ms timestamp until which this credential's usage window is exhausted.
    *  Set by AuthStorage.markUsageExhausted() when the provider rejects with a
    *  usage/quota stop; while in the future, resolution may skip this credential

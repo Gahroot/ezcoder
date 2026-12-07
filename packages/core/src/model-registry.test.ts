@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FAST_MODE_SUFFIX, resolveFastModeModel } from "@prestyj/ai";
-import { XIAOMI_CREDITS_KEY } from "./auth-storage.js";
+import { ANTIGRAVITY_WIRE_MODELS, FAST_MODE_SUFFIX, resolveFastModeModel } from "@prestyj/ai";
+import { GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY, XIAOMI_CREDITS_KEY } from "./auth-storage.js";
 import {
   MODELS,
   type ModelInfo,
@@ -626,6 +626,23 @@ describe("model registry context windows", () => {
       XIAOMI_CREDITS_KEY,
     ]);
     expect(getAuthStorageKey("xiaomi", "mimo-v2.6-pro-ultraspeed")).toBe("xiaomi");
+  });
+
+  it("offers the Google sign-in only for Gemini models with an Antigravity wire id", () => {
+    for (const id of ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-pro-preview"]) {
+      expect(ANTIGRAVITY_WIRE_MODELS[id]).toBeTruthy();
+      expect(getAuthStorageKeys("gemini", id)).toEqual([GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY]);
+    }
+    for (const id of [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+    ]) {
+      expect(ANTIGRAVITY_WIRE_MODELS[id]).toBeUndefined();
+      expect(getAuthStorageKeys("gemini", id)).toEqual([GEMINI_API_KEY]);
+    }
   });
 
   it("lists Gemini models on the public API", () => {

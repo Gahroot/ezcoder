@@ -12,6 +12,9 @@ import {
   loginOpenAI,
   loginKimi,
   loginXai,
+  loginAntigravity,
+  ANTIGRAVITY_RISK_WARNING,
+  GEMINI_ANTIGRAVITY_KEY,
   GEMINI_API_KEY,
   GEMINI_API_KEY_BASE_URL,
   XIAOMI_CREDITS_KEY,
@@ -77,11 +80,14 @@ export async function runLogin(): Promise<void> {
       },
     };
 
-    // Dual-auth providers (Moonshot/Kimi, xAI/Grok) accept subscription OAuth
+    // Dual-auth providers (Moonshot/Kimi, xAI/Grok, Gemini) accept subscription OAuth
     // *and* a metered API key. Let the user pick; OAuth credentials are stored
     // under a distinct key so both can coexist (OAuth wins at runtime, the key
     // covers OAuth being out — see @prestyj/core's DUAL_AUTH_PROVIDERS).
-    const dual = dualAuthProvider(provider);
+    // Gemini's sign-in is hidden where this machine has no Antigravity client.
+    const dual = getAuthProvider(provider)?.methods.includes("oauth")
+      ? dualAuthProvider(provider)
+      : undefined;
     let useOAuth = false;
     if (dual) {
       for (const detail of describeAuthMethods(provider)) {
@@ -106,9 +112,16 @@ export async function runLogin(): Promise<void> {
       useOAuth = choice === "" || choice === "1";
     }
 
-    if (provider === "gemini") {
-      const [guidance] = describeAuthMethods(provider);
-      console.log(chalk.hex("#6b7280")(`  ${guidance!.billing}`));
+    if (provider === "gemini" && useOAuth) {
+      console.log(chalk.hex("#fbbf24")(`\n  ${ANTIGRAVITY_RISK_WARNING}\n`));
+      const accept = (await rl.question(chalk.hex("#60a5fa")("Continue? [y/N] "))).trim();
+      if (!/^y(es)?$/i.test(accept)) {
+        console.log(chalk.hex("#ef4444")("Google sign-in cancelled."));
+        return;
+      }
+    } else if (provider === "gemini") {
+      const guidance = describeAuthMethods(provider).find((d) => d.method === "apikey");
+      if (guidance) console.log(chalk.hex("#6b7280")(`  ${guidance.billing}`));
       console.log(
         chalk.hex("#6b7280")(
           "  Create a key at https://aistudio.google.com/apikey. EZ Coder does not set up billing.",
@@ -129,7 +142,12 @@ export async function runLogin(): Promise<void> {
     let creds;
     let storageKey: string = provider;
     if (dual && useOAuth) {
-      creds = provider === "moonshot" ? await loginKimi(callbacks) : await loginXai(callbacks);
+      creds =
+        provider === "moonshot"
+          ? await loginKimi(callbacks)
+          : provider === "gemini"
+            ? await loginAntigravity(callbacks)
+            : await loginXai(callbacks);
       storageKey = dual.oauthKey;
     } else if (getAuthProvider(provider)?.methods.includes("apikey")) {
       // Key label comes from AUTH_PROVIDERS so the CLI and the desktop app can
@@ -441,8 +459,11 @@ export async function runLogout(): Promise<void> {
 
   const authStorage = new AuthStorage();
   await authStorage.load();
-  if (provider === "gemini") await authStorage.clearCredentials(GEMINI_API_KEY);
-  else await authStorage.clearAll();
+  if (provider === "gemini") {
+    // Both Gemini sign-ins; the retired legacy `gemini` entry is left alone.
+    await authStorage.clearCredentials(GEMINI_ANTIGRAVITY_KEY);
+    await authStorage.clearCredentials(GEMINI_API_KEY);
+  } else await authStorage.clearAll();
   log("INFO", "auth", "Logout succeeded");
   closeLogger();
   console.log(chalk.green("Logged out successfully."));

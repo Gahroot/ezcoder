@@ -23,6 +23,7 @@ import {
   type ToolCall,
   type ToolResult,
   preconnectProvider,
+  ANTIGRAVITY_BASE_URL,
 } from "@prestyj/ai";
 import { EventBus } from "./event-bus.js";
 import { flagUntrustedToolResult } from "./injection-detect.js";
@@ -2680,6 +2681,7 @@ export class AgentSession {
       }
       const creds = await this.authStorage.resolveCredentials(provider, {
         storageKeys: this.currentAuthStorageKeys(),
+        model: this.model,
       });
       const baseUrl = configuredBaseUrl ?? creds.baseUrl;
       const result = stream({
@@ -2741,6 +2743,7 @@ export class AgentSession {
     }
     const creds = await this.authStorage.resolveCredentials(this.provider, {
       storageKeys: this.currentAuthStorageKeys(),
+      model: this.model,
     });
     const result = stream({
       provider: this.provider,
@@ -3151,6 +3154,7 @@ export class AgentSession {
     // revoked the token server-side before the stored expiry (e.g. after a restart).
     let creds = await this.authStorage.resolveCredentials(this.provider, {
       storageKeys: this.currentAuthStorageKeys(),
+      model: this.model,
     });
     // Cache for sync callers (see field doc) — kept in step with `creds`
     // through the 401 force-refresh retry below.
@@ -3204,6 +3208,7 @@ export class AgentSession {
         resolveCredentials: async () => {
           const live = await this.authStorage.resolveCredentials(this.provider, {
             storageKeys: this.currentAuthStorageKeys(),
+            model: this.model,
           });
           this.lastAccountId = live.accountId;
           lastResolvedAccessToken = live.accessToken;
@@ -3454,7 +3459,8 @@ export class AgentSession {
 
     const clearInvalidStaticApiKey = async (error: unknown): Promise<boolean> => {
       if (!(error instanceof ProviderError) || error.statusCode !== 401) return false;
-      if (!(await this.authStorage.isStaticApiKey(this.provider))) return false;
+      if (!(await this.authStorage.isStaticApiKey(this.provider, this.currentAuthStorageKeys())))
+        return false;
 
       // Clear whichever key actually resolved (the request may have used a
       // fallback key, not the model's first preference).
@@ -3498,9 +3504,14 @@ export class AgentSession {
       const dualAuth = dualAuthProvider(this.provider);
       const onSubscriptionEndpoint =
         (this.provider === "moonshot" && isKimiCodingEndpoint(creds.baseUrl)) ||
-        (this.provider === "xai" && isGrokCliEndpoint(creds.baseUrl));
+        (this.provider === "xai" && isGrokCliEndpoint(creds.baseUrl)) ||
+        (this.provider === "gemini" && creds.baseUrl === ANTIGRAVITY_BASE_URL);
+      // Gemini's Antigravity route answers 403 when Google won't serve this
+      // sign-in (blocked client, no plan) — the same "can't serve" as xAI's tier.
       const tierRefusal =
-        this.provider === "xai" && err instanceof ProviderError && err.statusCode === 403;
+        (this.provider === "xai" || this.provider === "gemini") &&
+        err instanceof ProviderError &&
+        err.statusCode === 403;
       const oauthIsOut =
         isUsageLimitError(err) ||
         (err instanceof ProviderError && err.statusCode === 402) ||
@@ -3510,7 +3521,7 @@ export class AgentSession {
         !this.baseUrl &&
         onSubscriptionEndpoint &&
         oauthIsOut &&
-        (await this.authStorage.hasCredentials(dualAuth.provider))
+        (await this.authStorage.hasCredentials(dualAuth.apiKeyKey))
       ) {
         const resetsAt = err instanceof ProviderError ? err.resetsAt : undefined;
         await this.authStorage.markUsageExhausted(dualAuth.oauthKey, resetsAt);
@@ -3522,6 +3533,7 @@ export class AgentSession {
         );
         creds = await this.authStorage.resolveCredentials(this.provider, {
           storageKeys: this.currentAuthStorageKeys(),
+          model: this.model,
         });
         this.lastAccountId = creds.accountId;
         // The runAgentLoop closure re-reads `creds`, so the retry picks up the
@@ -3545,6 +3557,7 @@ export class AgentSession {
         // The key was valid all along, just sent to another region's cluster.
         creds = await this.authStorage.resolveCredentials(this.provider, {
           storageKeys: this.currentAuthStorageKeys(),
+          model: this.model,
         });
         this.lastAccountId = creds.accountId;
         try {
@@ -3565,6 +3578,7 @@ export class AgentSession {
         creds = await this.authStorage.resolveCredentials(this.provider, {
           forceRefresh: true,
           storageKeys: this.currentAuthStorageKeys(),
+          model: this.model,
           // Name the token the provider actually rejected (which the per-turn
           // resolver may have rotated since the run started). If disk already
           // holds a newer one, adopt it instead of minting another — a fresh
@@ -4042,6 +4056,7 @@ export class AgentSession {
     try {
       const live = await this.authStorage.resolveCredentials(this.provider, {
         storageKeys: this.currentAuthStorageKeys(),
+        model: this.model,
       });
       return { ...captured, accessToken: live.accessToken };
     } catch {
@@ -4075,6 +4090,7 @@ export class AgentSession {
           ? { accessToken: "" }
           : await this.authStorage.resolveCredentials(this.provider, {
               storageKeys: this.currentAuthStorageKeys(),
+              model: this.model,
             });
     const contextWindow = getContextWindow(this.model, {
       provider: this.provider,
@@ -5558,6 +5574,7 @@ export class AgentSession {
         ? { accessToken: "" }
         : await this.authStorage.resolveCredentials(provider, {
             storageKeys: this.currentAuthStorageKeys(),
+            model: this.model,
           });
     const maxTokens = outputCapForRequest({
       provider,
@@ -5611,6 +5628,7 @@ export class AgentSession {
       ? { accessToken: "" }
       : await this.authStorage.resolveCredentials(provider, {
           storageKeys: this.currentAuthStorageKeys(),
+          model: this.model,
         });
     const maxTokens = outputCapForRequest({
       provider,
@@ -5688,7 +5706,10 @@ export class AgentSession {
     if (!enabled) return;
     const provider = this.provider;
     void this.authStorage
-      .resolveCredentials(provider, { storageKeys: this.currentAuthStorageKeys() })
+      .resolveCredentials(provider, {
+        storageKeys: this.currentAuthStorageKeys(),
+        model: this.model,
+      })
       .then((creds) => {
         if (provider !== this.provider) return;
         preconnectProvider({
@@ -5893,6 +5914,7 @@ export class AgentSession {
     try {
       const creds = await this.authStorage.resolveCredentials(this.provider, {
         storageKeys: this.currentAuthStorageKeys(),
+        model: this.model,
       });
       if (controller.signal.aborted || this.runLoopDepth > 0) {
         return { ok: false, reason: "aborted" };
@@ -6170,7 +6192,10 @@ export class AgentSession {
     // the user can switch to a model they're signed in to once it's loaded;
     // the first prompt still fails cleanly through the run's auth handling.
     const creds = await this.authStorage
-      .resolveCredentials(this.provider, { storageKeys: this.currentAuthStorageKeys() })
+      .resolveCredentials(this.provider, {
+        storageKeys: this.currentAuthStorageKeys(),
+        model: this.model,
+      })
       .catch((err: unknown) => {
         if (!(err instanceof NotLoggedInError)) throw err;
         log("WARN", "session", "Resuming without credentials for the session model", {

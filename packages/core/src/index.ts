@@ -24,3 +24,4 @@ export * from "./oauth/openai.js";
 export * from "./oauth/gemini.js";
 export * from "./oauth/kimi.js";
 export * from "./oauth/xai.js";
+export * from "./oauth/antigravity.js";

@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { configureAppDataDir } from "./paths.js";
 import type { Provider } from "@prestyj/ai";
 import { getListedModels, getModelsForProvider } from "./model-registry.js";
 import {
   AUTH_PROVIDERS,
   describeAuthMethods,
   getAuthProvider,
+  authPriorityNote,
   requiredKeyLabel,
 } from "./auth-providers.js";
 
@@ -61,10 +66,42 @@ describe("AUTH_PROVIDERS descriptions match the model registry", () => {
   });
 });
 
-it("lists Gemini as API-key only and explains API billing", () => {
-  expect(getAuthProvider("gemini")?.methods).toEqual(["apikey"]);
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+function withAntigravityClient(): void {
+  vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "test-client-id");
+  vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "test-client-secret");
+}
+
+it("offers only the AI Studio key where no Antigravity client is set up", () => {
+  vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "");
+  vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ez-auth-providers-"));
+  configureAppDataDir(dir);
+  try {
+    expect(getAuthProvider("gemini")?.methods).toEqual(["apikey"]);
+    expect(describeAuthMethods("gemini").map((d) => d.method)).toEqual(["apikey"]);
+    expect(authPriorityNote("gemini")).toBeUndefined();
+  } finally {
+    configureAppDataDir(undefined);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("offers the Google sign-in with its risk warning, then the AI Studio key", () => {
+  withAntigravityClient();
+  expect(getAuthProvider("gemini")?.methods).toEqual(["oauth", "apikey"]);
   expect(getListedModels().some((m) => m.provider === "gemini")).toBe(true);
   expect(describeAuthMethods("gemini")).toEqual([
+    expect.objectContaining({
+      method: "oauth",
+      label: "Sign in with Google (Antigravity)",
+      billing: "Your Google AI plan's quota",
+      requires:
+        "Uses Google Antigravity's sign-in. Google may restrict or suspend accounts that use it outside Antigravity. You accept that risk.",
+    }),
     expect.objectContaining({
       method: "apikey",
       label: "Google AI Studio API key",
@@ -89,6 +126,16 @@ describe("API key variants", () => {
 describe("requiredKeyLabel", () => {
   it("names the key a credits-only model needs", () => {
     expect(requiredKeyLabel("xiaomi", ["xiaomi-credits"])).toBe("Needs an API Credits key");
+  });
+  it("asks for an AI Studio key for Gemini models the sign-in can't serve", () => {
+    expect(requiredKeyLabel("gemini", ["gemini-api"])).toBe("Needs a Google AI Studio key");
+    expect(requiredKeyLabel("gemini", ["gemini-antigravity", "gemini-api"])).toBeUndefined();
+  });
+  it("explains Gemini's sign-in-first order", () => {
+    withAntigravityClient();
+    expect(authPriorityNote("gemini")).toBe(
+      "Uses Google sign-in first; the Google AI Studio API key takes over when it runs out, then switches back.",
+    );
   });
   it("is undefined when any of the provider's keys runs the model", () => {
     expect(requiredKeyLabel("xiaomi", ["xiaomi", "xiaomi-credits"])).toBeUndefined();

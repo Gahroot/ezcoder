@@ -98,6 +98,7 @@ export function ProviderLoginModal({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [riskAccepted, setRiskAccepted] = useState(false);
   // This window started the sign-in (auth_done reaches every window).
   const startedSignIn = useRef(false);
   // OpenAI asks apps to confirm plan use once, after the first ChatGPT sign-in.
@@ -233,7 +234,7 @@ export function ProviderLoginModal({
   // `account: "new"` registers another ChatGPT account or workspace, and may
   // replace a sign-in that is still waiting on the browser.
   async function startOAuth(account?: "new"): Promise<void> {
-    if (busy && account !== "new") return;
+    if ((busy && account !== "new") || (signInRisk && !riskAccepted)) return;
     setBusy(true);
     setError(null);
     setNeedCode(false);
@@ -291,6 +292,7 @@ export function ProviderLoginModal({
   const variant = variants.find((v) => v.key === variantKey);
   const keyGuidance = guidance.find((g) => g.method === "apikey");
   const oauthGuidance = guidance.find((g) => g.method === "oauth");
+  const signInRisk = provider.value === "gemini" ? oauthGuidance?.requires : undefined;
   const variantHint = variants.length > 1 ? variant?.billing : undefined;
   const keyHint =
     variants.length <= 1 && single
@@ -454,6 +456,18 @@ export function ProviderLoginModal({
                 .join(" ")}
             </SetNote>
           )}
+          {/* Gemini's sign-in borrows Antigravity's client; the user must accept the account risk first. */}
+          {signInRisk && !needCode && (
+            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={riskAccepted}
+                disabled={busy}
+                onChange={(e) => setRiskAccepted(e.target.checked)}
+              />
+              <span>{signInRisk}</span>
+            </label>
+          )}
           {/* Each ChatGPT registration is bound to one account and workspace;
               picking another in OpenAI's page ends on its "only available to
               members of its workspace" error, with no way back to the app. */}
@@ -540,7 +554,11 @@ export function ProviderLoginModal({
           </Pill>
         )}
         {method === "oauth" && !needCode && (
-          <Pill primary disabled={busy} onClick={() => void startOAuth()}>
+          <Pill
+            primary
+            disabled={busy || (!!signInRisk && !riskAccepted)}
+            onClick={() => void startOAuth()}
+          >
             {/* OpenAI's sign-in button must read "Continue with ChatGPT". */}
             {busy ? "Waiting…" : provider.value === "openai" ? "Continue with ChatGPT" : "Continue"}
           </Pill>

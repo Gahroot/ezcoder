@@ -9,7 +9,8 @@ import type {
   ToolChoice,
   ToolResultContent,
 } from "../types.js";
-import { ProviderError } from "../errors.js";
+import { ProviderError, isUsageLimitError } from "../errors.js";
+import { ANTIGRAVITY_BASE_URL, antigravityUserAgent, antigravityWireModel } from "./antigravity.js";
 import { StreamResult } from "../utils/event-stream.js";
 import { downgradeUnsupportedImages, downgradeUnsupportedVideos } from "./transform.js";
 import { resolveToolSchema } from "../utils/zod-to-json-schema.js";
@@ -132,9 +133,19 @@ interface GeminiRequestPlan {
   url: URL;
   headers: Record<string, string>;
   /** Code Assist wraps the request in an envelope; the public API takes it bare. */
-  body: GeminiCodeAssistRequest | GeminiGenerateContentRequest;
+  body: GeminiCodeAssistRequest | GeminiAntigravityRequest | GeminiGenerateContentRequest;
   /** Which backend this plan targets — error wording differs between them. */
-  route: "code-assist" | "api-key";
+  route: "code-assist" | "api-key" | "antigravity";
+}
+
+/** Antigravity's envelope (the IDE's own shape), around the same generateContent body. */
+interface GeminiAntigravityRequest {
+  model: string;
+  userAgent: "antigravity";
+  requestType: "agent";
+  project: string;
+  requestId: string;
+  request: GeminiGenerateContentRequest;
 }
 
 /**
@@ -608,7 +619,50 @@ function buildApiKeyRequestPlan(options: StreamOptions, method: string): GeminiR
   };
 }
 
+const ANTIGRAVITY_SETUP_MESSAGE =
+  "Couldn't finish Google account setup. Sign in again under Gemini.";
+const ANTIGRAVITY_FORBIDDEN_MESSAGE =
+  "Google refused the Antigravity sign-in for this request (HTTP 403).";
+const ANTIGRAVITY_FORBIDDEN_HINT = "Sign in again under Gemini, or add a Google AI Studio API key.";
+
+function buildAntigravityRequestPlan(options: StreamOptions, method: string): GeminiRequestPlan {
+  // Never guess: a registry id without a confirmed wire id is not sent.
+  const wireModel = antigravityWireModel(options.model);
+  if (!wireModel) {
+    throw new ProviderError("gemini", `${options.model} has no Antigravity model id`);
+  }
+  if (!options.projectId) {
+    throw new ProviderError("gemini", ANTIGRAVITY_SETUP_MESSAGE, { source: "auth" });
+  }
+  // `session_id` is gemini-cli's Code Assist field; the IDE's envelope doesn't send it.
+  const { session_id: _sessionId, ...request } = mergeProviderOptions(
+    buildGenerateRequest(options),
+    options.providerOptions,
+  );
+  return {
+    url: new URL(`${ANTIGRAVITY_BASE_URL}/${CODE_ASSIST_API_VERSION}:${method}`),
+    headers: {
+      Authorization: `Bearer ${options.apiKey}`,
+      "Content-Type": "application/json",
+      "User-Agent": antigravityUserAgent(),
+      ...(method === "streamGenerateContent" ? { Accept: "text/event-stream" } : {}),
+    },
+    body: {
+      model: wireModel,
+      userAgent: "antigravity",
+      requestType: "agent",
+      project: options.projectId,
+      requestId: `agent-${crypto.randomUUID()}`,
+      request,
+    },
+    route: "antigravity",
+  };
+}
+
 function buildRequestPlan(options: StreamOptions, method: string): GeminiRequestPlan {
+  if (options.baseUrl?.replace(/\/+$/, "") === ANTIGRAVITY_BASE_URL) {
+    return buildAntigravityRequestPlan(options, method);
+  }
   if (options.baseUrl) {
     if (options.baseUrl.replace(/\/+$/, "") !== PUBLIC_GEMINI_BASE_URL) {
       throw new ProviderError("gemini", "Gemini API keys require Google's public API endpoint.");
@@ -730,13 +784,14 @@ async function fetchCodeAssist(plan: GeminiRequestPlan, options: StreamOptions):
     const response = await providerFetch(plan.url, {
       method: "POST",
       headers: plan.headers,
-      ...(plan.route === "api-key" ? { redirect: "error" as const } : {}),
+      ...(plan.route !== "code-assist" ? { redirect: "error" as const } : {}),
       body: JSON.stringify(plan.body),
       signal: options.signal,
     });
 
     if (!response.ok) {
       const text = await response.text().catch(() => "");
+      if (plan.route === "antigravity") throw antigravityError(response.status, text, options);
       const quota = parseGeminiQuota(response.status, text);
       // Licence and account-gating are Code Assist conditions; on the public
       // API a 403/404 means a bad key or an unknown model, said by Google itself.
@@ -744,7 +799,7 @@ async function fetchCodeAssist(plan: GeminiRequestPlan, options: StreamOptions):
       const accountGated =
         codeAssist && response.status === 404 && ACCOUNT_GATED_MODELS.has(options.model);
       const licenseRequired = codeAssist && isCodeAssistLicenseRequired(response.status, text);
-      const invalidKey = !codeAssist && isInvalidGeminiApiKey(response.status, text);
+      const invalidKey = plan.route === "api-key" && isInvalidGeminiApiKey(response.status, text);
       let message = invalidKey
         ? INVALID_API_KEY_MESSAGE
         : licenseRequired
@@ -779,6 +834,54 @@ async function fetchCodeAssist(plan: GeminiRequestPlan, options: StreamOptions):
   }
 }
 
+/** Antigravity's errors in the sign-in's terms, so the session can fall back to the key. */
+function antigravityError(status: number, body: string, options: StreamOptions): ProviderError {
+  if (status === 403) {
+    return new ProviderError("gemini", ANTIGRAVITY_FORBIDDEN_MESSAGE, {
+      statusCode: 403,
+      hint: ANTIGRAVITY_FORBIDDEN_HINT,
+      source: "auth",
+    });
+  }
+  const quota = parseGeminiQuota(status, body);
+  if (quota?.exhausted) {
+    const resetsAt = parseQuotaResetSeconds(body);
+    const when = resetsAt !== undefined ? new Date(resetsAt * 1000).toLocaleString() : "later";
+    // "usage limit reached" is the phrase isUsageLimitError matches.
+    return new ProviderError(
+      "gemini",
+      `Gemini usage limit reached. Your Google plan's Gemini quota is used up. It resets ${when}; or add a Google AI Studio API key.`,
+      { statusCode: 429, ...(resetsAt !== undefined ? { resetsAt } : {}) },
+    );
+  }
+  return new ProviderError("gemini", formatErrorMessage(status, body, options.model), {
+    statusCode: status,
+    ...(quota?.retryDelaySeconds !== undefined
+      ? { resetsAt: Math.floor(Date.now() / 1000) + Math.ceil(quota.retryDelaySeconds) }
+      : {}),
+    ...(status === 401 ? { source: "auth" as const } : {}),
+  });
+}
+
+/**
+ * When a spent quota comes back, if Google says: an ErrorInfo
+ * `quotaResetTimeStamp`, or "reset after 3h2m1s" in the message. Unix seconds.
+ */
+function parseQuotaResetSeconds(body: string): number | undefined {
+  const stamp = body.match(/"quotaResetTimeStamp"\s*:\s*"([^"]+)"/)?.[1];
+  if (stamp) {
+    const ms = Date.parse(stamp);
+    if (Number.isFinite(ms)) return Math.floor(ms / 1000);
+  }
+  const after = body.match(/reset after\s+((?:\d+(?:\.\d+)?[hms])+)/i)?.[1];
+  if (!after) return undefined;
+  let seconds = 0;
+  for (const [, n, unit] of after.matchAll(/(\d+(?:\.\d+)?)([hms])/g)) {
+    seconds += Number(n) * (unit === "h" ? 3600 : unit === "m" ? 60 : 1);
+  }
+  return Math.floor(Date.now() / 1000) + Math.ceil(seconds);
+}
+
 async function fetchCodeAssistWithRetry(
   plan: GeminiRequestPlan,
   options: StreamOptions,
@@ -794,6 +897,7 @@ async function fetchCodeAssistWithRetry(
       if (
         options.signal?.aborted ||
         isAbortError(error) ||
+        isUsageLimitError(error) ||
         attempt === CODE_ASSIST_NON_STREAMING_RETRIES ||
         (statusCode != null && !shouldRetryCodeAssistStatus(statusCode))
       ) {

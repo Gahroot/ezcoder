@@ -1147,20 +1147,20 @@ describe("Gemini AI Studio", () => {
         .filter((m) => m.provider === "gemini")
         .map((m) => m.id);
     };
+    // Without a local Antigravity client the Google sign-in isn't offered at all.
+    expect(await providerStatus(session, "gemini")).toMatchObject({ methods: ["apikey"] });
+    const clientPath = path.join(tmpHome, ".ezcoder", "antigravity.json");
+    await fs.writeFile(
+      clientPath,
+      JSON.stringify({ clientId: "test-client-id", clientSecret: "test-client-secret" }),
+    );
+    // The legacy `gemini` entry never counts as the Antigravity sign-in.
     expect(await providerStatus(session, "gemini")).toMatchObject({
-      methods: ["apikey"],
+      methods: ["oauth", "apikey"],
       connected: false,
       connectedMethods: [],
     });
     expect(await geminiModels()).toEqual([]);
-    expect(
-      (
-        await request("POST", "/auth/oauth/start", {
-          session,
-          body: { provider: "gemini", attemptId: "retired-oauth" },
-        })
-      ).status,
-    ).toBe(400);
 
     const otherWindow = await createSession();
     const stream = await openEventStream(otherWindow);
@@ -1171,13 +1171,16 @@ describe("Gemini AI Studio", () => {
     expect(connected.status).toBe(200);
     await waitFor(() => stream.types.includes("models_change"));
     expect(await providerStatus(otherWindow, "gemini")).toMatchObject({
-      methods: ["apikey"],
+      methods: ["oauth", "apikey"],
       connected: true,
       connectedMethods: ["apikey"],
       activeMethod: "apikey",
-      methodGuidance: [
-        expect.objectContaining({ billing: expect.stringMatching(/credits.*cost extra/) }),
-      ],
+      methodGuidance: expect.arrayContaining([
+        expect.objectContaining({
+          method: "apikey",
+          billing: expect.stringMatching(/credits.*cost extra/),
+        }),
+      ]),
     });
     expect(await geminiModels()).toContain(neon);
     expect((await request("GET", "/state", { session })).json).toMatchObject({
@@ -1201,7 +1204,8 @@ describe("Gemini AI Studio", () => {
           body: { provider: "gemini", method: "oauth" },
         })
       ).status,
-    ).toBe(400);
+    ).toBe(200);
+    // Signing out of the Google sign-in keeps the key and the legacy entry.
     expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toEqual(stored);
     stream.types.length = 0;
     expect(
@@ -1214,6 +1218,7 @@ describe("Gemini AI Studio", () => {
     });
     expect(await geminiModels()).toEqual([]);
     expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toEqual(existing);
+    await fs.rm(clientPath);
   }, 90_000);
 
   it("runs Gemini in Code, Goals, Chat and Motion through the normal picker and tool loop", async () => {

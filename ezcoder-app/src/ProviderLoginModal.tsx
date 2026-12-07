@@ -80,6 +80,7 @@ export function ProviderLoginModal({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [riskAccepted, setRiskAccepted] = useState(false);
   const oauth = useRef<{ id: string; started: Promise<void>; dismissing: boolean } | null>(null);
   const [baseUrl, setBaseUrl] = useState(provider.currentBaseUrl ?? "");
   // Only OpenRouter syncs a catalog today; `null` = not checked yet.
@@ -208,7 +209,7 @@ export function ProviderLoginModal({
   }
 
   async function startOAuth(): Promise<void> {
-    if (busy || oauth.current) return;
+    if (busy || oauth.current || (signInRisk && !riskAccepted)) return;
     setBusy(true);
     setError(null);
     setCode("");
@@ -288,6 +289,8 @@ export function ProviderLoginModal({
   const connectedMethods = provider.connectedMethods ?? [];
   const guidance = provider.methodGuidance ?? [];
   const keyGuidance = single ? guidance.find((g) => g.method === "apikey") : undefined;
+  const signInRisk =
+    provider.value === "gemini" ? guidance.find((g) => g.method === "oauth")?.requires : undefined;
 
   return (
     <Modal title={`Connect ${provider.label}`} onClose={() => void dismiss()}>
@@ -460,6 +463,18 @@ export function ProviderLoginModal({
               You'll be sent to {provider.label} in your browser to authorize access.
             </div>
           )}
+          {/* Gemini's sign-in borrows Antigravity's client; the user must accept the account risk first. */}
+          {signInRisk && !needCode && (
+            <label className="modal-radio" style={{ color: theme.text }}>
+              <input
+                type="checkbox"
+                checked={riskAccepted}
+                disabled={busy}
+                onChange={(e) => setRiskAccepted(e.target.checked)}
+              />
+              <span>{signInRisk}</span>
+            </label>
+          )}
           {needCode && (
             <>
               <div className="modal-label" style={{ color: theme.textMuted }}>
@@ -556,7 +571,11 @@ export function ProviderLoginModal({
           </button>
         )}
         {method === "oauth" && !needCode && (
-          <button className="modal-btn primary" disabled={busy} onClick={() => void startOAuth()}>
+          <button
+            className="modal-btn primary"
+            disabled={busy || (!!signInRisk && !riskAccepted)}
+            onClick={() => void startOAuth()}
+          >
             {busy ? "Waiting…" : "Continue"}
           </button>
         )}

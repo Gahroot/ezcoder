@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { isCodeAssistLicenseRequired, streamGemini } from "./gemini.js";
-import { formatError } from "../errors.js";
+import { formatError, isUsageLimitError } from "../errors.js";
 
 const originalFetch = globalThis.fetch;
 const originalCodeAssistEndpoint = process.env.CODE_ASSIST_ENDPOINT;
@@ -797,5 +797,135 @@ describe("streamGemini", () => {
     });
 
     await expect(result.response).resolves.toMatchObject({ usage: expectedUsage });
+  });
+  describe("Antigravity sign-in route", () => {
+    const AG_URL = "https://daily-cloudcode-pa.googleapis.com";
+    const okSse = () =>
+      new Response(
+        `data: ${JSON.stringify({
+          response: {
+            candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }],
+          },
+        })}\n\n`,
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    const agOptions = (model = "gemini-3.8-flash") => ({
+      provider: "gemini" as const,
+      model,
+      baseUrl: AG_URL,
+      projectId: "proj-1",
+      apiKey: "ag-token",
+      messages: [{ role: "user" as const, content: "hi" }],
+      promptCacheKey: "ezcoder:s",
+    });
+    const rejection = async (
+      status: number,
+      body: string,
+    ): Promise<Error & Record<string, unknown>> => {
+      globalThis.fetch = vi.fn().mockResolvedValue(new Response(body, { status }));
+      return (await streamGemini(agOptions()).response.catch((e: unknown) => e)) as Error &
+        Record<string, unknown>;
+    };
+
+    it.each([
+      ["gemini-3.8-flash", "gemini-3.8-flash-tiered"],
+      ["gemini-3.6-flash", "gemini-3.6-flash-tiered"],
+      ["gemini-3.1-pro-preview", "gemini-pro-agent"],
+    ])("sends %s as %s in Antigravity's envelope", async (model, wire) => {
+      const fetchMock = vi.fn().mockResolvedValue(okSse());
+      globalThis.fetch = fetchMock;
+      const result = streamGemini(agOptions(model));
+      await result.response;
+      const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+      expect(url.toString()).toBe(`${AG_URL}/v1internal:streamGenerateContent?alt=sse`);
+      expect(init.headers).toMatchObject({
+        Authorization: "Bearer ag-token",
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        "User-Agent": expect.stringMatching(/^antigravity\/\S+ \w+\/\w+$/),
+      });
+      const body = JSON.parse(init.body as string);
+      expect(body).toMatchObject({
+        model: wire,
+        userAgent: "antigravity",
+        requestType: "agent",
+        project: "proj-1",
+        requestId: expect.stringMatching(/^agent-/),
+        request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] },
+      });
+      expect(body.request.session_id).toBeUndefined();
+    });
+
+    it("refuses an unmapped model without calling fetch", async () => {
+      const fetchMock = vi.fn();
+      globalThis.fetch = fetchMock;
+      await expect(streamGemini(agOptions("gemini-4-hydrogen")).response).rejects.toThrow(
+        "gemini-4-hydrogen has no Antigravity model id",
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("surfaces a spent quota as a usage-limit error with its reset time", async () => {
+      const err = await rejection(
+        429,
+        JSON.stringify({
+          error: {
+            code: 429,
+            status: "RESOURCE_EXHAUSTED",
+            message: "You have exhausted your capacity on this model.",
+            details: [{ metadata: { quotaResetTimeStamp: "2030-01-01T00:00:00Z" } }],
+          },
+        }),
+      );
+      expect(isUsageLimitError(err)).toBe(true);
+      expect(err.message).toMatch(/Google plan's Gemini quota is used up/);
+      expect(err.message).toMatch(/add a Google AI Studio API key/);
+      expect(err.resetsAt).toBe(Date.parse("2030-01-01T00:00:00Z") / 1000);
+      expect(err.statusCode).toBe(429);
+    });
+
+    it("keeps a 429 with retryDelay transient", async () => {
+      const err = await rejection(
+        429,
+        JSON.stringify({
+          error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Slow down." },
+          details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "5s" }],
+        }),
+      );
+      expect(isUsageLimitError(err)).toBe(false);
+      expect(err.resetsAt).toEqual(expect.any(Number));
+    });
+
+    it("explains a 403 as a refused sign-in", async () => {
+      const err = await rejection(
+        403,
+        JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED", message: "nope" } }),
+      );
+      expect(err.message).toBe(
+        "Google refused the Antigravity sign-in for this request (HTTP 403).",
+      );
+      expect(err.hint).toBe("Sign in again under Gemini, or add a Google AI Studio API key.");
+      expect(err.source).toBe("auth");
+      expect(err.statusCode).toBe(403);
+    });
+
+    it("surfaces a 401 as status 401 so the session refreshes", async () => {
+      const err = await rejection(
+        401,
+        JSON.stringify({ error: { code: 401, message: "expired" } }),
+      );
+      expect(err.statusCode).toBe(401);
+    });
+
+    it("never sends a request without a project", async () => {
+      const fetchMock = vi.fn();
+      globalThis.fetch = fetchMock;
+      const err = (await streamGemini({ ...agOptions(), projectId: undefined }).response.catch(
+        (e: unknown) => e,
+      )) as Error & { source?: string };
+      expect(err.message).toBe("Couldn't finish Google account setup. Sign in again under Gemini.");
+      expect(err.source).toBe("auth");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 });

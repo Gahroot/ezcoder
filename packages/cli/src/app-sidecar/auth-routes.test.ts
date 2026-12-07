@@ -1,13 +1,23 @@
+import fs from "node:fs";
 import type http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { loginAnthropic } from "@prestyj/core";
+import {
+  GEMINI_ANTIGRAVITY_KEY,
+  GEMINI_API_KEY,
+  configureAppDataDir,
+  loginAnthropic,
+  loginAntigravity,
+} from "@prestyj/core";
 import { cancelAnthropicOAuth, handleAuthRoutes } from "./auth-routes.js";
 import type { SessionRouteContext } from "./route-context.js";
 
 vi.mock("@prestyj/core", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   loginAnthropic: vi.fn(),
+  loginAntigravity: vi.fn(),
 }));
 
 const login = vi.mocked(loginAnthropic);
@@ -139,5 +149,83 @@ describe("desktop Anthropic OAuth cancellation", () => {
     await vi.waitFor(() => expect(retry.setCredentials).toHaveBeenCalledOnce());
     expect(first.setCredentials).not.toHaveBeenCalled();
     expect(first.broadcastAll).not.toHaveBeenCalled();
+  });
+});
+
+describe("desktop Gemini Antigravity sign-in", () => {
+  beforeEach(() => {
+    vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "test-client-id");
+    vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "test-client-secret");
+    return () => vi.unstubAllEnvs();
+  });
+
+  function geminiWindow() {
+    const broadcast = vi.fn();
+    const broadcastAll = vi.fn();
+    const setCredentials = vi.fn(async () => {});
+    const clearCredentials = vi.fn(async (_key: string) => {});
+    const ctx = {
+      oauthAttempt: null,
+      oauthInFlightProviders: new Set<string>(),
+      broadcast,
+      broadcastAll,
+      auth: { setCredentials, clearCredentials },
+    } as unknown as SessionRouteContext;
+    const post = (url: string, body: unknown): Promise<number> =>
+      new Promise((resolve) => {
+        const req = Readable.from([
+          Buffer.from(JSON.stringify(body)),
+        ]) as unknown as http.IncomingMessage;
+        let status: number;
+        const res = {
+          writeHead(code: number) {
+            status = code;
+          },
+          end() {
+            resolve(status);
+          },
+        } as unknown as http.ServerResponse;
+        expect(handleAuthRoutes(ctx, req, res, url, "POST")).toBe(true);
+      });
+    return { broadcastAll, setCredentials, clearCredentials, post };
+  }
+
+  it("refuses the sign-in where no Antigravity client is set up", async () => {
+    vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "");
+    vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ez-auth-routes-"));
+    configureAppDataDir(dir);
+    try {
+      const w = geminiWindow();
+      expect(await w.post("/auth/oauth/start", { provider: "gemini", attemptId: "a0" })).toBe(400);
+      expect(loginAntigravity).not.toHaveBeenCalled();
+    } finally {
+      configureAppDataDir(undefined);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stores the Antigravity sign-in under its own key", async () => {
+    const agCreds = { ...creds, projectId: "proj-1", antigravityModels: ["gemini-pro-agent"] };
+    vi.mocked(loginAntigravity).mockResolvedValueOnce(agCreds);
+    const w = geminiWindow();
+    expect(await w.post("/auth/oauth/start", { provider: "gemini", attemptId: "a1" })).toBe(202);
+    await vi.waitFor(() =>
+      expect(w.broadcastAll).toHaveBeenCalledWith("auth_done", {
+        provider: "gemini",
+        attemptId: "a1",
+      }),
+    );
+    expect(w.setCredentials).toHaveBeenCalledExactlyOnceWith(GEMINI_ANTIGRAVITY_KEY, agCreds);
+  });
+
+  it.each([
+    ["oauth", [GEMINI_ANTIGRAVITY_KEY]],
+    ["apikey", [GEMINI_API_KEY]],
+    [undefined, [GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY]],
+  ])("logout method %s clears only its Gemini credential", async (method, cleared) => {
+    const w = geminiWindow();
+    expect(await w.post("/auth/logout", { provider: "gemini", method })).toBe(200);
+    expect(w.clearCredentials.mock.calls.map(([key]) => key)).toEqual(cleared);
   });
 });

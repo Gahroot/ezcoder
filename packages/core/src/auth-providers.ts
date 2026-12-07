@@ -4,12 +4,14 @@
 // (plus live connection status) from the sidecar's /auth/status endpoint.
 
 import {
+  GEMINI_ANTIGRAVITY_KEY,
   GEMINI_API_KEY,
   GEMINI_API_KEY_BASE_URL,
   XIAOMI_CREDITS_KEY,
   dualAuthProvider,
 } from "./auth-storage.js";
 import { isHiddenProvider } from "./hidden-providers.js";
+import { ANTIGRAVITY_RISK_WARNING, isAntigravityConfigured } from "./oauth/antigravity.js";
 
 export type AuthMethod = "oauth" | "apikey";
 
@@ -111,7 +113,10 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
     label: "Gemini",
     description:
       "Gemini 4 Hydrogen, 4 Neon, 4 Carbon, 3.8 Flash, 3.6 Flash, 3.5 Flash Lite, 3.1 Flash Lite, 3.1 Pro (Preview)",
-    methods: ["apikey"],
+    // The Google sign-in is offered only where this machine has Antigravity's client set up.
+    get methods(): AuthMethod[] {
+      return isAntigravityConfigured() ? ["oauth", "apikey"] : ["apikey"];
+    },
     apiKeyLabel: "Google AI Studio",
     apiKeyBaseUrl: GEMINI_API_KEY_BASE_URL,
     // Stored under its own key so it never overwrites the `gemini` OAuth login.
@@ -126,6 +131,13 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
       },
     ],
     methodDetails: {
+      oauth: {
+        method: "oauth",
+        label: "Sign in with Google (Antigravity)",
+        billing: "Your Google AI plan's quota",
+        when: "Gemini 3.8 Flash, 3.6 Flash and 3.1 Pro (Preview) only; other models need the API key.",
+        requires: ANTIGRAVITY_RISK_WARNING,
+      },
       apikey: {
         method: "apikey",
         label: "Google AI Studio API key",
@@ -285,6 +297,10 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
  * it (e.g. "Needs an API Credits key"). Undefined when any variant does.
  */
 export function requiredKeyLabel(provider: string, storageKeys: string[]): string | undefined {
+  // Gemini models without an Antigravity wire id can't use the Google sign-in.
+  if (provider === "gemini" && !storageKeys.includes(GEMINI_ANTIGRAVITY_KEY)) {
+    return "Needs a Google AI Studio key";
+  }
   const variants = ALL_AUTH_PROVIDERS.find((p) => p.value === provider)?.apiKeyVariants ?? [];
   const needed = variants.filter((v) => storageKeys.includes(v.key));
   if (needed.length === 0 || needed.length === variants.length) return undefined;
@@ -341,7 +357,7 @@ export function describeAuthMethods(provider: string): AuthMethodMeta[] {
  */
 export function authPriorityNote(provider: string): string | undefined {
   const dual = dualAuthProvider(provider);
-  if (dual) {
+  if (dual && getAuthProvider(provider)?.methods.includes("oauth")) {
     return `Uses ${dual.oauthLabel} first; the ${dual.apiKeyLabel} takes over when it runs out, then switches back.`;
   }
   const variants = getAuthProvider(provider)?.apiKeyVariants;

@@ -1,5 +1,6 @@
 import type http from "node:http";
 import {
+  GEMINI_ANTIGRAVITY_KEY,
   GEMINI_API_KEY,
   NotLoggedInError,
   XIAOMI_CREDITS_KEY,
@@ -8,6 +9,7 @@ import {
   loginOpenAI,
   loginKimi,
   loginXai,
+  loginAntigravity,
   AUTH_PROVIDERS,
   type AuthMethod,
   log,
@@ -210,12 +212,17 @@ export function handleAuthRoutes(
           let storageKey = provider;
           if (provider === "anthropic") creds = await loginAnthropic(cb);
           else if (provider === "openai") creds = await loginOpenAI(cb);
-          else if (provider === "moonshot" || provider === "xai") {
-            // Subscription OAuth (Kimi plan / SuperGrok-X Premium) stores under
+          else if (provider === "moonshot" || provider === "xai" || provider === "gemini") {
+            // Subscription OAuth (Kimi plan / SuperGrok-X Premium / Google AI plan) stores under
             // a distinct key so it can coexist with the provider's API key.
             const dual = dualAuthProvider(provider);
             if (!dual) throw new Error(`No subscription storage key for ${provider}`);
-            creds = provider === "moonshot" ? await loginKimi(cb) : await loginXai(cb);
+            creds =
+              provider === "moonshot"
+                ? await loginKimi(cb)
+                : provider === "gemini"
+                  ? await loginAntigravity(cb)
+                  : await loginXai(cb);
             storageKey = dual.oauthKey;
           } else {
             throw new Error(`OAuth not implemented for ${provider}`);
@@ -391,11 +398,9 @@ export function handleAuthRoutes(
         return;
       }
       if (provider === "gemini") {
-        if (logoutMethod === "oauth") {
-          json(res, 400, { error: "Gemini does not support OAuth" });
-          return;
-        }
-        await ctx.auth.clearCredentials(GEMINI_API_KEY);
+        // The retired legacy `gemini` entry is never touched.
+        if (logoutMethod !== "apikey") await ctx.auth.clearCredentials(GEMINI_ANTIGRAVITY_KEY);
+        if (logoutMethod !== "oauth") await ctx.auth.clearCredentials(GEMINI_API_KEY);
         ctx.broadcastAll("auth_change", { provider });
         ctx.broadcastAll("models_change", {});
         json(res, 200, { ok: true });

@@ -1,6 +1,11 @@
-import type { Provider, ThinkingLevel } from "@prestyj/ai";
+import { ANTIGRAVITY_WIRE_MODELS, type Provider, type ThinkingLevel } from "@prestyj/ai";
 import { isKimiCodingEndpoint } from "./oauth/kimi.js";
-import { GEMINI_API_KEY, MOONSHOT_OAUTH_KEY, XIAOMI_CREDITS_KEY } from "./auth-storage.js";
+import {
+  GEMINI_ANTIGRAVITY_KEY,
+  GEMINI_API_KEY,
+  MOONSHOT_OAUTH_KEY,
+  XIAOMI_CREDITS_KEY,
+} from "./auth-storage.js";
 import { isHiddenProvider } from "./hidden-providers.js";
 
 export { HIDDEN_PROVIDERS, isHiddenProvider } from "./hidden-providers.js";
@@ -75,7 +80,9 @@ export interface ModelInfo {
    *     every MiMo model, so a Credits-only user still reaches these).
    *   - `mimo-v2.6-pro-ultraspeed`: same order — Token Plan Pro/Max serve it
    *     (limited-time, since 2026-11-19), and API Credits serve it on any plan.
-   *   - every Gemini model: `[GEMINI_API_KEY]` — Google AI Studio only.
+   *   - Gemini models with an Antigravity wire id: `[GEMINI_ANTIGRAVITY_KEY,
+   *     GEMINI_API_KEY]` — Google sign-in first, AI Studio key as fallback.
+   *   - other Gemini models: `[GEMINI_API_KEY]` — Google AI Studio only.
    * Falls back to `[provider]` — the normal single-credential case — when
    * unset. Read via `getAuthStorageKeys()` / `getAuthStorageKey()`.
    */
@@ -143,6 +150,10 @@ const CODEX_FAST_BILLING: ModelBilling = {
 // Provider display order — mirrors `PROVIDERS` in ui/login.tsx so the
 // /model selector and login selector sort models identically.
 const GEMINI_AUTH_KEYS = [GEMINI_API_KEY];
+// Only models with a confirmed Antigravity wire id (ANTIGRAVITY_WIRE_MODELS) can use the sign-in.
+const GEMINI_SIGNIN_AUTH_KEYS = [GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY];
+
+export { ANTIGRAVITY_WIRE_MODELS };
 
 export const MODELS: ModelInfo[] = [
   // ── Anthropic ──────────────────────────────────────────
@@ -588,7 +599,7 @@ export const MODELS: ModelInfo[] = [
     maxVideoBytes: 20 * 1024 * 1024,
     costTier: "low",
     maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_AUTH_KEYS,
+    authStorageKeys: GEMINI_SIGNIN_AUTH_KEYS,
   },
   {
     // Replaced 3.5 Flash, which Google now routes here (changelog).
@@ -603,7 +614,7 @@ export const MODELS: ModelInfo[] = [
     maxVideoBytes: 20 * 1024 * 1024,
     costTier: "low",
     maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_AUTH_KEYS,
+    authStorageKeys: GEMINI_SIGNIN_AUTH_KEYS,
   },
   {
     id: "gemini-3.5-flash-lite",
@@ -631,7 +642,7 @@ export const MODELS: ModelInfo[] = [
     maxVideoBytes: 20 * 1024 * 1024,
     costTier: "high",
     maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_AUTH_KEYS,
+    authStorageKeys: GEMINI_SIGNIN_AUTH_KEYS,
   },
   // ── Moonshot (Kimi) ────────────────────────────────────
   // K3 is Kimi's 2.8T-parameter flagship for long-horizon coding, knowledge

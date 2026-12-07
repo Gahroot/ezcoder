@@ -409,3 +409,41 @@ describe("ProviderLoginModal — choosing a method", () => {
     expect(screen.getByRole("button", { name: "Disconnect both" })).toBeDefined();
   });
 });
+
+describe("ProviderLoginModal — Gemini Google sign-in", () => {
+  const RISK =
+    "Uses Google Antigravity's sign-in. Google may restrict or suspend accounts that use it outside Antigravity. You accept that risk.";
+  const GEMINI: AuthProvider = {
+    value: "gemini",
+    label: "Gemini",
+    description: "Gemini",
+    methods: ["oauth", "apikey"],
+    apiKeyLabel: "Google AI Studio",
+    connected: false,
+    connectedMethods: [],
+    methodGuidance: [
+      {
+        method: "oauth",
+        label: "Sign in with Google (Antigravity)",
+        billing: "Your Google AI plan's quota",
+        when: "",
+        requires: RISK,
+      },
+      { method: "apikey", label: "Google AI Studio API key", billing: "Credits.", when: "" },
+    ],
+  };
+
+  it("won't start the sign-in until the account risk is accepted", async () => {
+    vi.mocked(authOAuthStart).mockResolvedValue(undefined);
+    render(<ProviderLoginModal provider={GEMINI} onClose={vi.fn()} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[0]);
+    const go = screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    fireEvent.click(go);
+    expect(authOAuthStart).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: RISK }));
+    expect(go.disabled).toBe(false);
+    fireEvent.click(go);
+    await waitFor(() => expect(authOAuthStart).toHaveBeenCalledWith("gemini"));
+  });
+});

@@ -132,6 +132,16 @@ export {
 export type { ToolCallNameRule } from "./providers/transform.js";
 export { continuesTurn, opensTurn } from "./utils/turn-continuation.js";
 
+// Google Antigravity route for Gemini (sign-in backed by a Google AI plan)
+export {
+  ANTIGRAVITY_BASE_URL,
+  ANTIGRAVITY_DEFAULT_VERSION,
+  ANTIGRAVITY_WIRE_MODELS,
+  antigravityUserAgent,
+  antigravityVersion,
+  antigravityWireModel,
+} from "./providers/antigravity.js";
+
 // Codex model family served with the Responses-Lite request shape (GPT-6 /
 // gpt-5.6: reasoning floor, low verbosity)
 export { CODEX_CLIENT_VERSION, usesResponsesLite } from "./providers/openai-codex.js";
