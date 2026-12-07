@@ -242,6 +242,7 @@ import {
 } from "./play-agent/project-reader.js";
 import { createPlayMail, type PlayHint, type PlayMailTarget } from "./app-sidecar/play-mail.js";
 import { createPlayWatchers } from "./play-agent/watchers.js";
+import { createPlayServiceRuntime } from "./play-service/runtime.js";
 import { runGh } from "./app-sidecar/git-ship.js";
 import {
   buildPlayState,
@@ -1034,6 +1035,17 @@ async function main(): Promise<void> {
     readProjects: (id, folders) => projectReaders.queue(id, folders),
     readingFor: (id) => projectReaders.readingFor(id),
   };
+  // The Play service (`/play/v1`): ledger + approvals, only in the lease holder (play-service/).
+  const playService = createPlayServiceRuntime({
+    playDir,
+    channels: () => readChannels(playDir),
+    messageCaptain: async (channelId, text) => {
+      void playMail.notifyLead(channelId, "Operator", text).catch((error: unknown) => {
+        log("WARN", "play-service", "message to captain failed", { error: String(error) });
+      });
+    },
+    log: (level, message, data) => log(level, "play-service", message, data),
+  });
 
   // Live preview: one per window, each with its own session in the window's project.
   const livePreview = createLivePreviewManager({
@@ -1344,6 +1356,7 @@ async function main(): Promise<void> {
     // Memory per window session (header chip): lists every session, so daemon-level.
     if (handleResourceRoutes(sessions, req, res, url, method)) return;
     // Play's team, requests and the Lead's folder are app-wide.
+    if (playService.handle(req, res, url, method)) return;
     if (handlePlayRoutes(playRoutes, req, res, url, method)) return;
 
     // ── Per-session delegation ───────────────────────────────────────────
@@ -1409,6 +1422,7 @@ async function main(): Promise<void> {
       for (const c of sessions.values()) c.stopBackgroundProcesses();
       clearInterval(parentWatch);
       playWatchers.stop();
+      playService.close();
       // Radio playback is app-wide (one stream across all windows), so it stops
       // at the daemon level, not per session.
       stopRadio();

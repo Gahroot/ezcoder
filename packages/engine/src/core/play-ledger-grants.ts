@@ -44,9 +44,10 @@ export function canonicalHash(value: unknown): string {
   return sha256Hex(canonicalJson(value));
 }
 
-/** An approval's action hash: sha256 over canonical `{kind, sessionId, detail}`. */
+/** An approval's action hash: sha256 hex of `kind\nsessionId\ndetail`. */
 export function playActionHash(kind: string, sessionId: string, detail: string): string {
-  return canonicalHash({ detail, kind, sessionId });
+  // Same encoding as play-approvals.ts: kind, session id and exact detail, newline-joined.
+  return sha256Hex(`${kind}\n${sessionId}\n${detail}`);
 }
 
 const BASE32 = "0123456789abcdefghjkmnpqrstvwxyz";
