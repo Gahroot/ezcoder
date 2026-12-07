@@ -195,7 +195,10 @@ function printHelp(): void {
     ["sessions", "Browse and resume previous sessions"],
     ["continue", "Resume the most recent session"],
     ["serve", "Start the HTTP/WebSocket API server"],
-    ["play-service", "Run the persistent Play service (start | status | stop)"],
+    [
+      "play-service",
+      "Run the persistent Play service (start | status | stop | install | uninstall)",
+    ],
     ["acp", "Serve as an Agent Client Protocol agent on stdio"],
     ["telegram", "Configure Telegram bot integration"],
     ["agent-home-login", "Configure Agent Home relay connection"],

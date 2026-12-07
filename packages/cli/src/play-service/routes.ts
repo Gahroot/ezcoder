@@ -20,6 +20,18 @@ import { checkAnswers } from "./requests.js";
  */
 
 export const PLAY_API_MAX_BODY = 256 * 1024;
+/**
+ * What this service supports (`GET /play/v1/health` `features`): Pew gates
+ * its UI on these instead of comparing versions.
+ */
+export const PLAY_SERVICE_FEATURES = [
+  "objectives",
+  "approvals",
+  "channels",
+  "requests",
+  "artifacts.v2",
+  "login-item",
+] as const;
 export const PLAY_ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
 const MAX_MESSAGE_CHARS = 20_000;
 
@@ -180,6 +192,7 @@ export function handlePlayServiceRoutes(
       runningJobs: ledger ? ledger.liveJobs().length : 0,
       persistent: deps.persistent,
       pid: process.pid,
+      features: [...PLAY_SERVICE_FEATURES],
     };
     send(res, 200, health);
     return true;

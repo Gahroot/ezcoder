@@ -13,7 +13,26 @@ ezcoder play-service start --detach   # detached; waits until /play/v1/health an
 ezcoder play-service status           # JSON: running, healthy, pid, port, version, startedAt, runningJobs, leaseHolder (never the token)
 ezcoder play-service stop             # refuses (exit 1, error "jobs_running") while jobs run
 ezcoder play-service stop --force     # SIGTERM: running jobs → interrupted; SIGKILL after 20 s
+ezcoder play-service install          # start it at every login (JSON: ok, platform, file, commands)
+ezcoder play-service uninstall        # remove the login item; a running service keeps running
 ```
+
+### Start at login (`install` / `uninstall`)
+
+The login item runs `<node> <ezcoder> play-service start --detach` when the user logs in, so
+Pew can reach the service from the phone without anyone opening the desktop app
+(`packages/cli/src/play-service/login-item.ts`). Only the user's own agent folders are written:
+
+| OS | Login item |
+|---|---|
+| macOS | `~/Library/LaunchAgents/dev.ezcoder.play-service.plist` (RunAtLoad, **KeepAlive=false**, AbandonProcessGroup), loaded with `launchctl bootstrap gui/<uid>` |
+| Linux | systemd user unit `~/.config/systemd/user/ezcoder-play-service.service` (`$XDG_CONFIG_HOME` honoured; oneshot, KillMode=process, WantedBy=default.target), `systemctl --user enable` |
+| Windows | scheduled task "EZ Coder Play service" with a logon trigger for this user (`schtasks /Create /XML`, no run-time limit, least privilege) |
+
+Decision: the login item only *launches* the service (`start --detach` returns once it's
+healthy, or at once when one already runs); nothing supervises or restarts it. So
+`play-service stop` is honoured until the next login, and `uninstall` never stops a running
+service or its jobs. If the service dies, Pew's PlayClient starts it again (`start --detach`).
 
 A second `start` while a healthy service runs exits 0 with `started:false` and
 the running one's status. A `service.json` or `engine.lock` left by a dead
@@ -67,7 +86,7 @@ service answers health (`leaseHolder:false`) and pair; everything else is 503
 
 | Route | Body | Result |
 |---|---|---|
-| `GET /health` | | `{version, schemaVersion:1, leaseHolder, runningJobs, persistent, pid}` |
+| `GET /health` | | `{version, schemaVersion:1, leaseHolder, runningJobs, persistent, pid, features}`; `features` ⊇ `["objectives","approvals","channels","requests","artifacts.v2","login-item"]` — gate on these, not on the version |
 | `POST /pair` | `{rotate?: true}` | `{key}` once; 409 `already_paired` unless rotate |
 | `POST /objectives` | `{proposal, grant(plan)}` | objective view; 201 new, 200 existing (idempotencyKey). Proposal must be executable, targets git repos |
 | `GET /objectives`, `GET /objectives/:id` | | `{objectives}` / view: record (with `planHash`, `evidenceHash`) + jobs, approvals, evidence summary |

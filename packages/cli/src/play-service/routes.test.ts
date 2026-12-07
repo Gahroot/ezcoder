@@ -253,6 +253,7 @@ describe("/play/v1", () => {
       schemaVersion: 1,
       leaseHolder: true,
       runningJobs: 0,
+      features: expect.arrayContaining(["objectives", "requests", "artifacts.v2"]),
     });
     ledger = null;
     expect((await call("GET", "/play/v1/health")).json).toMatchObject({ leaseHolder: false });

@@ -333,6 +333,12 @@ export interface PlayServiceHealth {
   persistent?: boolean;
   pid?: number;
   appVersion?: string;
+  /**
+   * Additive: capabilities, e.g. "objectives", "approvals", "channels",
+   * "requests" (/play/v1/requests), "artifacts.v2" (image/video/report/preview
+   * artifacts and GET /play/v1/artifacts), "login-item" (play-service install).
+   */
+  features?: string[];
 }
 
 /** `~/.ezcoder/play/evidence/<objectiveId>.json`, read by DAVE's work watcher. */

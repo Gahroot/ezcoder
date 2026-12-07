@@ -6,6 +6,7 @@ import { getAppPaths } from "@prestyj/engine/internal/config.js";
 import { playRoot } from "@prestyj/engine/internal/core/play-store.js";
 import type { PlayServiceHealth, PlayServiceInfo } from "@prestyj/protocol";
 import { playLeaseFile, readPlayLease } from "@prestyj/engine/internal/core/play-ledger-lease.js";
+import { installLoginItem, uninstallLoginItem, type LoginItemOptions } from "./login-item.js";
 import { PLAY_SERVICE_ENV, playServiceFile, readPlayServiceInfo } from "./runtime.js";
 
 /**
@@ -21,6 +22,8 @@ export const PLAY_SERVICE_HELP = `EZ Coder Play service — the persistent execu
   ezcoder play-service start [--detach]   run it (foreground, or detached and wait until healthy)
   ezcoder play-service status             JSON: running, pid, port, version, runningJobs
   ezcoder play-service stop [--force]     stop it; refuses while jobs run unless --force
+  ezcoder play-service install            start it at login (macOS LaunchAgent, systemd user unit, Windows logon task)
+  ezcoder play-service uninstall          remove the login item (a running service keeps running)
 
 State: ~/.ezcoder/play (service.json, ledger/, service.log). See docs/play-service.md.`;
 
@@ -256,6 +259,24 @@ export async function runPlayServiceCommand(args: string[]): Promise<number | un
         `${out.runningJobs} job(s) running; use --force to interrupt them and stop.\n`,
       );
     }
+    return out.ok ? 0 : 1;
+  }
+  if (command === "install" || command === "uninstall") {
+    const script = process.argv[1];
+    if (!script) throw new Error("can't find the ezcoder entry script");
+    const platform = process.platform;
+    if (platform !== "darwin" && platform !== "linux" && platform !== "win32") {
+      print({ ok: false, error: `login items aren't supported on ${platform}` });
+      return 1;
+    }
+    const opts: LoginItemOptions = {
+      platform,
+      home: os.homedir(),
+      playDir,
+      command: [process.execPath, ...process.execArgv, path.resolve(script)],
+    };
+    const out = command === "install" ? installLoginItem(opts) : uninstallLoginItem(opts);
+    print(out);
     return out.ok ? 0 : 1;
   }
   if (command === "start") {
