@@ -208,6 +208,13 @@ Requests:
 - Risky steps always stop for your yes, even when the job asked for them: `git push`, `git merge`, `gh pr merge`, deleting a branch, installing packages, and editing dependency files (like `package.json`'s dependencies, `requirements.txt` or `go.mod`) or `.env` files. EZ Coder checks each command and edit itself before it runs. **Reject**, or no answer in time, means the step doesn't run, and the coder carries on without it and says so. Restoring what's already listed (a plain `npm install`) doesn't ask.
 - Open questions collect in **Requests**, tucked behind the message box. In a captain's conversation it lists every open question in the channel, the captain's and all its coders'; in a coder's conversation, only that coder's. **Approve** or **Reject** a yes/no question in one click; **View** scrolls to the question, opening the coder's conversation first if it's a coder's.
 
+Objectives (work you authorized from your phone or voice assistant):
+
+- Work you approve through Pew arrives as an objective with its own channel. The channel shows an objective card: its stage, **Jobs** with their states and what each waits on, **Waiting on you** for its open approvals, and **History**. Nothing runs before you authorize the plan, and a finished objective is only marked verified when you say so.
+- An objective job's risky step waits for your answer for up to a day, in **Requests** here and on your phone; whichever answers first counts. No answer in time means no.
+- Play keeps working after you close the window or quit the app: it runs as a background service (`ezcoder play-service status` shows it), and the app reconnects to it when you open it again. `ezcoder play-service stop` stops it; it refuses while jobs run unless you add `--force`, and stopped jobs wait for you to resume them.
+- When an objective ends, its channel is kept as history.
+
 HTML in replies:
 
 - In Play, an HTML block in a reply shows as a live preview. Switch between **Preview** and **Code**, **Copy** it, or **Expand preview** for a large view. The preview runs no scripts and loads nothing from the internet.

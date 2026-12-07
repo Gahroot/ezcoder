@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PlayGrantKind, PlayJobEvidence, PlayPlan, PlayProposal } from "@prestyj/protocol";
+import { expectPrivateEntry } from "../test-support/private-file.js";
 import { PlayLedger, PlayLedgerError, planHashOf, type PlayLedgerLimits } from "./play-ledger.js";
 import { canonicalJson, mintGrant, pairOperator, sha256Hex } from "./play-ledger-grants.js";
 
@@ -837,12 +838,11 @@ describe("durability", () => {
   });
 
   it("writes ledger files private to the user", () => {
-    if (process.platform === "win32") return;
     const ledger = open({ compactEvery: 1 });
     submitted(ledger);
-    expect(fs.statSync(ledger.snapshotFile).mode & 0o777).toBe(0o600);
-    expect(fs.statSync(ledger.journalFile).mode & 0o777).toBe(0o600);
-    expect(fs.statSync(ledger.dir).mode & 0o777).toBe(0o700);
+    expectPrivateEntry(ledger.snapshotFile, expect);
+    expectPrivateEntry(ledger.journalFile, expect);
+    expectPrivateEntry(ledger.dir, expect, 0o700);
   });
 });
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { expectPrivateEntry } from "../test-support/private-file.js";
 import {
   canonicalJson,
   checkGrant,
@@ -121,7 +122,6 @@ describe("operator pairing", () => {
     const rotated = pairOperator(dir, true);
     expect(rotated).not.toBe(key);
     expect(readOperatorKey(dir)).toBe(rotated);
-    if (process.platform !== "win32")
-      expect(fs.statSync(playOperatorsFile(dir)).mode & 0o777).toBe(0o600);
+    expectPrivateEntry(playOperatorsFile(dir), expect);
   });
 });

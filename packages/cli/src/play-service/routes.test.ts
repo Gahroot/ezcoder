@@ -29,6 +29,7 @@ let base: string;
 let key: string;
 let messages: [string, string][];
 let created: string[];
+let shutdowns: number;
 const channels: PlayChannel[] = [
   {
     id: "ch1",
@@ -153,6 +154,7 @@ beforeEach(async () => {
   broker = createLedgerApprovalBroker(ledger);
   messages = [];
   created = [];
+  shutdowns = 0;
   const deps: PlayServiceRoutesDeps = {
     playDir,
     version: "9.9.9",
@@ -166,6 +168,9 @@ beforeEach(async () => {
     },
     onObjectiveCreated: (id) => created.push(id),
     heartbeatMs: 50,
+    shutdown: () => {
+      shutdowns++;
+    },
   };
   server = http.createServer((req, res) => {
     if (!handlePlayServiceRoutes(deps, req, res, req.url ?? "/", req.method ?? "GET")) {
@@ -185,6 +190,26 @@ afterEach(async () => {
 });
 
 describe("/play/v1", () => {
+  it("shuts down on request, refusing while jobs run unless forced", async () => {
+    await pair();
+    await authorized();
+    ledger!.claimNext();
+    expect(await call("POST", "/play/v1/shutdown", {})).toMatchObject({
+      status: 409,
+      json: { error: "jobs_running", runningJobs: 1 },
+    });
+    expect(await call("POST", "/play/v1/shutdown", {}, { "x-ez-token": "wrong" })).toMatchObject({
+      status: 401,
+    });
+    expect(shutdowns).toBe(0);
+    expect(await call("POST", "/play/v1/shutdown", { force: true })).toMatchObject({
+      status: 202,
+      json: { ok: true, pid: process.pid },
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(shutdowns).toBe(1);
+  });
+
   it("requires the service token", async () => {
     const res = await call("GET", "/play/v1/health", undefined, { "x-ez-token": "wrong" });
     expect(res.status).toBe(401);

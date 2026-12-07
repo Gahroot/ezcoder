@@ -934,6 +934,15 @@ function App(): React.ReactElement {
   // (see keepDeck): its rail and status line change once, when the next lands.
   const [frozenDeck, setFrozenDeck] = useState<React.ReactElement<DeckProps> | null>(null);
   const freezeSeqRef = useRef(0);
+  // The deck-freeze fallback timer: cleared on unmount so it never sets state
+  // after the window (or a test's DOM) is gone.
+  const freezeTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (freezeTimerRef.current !== null) window.clearTimeout(freezeTimerRef.current);
+    },
+    [],
+  );
   // The session opening has no messages (its preview said so): its empty view
   // shows at once instead of a skeleton.
   const [openingEmpty, setOpeningEmpty] = useState(false);
@@ -3216,7 +3225,9 @@ function App(): React.ReactElement {
     // A slow load lets go after a second rather than show the old session for long.
     const freeze = ++freezeSeqRef.current;
     setFrozenDeck(hydrated ? lastDeck : null);
-    window.setTimeout(() => {
+    if (freezeTimerRef.current !== null) window.clearTimeout(freezeTimerRef.current);
+    freezeTimerRef.current = window.setTimeout(() => {
+      freezeTimerRef.current = null;
       if (freezeSeqRef.current === freeze) setFrozenDeck(null);
     }, DECK_FREEZE_MAX_MS);
     const left = unsentSession;

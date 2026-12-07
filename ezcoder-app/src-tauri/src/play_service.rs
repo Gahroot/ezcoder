@@ -218,19 +218,48 @@ pub(crate) fn protected_service_pid() -> Option<i32> {
     (info.persistent && pid_alive(info.pid)).then_some(info.pid)
 }
 
-/// SIGTERM (graceful: running jobs → interrupted, lease released), wait.
-pub(crate) fn stop_gracefully(pid: i32) -> bool {
-    #[cfg(unix)]
-    // SAFETY: plain signal to a pid read from service.json and checked alive.
-    unsafe {
-        libc::kill(pid, libc::SIGTERM);
+/// `POST /play/v1/shutdown` over loopback; true when the service accepted (202).
+pub(crate) fn request_shutdown(port: u16, token: &str, timeout: Duration) -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, timeout) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let body = "{}";
+    let request = format!(
+        "POST /play/v1/shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-ez-token: {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
     }
-    #[cfg(windows)]
-    let _ = hide_console(&mut Command::new("taskkill"))
-        .args(["/PID", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let mut raw = Vec::new();
+    let _ = stream.take(16 * 1024).read_to_end(&mut raw);
+    String::from_utf8_lossy(&raw)
+        .lines()
+        .next()
+        .is_some_and(|l| l.split_whitespace().nth(1) == Some("202"))
+}
+
+/// Stop an idle service gracefully (running jobs → interrupted, lease
+/// released): ask it over HTTP (every OS), else SIGTERM / `taskkill /F`.
+pub(crate) fn stop_gracefully(info: &ServiceInfo) -> bool {
+    let pid = info.pid;
+    if !request_shutdown(info.port, &info.token, Duration::from_secs(3)) {
+        #[cfg(unix)]
+        // SAFETY: plain signal to a pid read from service.json and checked alive.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+        // No SIGTERM on Windows; only reached for an idle service that didn't answer.
+        #[cfg(windows)]
+        let _ = hide_console(&mut Command::new("taskkill"))
+            .args(["/PID", &pid.to_string(), "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
     let deadline = Instant::now() + STOP_TIMEOUT;
     while pid_alive(pid) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
@@ -344,7 +373,7 @@ pub(crate) fn ensure(
                 "Play service {} is older and idle — replacing it",
                 info.version
             );
-            if !stop_gracefully(info.pid) {
+            if !stop_gracefully(&info) {
                 return Err(format!(
                     "the old Play service (pid {}) didn't stop",
                     info.pid
@@ -572,7 +601,7 @@ mod tests {
         let next = ensure(Path::new("node"), &script, "tok-456", "0.143.0").expect("replace");
         assert_ne!(next.pid, info.pid);
         assert!(!pid_alive(info.pid));
-        assert!(stop_gracefully(next.pid));
+        assert!(stop_gracefully(&next));
         assert_eq!(read_service_info(&dir), None);
         let _ = std::fs::remove_dir_all(&home);
     }

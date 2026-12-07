@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PlayProposal, PlayServiceInfo } from "@prestyj/protocol";
 import { mintGrant } from "@prestyj/engine/internal/core/play-ledger-grants.js";
+import { expectPrivateEntry } from "@prestyj/engine/internal/test-support/private-file.js";
 import { bundleFromSource } from "../test-support/source-bundle.js";
 import { playServiceStatus, startPlayServiceDetached, stopPlayService } from "./command.js";
 import { readPlayServiceInfo } from "./runtime.js";
@@ -105,9 +106,7 @@ describe("play-service (detached sidecar, isolated HOME)", () => {
     const info = readPlayServiceInfo(playDir)!;
     expect(info).toMatchObject({ schemaVersion: 1, persistent: true });
     expect(info.token.length).toBeGreaterThan(16);
-    if (process.platform !== "win32") {
-      expect(fs.statSync(path.join(playDir, "service.json")).mode & 0o777).toBe(0o600);
-    }
+    expectPrivateEntry(path.join(playDir, "service.json"), expect);
     expect(fs.existsSync(path.join(playDir, "engine.lock"))).toBe(true);
 
     // A second start reports the running one.

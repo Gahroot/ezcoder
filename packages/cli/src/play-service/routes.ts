@@ -44,6 +44,12 @@ export interface PlayServiceRoutesDeps {
   onControl?: (result: ControlResult) => void;
   /** SSE keep-alive comment interval (tests shorten it). */
   heartbeatMs?: number;
+  /**
+   * Stop the service gracefully (running jobs → interrupted, lease released).
+   * `POST /play/v1/shutdown`: how `play-service stop` stops it on every OS
+   * (Windows has no SIGTERM). Absent = 404.
+   */
+  shutdown?: () => void;
 }
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
@@ -175,6 +181,21 @@ export function handlePlayServiceRoutes(
       const k = pairOperator(deps.playDir, body.rotate === true);
       if (!k) send(res, 409, { error: "already_paired" });
       else send(res, 200, { key: k });
+    });
+    return true;
+  }
+
+  if (route === "POST /shutdown" && deps.shutdown) {
+    const stop = deps.shutdown;
+    withBody((body) => {
+      const running = ledger ? ledger.liveJobs().length : 0;
+      if (running > 0 && body.force !== true) {
+        send(res, 409, { error: "jobs_running", runningJobs: running });
+        return;
+      }
+      send(res, 202, { ok: true, pid: process.pid });
+      // After the answer is out.
+      res.on("finish", () => setTimeout(stop, 50));
     });
     return true;
   }

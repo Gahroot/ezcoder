@@ -5,6 +5,7 @@ import path from "node:path";
 import { getAppPaths } from "@prestyj/engine/internal/config.js";
 import { playRoot } from "@prestyj/engine/internal/core/play-store.js";
 import type { PlayServiceHealth, PlayServiceInfo } from "@prestyj/protocol";
+import { playLeaseFile, readPlayLease } from "@prestyj/engine/internal/core/play-ledger-lease.js";
 import { PLAY_SERVICE_ENV, playServiceFile, readPlayServiceInfo } from "./runtime.js";
 
 /**
@@ -182,11 +183,17 @@ export async function stopPlayService(
   if (!opts.force && (status.runningJobs ?? 0) > 0) {
     return { ok: false, error: "jobs_running", runningJobs: status.runningJobs ?? 0, pid };
   }
-  // SIGTERM: graceful teardown (live jobs → interrupted, ledger compacted, lease released).
-  try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    // Already gone.
+  // Graceful teardown (live jobs → interrupted, ledger compacted, lease
+  // released): ask the service over HTTP (works on every OS; Windows has no
+  // SIGTERM), else SIGTERM.
+  const info = readPlayServiceInfo(playDir);
+  const asked = info ? await requestShutdown(info, opts.force === true) : false;
+  if (!asked) {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // Already gone.
+    }
   }
   const deadline = Date.now() + (opts.timeoutMs ?? 20_000);
   while (pidAlive(pid) && Date.now() < deadline) await sleep(100);
@@ -202,7 +209,25 @@ export async function stopPlayService(
   }
   if (readPlayServiceInfo(playDir)?.pid === pid)
     fs.rmSync(playServiceFile(playDir), { force: true });
+  // A hard kill leaves the dead process's lease behind; it's stale either way.
+  const lockFile = playLeaseFile(playDir);
+  if (readPlayLease(lockFile)?.pid === pid && !pidAlive(pid)) fs.rmSync(lockFile, { force: true });
   return { ok: true, stopped: true, pid };
+}
+
+/** `POST /play/v1/shutdown`; true when the service accepted. */
+async function requestShutdown(info: PlayServiceInfo, force: boolean): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${info.port}/play/v1/shutdown`, {
+      method: "POST",
+      headers: { "x-ez-token": info.token, "content-type": "application/json" },
+      body: JSON.stringify({ force }),
+      signal: AbortSignal.timeout(3000),
+    });
+    return res.status === 202;
+  } catch {
+    return false;
+  }
 }
 
 function print(value: unknown): void {

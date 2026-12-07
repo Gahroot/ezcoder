@@ -211,6 +211,7 @@ const COVERAGE: Record<string, string> = {
   PlayView: "chat-motion-goals.md",
   PlaySidebar: "chat-motion-goals.md",
   PlayRequestsTray: "chat-motion-goals.md",
+  PlayObjective: "chat-motion-goals.md",
   DotCritter: "chat-motion-goals.md",
   PlayChannelNew: "chat-motion-goals.md",
   PlayDialogs: "chat-motion-goals.md",

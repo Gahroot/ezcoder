@@ -33,7 +33,7 @@ function makeRepo(name: string): string {
   fs.writeFileSync(path.join(dir, "README.md"), `# ${name}\n`);
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", "init");
-  return fs.realpathSync(dir);
+  return fs.realpathSync.native(dir);
 }
 
 function proposal(): PlayProposal {
@@ -219,7 +219,7 @@ function makeScheduler(
 }
 
 beforeEach(() => {
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "play-sched-")));
+  tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "play-sched-")));
   playDir = path.join(tmp, "play");
   worktreesRoot = path.join(tmp, "worktrees");
   fs.mkdirSync(playDir, { recursive: true });

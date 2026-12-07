@@ -119,7 +119,7 @@ function authorize(ledger: PlayLedger, objectiveId: string): void {
 }
 
 beforeEach(() => {
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "play-obj-")));
+  tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "play-obj-")));
   playDir = path.join(tmp, "play");
   fs.mkdirSync(playDir, { recursive: true });
   key = pairOperator(playDir, false)!;

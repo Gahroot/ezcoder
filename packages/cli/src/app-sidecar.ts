@@ -1064,6 +1064,8 @@ async function main(): Promise<void> {
       });
     },
     log: (level, message, data) => log(level, "play-service", message, data),
+    // `play-service stop` on every OS (no SIGTERM on Windows); `shutdown` is set below.
+    shutdown: () => shutdown(),
   });
   if (playService.leaseConflict) {
     // Single instance: another Play service holds the lease.

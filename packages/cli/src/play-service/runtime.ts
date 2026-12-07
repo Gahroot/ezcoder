@@ -50,6 +50,8 @@ export interface PlayServiceRuntimeOptions {
   channels: () => Promise<PlayChannel[]>;
   messageCaptain: (channelId: string, text: string) => Promise<void>;
   log: (level: "INFO" | "WARN", message: string, data?: Record<string, unknown>) => void;
+  /** Graceful process shutdown (`POST /play/v1/shutdown`, service only). */
+  shutdown?: () => void;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -121,6 +123,7 @@ export function createPlayServiceRuntime(opts: PlayServiceRuntimeOptions): PlayS
     broker: () => broker,
     channels: opts.channels,
     messageCaptain: opts.messageCaptain,
+    shutdown: persistent ? opts.shutdown : undefined,
   };
   return {
     persistent,

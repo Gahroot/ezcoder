@@ -7,6 +7,15 @@ import { PLAY_UNGATED_TOOLS } from "@prestyj/engine/internal/core/play-gate.js";
 import { PLAY_DENIED_MESSAGE } from "@prestyj/engine/internal/core/play-approvals.js";
 import { sanitizeText } from "./evidence.js";
 
+/** Same project path: resolved, and case-insensitive on Windows. */
+function samePath(a: string, b: string): boolean {
+  const norm = (p: string) => {
+    const r = path.resolve(p);
+    return process.platform === "win32" ? r.toLowerCase() : r;
+  };
+  return norm(a) === norm(b);
+}
+
 /**
  * The captain of an objective channel. It plans (propose_plan: no coder
  * starts), asks for more scope (request_scope: an ApprovalRequest), and
@@ -154,9 +163,8 @@ export function createObjectiveLeadTools(deps: ObjectiveLeadToolDeps): AgentTool
       if (!objective) return "This objective is gone.";
       const targets = objective.proposal.targets.map((t) => t.path);
       const resolveProject = (named: string): string => {
-        const want = path.resolve(named);
         return (
-          targets.find((t) => path.resolve(t) === want) ??
+          targets.find((t) => samePath(t, named)) ??
           targets.find((t) => path.basename(t).toLowerCase() === named.trim().toLowerCase()) ??
           named
         );
@@ -201,11 +209,17 @@ export function createObjectiveLeadTools(deps: ObjectiveLeadToolDeps): AgentTool
       if (!ledger) return unavailable;
       const o = ledger.objective(deps.objectiveId);
       if (!o) return "This objective is gone.";
-      const add = [...new Set(args.projects.map((p) => path.resolve(p)))];
       const already = o.authorizedProjects.length
         ? o.authorizedProjects
         : o.proposal.targets.map((t) => t.path);
-      const fresh = add.filter((p) => !already.includes(p));
+      // Keep the path as named (absolute ones untouched, so Windows doesn't turn
+      // "/r/web" into "C:\r\web"); compare normalized.
+      const add: string[] = [];
+      for (const named of args.projects) {
+        const p = path.isAbsolute(named) ? named : path.resolve(named);
+        if (!add.some((x) => samePath(x, p))) add.push(p);
+      }
+      const fresh = add.filter((p) => !already.some((a) => samePath(a, p)));
       if (fresh.length === 0) return "Those projects are already in scope.";
       const secrets = deps.secrets?.() ?? [];
       try {
@@ -267,9 +281,8 @@ export function startObjectiveJob(
     return `Not started: the objective is ${o.paused ? "paused" : o.state}. Before authorization, plan with ${PROPOSE_PLAN_TOOL}; nothing runs until the operator authorizes.`;
   }
   const named = input.project.trim();
-  const want = path.resolve(named);
   const project =
-    o.authorizedProjects.find((p) => path.resolve(p) === want) ??
+    o.authorizedProjects.find((p) => samePath(p, named)) ??
     o.authorizedProjects.find((p) => path.basename(p).toLowerCase() === named.toLowerCase());
   if (!project) {
     return `Not started: ${named} isn't authorized for this objective. Use ${REQUEST_SCOPE_TOOL} to ask the operator.`;
