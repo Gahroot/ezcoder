@@ -195,6 +195,7 @@ function printHelp(): void {
     ["sessions", "Browse and resume previous sessions"],
     ["continue", "Resume the most recent session"],
     ["serve", "Start the HTTP/WebSocket API server"],
+    ["play-service", "Run the persistent Play service (start | status | stop)"],
     ["acp", "Serve as an Agent Client Protocol agent on stdio"],
     ["telegram", "Configure Telegram bot integration"],
     ["agent-home-login", "Configure Agent Home relay connection"],
@@ -315,6 +316,19 @@ function createCliSubcommandHandlers(): Record<CliSubcommandName, () => void> {
 }
 
 export function main(): void | Promise<void> {
+  // The Play service (a persistent sidecar): no auto-update, no TUI parsing.
+  if (process.argv[2] === "play-service") {
+    void import("./play-service/command.js")
+      .then((m) => m.runPlayServiceCommand(process.argv.slice(3)))
+      .then((code) => {
+        if (code !== undefined) process.exitCode = code;
+      })
+      .catch((error: unknown) => {
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 1;
+      });
+    return;
+  }
   if (process.argv.includes("--subagent-worker")) {
     void runSubagentWorkerMode().catch((error: unknown) => {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

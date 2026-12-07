@@ -1046,6 +1046,11 @@ async function main(): Promise<void> {
     },
     log: (level, message, data) => log(level, "play-service", message, data),
   });
+  if (playService.leaseConflict) {
+    // Single instance: another Play service holds the lease.
+    process.stderr.write("EZ_PLAY_SERVICE_BUSY another Play service holds the lease\n");
+    process.exit(3);
+  }
 
   // Live preview: one per window, each with its own session in the window's project.
   const livePreview = createLivePreviewManager({
@@ -1401,8 +1406,10 @@ async function main(): Promise<void> {
     // The Rust shell reads this line to learn the daemon port (it already
     // knows the token — it set GG_APP_TOKEN; the field serves other spawners).
     process.stdout.write(`GG_APP_LISTENING ${addr.port} ${authToken}\n`);
+    playService.announce(addr.port, authToken);
     log("INFO", "app-sidecar", "daemon listening", { port: String(addr.port), host });
-    playWatchers.start();
+    // Only one process runs Play's loops: the service when there is one.
+    if (playService.runsPlayLoops()) playWatchers.start();
   });
 
   // A daemon killed hard never stopped its radio player; stop it now so the
@@ -1460,7 +1467,8 @@ async function main(): Promise<void> {
         parentAlive = (error as NodeJS.ErrnoException).code === "EPERM";
       }
     }
-    if (!parentAlive) shutdown();
+    // The persistent Play service outlives whoever started it.
+    if (!parentAlive && !playService.persistent) shutdown();
   }, 1_000);
   parentWatch.unref?.();
 }

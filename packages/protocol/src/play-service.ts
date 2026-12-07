@@ -258,6 +258,8 @@ export interface PlayServiceInfo {
   startedAt: string;
   /** Set when the desktop app launched it: the app's version. */
   appVersion?: string;
+  /** Always true: the service outlives whoever started it. */
+  persistent?: true;
 }
 
 export interface PlayServiceHealth {
