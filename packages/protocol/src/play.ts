@@ -1,3 +1,4 @@
+import type { PlayApprovalRequest, PlayEvent, PlayObjectiveView } from "./play-service.js";
 // Play: channels, each with one captain that sends jobs to a coder per project.
 
 export type PlayCritterBody = "wide" | "round" | "tall" | "diamond" | "gem";
@@ -61,6 +62,10 @@ export interface PlayChannel {
   projectWatch: Record<string, PlayWatch>;
   /** The captain's conversation, once it has one. */
   leadSessionPath?: string;
+  /** Set on a channel the Play service opened for one objective (`po_…`). */
+  objectiveId?: string;
+  /** An objective channel whose objective ended: kept for its history. */
+  archived?: boolean;
   createdAt: string;
 }
 
@@ -121,6 +126,12 @@ export interface PlayRequest {
 export interface PlayState {
   channels: PlayChannelState[];
   requests: PlayRequest[];
+  /** Objectives the Play service coordinates (absent on older sidecars). */
+  objectives?: PlayObjectiveView[];
+  /** Pending approval requests of objective work, the same ones Pew shows. */
+  approvals?: PlayApprovalRequest[];
+  /** Recent Play service events, newest last. */
+  history?: PlayEvent[];
 }
 
 /** On a coder's user bubble: who sent the job. On a captain's: who sent a notice. */
