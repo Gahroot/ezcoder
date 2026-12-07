@@ -17,6 +17,14 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.141.0",
+    date: "2026-12-06",
+    items: [
+      "I put `Gemini` right in your model picker. Choose `Google subscription` to open a separate coding session, or use `Continue with Gemini` to review and send a summary and selected files without touching the original conversation.",
+      "I added `Google AI Studio` keys for switching to Gemini without leaving your current conversation. Pick a Gemini model in Code, Goals, Chat or Motion and keep going where you left off.",
+    ],
+  },
+  {
     version: "0.140.0",
     date: "2026-12-06",
     items: [
