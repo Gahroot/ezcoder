@@ -55,6 +55,7 @@ mod events;
 #[cfg(target_os = "macos")]
 mod macos_event_guard;
 mod paths;
+mod play_service;
 mod process;
 mod settings;
 mod state;
@@ -123,7 +124,14 @@ pub fn run() {
     // Per-launch daemon auth token (see `Daemon::token`). The clients attach it
     // as a default header so all ~60 proxy call sites are authenticated without
     // per-site changes.
-    let daemon_token = uuid::Uuid::new_v4().to_string();
+    // A running compatible Play service is attached to: its token becomes the
+    // daemon token (see `play_service`). Otherwise a fresh one, which a
+    // service launched by this app is then started with.
+    let attach = play_service::attach_candidate(env!("CARGO_PKG_VERSION"));
+    let daemon_token = attach
+        .as_ref()
+        .map(|info| info.token.clone())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let (http_client, event_stream_client) = daemon_clients(&daemon_token);
 
     let builder = tauri::Builder::default();
@@ -152,6 +160,7 @@ pub fn run() {
         )
         .manage(Daemon {
             token: daemon_token,
+            attach: Mutex::new(attach),
             ..Default::default()
         })
         .manage(Windows::default())
@@ -362,7 +371,7 @@ pub fn run() {
             // Spawn the ONE shared Node daemon before any window asks for a
             // session. Window session creation (in restore/setup) awaits its
             // `GG_APP_LISTENING` port via `await_daemon_port`.
-            spawn_daemon(app.handle().clone(), false);
+            start_daemon(app.handle().clone(), false);
             // Restore the previous session's windows (each at its project +
             // session) when a workspace snapshot exists; otherwise build the
             // single default `main` window. Windows are built in code (not from
@@ -585,6 +594,9 @@ pub fn run() {
             {
                 refresh_live_sessions(app);
                 snapshot_workspace(app);
+                // The persistent Play service keeps running: let go of this
+                // app's window sessions (working ones stay in the background).
+                release_service_sessions(app);
                 // Terminate the daemon's process group once — reaps every
                 // session's MCP/LSP children in one shot (no orphans).
                 let child = app.state::<Daemon>().child.lock_or_recover().take();

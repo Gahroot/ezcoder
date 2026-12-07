@@ -28,6 +28,11 @@ pub(crate) struct Daemon {
     /// attached by the shared reqwest client's default headers — without it
     /// any local process could drive the agent through the loopback port.
     pub(crate) token: String,
+    /// Set when the daemon is the persistent Play service (attached or
+    /// launched detached): its pid. Never in `child`, never killed on quit.
+    pub(crate) service_pid: Mutex<Option<i32>>,
+    /// Set at startup when a compatible Play service was already running.
+    pub(crate) attach: Mutex<Option<play_service::ServiceInfo>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -141,6 +141,9 @@ export function createPlayServiceRuntime(opts: PlayServiceRuntimeOptions): PlayS
         startedAt: new Date().toISOString(),
         persistent: true,
       };
+      // Launched by the desktop app: its version (the app's compatibility check).
+      const appVersion = env.EZ_PLAY_APP_VERSION;
+      if (appVersion && /^[0-9A-Za-z.+-]{1,40}$/.test(appVersion)) info.appVersion = appVersion;
       writeFileAtomicSync(
         playServiceFile(opts.playDir),
         `${JSON.stringify(info, null, 2)}\n`,

@@ -142,7 +142,7 @@ pub(crate) fn retry_window_session(webview: WebviewWindow) {
             *daemon.respawn_attempts.lock_or_recover() = 0;
             *daemon.last_fatal.lock_or_recover() = None;
         }
-        spawn_daemon(app.clone(), false);
+        start_daemon(app.clone(), false);
         recreate_all_window_sessions(app);
         return;
     }
@@ -213,6 +213,125 @@ pub(crate) fn emit_daemon_error(app: &tauri::AppHandle, message: &str) {
             message,
         );
     }
+}
+
+/// Start the shared daemon as the persistent Play service: attach to the
+/// compatible one found at launch, or launch ours detached and attach to it.
+/// Quitting the app never stops it. Falls back to the old per-launch sidecar
+/// (`spawn_daemon`) when the service can't be used or is disabled
+/// (`EZ_PLAY_SERVICE_DISABLE=1`).
+pub(crate) fn start_daemon(app: tauri::AppHandle, is_respawn: bool) {
+    if std::env::var_os(play_service::PLAY_SERVICE_DISABLE_ENV).is_some_and(|v| v == "1") {
+        spawn_daemon(app, is_respawn);
+        return;
+    }
+    let attached = app.state::<Daemon>().attach.lock_or_recover().take();
+    if let Some(info) = attached {
+        log::info!(
+            "attaching to the Play service (pid {}, port {})",
+            info.pid,
+            info.port
+        );
+        use_service(&app, &info, is_respawn);
+        return;
+    }
+    std::thread::spawn(move || {
+        let node = resolve_node(&app);
+        let script = resolve_sidecar(&app);
+        let token = app.state::<Daemon>().token.clone();
+        let version = app.package_info().version.to_string();
+        match play_service::ensure(&node, &script, &token, &version) {
+            Ok(info) => {
+                log::info!("Play service ready (pid {}, port {})", info.pid, info.port);
+                use_service(&app, &info, is_respawn);
+            }
+            Err(reason) => {
+                log::warn!("Play service unavailable ({reason}); using a per-launch sidecar");
+                spawn_daemon(app, is_respawn);
+            }
+        }
+    });
+}
+
+/// Point every request at the service and watch it: if it dies while the app
+/// runs, start again (bounded by the same crash budget as the sidecar).
+fn use_service(app: &tauri::AppHandle, info: &play_service::ServiceInfo, is_respawn: bool) {
+    let started_at = std::time::Instant::now();
+    {
+        let daemon: State<Daemon> = app.state();
+        *daemon.service_pid.lock_or_recover() = Some(info.pid);
+        *daemon.port.lock_or_recover() = Some(info.port);
+    }
+    if is_respawn {
+        recreate_all_window_sessions(app.clone());
+    }
+    let app = app.clone();
+    let pid = info.pid;
+    std::thread::spawn(move || {
+        while play_service::pid_alive(pid) {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if app.state::<AppExiting>().0.load(Ordering::SeqCst) {
+                return;
+            }
+        }
+        if app.state::<AppExiting>().0.load(Ordering::SeqCst) {
+            return;
+        }
+        let attempt = {
+            let daemon: State<Daemon> = app.state();
+            *daemon.port.lock_or_recover() = None;
+            *daemon.service_pid.lock_or_recover() = None;
+            let mut attempts = daemon.respawn_attempts.lock_or_recover();
+            if started_at.elapsed() >= DAEMON_STABLE_UPTIME {
+                *attempts = 0;
+            }
+            *attempts += 1;
+            *attempts
+        };
+        let Some(delay) = daemon_respawn_delay(attempt) else {
+            fail_daemon(&app, crash_loop_message(None));
+            return;
+        };
+        log::warn!(
+            "Play service (pid {pid}) exited — restarting in {}s",
+            delay.as_secs()
+        );
+        std::thread::sleep(delay);
+        if !app.state::<AppExiting>().0.load(Ordering::SeqCst) {
+            start_daemon(app.clone(), true);
+        }
+    });
+}
+
+/// On quit, when the daemon is the persistent service: release every window's
+/// session (`?detach=1` keeps a working one running), bounded to 3 s.
+pub(crate) fn release_service_sessions(app: &tauri::AppHandle) {
+    let daemon: State<Daemon> = app.state();
+    if daemon.service_pid.lock_or_recover().is_none() {
+        return;
+    }
+    let Some(port) = *daemon.port.lock_or_recover() else {
+        return;
+    };
+    let ids: Vec<String> = {
+        let windows: State<Windows> = app.state();
+        let map = windows.map.lock_or_recover();
+        map.values().filter_map(|w| w.session_id.clone()).collect()
+    };
+    if ids.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::block_on(async move {
+        let releases = ids
+            .iter()
+            .map(|id| daemon_release_session(&app, port, id, true));
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            futures_util::future::join_all(releases),
+        )
+        .await;
+    });
 }
 
 /// Spawn the ONE shared Node daemon. Reads its `GG_APP_LISTENING` handshake to

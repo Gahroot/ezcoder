@@ -569,7 +569,12 @@ pub(crate) fn sweep_orphan_sidecars(dead_daemon: Option<i32>) {
     let self_pid = std::process::id() as i32;
     let ledger = read_sidecar_ledger();
 
-    let killset = orphan_killset(&snapshot, self_pid, &ledger);
+    // The persistent Play service outlives the app by design: never an orphan.
+    let killset = crate::play_service::spare_service(
+        orphan_killset(&snapshot, self_pid, &ledger),
+        &snapshot,
+        crate::play_service::protected_service_pid(),
+    );
     if killset.is_empty() {
         log::info!("orphan sweep: no stale sidecars found");
     } else {
