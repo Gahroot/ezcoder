@@ -175,6 +175,14 @@ for (const [layout, Picker] of [
   });
 }
 
+async function renderGeminiWindow(onReady?: () => void) {
+  await act(async () => {
+    render(<GeminiWindow onReady={onReady}>Native conversation</GeminiWindow>);
+    // Wait for the real lazy module inside act rather than timing its Suspense retry.
+    await import("./GeminiSubscription");
+  });
+}
+
 it("confirms the linked checkout before launching and sends the staged draft only on Send to Gemini", async () => {
   const dialog = render(<GeminiHandoffDialog linked onClose={vi.fn()} />);
   const file = await screen.findByRole("checkbox", { name: "notes.txt" });
@@ -201,7 +209,7 @@ it("confirms the linked checkout before launching and sends the staged draft onl
   dialog.unmount();
 
   const markReady = vi.fn();
-  render(<GeminiWindow onReady={markReady}>Native conversation</GeminiWindow>);
+  await renderGeminiWindow(markReady);
   const send = await screen.findByRole("button", { name: "Send to Gemini" });
   expect(markReady).toHaveBeenCalledOnce();
   expect(screen.queryByText("Native conversation")).toBeNull();
@@ -222,7 +230,7 @@ it("confirms the linked checkout before launching and sends the staged draft onl
 
 it("offers dismissible Google sign-in without sending a staged draft", async () => {
   state = { ...ready, status: "auth_required" };
-  render(<GeminiWindow>Native conversation</GeminiWindow>);
+  await renderGeminiWindow();
   fireEvent.click(await screen.findByRole("button", { name: "Sign in with Google" }));
   await waitFor(() => expect(actionCalls("sign-in")).toHaveLength(1));
   act(() =>
