@@ -53,8 +53,20 @@ export const PLAY_JOB_GATE_ENV = "EZ_PLAY_JOB_GATE";
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "fish"]);
 const WRAPPERS = new Set(["sudo", "command", "exec", "nohup", "time", "env", "xargs", "npx"]);
 
-/** A command line split into simple commands, each a list of words (quotes removed). */
-export function simpleCommands(cmd: string): string[][] {
+/** Characters a backslash escapes inside double quotes (bash). */
+const DQ_ESCAPES = new Set(["$", "`", '"', "\\", "\n"]);
+
+/**
+ * A command line split into simple commands, each a list of words (quotes
+ * removed). Backslashes follow bash, except on Windows where an unquoted
+ * backslash before an ordinary character is a path separator (`C:\Users\x`
+ * stays a path, so `git -C C:\other reset --hard` names the right folder).
+ */
+export function simpleCommands(
+  cmd: string,
+  platform: NodeJS.Platform = process.platform,
+): string[][] {
+  const windows = platform === "win32";
   const out: string[][] = [];
   let words: string[] = [];
   let word = "";
@@ -74,7 +86,7 @@ export function simpleCommands(cmd: string): string[][] {
     const ch = cmd[i]!;
     if (quote) {
       if (ch === quote) quote = null;
-      else if (ch === "\\" && quote === '"' && i + 1 < cmd.length) word += cmd[++i];
+      else if (ch === "\\" && quote === '"' && DQ_ESCAPES.has(cmd[i + 1] ?? "")) word += cmd[++i];
       else word += ch;
       continue;
     }
@@ -82,7 +94,10 @@ export function simpleCommands(cmd: string): string[][] {
       quote = ch;
       inWord = true;
     } else if (ch === "\\" && i + 1 < cmd.length) {
-      word += cmd[++i];
+      const next = cmd[i + 1]!;
+      // Windows: `\` before a path character is the separator itself.
+      if (windows && /[^\s"'`$\\;&|()<>]/.test(next)) word += ch;
+      else word += cmd[++i];
       inWord = true;
     } else if (/[;&|\n()`]/.test(ch)) {
       endCommand();
@@ -134,6 +149,8 @@ function inside(outer: string, inner: string): boolean {
 
 function inJobWorktree(cwd: string, ctx: PlayGateContext, gitDir: string | null): boolean {
   if (!ctx.worktree) return false;
+  // `C:repo` is relative to that drive's current folder, which we can't know: not the worktree.
+  if (gitDir && /^[A-Za-z]:(?![\\/])/.test(gitDir)) return false;
   const at = gitDir ? path.resolve(cwd, gitDir) : cwd;
   return inside(ctx.worktree, at);
 }
@@ -731,6 +748,21 @@ export function playProtectedPaths(
   ];
 }
 
+/**
+ * Windows readings of a path word besides `path.resolve`: a rooted path
+ * without a drive (`/data/pew`) means that folder on whichever drive, and
+ * Git Bash's `/c/Users/x` is `C:\Users\x`.
+ */
+function windowsAliases(word: string): { driveless: string | null; msys: string | null } {
+  const msys = /^\/([A-Za-z])(?=\/|$)/.exec(word);
+  return {
+    driveless: /^[\\/](?![\\/])/.test(word) ? word : null,
+    msys: msys ? `${msys[1]!.toUpperCase()}:\\${word.slice(3).replace(/\//g, "\\")}` : null,
+  };
+}
+
+const stripDrive = (p: string): string => p.replace(/^[A-Za-z]:/, "");
+
 function expandHome(word: string): string {
   const home = os.homedir();
   return word.replace(/^~(?=$|[/\\])/, home).replace(/^\$\{HOME\}|^\$HOME/, home);
@@ -766,9 +798,14 @@ export function protectedPathHit(
     for (const word of words) {
       if (!word || word.length > 4096) continue;
       if (!/[/\\~$]|\.json$|^\.\.?$/.test(word) && !path.isAbsolute(word)) continue;
-      const abs = path.resolve(cwd, expandHome(word));
+      const expanded = expandHome(word);
+      const abs = path.resolve(cwd, expanded);
+      const alias = process.platform === "win32" ? windowsAliases(expanded) : null;
       for (const p of protectedPaths) {
         if (inside(p, abs)) return p;
+        if (alias?.msys && inside(p, alias.msys)) return p;
+        // Drive-less on both sides compares on one drive (case-insensitive, like Windows).
+        if (alias?.driveless && inside(stripDrive(p), alias.driveless)) return p;
       }
     }
   }

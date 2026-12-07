@@ -364,7 +364,8 @@ describe("PlayScheduler", () => {
     await coders.find((c) => c.input.job.key === "a1")!.finish({ commit: "one" });
     await until(() => coders.length === 3);
     expect(coders[2]!.input.job.key).toBe("a2");
-    for (const c of coders.slice(1)) await c.finish({ report: false });
+    // The first two coders open in either order (their worktrees are made concurrently).
+    for (const c of coders) if (c.input.job.key !== "a1") await c.finish({ report: false });
     await scheduler.stop();
   });
 

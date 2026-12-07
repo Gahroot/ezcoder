@@ -338,7 +338,8 @@ describe("objective channels", () => {
     expect(first.value).toMatchObject({
       name: "o-jkmnpqrs",
       objectiveId: input.objectiveId,
-      folders: ["/r/app", "/r/api"],
+      // Folders are stored resolved (on Windows "/r/app" is "<drive>:\\r\\app").
+      folders: input.folders.map((f) => path.resolve(f)),
       watch: { ci: false, pr: false },
     });
     expect(await readChannels(root)).toHaveLength(1);

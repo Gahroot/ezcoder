@@ -12,6 +12,7 @@ import {
   playChildGateActive,
   playProtectedPaths,
   protectedPathHit,
+  simpleCommands,
   wrapToolForPlayChild,
 } from "./play-gate.js";
 
@@ -95,6 +96,31 @@ describe("classifyCommand: each risk class", () => {
   });
 });
 
+describe("simpleCommands: backslashes", () => {
+  it("follows bash: unquoted escapes, double quotes keep ordinary backslashes", () => {
+    expect(simpleCommands("rm a\\ b; echo \"C:\\Users\\x\" '\\n'", "linux")).toEqual([
+      ["rm", "a b"],
+      ["echo", "C:\\Users\\x", "\\n"],
+    ]);
+  });
+
+  it("keeps Windows path separators, still honouring escapes before special characters", () => {
+    expect(simpleCommands("git -C C:\\work\\repo reset --hard", "win32")).toEqual([
+      ["git", "-C", "C:\\work\\repo", "reset", "--hard"],
+    ]);
+    expect(simpleCommands("rm C:\\\\tmp\\ dir", "win32")).toEqual([["rm", "C:\\tmp dir"]]);
+    expect(simpleCommands("git -C C:\\work\\repo reset --hard", "linux")).toEqual([
+      ["git", "-C", "C:workrepo", "reset", "--hard"],
+    ]);
+  });
+
+  it("never counts a drive-relative -C folder as the job's worktree", () => {
+    expect(classifyCommand("git -C C:repo reset --hard", worktree, { worktree })?.cls).toBe(
+      "destructive",
+    );
+  });
+});
+
 describe("classifyToolCall: edits", () => {
   let dir: string;
   afterEach(async () => {
@@ -173,7 +199,29 @@ describe("protected paths", () => {
 
   it("follows PEW2_HOME", () => {
     const custom = playProtectedPaths(agentDir, { PEW2_HOME: "/data/pew" });
+    // A drive-less path on Windows names that folder whatever the drive.
     expect(protectedPathHit({ file_path: "/data/pew/key" }, cwd, custom)).not.toBeNull();
+    expect(protectedPathHit({ command: "cat /data/pew/key" }, cwd, custom)).not.toBeNull();
+    expect(protectedPathHit({ file_path: "/data/other/key" }, cwd, custom)).toBeNull();
+  });
+
+  it("matches the same folder however Windows spells it", () => {
+    const home = path.join(os.tmpdir(), "PewHome");
+    const custom = playProtectedPaths(agentDir, { PEW2_HOME: home });
+    const key = path.join(home, "key");
+    expect(protectedPathHit({ file_path: key }, cwd, custom)).not.toBeNull();
+    if (process.platform === "win32") {
+      // Case-insensitive, either separator, and Git Bash's /c/... form.
+      expect(protectedPathHit({ file_path: key.toUpperCase() }, cwd, custom)).not.toBeNull();
+      expect(protectedPathHit({ file_path: key.replace(/\\/g, "/") }, cwd, custom)).not.toBeNull();
+      const msys = `/${key[0]!.toLowerCase()}${key.slice(2).replace(/\\/g, "/")}`;
+      expect(protectedPathHit({ command: `cat ${msys}` }, cwd, custom)).not.toBeNull();
+    } else {
+      // POSIX paths are case-sensitive: another case is another folder.
+      expect(
+        protectedPathHit({ file_path: key.replace("PewHome", "pewhome") }, cwd, custom),
+      ).toBeNull();
+    }
   });
 });
 
