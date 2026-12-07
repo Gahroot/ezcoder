@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
-import type { PlayChannel, PlayEvent, PlayServiceHealth } from "@prestyj/protocol";
+import type { PlayChannel, PlayEvent, PlayOpenRequest, PlayServiceHealth } from "@prestyj/protocol";
 import {
   PlayLedgerError,
   type GrantOutcome,
@@ -11,6 +11,7 @@ import {
 import type { PlayLedgerBroker } from "@prestyj/engine/internal/core/play-ledger-broker.js";
 import { pairOperator, readOperatorKey } from "@prestyj/engine/internal/core/play-ledger-grants.js";
 import { readCappedBody } from "../utils/http-body.js";
+import { checkAnswers } from "./requests.js";
 
 /**
  * The Play service's HTTP API (`/play/v1/*`, ARCHITECTURE §3). Authorization
@@ -42,6 +43,14 @@ export interface PlayServiceRoutesDeps {
   onObjectiveCreated?: (objectiveId: string) => void;
   onAuthorized?: (objectiveId: string) => void;
   onControl?: (result: ControlResult) => void;
+  /** Plain questions in Play channels (the requests tray), for the phone. */
+  requests?: () => PlayOpenRequest[];
+  /** Answer an open request after its control grant was verified; false when no longer open. */
+  answerRequest?: (
+    requestId: string,
+    answers: Record<string, string | string[]>,
+    via: string,
+  ) => boolean;
   /** SSE keep-alive comment interval (tests shorten it). */
   heartbeatMs?: number;
   /**
@@ -291,6 +300,49 @@ export function handlePlayServiceRoutes(
             ? broker.answer(id, body.grant, key(), answer)
             : ledger.answerApproval(id, body.grant, key(), answer);
           grantResult(res, out, (v) => ({ approval: v.approval, decision: v.decision }));
+        });
+        return true;
+      }
+      case "GET /requests":
+        send(res, 200, { requests: deps.requests?.() ?? [] });
+        return true;
+      case "POST /requests/:id/answer": {
+        const requestId = parts[1]!;
+        withBody((body) => {
+          const request = deps.requests?.().find((r) => r.requestId === requestId);
+          if (!request || !deps.answerRequest) {
+            send(res, 404, { error: "not_found", detail: "no open request with that id" });
+            return;
+          }
+          if (request.riskyStep) {
+            // Risky steps are never answered with a control grant.
+            send(res, 409, {
+              error: "risky_step",
+              detail: "a risky-step confirmation can't be answered with an answer grant",
+            });
+            return;
+          }
+          const answers = checkAnswers(request, body.answers);
+          if (typeof answers === "string") {
+            send(res, 400, { error: "invalid", detail: answers });
+            return;
+          }
+          const out = ledger.authorizeRequestAnswer(
+            request.channelId,
+            requestId,
+            answers,
+            body.grant,
+            key(),
+          );
+          if (!out.ok) {
+            send(res, 409, { error: out.error, detail: out.detail });
+            return;
+          }
+          if (!deps.answerRequest(requestId, answers, out.value.via)) {
+            send(res, 409, { error: "not_pending", detail: "the question is no longer open" });
+            return;
+          }
+          send(res, 200, { ok: true, requestId, channelId: request.channelId });
         });
         return true;
       }

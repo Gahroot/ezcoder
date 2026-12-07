@@ -50,6 +50,9 @@ export interface PlayServiceRuntimeOptions {
   channels: () => Promise<PlayChannel[]>;
   messageCaptain: (channelId: string, text: string) => Promise<void>;
   log: (level: "INFO" | "WARN", message: string, data?: Record<string, unknown>) => void;
+  /** Plain questions in Play channels and answering them (`/play/v1/requests`). */
+  requests?: PlayServiceRoutesDeps["requests"];
+  answerRequest?: PlayServiceRoutesDeps["answerRequest"];
   /** Graceful process shutdown (`POST /play/v1/shutdown`, service only). */
   shutdown?: () => void;
   env?: NodeJS.ProcessEnv;
@@ -124,6 +127,8 @@ export function createPlayServiceRuntime(opts: PlayServiceRuntimeOptions): PlayS
     channels: opts.channels,
     messageCaptain: opts.messageCaptain,
     shutdown: persistent ? opts.shutdown : undefined,
+    ...(opts.requests ? { requests: opts.requests } : {}),
+    ...(opts.answerRequest ? { answerRequest: opts.answerRequest } : {}),
   };
   return {
     persistent,

@@ -1262,6 +1262,43 @@ export class PlayLedger {
     );
   }
 
+  /**
+   * A `control` grant to answer a plain Play question (requests tray): subject
+   * `{channelId, action:"answer", requestHash}`, requestHash = sha256 of the
+   * canonical JSON of `{requestId, answers}`. Consumes the nonce.
+   */
+  authorizeRequestAnswer(
+    channelId: string,
+    requestId: string,
+    answers: Record<string, string | string[]>,
+    grant: unknown,
+    key: string | null,
+  ): GrantOutcome<{ channelId: string; via: string }> {
+    return this.withGrant(
+      grant,
+      key,
+      ["control"],
+      (g) => {
+        const s = g.subject;
+        if (s.action !== "answer") return { error: "mismatch", detail: "action must be answer" };
+        if (s.channelId !== channelId) return { error: "mismatch", detail: "channelId differs" };
+        if (s.requestHash !== canonicalHash({ requestId, answers }))
+          return { error: "mismatch", detail: "requestHash differs" };
+        return null;
+      },
+      (g) => ({ channelId, via: g.operator.via }),
+    );
+  }
+
+  /** Record a Play question's lifecycle (opened, answered, closed) as an event for Pew. */
+  noteRequest(
+    type: "request.opened" | "request.answered" | "request.closed",
+    summary: string,
+    data: Record<string, unknown>,
+  ): void {
+    this.transact(() => this.emit(type, summary, {}, data));
+  }
+
   /** A follow-up job the captain starts during execution: authorized projects and budget only. */
   addFollowUpJob(objectiveId: string, plan: PlayPlanJob): PlayJob {
     return this.transact(() => {

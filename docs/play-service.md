@@ -79,6 +79,8 @@ service answers health (`leaseHolder:false`) and pair; everything else is 503
 | `GET /events?after=<seq>` | | SSE (`id: seq`, `event: play`, `data: Event`; `Last-Event-ID` honoured; `event: truncated` when older events were dropped). `&once=1` → `{events, truncated, lastSeq}` |
 | `GET /artifacts?objectiveId=&jobId=` | | `{artifacts:[{id, kind, name, contentType, bytes, caption?, criterionId?, url?, jobId, objectiveId, addedAt}]}` oldest first |
 | `GET /artifacts/:id` | | bytes, sniffed content type, ≤ 25 MB; a preview answers `text/uri-list` (its URL) |
+| `GET /requests` | | `{requests:[{requestId, channelId, sessionId, askId, role, project, question, options, questions, askedAt, riskyStep}]}`: open questions of captains and coders in Play channels |
+| `POST /requests/:id/answer` | `{answers:{<questionId>: string\|string[]}, grant(control: {channelId, action:"answer", requestHash})}` | `{ok, requestId, channelId}`; 409 `risky_step` for a risky-step confirmation |
 | `GET /channels` | | `{channels:[{id, name, folders, objectiveId, archived, jobs}]}` |
 | `POST /channels/:id/message` | `{text, grant(control: {channelId, action:"message", textHash: sha256(text)})}` | 202 |
 
@@ -107,6 +109,21 @@ and appears per job in the evidence export (`jobs[].artifacts: [{id, kind, name,
 bytes, caption?, criterionId?, url?}]`, additive to `play.evidence/v1`). Objective-job coders'
 prompt tail tells them to capture a visible result (browser-tool screenshot, recording or
 test-run report) and attach it.
+
+## Questions (requests) from the phone
+
+Captains and coders in ordinary Play channels ask the operator with `ask_user`; those
+questions sit in the desktop requests tray and are also listed by `GET /play/v1/requests`
+(`packages/cli/src/play-service/requests.ts`). `requestId` = `pq_` + 24 hex of
+sha256(`sessionId\naskId`), stable while the question is open. To answer, Pew mints a
+`control` grant with subject `{channelId, action:"answer", requestHash}`, where
+`requestHash` = sha256 hex of the canonical JSON of `{requestId, answers}` (the exact
+`answers` object posted; keys are the request's question ids). Events: `request.opened`,
+`request.answered` (`data.via`: the grant's `operator.via`, or `desktop` when answered
+in the app) and `request.closed` (gone unanswered: cancelled, superseded, session ended).
+A coder's risky-step confirmation is listed with `riskyStep:true` but refused with 409
+`risky_step`: risky steps are never approved by an answer grant (objective jobs' risky
+steps are approvals answered with `decision` grants).
 
 ## Approvals
 

@@ -15,7 +15,13 @@ import {
   createLedgerApprovalBroker,
   type PlayLedgerBroker,
 } from "@prestyj/engine/internal/core/play-ledger-broker.js";
-import { mintGrant, sha256Hex } from "@prestyj/engine/internal/core/play-ledger-grants.js";
+import {
+  canonicalHash,
+  mintGrant,
+  sha256Hex,
+} from "@prestyj/engine/internal/core/play-ledger-grants.js";
+import type { AskUserPrompt } from "@prestyj/engine/internal/core/ask-user.js";
+import { createPlayRequests, type PlayRequests, type PlayRequestSession } from "./requests.js";
 import { handlePlayServiceRoutes, sniffContentType, type PlayServiceRoutesDeps } from "./routes.js";
 
 const TOKEN = "t".repeat(32);
@@ -30,6 +36,9 @@ let key: string;
 let messages: [string, string][];
 let created: string[];
 let shutdowns: number;
+let asks: Map<string, AskUserPrompt[]>;
+let answered: [string, string, Record<string, unknown>][];
+let requests: PlayRequests;
 const channels: PlayChannel[] = [
   {
     id: "ch1",
@@ -155,7 +164,30 @@ beforeEach(async () => {
   messages = [];
   created = [];
   shutdowns = 0;
+  asks = new Map();
+  answered = [];
+  const session = (id: string, channelId: string, project: string | null): PlayRequestSession => ({
+    id,
+    playChannelId: channelId,
+    playProject: project,
+    openAsks: () => asks.get(id) ?? [],
+    answerAsk: (askId, answers, via = "desktop") => {
+      const open = asks.get(id) ?? [];
+      if (!open.some((a) => a.id === askId)) return false;
+      asks.set(
+        id,
+        open.filter((a) => a.id !== askId),
+      );
+      answered.push([id, askId, answers]);
+      requests.answered(id, askId, via);
+      return true;
+    },
+  });
+  const sessions = [session("s-cap", "ch1", null), session("s-cod", "ch1", "/work/app")];
+  requests = createPlayRequests({ ledger: () => ledger, sessions: () => sessions });
   const deps: PlayServiceRoutesDeps = {
+    requests: () => requests.list(),
+    answerRequest: (id, answers, via) => requests.answer(id, answers, via),
     playDir,
     version: "9.9.9",
     persistent: true,
@@ -597,6 +629,112 @@ describe("/play/v1", () => {
       status: 202,
     });
     expect(messages).toEqual([["ch1", text]]);
+  });
+
+  it("lists open Play questions and answers them only with a control answer grant", async () => {
+    await pair();
+    asks.set("s-cap", [
+      {
+        id: "ask-1",
+        questions: [
+          {
+            id: "which",
+            kind: "choice",
+            question: "CSV or XLSX?",
+            options: [{ label: "CSV", value: "csv" }, { label: "XLSX" }],
+          },
+        ],
+      },
+    ]);
+    asks.set("s-cod", [
+      {
+        id: "ask-1",
+        questions: [
+          {
+            id: "approve",
+            kind: "confirm",
+            question: "Allow the app coder: pushing?",
+            detail: "git push",
+          },
+        ],
+      },
+    ]);
+    requests.sync();
+    const list = await call("GET", "/play/v1/requests");
+    expect(list.status).toBe(200);
+    const open = list.json.requests as { requestId: string; riskyStep: boolean }[];
+    expect(open).toHaveLength(2);
+    const plain = open.find((r) => !r.riskyStep)!;
+    const risky = open.find((r) => r.riskyStep)!;
+    expect(plain).toMatchObject({
+      channelId: "ch1",
+      sessionId: "s-cap",
+      role: "captain",
+      question: "CSV or XLSX?",
+      options: ["csv", "XLSX"],
+      askedAt: expect.any(String),
+    });
+    expect(plain.requestId).toMatch(/^pq_[0-9a-f]{24}$/);
+    const opened = ledger!.events(0).events.filter((e) => e.type === "request.opened");
+    expect(opened.map((e) => e.data.requestId).sort()).toEqual(
+      [plain.requestId, risky.requestId].sort(),
+    );
+
+    const answers = { which: "csv" };
+    const subject = (over: Record<string, unknown> = {}) => ({
+      channelId: "ch1",
+      action: "answer",
+      requestHash: canonicalHash({ requestId: plain.requestId, answers }),
+      ...over,
+    });
+    const url = `/play/v1/requests/${plain.requestId}/answer`;
+    // Bad grants: wrong hash (different answers), wrong channel, wrong action, wrong kind, bad MAC.
+    for (const [g, error] of [
+      [grant("control", subject({ requestHash: sha256Hex("x") })), "mismatch"],
+      [grant("control", subject({ channelId: "ch2" })), "mismatch"],
+      [grant("control", subject({ action: "message" })), "mismatch"],
+      [grant("decision", subject()), "mismatch"],
+      [{ ...grant("control", subject()), mac: "0".repeat(64) }, "bad_mac"],
+    ] as const) {
+      const res = await call("POST", url, { answers, grant: g });
+      expect(res.status).toBe(409);
+      expect(res.json.error).toBe(error);
+    }
+    expect(answered).toEqual([]);
+    // Answers must be for the request's questions.
+    expect(
+      (await call("POST", url, { answers: { nope: "x" }, grant: grant("control", subject()) }))
+        .status,
+    ).toBe(400);
+    // A risky-step confirmation is never answered with an answer grant.
+    const riskyAnswers = { approve: "yes" };
+    expect(
+      await call("POST", `/play/v1/requests/${risky.requestId}/answer`, {
+        answers: riskyAnswers,
+        grant: grant("control", {
+          channelId: "ch1",
+          action: "answer",
+          requestHash: canonicalHash({ requestId: risky.requestId, answers: riskyAnswers }),
+        }),
+      }),
+    ).toMatchObject({ status: 409, json: { error: "risky_step" } });
+
+    const good = grant("control", subject());
+    expect(await call("POST", url, { answers, grant: good })).toMatchObject({
+      status: 200,
+      json: { ok: true, requestId: plain.requestId, channelId: "ch1" },
+    });
+    expect(answered).toEqual([["s-cap", "ask-1", { which: "csv" }]]);
+    const done = ledger!.events(0).events.filter((e) => e.type === "request.answered");
+    expect(done).toHaveLength(1);
+    expect(done[0]!.data).toMatchObject({ requestId: plain.requestId, via: "phone" });
+    // Replayed grant, and the question is gone.
+    expect((await call("POST", url, { answers, grant: good })).status).toBe(404);
+    expect(((await call("GET", "/play/v1/requests")).json.requests as unknown[]).length).toBe(1);
+    // The risky one closing unanswered → request.closed.
+    asks.set("s-cod", []);
+    requests.sync();
+    expect(ledger!.events(0).events.filter((e) => e.type === "request.closed")).toHaveLength(1);
   });
 
   it("leaves other urls alone", async () => {

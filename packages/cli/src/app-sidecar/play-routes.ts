@@ -37,7 +37,7 @@ export interface PlayLiveSession {
   playProject: string | null;
   openAsks: () => AskUserPrompt[];
   /** Answer one open question; false when it isn't open any more. */
-  answerAsk: (askId: string, answers: Record<string, string | string[]>) => boolean;
+  answerAsk: (askId: string, answers: Record<string, string | string[]>, via?: string) => boolean;
 }
 
 export interface PlayRoutesDeps {

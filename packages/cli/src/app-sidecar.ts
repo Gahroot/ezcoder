@@ -229,6 +229,7 @@ import {
   type LeadToolDeps,
 } from "./play-agent/lead-agent.js";
 import { coderPromptTail, objectiveJobTail } from "./play-agent/coder.js";
+import { createPlayRequests, type PlayRequests } from "./play-service/requests.js";
 import { CODE_FORMATTING } from "./play-agent/formatting.js";
 import { createPlayCoderGate, type PlayJobGateInput } from "./play-agent/job-gate.js";
 import {
@@ -866,13 +867,19 @@ async function main(): Promise<void> {
     }
     return opening;
   };
+  // Plain questions in Play channels, for the phone (`/play/v1/requests`); set below.
+  let playRequests: PlayRequests | null = null;
   let playStateTimer: NodeJS.Timeout | undefined;
   function announcePlayState(): void {
     if (playStateTimer) return;
     playStateTimer = setTimeout(() => {
       playStateTimer = undefined;
       void buildPlayState(playRoutes)
-        .then((state) => broadcastAll("play_state", state))
+        .then((state) => {
+          broadcastAll("play_state", state);
+          // request.opened / request.closed events for Pew.
+          playRequests?.sync();
+        })
         .catch((error: unknown) =>
           log("WARN", "play", "play state failed", { error: String(error) }),
         );
@@ -1040,9 +1047,10 @@ async function main(): Promise<void> {
         playChannelId: ctx.playChannelId ?? null,
         playProject: ctx.playProject ?? null,
         openAsks: () => ctx.asks?.openPrompts().map((open) => open.prompt) ?? [],
-        answerAsk: (askId, answers) => {
+        answerAsk: (askId, answers, via = "desktop") => {
           if (!ctx.asks?.settle(askId, { action: "answer", answers })) return false;
           ctx.broadcast("ask_user_answered", { id: askId, answers });
+          playRequests?.answered(ctx.id, askId, via);
           return true;
         },
       })),
@@ -1054,9 +1062,21 @@ async function main(): Promise<void> {
     objectives: () => playDesktop.state(),
     answerApproval: (id, decision, answer) => playDesktop.answer(id, decision, answer),
   };
+  playRequests = createPlayRequests({
+    ledger: () => playService.ledger,
+    sessions: () => playRoutes.sessions(),
+    secrets: () => [authToken],
+  });
+  const requests = playRequests;
   // The Play service (`/play/v1`): ledger + approvals, only in the lease holder (play-service/).
   const playService = createPlayServiceRuntime({
     playDir,
+    requests: () => requests.list(),
+    answerRequest: (id, answers, via) => {
+      const ok = requests.answer(id, answers, via);
+      if (ok) announcePlayState();
+      return ok;
+    },
     channels: () => readChannels(playDir),
     messageCaptain: async (channelId, text) => {
       void playMail.notifyLead(channelId, "Operator", text).catch((error: unknown) => {

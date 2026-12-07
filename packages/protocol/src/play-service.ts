@@ -252,7 +252,40 @@ export type PlayEventType =
   | "approval.expired"
   | "artifact.added"
   | "grant.accepted"
-  | "grant.rejected";
+  | "grant.rejected"
+  | "request.opened"
+  | "request.answered"
+  | "request.closed";
+
+/**
+ * A question a captain or coder in a Play channel is waiting on (the requests
+ * tray), as `GET /play/v1/requests` lists it. `riskyStep` questions are a
+ * coder's risky-step confirmation: listed, but never answerable with a
+ * `control` answer grant.
+ */
+export interface PlayOpenRequest {
+  requestId: string;
+  channelId: string;
+  sessionId: string;
+  askId: string;
+  /** captain or coder (the coder's project). */
+  role: "captain" | "coder";
+  project: string | null;
+  /** The first question's text (all questions are in `questions`). */
+  question: string;
+  /** The first question's option values (labels when no value). */
+  options: string[];
+  questions: {
+    id: string;
+    question: string;
+    kind: "confirm" | "choice" | "multi" | "text";
+    detail?: string;
+    options?: { label: string; value?: string }[];
+    allowOther?: boolean;
+  }[];
+  askedAt: string;
+  riskyStep: boolean;
+}
 
 export interface PlayEvent {
   seq: number;
