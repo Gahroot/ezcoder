@@ -1,5 +1,11 @@
 # @prestyj/protocol
 
+## 6.3.0
+
+### Minor Changes
+
+- Play service: a persistent `ezcoder play-service` (start, status, stop, install at login) with a durable objectives/jobs/approvals ledger, a `/play/v1` HTTP API, per-objective channels, job worktrees, evidence exports with visual artifacts, and approval-gated risky steps.
+
 ## 6.2.0
 
 ## 6.1.0

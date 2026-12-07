@@ -1,5 +1,20 @@
 # @prestyj/engine
 
+## 6.3.0
+
+### Minor Changes
+
+- Play service: a persistent `ezcoder play-service` (start, status, stop, install at login) with a durable objectives/jobs/approvals ledger, a `/play/v1` HTTP API, per-objective channels, job worktrees, evidence exports with visual artifacts, and approval-gated risky steps.
+
+### Patch Changes
+
+- Updated dependencies [8d3e633]
+- Updated dependencies
+  - @prestyj/ai@6.3.0
+  - @prestyj/core@6.3.0
+  - @prestyj/protocol@6.3.0
+  - @prestyj/agent@6.3.0
+
 ## 6.2.0
 
 ### Patch Changes

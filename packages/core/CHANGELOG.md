@@ -1,5 +1,16 @@
 # @prestyj/core
 
+## 6.3.0
+
+### Minor Changes
+
+- 8d3e633: Add Claude Opus 5.5 and Sonnet 5.5 through the Google sign-in, listed under Gemini as "Claude Opus 5.5 (Google)" and "Claude Sonnet 5.5 (Google)", apart from the Anthropic models, with low/medium/high thinking. They only appear where the Google sign-in is set up.
+
+### Patch Changes
+
+- Updated dependencies [8d3e633]
+  - @prestyj/ai@6.3.0
+
 ## 6.2.0
 
 ### Patch Changes
