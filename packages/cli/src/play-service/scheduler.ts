@@ -175,18 +175,16 @@ export class PlayScheduler {
     void this.tick();
   }
 
-  /** Stop ticking; live coders keep running unless `abortLive`. */
+  /** Stop claiming and wait for in-flight jobs (aborting their coders when `abortLive`). */
   async stop(abortLive = false): Promise<void> {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
-    // Live coders are awaited only when aborted; otherwise they finish on their own.
-    if (abortLive) {
-      for (const id of this.live.keys()) this.abortJob(id, "the Play service stopped");
-      await this.idle();
-    }
+    if (abortLive) for (const id of this.live.keys()) this.abortJob(id, "the Play service stopped");
+    await this.idle();
+    await this.flushExports();
   }
 
   /** Jobs with a coder in this process. */
@@ -259,11 +257,15 @@ export class PlayScheduler {
       const job = ledger.claimNext();
       if (!job) break;
       this.live.set(job.jobId, { handle: null, aborted: null });
-      const run = this.run(job).finally(() => {
-        this.running.delete(run);
-        this.live.delete(job.jobId);
-        if (!this.stopped) void this.tick();
-      });
+      const run = this.run(job)
+        .catch((error: unknown) =>
+          this.deps.log?.("play job run failed", { jobId: job.jobId, error: String(error) }),
+        )
+        .finally(() => {
+          this.running.delete(run);
+          this.live.delete(job.jobId);
+          if (!this.stopped) void this.tick();
+        });
       this.running.add(run);
     }
   }
