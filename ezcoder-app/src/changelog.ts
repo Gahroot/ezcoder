@@ -17,6 +17,15 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.142.0",
+    date: "2026-12-07",
+    items: [
+      "The `Studio` layout just got a huge glow-up. Switch it on in `Settings` and your chats now draw charts, math, Mermaid diagrams and code previews right in the reply, a `$` picker drops any skill into your message, and a new sidebar keeps what's running `Now` up top and everything else quietly below.",
+      "Sessions open faster and feel smoother. I cut the jumps and stalls when you switch sessions or modes, so restored chats land settled and the sidebar glides instead of jerking around.",
+      "I tightened up the plumbing too. Skills you add mid-session now reach new chats right away, and closing a session fully shuts down its MCP servers instead of leaving them running in the background.",
+    ],
+  },
+  {
     version: "0.141.0",
     date: "2026-12-06",
     items: [
