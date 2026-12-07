@@ -96,7 +96,13 @@ describe("skill routing prompts", () => {
         .filter((s) => !s.hidden)
         .map((s) => s.name)
         .sort();
-      expect(visible).toEqual(["compliance-guard", "durable", "ez-guide", "task-list"]);
+      expect(visible).toEqual([
+        "compliance-guard",
+        "durable",
+        "ez-guide",
+        "task-list",
+        "ui-design",
+      ]);
       expect(
         skills
           .filter((s) => s.hidden)

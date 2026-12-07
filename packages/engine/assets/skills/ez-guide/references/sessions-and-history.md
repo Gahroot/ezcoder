@@ -73,7 +73,7 @@ A session is one conversation with EZ in one window. This page covers starting, 
 
 The row at the top of every window's main panel. It is frosted, so the chat scrolls underneath it.
 
-- Left: the session's status mark (a turning ring while working, a small pixel check when done, ? needs you, × failed; nothing before anything has run).
+- Left: the session's status mark (a turning ring while working, a small check when done, ? needs you, × failed; nothing before anything has run).
 - Then where the session lives: in a code project, the folder name. Hover it for the full context: folder, branch, uncommitted files, GitHub issues and pull requests, extra folders. Click it to open the folder. Chat windows show the agent's name (General, Research or Therapist), Motion and Goal windows say so.
 - Then the session's title, which is its first prompt.
 - Right, in Code windows: **Commit** with the number of uncommitted files, **Clean** when there is nothing to commit, or **Initialize Git** when the folder isn't a git repository yet.
@@ -88,7 +88,6 @@ The deck runs along the bottom of the window. Its **More** key (shown as ⋯) op
 - **New session** / **New chat**: start fresh in this window.
 - **Autopilot** (Code): after each run, Nolan reviews the work and EZ continues if it needs changes. See `code-mode.md`.
 - **Checklist** (Code): the project health checklist.
-- **Project Health** (Code, once a score exists): scores for file size, hygiene, safety and debt.
 - **Notes**: your notes.
 - **Tasks** (Code): the project's tasks, with a count of pending ones.
 - **Live preview** (Code): open your running app in the browser with EZ's chat on it. See `code-mode.md`.
@@ -113,7 +112,10 @@ The deck runs along the bottom of the window. Its **More** key (shown as ⋯) op
 
 - Time markers: a thin line with the time sits above the first message ("Started 9:41 AM") and above any message sent 2 hours or more after the one before, or on a new day ("3 hours later · 11:18 AM"). Point at your message, or at the end of EZ's answer, to see the time. Older conversations from before times were recorded show none.
 - Your messages and EZ's replies, rendered as Markdown. Replies stream in as they are written; new words resolve out of ░▒▓ dust.
-- Code blocks have a **Copy** button (it shows **Copied** after clicking).
+- Code blocks have a **Copy** button (it shows **Copied** after clicking) and a key to wrap long lines. Long blocks scroll inside the reply.
+- A ` ```chart ` block (or one named `line`, `area`, `bar` or `pie`) is drawn as a chart once it finishes. Switch between **Preview** and **Code**, or click **Expand preview** for a large view. A chart that can't be drawn says why above its code.
+- An ` ```html ` block shows the same **Preview** and **Code** tabs. The preview runs no scripts and loads nothing from the internet.
+- Math in a reply (`$…$`, `$$…$$`, `\(…\)`, `\[…\]` or a ` ```math ` block) is shown as a typeset formula.
 - Files you referenced with `@` are listed with the message they were sent with.
 - Images you attached appear above your message, on the right. EZ's and tools' images show on their own, rounded, with the file name as a tooltip; hover one for its save button. Click any image in the chat (yours, EZ's or a tool's), or a link EZ gives to a picture file, to see it full size inside the app over a dimmed, blurred window; it grows out of its spot. Screenshots and generated images open from their original file at full quality, never enlarged past their own size, so they stay sharp. Click outside it, press Escape or click the x (**Close image**) to shrink it back.
 - Tool calls appear as compact rows as EZ works. The status line in the deck says what EZ is doing while a run is going.
@@ -127,11 +129,11 @@ The deck runs along the bottom of the window. Its **More** key (shown as ⋯) op
 
 ## Answering EZ's questions
 
-When EZ needs a decision, a question card appears at the bottom of the transcript.
+When EZ needs a decision, a question card appears at the bottom of the transcript, and the open question also shows at the top of the message box under **Question**, with its options.
 
 - Click an option, or press its number key (a hint under the card says which keys work). One option may be marked **Recommended**.
 - For questions that accept free text, just start typing to answer in your own words. Text questions show **Type your answer** and an **Answer** button; once sent it shows **Answered**.
-- Multi-choice questions let you pick several, then confirm. With several questions in one card, the button says how many are left, then **Send answers**.
+- Multi-choice questions say "Select one or more options": pick several, then confirm. Several questions in one card come one at a time in the message box.
 - If the question is no longer needed, the card says it was cancelled. If EZ carried on without you, the card says it continued with its best guess and your answer will still be sent.
 - With Autopilot on, Nolan may answer for you: the card shows **Nolan:** and his answer, or **Nolan left this one for you** with his reason when it's your call. See `ken-and-autopilot.md`.
 - There is no skip button; to skip, send a normal message instead, or answer in your own words.

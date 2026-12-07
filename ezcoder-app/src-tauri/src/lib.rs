@@ -48,8 +48,6 @@ use tauri::{
 };
 
 mod auth;
-#[cfg(feature = "bench-control")]
-mod bench_control;
 mod close_guard;
 mod commands;
 mod daemon;
@@ -215,6 +213,7 @@ pub fn run() {
             commands::agent::agent_accept_plan,
             commands::agent::agent_new_session,
             commands::agent::agent_history,
+            commands::agent::agent_history_preview,
             commands::agent::agent_export_transcript,
             commands::agent::agent_auth_oauth_start,
             commands::agent::agent_auth_oauth_code,
@@ -255,6 +254,7 @@ pub fn run() {
             commands::agent::agent_switch_nolan_model,
             commands::agent::agent_enhance_prompt,
             commands::agent::agent_commands,
+            commands::agent::agent_skills,
             windows::setup_windows,
             windows::show_page,
             windows::window_pages,
@@ -279,6 +279,15 @@ pub fn run() {
             commands::agent_admin::agent_goal_resume,
             commands::agent_admin::agent_delete_goal,
             commands::agent_admin::agent_set_critter_model,
+            commands::agent_admin::agent_play_state,
+            commands::agent_admin::agent_play_channel_create,
+            commands::agent_admin::agent_play_channel_update,
+            commands::agent_admin::agent_play_channel_remove,
+            commands::agent_admin::agent_play_folder_add,
+            commands::agent_admin::agent_play_folder_remove,
+            commands::agent_admin::agent_play_about_set,
+            commands::agent_admin::agent_play_about_refresh,
+            commands::agent_admin::agent_play_answer,
             commands::agent_admin::agent_sessions,
             commands::agent_admin::agent_files,
             commands::agent_admin::agent_set_project_hidden,
@@ -377,8 +386,6 @@ pub fn run() {
                     }
                 });
             }
-            #[cfg(feature = "bench-control")]
-            bench_control::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {

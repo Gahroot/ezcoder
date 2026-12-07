@@ -681,9 +681,10 @@ describe("model registry context windows", () => {
     }
     // Retired: Google routes gemini-3.7-flash to 3.8 Flash since 2026-10-08.
     expect(getModel("gemini-3.7-flash")).toBeUndefined();
-    expect(getContextWindow("gemini-3.1-flash-lite", { provider: "gemini" })).toBe(1_048_576);
-    expect(getModel("gemini-3-flash")).toBeUndefined();
+    // Retired: Google routes 4 Argon to 4 Carbon and 3.5 Flash to 3.6 Flash.
     expect(getModel("gemini-4-argon")).toBeUndefined();
+    expect(getModel("gemini-3-flash")).toBeUndefined();
+    expect(getContextWindow("gemini-3.1-flash-lite", { provider: "gemini" })).toBe(1_048_576);
   });
 
   it("retargets deepseek-v4-pro to the 0813 stable build under the same id", () => {
@@ -722,7 +723,7 @@ describe("model registry context windows", () => {
 
   it("enables Qwen image/video input with bounded inline video payloads", () => {
     expect(getDefaultModel("openrouter")).toMatchObject({
-      id: "qwen/qwen3.8-max",
+      id: "qwen/qwen3.8-max-0902",
       supportsImages: true,
       supportsVideo: true,
       maxVideoBytes: 20 * 1024 * 1024,

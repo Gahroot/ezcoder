@@ -929,3 +929,76 @@ describe("streamGemini", () => {
     });
   });
 });
+
+describe("streamGemini thought signatures", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("keeps a call's real signature and replays it instead of the bypass value", async () => {
+    const body = `data: ${JSON.stringify({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { text: "plan", thought: true },
+              {
+                functionCall: { id: "call_9", name: "read", args: { file_path: "a.ts" } },
+                thoughtSignature: "real-signature",
+              },
+            ],
+          },
+          finishReason: "STOP",
+        },
+      ],
+    })}\n\n`;
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
+      );
+    const first = await streamGemini({
+      provider: "gemini",
+      model: "gemini-4-hydrogen",
+      apiKey: "k",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      messages: [{ role: "user", content: "hi" }],
+    }).response;
+    const call = (first.message.content as { type: string }[]).find((p) => p.type === "tool_call");
+    expect(call).toMatchObject({ id: "call_9", thoughtSignature: "real-signature" });
+
+    const replay = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "ok" }] } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    globalThis.fetch = replay;
+    await streamGemini({
+      provider: "gemini",
+      model: "gemini-4-hydrogen",
+      apiKey: "k",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      streaming: false,
+      messages: [
+        { role: "user", content: "hi" },
+        first.message,
+        {
+          role: "tool",
+          content: [{ type: "tool_result", toolCallId: "call_9", content: "file" }],
+        },
+      ],
+    }).response;
+    const sent = JSON.parse((replay.mock.calls[0] as [URL, RequestInit])[1].body as string);
+    expect(sent.contents[1]).toEqual({
+      role: "model",
+      parts: [
+        {
+          functionCall: { id: "call_9", name: "read", args: { file_path: "a.ts" } },
+          thoughtSignature: "real-signature",
+        },
+      ],
+    });
+  });
+});

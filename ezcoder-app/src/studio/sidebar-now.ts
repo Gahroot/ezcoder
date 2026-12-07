@@ -1,4 +1,5 @@
 import { sessionKey } from "./session-marks";
+import { isWorking, needsYou } from "./session-status";
 import type { ModeRow, SidebarProject, SidebarSession } from "./useWindowSessions";
 
 // The Code sidebar's sections: Now (live work across every project), each
@@ -36,12 +37,14 @@ export interface ArrangedSidebar {
   quiet: ProjectSlice[];
 }
 
-const isUnread = (s: SidebarSession, unread: ReadonlySet<string>): boolean =>
-  (s.status === "ok" || s.status === "bad") && s.path !== null && unread.has(sessionKey(s.path));
+export const isUnread = (s: SidebarSession, unread: ReadonlySet<string>): boolean =>
+  (s.status === "ok" || s.status === "bad" || s.status === "limited") &&
+  s.path !== null &&
+  unread.has(sessionKey(s.path));
 
 /** Pure: working, waiting on you, finished unread, or a window's new unsaved session. */
 export function isLive(s: SidebarSession, unread: ReadonlySet<string>): boolean {
-  if (s.status === "run" || s.status === "ask") return true;
+  if (isWorking(s.status)) return true;
   if (isUnread(s, unread)) return true;
   return s.path === null && s.windowLabel !== null;
 }
@@ -62,8 +65,7 @@ export interface Finishing {
   linger: ReadonlySet<string>;
 }
 
-const working = (status: SidebarSession["status"] | undefined): boolean =>
-  status === "run" || status === "ask";
+const working = isWorking;
 
 /**
  * Pure: a session that stops working stays in Now until its unread mark lands
@@ -106,10 +108,23 @@ export function nextHeld(
   return same ? prev : next;
 }
 
+/**
+ * Pure: a project's rows as listed, in the project's own order. The open
+ * session counts among the recent few, so recent-then-older would lift it
+ * above the rows it sits under whenever both show: opening it moved it.
+ */
+export function inProjectOrder(
+  project: SidebarProject,
+  rows: readonly SidebarSession[],
+): SidebarSession[] {
+  const at = new Map(project.sessions.map((s, i) => [s.key, i]));
+  return [...rows].sort((a, b) => (at.get(a.key) ?? -1) - (at.get(b.key) ?? -1));
+}
+
 function nowRank(s: SidebarSession): number {
-  if (s.status === "ask") return 0;
+  if (needsYou(s.status)) return 0;
   if (s.status === "run") return 1;
-  if (s.status === "bad") return 2;
+  if (s.status === "bad" || s.status === "limited") return 2;
   if (s.status === "ok") return 3;
   return 4;
 }
@@ -140,13 +155,14 @@ export function arrangeSidebar({
       const place = held.get(session.key) ?? placementOf(session, unread, linger);
       if (place === "now") {
         now.push({ session, project });
-        if (session.status === "ask") nowCounts.ask++;
+        if (needsYou(session.status)) nowCounts.ask++;
         if (session.status === "run") nowCounts.run++;
       } else if (place === "pinned") pinned.push({ session, project });
       else home.push(session);
     }
-    // An open session is always listed; the rest fill up to the cap if recent.
-    const kept = (s: SidebarSession): boolean => s.here || s.windowLabel !== null;
+    // An open session is always listed, and one left unsent; the rest fill up to the cap if recent.
+    const kept = (s: SidebarSession): boolean =>
+      s.here || s.windowLabel !== null || s.parked === true;
     let room = RECENT_MAX - home.filter(kept).length;
     const recent: SidebarSession[] = [];
     const older: SidebarSession[] = [];

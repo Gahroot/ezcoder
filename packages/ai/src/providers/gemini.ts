@@ -373,15 +373,16 @@ function toSystemAndContents(messages: Message[]): {
         if (source) parts.push({ text: source });
       } else {
         for (const part of source) {
+          // Thought summaries are not replayed: sent as text, the model reads them
+          // as things it said. Its reasoning carries over in the call signatures.
           if (part.type === "text" && part.text) {
-            parts.push({ text: part.text });
-          } else if (part.type === "thinking" && part.text) {
             parts.push({ text: part.text });
           } else if (part.type === "tool_call") {
             toolNamesById.set(part.id, part.name);
             parts.push({
               functionCall: { id: part.id, name: part.name, args: part.args },
-              thoughtSignature: SYNTHETIC_THOUGHT_SIGNATURE,
+              // The bypass value only covers calls with no real signature (another provider's history).
+              thoughtSignature: part.thoughtSignature || SYNTHETIC_THOUGHT_SIGNATURE,
             });
           }
         }
@@ -740,12 +741,15 @@ function readTextPart(part: GeminiPart): { text: string; thought: boolean } | un
 
 function readFunctionCallPart(
   part: GeminiPart,
-): { id?: string; name: string; args: Record<string, unknown> } | undefined {
+):
+  | { id?: string; name: string; args: Record<string, unknown>; thoughtSignature?: string }
+  | undefined {
   if (!("functionCall" in part)) return undefined;
   return {
     ...(part.functionCall.id ? { id: part.functionCall.id } : {}),
     name: part.functionCall.name,
     args: isJsonObject(part.functionCall.args) ? part.functionCall.args : {},
+    ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {}),
   };
 }
 
@@ -975,6 +979,9 @@ async function* runStream(options: StreamOptions): AsyncGenerator<StreamEvent, S
           id,
           name: functionCall.name,
           args: functionCall.args,
+          ...(functionCall.thoughtSignature
+            ? { thoughtSignature: functionCall.thoughtSignature }
+            : {}),
         });
         yield { type: "toolcall_delta", id, name: functionCall.name, argsJson };
       }

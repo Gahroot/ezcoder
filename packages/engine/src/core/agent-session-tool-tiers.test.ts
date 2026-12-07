@@ -200,6 +200,28 @@ describe("AgentSession built-in tool tiering", () => {
     }
   }, 20_000);
 
+  it("withholds built-ins only, so a host tool may take a withheld name", async () => {
+    const own: AgentTool = {
+      name: "send_message",
+      description: "Play's own send_message",
+      parameters: { type: "object", properties: {} } as never,
+      execute: async () => "sent",
+    };
+    const session = await createSession({
+      withoutTools: ["send_message"],
+      additionalTools: [own],
+      coreTools: ["send_message"],
+    });
+    try {
+      const tools = (session as unknown as { tools: AgentTool[] }).tools;
+      const named = tools.filter((t) => t.name === "send_message");
+      expect(named).toHaveLength(1);
+      expect(named[0]?.description).toBe("Play's own send_message");
+    } finally {
+      await session.dispose();
+    }
+  }, 20_000);
+
   it("discovers UI libraries in a normal session and executes the promoted tool offline", async () => {
     const session = await createSession();
     try {
@@ -477,6 +499,77 @@ describe("AgentSession built-in tool tiering", () => {
       expect(live).toContain("source_path");
       expect(live).toContain("browser");
       expect(String(session.getMessages()[0]?.content ?? "")).not.toContain("Available on demand");
+    } finally {
+      await session.dispose();
+    }
+  }, 20_000);
+});
+
+describe("AgentSession skill refresh", () => {
+  it("offers a skill added after start once a new chat begins", async () => {
+    // Regression: the app reuses a window's session for each new chat, so a
+    // skill added to ~/.ezcoder/skills stayed "not found" until the app restarted.
+    const session = await createSession({ projectCustomization: true });
+    const skillTool = () =>
+      (session as unknown as { tools: AgentTool[] }).tools.find((t) => t.name === "skill");
+    try {
+      expect(skillTool()?.description ?? "").not.toContain("late-skill");
+      const dir = path.join(tempHome, ".ezcoder", "skills", "late-skill");
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(
+        path.join(dir, "SKILL.md"),
+        "---\nname: late-skill\ndescription: Use when testing refresh.\n---\nDo the thing.\n",
+      );
+      await session.newSession();
+      expect(skillTool()?.description).toContain("late-skill");
+      const loaded = await skillTool()!.execute({ skill: "late-skill" }, {} as never);
+      expect(String(loaded)).toContain("Do the thing.");
+    } finally {
+      await session.dispose();
+    }
+  }, 20_000);
+});
+
+describe("AgentSession caller-supplied skill reload", () => {
+  it("rereads a fixed skill set (Chat, Motion) when a new chat begins", async () => {
+    const skill = (name: string) => ({
+      name,
+      description: `Use when testing ${name}.`,
+      content: `${name} body.`,
+      source: "project",
+    });
+    let current = [skill("first-skill")];
+    const session = await createSession({
+      skills: current,
+      reloadSkills: async () => ({ skills: current, blocked: [] }),
+    });
+    const skillTool = () =>
+      (session as unknown as { tools: AgentTool[] }).tools.find((t) => t.name === "skill");
+    try {
+      expect(skillTool()?.description).not.toContain("chat-late-skill");
+      current = [skill("first-skill"), skill("chat-late-skill")];
+      await session.newSession();
+      expect(skillTool()?.description).toContain("chat-late-skill");
+    } finally {
+      await session.dispose();
+    }
+  }, 20_000);
+});
+
+describe("AgentSession.getSkills", () => {
+  it("lists the skills a user can ask for, without hidden ones", async () => {
+    const skill = (name: string, hidden?: boolean) => ({
+      name,
+      description: `Use when testing ${name}.`,
+      content: `${name} body.`,
+      source: "project",
+      ...(hidden ? { hidden } : {}),
+    });
+    const session = await createSession({ skills: [skill("shown"), skill("secret", true)] });
+    try {
+      expect(session.getSkills()).toEqual([
+        { name: "shown", description: "Use when testing shown." },
+      ]);
     } finally {
       await session.dispose();
     }

@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { runBackgroundGit } from "../utils/git.js";
+import { isGeneratedPath, isTestPath } from "./source-paths.js";
 
 // Raw, local signals behind the app's Project Health score. Read-only and
 // bounded: files come from `git ls-files` (so ignored output never counts), no
@@ -121,23 +122,8 @@ const SOURCE_EXTENSIONS = new Set([
 ]);
 const TS_EXTENSIONS = new Set(["ts", "tsx", "mts", "cts"]);
 const JS_FAMILY = new Set(["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"]);
-// prettier-ignore
-const GENERATED_DIRS = new Set([
-  ".next", ".nuxt", ".venv", "Pods", "__fixtures__", "__generated__", "__snapshots__", "build",
-  "coverage", "dist", "fixtures", "generated", "node_modules", "out", "target", "testdata",
-  "third-party", "third_party", "vendor", "venv",
-]);
-const GENERATED_NAME =
-  /\.min\.[a-z]+$|\.bundle\.js$|\.generated\.|\.d\.[cm]?ts$|\.pb\.go$|_pb2\.py$|\.g\.dart$|\.freezed\.dart$/;
-const TEST_DIR = /(?:^|\/)(?:__tests__|tests?|spec|e2e|cypress|playwright)\//;
-// Script-style suites: `scripts/check-auth.mjs`, `tools/smoke.ts`, run from a
-// package script or CI rather than a test runner.
-const CHECK_SCRIPT =
-  /(?:^|\/)(?:scripts|tools)\/(?:.+\/)?(?:check|smoke|e2e|verify)(?:[-_.][^/]*)?$/;
 /** npm's placeholder for a project without tests. */
 const NO_TEST_PLACEHOLDER = /no test specified/;
-const TEST_NAME =
-  /\.(?:test|spec)\.[^.]+$|^test_.+\.py$|_test\.(?:go|py|rb|exs?)$|Tests?\.(?:java|kt|cs|swift)$/;
 const SECRET_KEY_NAME = /\.(?:pem|key|p12|pfx|jks|keystore)$|^id_(?:rsa|dsa|ecdsa|ed25519)$/i;
 const ENV_FILE = /^\.env(?:\..+)?$/;
 const ENV_EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
@@ -249,15 +235,9 @@ function extension(rel: string): string {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
-export function isGeneratedPath(rel: string): boolean {
-  const parts = rel.split("/");
-  parts.pop();
-  return parts.some((part) => GENERATED_DIRS.has(part)) || GENERATED_NAME.test(basename(rel));
-}
-/** Exported for tests. */
-export function isTestPath(rel: string): boolean {
-  return TEST_DIR.test(rel) || TEST_NAME.test(basename(rel)) || CHECK_SCRIPT.test(rel);
-}
+// Path classification lives in source-paths (shared with the Feature map);
+// re-exported for this module's tests and existing importers.
+export { isGeneratedPath, isTestPath };
 
 /** A package.json `test` script that runs something (not npm's placeholder). */
 function hasTestScript(manifests: readonly string[]): boolean {

@@ -1,7 +1,23 @@
 import { useMemo } from "react";
-import { pixelRuns } from "./PixelIcon";
 
-/** Capitals five pixels tall, in the icons' square pixels (# on, . off). */
+/** Pure: a grid's lit pixels as horizontal runs, one rect each. */
+export function pixelRuns(rows: readonly string[]): { x: number; y: number; w: number }[] {
+  const runs: { x: number; y: number; w: number }[] = [];
+  rows.forEach((row, y) => {
+    let start = -1;
+    for (let x = 0; x <= row.length; x++) {
+      const on = row[x] === "#";
+      if (on && start < 0) start = x;
+      if (!on && start >= 0) {
+        runs.push({ x: start, y, w: x - start });
+        start = -1;
+      }
+    }
+  });
+  return runs;
+}
+
+/** Capitals five pixels tall, in square pixels (# on, . off). */
 const FONT: Readonly<Record<string, readonly string[]>> = {
   A: [".##.", "#..#", "####", "#..#", "#..#"],
   C: [".###", "#...", "#...", "#...", ".###"],
@@ -35,7 +51,19 @@ export function pixelWord(text: string): string[] {
 }
 
 /** The sidebar's product name in pixel capitals, coral sweeping through the ink. */
-export function PixelBrand({ name }: { readonly name: string }): React.ReactElement {
+export function PixelBrand({
+  name,
+  reserve,
+}: {
+  readonly name: string;
+  /** Other names this spot shows: it keeps the widest one's width, so what follows never moves. */
+  readonly reserve?: readonly string[];
+}): React.ReactElement {
+  const minWidth = useMemo(
+    () =>
+      reserve ? Math.max(0, ...reserve.map((n) => (pixelWord(n)[0]?.length ?? 0) * PX)) : undefined,
+    [reserve],
+  );
   const { mask, width, height } = useMemo(() => {
     const rows = pixelWord(name);
     const w = rows[0]?.length ?? 0;
@@ -50,7 +78,7 @@ export function PixelBrand({ name }: { readonly name: string }): React.ReactElem
     };
   }, [name]);
   return (
-    <b className="pixel-brand">
+    <b className="pixel-brand" style={minWidth ? { minWidth } : undefined}>
       <span className="sr-only">{name}</span>
       <span
         className="pixel-brand-art"

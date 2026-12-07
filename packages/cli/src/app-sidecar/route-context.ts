@@ -60,6 +60,8 @@ export interface SessionRouteContext {
     additionalRoots: string[];
     worktreeOf: string | null;
     ggWorktreeOf: string | null;
+    /** A Play session (a channel's captain, or a coder): Code's lists skip it. */
+    play: boolean;
   };
   readonly progress: ProgressManager;
   /** Commands the user runs themselves (`!cmd`). */

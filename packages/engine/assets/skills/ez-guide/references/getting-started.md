@@ -37,8 +37,9 @@ Every window has the same layout: a narrow icon rail on the left, the session si
 
 The icon rail, top to bottom (point at a button for its name):
 
-- **+**: starts something new in the mode the sidebar shows. Its name follows that mode: **New session** in Code (back to Home), **New chat** in Chat (a fresh chat), **New goal** in Goal (the **New goal** page) and **New video** in Motion (a fresh video session).
-- A divider, then the four modes:
+- **+**: starts something new in the mode the sidebar shows. Its name follows that mode: **New session** in Code (back to Home), **New chat** in Chat (a fresh chat), **New goal** in Goal (the **New goal** page), **New video** in Motion (a fresh video session) and **New channel** in Play (the **New channel** dialog).
+- A divider, then the five modes:
+  - **Play**: your channels, where you talk to each channel's captain and it sends work to a coder per project. See the Play section of the Chat, Motion, Goals and Play page.
   - **Code**: its start page, with your projects in the sidebar.
   - **Chat**: a fresh chat, straight away.
   - **Goal**: the **New goal** page.
@@ -155,7 +156,7 @@ In an empty code session:
 - Closing a window whose agent is still working asks **Close this window?** first; **Cancel** keeps it open and **Close window** stops the agent.
 - On macOS, closing the last window (Cmd+W or its close button) only hides it; click the Dock icon to bring it back. Cmd+Shift+T reopens the most recently closed window at its session.
 - On Windows and Linux, closing the last window quits the app, so it asks **Quit EZ Coder?** first while agents are working.
-- On macOS, Cmd+Q needs a hold: keep holding it for about 1.5 seconds while GG forms and a bar fills, and the app quits. Let go early and it stays open. While agents are working the overlay says how many will stop.
+- On macOS, Cmd+Q needs a hold: keep holding it for about 1.5 seconds while EZ forms and a bar fills, and the app quits. Let go early and it stays open. While agents are working the overlay says how many will stop.
 - Choosing **Quit EZ Coder** from the app menu asks **Quit EZ Coder?** while agents are working, listing what would stop, and quits at once otherwise.
 - On relaunch (including the restart after an update), each window reopens with its mode, project folder and session, at its last position and size. A window whose folder no longer exists is skipped. If nothing can be restored, a single window opens on Home.
 
@@ -301,7 +302,7 @@ Q: Where can I find the version I'm running?
 A: Next to **What's new** on Home, at the bottom of the Settings list, and under **Your version** in **Settings** › **About**.
 
 Q: Where did Code, Chat, Goal and Motion go?
-A: They're on the icon rail on the left, under the **+** (**New session**). Each opens its own list.
+A: They're on the icon rail on the left, under the **+** (**New session**), after **Play**. Each opens its own list.
 
 Q: How do I hide a project's sessions in the sidebar?
 A: Click the project's row. Its sessions fold away; click again to show them. The app remembers this on your computer.

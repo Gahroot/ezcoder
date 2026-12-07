@@ -474,6 +474,33 @@ pub(crate) async fn agent_history(
     sidecar_get_json(&webview, &client, "/history").await
 }
 
+/// Proxy: a session's transcript before this window has opened it (a hovered or
+/// just-clicked sidebar row), from the daemon's open session or else its file.
+#[tauri::command]
+pub(crate) async fn agent_history_preview(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    path: String,
+    cwd: String,
+) -> Result<serde_json::Value, String> {
+    // The daemon alone serves it, so a launching window can show its chat
+    // before its own session has started.
+    let port = await_daemon_port(webview.app_handle()).await?;
+    let url = format!(
+        "{}/history-preview?path={}&cwd={}",
+        sidecar_base(port),
+        super::agent_admin::urlencoding(&path),
+        super::agent_admin::urlencoding(&cwd)
+    );
+    let res = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
 /// Proxy: export this window's session as Markdown.
 ///
 /// Called twice per export, deliberately. With `path: None` it returns only the
@@ -1488,6 +1515,23 @@ pub(crate) async fn agent_commands(
     let ez_sid = session_for(&webview).ok_or("session not ready")?;
     let res = client
         .get(format!("{}/commands", sidecar_base(port)))
+        .header("x-ez-session", &ez_sid)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
+/// Proxy: list the skills the message box's `$` picker offers.
+#[tauri::command]
+pub(crate) async fn agent_skills(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .get(format!("{}/skills", sidecar_base(port)))
         .header("x-ez-session", &ez_sid)
         .send()
         .await

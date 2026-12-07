@@ -843,6 +843,15 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_or_limit_does_not_count_as_working() {
+        let windows = [
+            win("project-2", SessionStatus::Plan, Some("/s/b")),
+            win("project-3", SessionStatus::Limited, Some("/s/c")),
+        ];
+        assert_eq!(running_count(&windows, &[]), 0);
+    }
+
+    #[test]
     fn warns_for_paused_questions_and_background_runs_even_with_stale_window_status() {
         let windows = [
             win("main", SessionStatus::Ask, None),

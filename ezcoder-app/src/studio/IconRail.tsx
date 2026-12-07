@@ -1,9 +1,14 @@
-import { PixelIcon, type PixelIconName } from "./PixelIcon";
+import { memo } from "react";
+import { DotCritter } from "./DotCritter";
+import { SolarIcon } from "./SolarIcon";
+import type { SolarIconName } from "./solar-icons";
+import { LEAD_CRITTER } from "./play-skin";
 
 /** The kinds of session; each opens its own picker. */
-export type StartMode = "code" | "chat" | "goal" | "motion";
+export type StartMode = "play" | "code" | "chat" | "goal" | "motion";
 
-const MODES: readonly (readonly [StartMode, PixelIconName, string])[] = [
+const MODES: readonly (readonly [StartMode, SolarIconName, string])[] = [
+  ["play", "room", "Play"],
   ["code", "term", "Code"],
   ["chat", "comment", "Chat"],
   ["goal", "goal", "Goal"],
@@ -12,6 +17,7 @@ const MODES: readonly (readonly [StartMode, PixelIconName, string])[] = [
 
 /** The rail's + key, named for the mode it starts. */
 export const NEW_LABEL: Readonly<Record<StartMode, string>> = {
+  play: "New channel",
   code: "New session",
   chat: "New chat",
   goal: "New goal",
@@ -23,7 +29,8 @@ export type RailPlace = "new" | StartMode | "settings" | null;
 export interface IconRailProps {
   readonly current: RailPlace;
   /** Starts one of the mode the sidebar shows; the narrow title row offers it too. */
-  readonly onNewSession: () => void;
+  /** The click, when there is one: Play opens its New menu under it. */
+  readonly onNewSession: (event?: React.MouseEvent) => void;
   /** The + key's name for that mode (NEW_LABEL). */
   readonly newLabel?: string;
   readonly onMode: (mode: StartMode) => void;
@@ -68,16 +75,19 @@ function UsageRing({ label, percent, title }: RailUsage): React.ReactElement {
 
 function RailButton({
   icon,
+  face,
   label,
   current,
   onClick,
   disabled,
   unread,
 }: {
-  readonly icon: PixelIconName;
+  readonly icon: SolarIconName;
+  /** Drawn instead of the icon (Play shows the Lead's face). */
+  readonly face?: React.ReactNode;
   readonly label: string;
   readonly current?: boolean;
-  readonly onClick?: () => void;
+  readonly onClick?: (event: React.MouseEvent) => void;
   readonly disabled?: boolean;
   readonly unread?: boolean;
 }): React.ReactElement {
@@ -93,7 +103,7 @@ function RailButton({
       disabled={disabled}
       onClick={onClick}
     >
-      <PixelIcon name={icon} />
+      {face ?? <SolarIcon name={icon} size={18} />}
       {unread && <i className="rbtn-dot" aria-hidden="true" />}
     </button>
   );
@@ -101,10 +111,11 @@ function RailButton({
 
 /**
  * The 52px rail on the left: its 36px buttons sit centred under the traffic
- * lights. New (named for the mode), the four kinds of session, and Settings
+ * lights. New (named for the mode), Play, the four kinds of session, and Settings
  * at the foot. Search lives in the sidebar's header.
  */
-export function IconRail({
+/** Memoized, like the sidebar: it changes far less often than the app re-renders. */
+export const IconRail = memo(function IconRail({
   current,
   onNewSession,
   newLabel = NEW_LABEL.code,
@@ -121,6 +132,7 @@ export function IconRail({
         <RailButton
           key={mode}
           icon={icon}
+          face={mode === "play" ? <DotCritter critter={LEAD_CRITTER} size={20} /> : undefined}
           label={name}
           current={current === mode}
           unread={unread?.has(mode)}
@@ -137,4 +149,4 @@ export function IconRail({
       />
     </nav>
   );
-}
+});

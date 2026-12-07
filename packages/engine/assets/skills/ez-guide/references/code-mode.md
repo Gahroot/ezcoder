@@ -19,10 +19,10 @@
 - Autopilot
 - Tasks
 - Notes
-- Checklist and project health
+- Checklist
 - Git in the title row
 - CI indicator
-- Activity bar and working beam
+- Working line and working beam
 - Sub-agents
 - Notices in the transcript
 - Moving around the transcript
@@ -36,12 +36,13 @@ A Code-mode window is one session on one project folder. You type in the compose
 - The placeholder reads **Type a message, / commands, @ files, @Nolan for help**. Every few seconds it rotates to another tip, such as **Start with ! to run a command, like !git status** or **Need a second opinion? Ask @Nolan**. While EZ is working the tips change to ones like **Got another thought? Queue it here**.
 - Up and Down in an empty composer bring back prompts you sent earlier. In a multi-line draft they move the cursor as usual.
 - Esc stops the current run (or Nolan) when no menu is open. With the slash menu open, Esc clears the input.
-- `/` opens the command menu, `@` opens the file picker and `!` opens the command picker. Each menu works with Up/Down, Tab or Enter to pick, and Esc to close.
+- `/` opens the command menu, `@` opens the file picker, `$` opens the skill picker and `!` opens the command picker. Each menu works with Up/Down, Tab or Enter to pick, and Esc to close.
 
 ## Mentioning files with @
 
 - Type `@` and part of a file name to open the file picker. With nothing typed after `@`, it shows recent files.
 - Picking a file adds it as a chip above the input. EZ gets the list under **Referenced files:** when you send. Remove a chip to drop that file.
+- Skills work the same way: type `$` and part of a skill's name, pick it, and it becomes a chip beside the file chips. EZ is told to use those skills when you send. `$` followed by a digit is a price, not a skill.
 
 ## Attaching images and files
 
@@ -166,7 +167,7 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
   - A few critters walk a floor marked with one numbered stake per step. One keeps pace as you scroll, they react when you point at Accept or Reject, and they play out your decision before the screen closes. They're decoration.
   - Switching to another conversation doesn't lose the plan. Open that conversation again and the Plan review screen comes back.
 - While Autopilot is on, Nolan may review the plan as well. The status then reads **Nolan is reviewing it. Your call still wins**.
-- During a run, the activity bar shows plan progress as "Plan: step X of Y". Each finished step leaves a line in the chat such as "✓ Step 2 completed".
+- During a run, the working line under the reply shows plan progress as "step X of Y". Each finished step leaves a line in the chat such as "✓ Step 2 completed".
 
 ## Autopilot
 
@@ -184,10 +185,9 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 - **Notes** opens **Your notes**, a free-text notepad kept per project on this computer. EZ never sees it, and it saves as you type.
 
-## Checklist and project health
+## Checklist
 
 - **Checklist** in the **More** panel, or **Project checklist** on the icon rail, opens the project checklist: tests, CI, security, design and more. It shows how many items pass, and you can run a check on any item.
-- The project health badge shows a score and **Rescans every 2 min**. Click it for a breakdown and an option to have EZ review project health. **Project Health** in the deck opens the full scores for file size, hygiene, safety and debt.
 
 ## Git in the title row
 
@@ -212,7 +212,7 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 - A finished, passing result hides itself after about 10 seconds. A failure stays until you click **Dismiss CI failure**.
 - If the status can't be fetched it reads **CI unavailable**, and the last result may be out of date.
 
-## Activity bar and working beam
+## Working line and working beam
 
 - The activity bar above the composer shows what EZ is doing. Idle, it shows lines like **Ready for work** or **Your move**. During a run it shows lines like **Working…** and a timer, then a short summary when it finishes.
 - The bar starts with the same status mark as the sidebar: a turning ring while EZ works, a pixel check when a reply is ready, ? when it needs you, and × when the run failed.
@@ -225,6 +225,9 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 - When EZ sends out helpers, a lane of ASCII ground opens above the message box and each helper appears on it as a critter. A line in the chat tracks them: launched, still working, finished, failed or called back. See ken-and-autopilot.md, which also covers Nolan and Autopilot.
 
 ## Notices in the transcript
+
+- Tool calls in a reply are grouped in a block with a one-line summary. Each row opens to the call and its output (long output shows its first lines, then "Show all N lines"). The block stays open while the run is live and folds when it ends, unless you opened or folded it yourself.
+- A `mermaid` diagram in a reply is drawn as box art, with its source and a copy key underneath. Kinds it can't draw stay as code.
 
 - Compaction: when the context is compacted, a line led by a critter silhouette shows it working and then done.
 - Hooks: when a project hook steps in, a shimmering line led by a critter says what it's doing, for example "A critter is running the project's checks…". Others cover reviewing the work, re-checking new edits, checking that tests weren't weakened, breaking out of a loop, or re-reading the request after compaction. They are informational; no action is needed.
@@ -286,6 +289,6 @@ A: Click **Add folder** in the **More** panel (the ⋯ key on the bottom bar) an
 Q: Where can I keep private notes?
 A: Open **Notes** in the deck. EZ never sees them.
 Q: How do I fix everything on the Feature map at once?
-A: Open the map and click **Fix all**. It works on a new branch in its own folder, commits each fix after your checks pass, and never pushes. You can keep working in your folder meanwhile. Follow it with the **Fixes** badge in the activity bar.
+A: Open the map and click **Fix all**. It works on a new branch in its own folder, commits each fix after your checks pass, and never pushes. You can keep working in your folder meanwhile. Follow it with the **Fixes** key in the deck.
 Q: Why won't Fix all start?
 A: The dialog says why. Usually another Fix all run is already going in this project, the install in the run's folder failed, or your project's checks already fail before any fix.

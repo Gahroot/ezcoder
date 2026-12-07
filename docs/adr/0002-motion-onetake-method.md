@@ -1,4 +1,4 @@
-# ADR 0002: GG Motion adopts the onetake production method, rebuilt clean-room
+# ADR 0002: EZ Motion adopts the onetake production method, rebuilt clean-room
 
 **Status:** Accepted, 2026-10-03. The planning file, beat sheet, flow/look
 reports and `motion_check` are superseded by
@@ -7,7 +7,7 @@ apply.
 
 ## Context
 
-GG Motion's own designs were strong frame by frame, but too many read as
+EZ Motion's own designs were strong frame by frame, but too many read as
 slideshows: scenes swapped instead of growing out of each other, every shot
 lasted about as long as the last, and the frame never rested. The open-source
 `onetake` skill (by feitangyuan) documents a production method that fixes
@@ -17,14 +17,14 @@ rebuild the product's real screens, animate with a kit of tested moves and an
 operated camera, render with motion blur, score sound from on-screen events
 and check rhythm and flow before showing the user.
 
-onetake is licensed under PolyForm Noncommercial 1.0.0. GG is a commercial
+onetake is licensed under PolyForm Noncommercial 1.0.0. EZ is a commercial
 product, so its files (code, prose, tuned numbers, looks, sound packs and
-films) cannot ship in GG. A method, the steps, rules and what to measure, is
+films) cannot ship in EZ. A method, the steps, rules and what to measure, is
 not covered by copyright and is free to use.
 
 ## Decision
 
-GG Motion runs the same method, rebuilt clean-room on GG's own engine
+EZ Motion runs the same method, rebuilt clean-room on EZ's own engine
 (HyperFrames, GSAP and Node with bundled ffmpeg), not ported from onetake's
 Python and canvas stack:
 
@@ -36,12 +36,12 @@ Python and canvas stack:
 - `frame.md` gains a **beat sheet** (`Beats`, `Bursts`, `keepInFrame`); rests
   reuse the existing hold plan.
 - A **move kit** (`library/kit/moves.js`) and new library pieces, written from
-  scratch on GSAP and GG's own spring maths.
+  scratch on GSAP and EZ's own spring maths.
 - A motion-blur render step, event-driven sound with one shared room, and a
   `reference-study.mjs` measuring tool, all using bundled ffmpeg.
 - A **flow report** in `motion_check`: uneven rhythm, real rests, carried
   boundaries, blur on fast motion and subjects kept in frame.
-- The same standard for **look and sound**, in GG's own values: sounds built
+- The same standard for **look and sound**, in EZ's own values: sounds built
   from materials (damped partials and a contact transient), placed in the
   stereo field and room by the picture, camera air from the kit camera's
   speed, a balance report against the music, and a resolving ending. A
@@ -49,9 +49,9 @@ Python and canvas stack:
   quiet ground, the family of frames and typefaces. onetake's own looks,
   palettes, font choices and sound tuning are not used. Its published films
   were measured only as a sanity comparison for the look report; the
-  report's thresholds were set on GG's own looks and renders.
+  report's thresholds were set on EZ's own looks and renders.
 
-Nothing is copied or ported line by line. Thresholds are tuned on GG's own test
+Nothing is copied or ported line by line. Thresholds are tuned on EZ's own test
 renders, not on onetake's films. Nothing under `assets/motion` names the
 upstream project or its licence; a provenance test enforces this.
 
@@ -84,12 +84,12 @@ The check stays a technical check, not a creative score (see ADR 0001 and
   through nested timelines to root time, and `bin/cues.mjs` reads them from the
   page in HyperFrames' own Chrome for `score-synth`.
 - **Mean picture change as the reference study's stillness test.** A
-  talking-head inset moving in one corner averaged out to "still" (97% of a GG
+  talking-head inset moving in one corner averaged out to "still" (97% of a EZ
   explainer). The study counts visibly changed pixels on the flow grid instead
   (56% on the same video).
 
 ## Open option
 
-A commercial licence can be requested from the author. If granted, GG may
-align its tuning with the upstream numbers; until then, GG's own renders set
+A commercial licence can be requested from the author. If granted, EZ may
+align its tuning with the upstream numbers; until then, EZ's own renders set
 them.

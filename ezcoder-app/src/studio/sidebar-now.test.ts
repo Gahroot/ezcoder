@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   RECENT_MS,
   arrangeSidebar,
+  inProjectOrder,
   isLive,
   nextFinishing,
   nextHeld,
   placementOf,
 } from "./sidebar-now";
 import type { SidebarProject, SidebarSession } from "./useWindowSessions";
+import { tileStatus } from "./session-status";
 
 const NOW = 10 * RECENT_MS;
 const HOUR = 60 * 60 * 1000;
@@ -82,6 +84,23 @@ describe("arrangeSidebar", () => {
     expect(keys(out.now)).toEqual(["ask", "run", "bad", "ok", "new"]);
   });
 
+  it("ranks a plan to review with questions, and a limit with failures", () => {
+    const p = project("a", [
+      row("limited", { status: "limited" }),
+      row("run", { status: "run" }),
+      row("plan", { status: "plan" }),
+    ]);
+    const out = arrangeSidebar({
+      projects: [p],
+      unread: new Set(["/s/limited.jsonl"]),
+      nowMs: NOW,
+    });
+    expect(keys(out.now)).toEqual(["plan", "run", "limited"]);
+    expect(out.active[0]?.nowCounts).toEqual({ ask: 1, run: 1 });
+    expect(isLive(row("x", { status: "plan" }), new Set())).toBe(true);
+    expect(isLive(row("x", { status: "limited" }), new Set())).toBe(false);
+  });
+
   it("moves live pinned sessions to Now and keeps the rest in Pinned", () => {
     const p = project("a", [
       row("p1", { pinned: true, status: "run" }),
@@ -152,6 +171,18 @@ describe("nextHeld", () => {
     expect(nextHeld(working, [{ ...opened, here: false, status: "run" }], place).size).toBe(0);
   });
 
+  it("keeps a session left unsent listed in its project, past the recent cap", () => {
+    const old = Date.now() - RECENT_MS * 2;
+    const sessions = [1, 2, 3, 4].map((n) => row(`s${n}`, { activeMs: Date.now() - n }));
+    const parked = row("new", { status: "idle", parked: true, activeMs: old });
+    const { now, active } = arrangeSidebar({
+      projects: [project("p", [parked, ...sessions])],
+      unread: new Set(),
+    });
+    expect(now).toEqual([]);
+    expect(active[0]!.recent.map((s) => s.key)).toContain("new");
+  });
+
   it("treats a new unsaved window session as live", () => {
     expect(isLive(row("w", { path: null, status: "idle", windowLabel: "w" }), new Set())).toBe(
       true,
@@ -183,5 +214,27 @@ describe("nextFinishing", () => {
     expect(nextFinishing(unreadDone, [row("a")], new Set()).linger.size).toBe(0);
     const working = nextFinishing(empty, [row("h", { status: "run", here: true })], new Set());
     expect(nextFinishing(working, [row("h", { here: true })], new Set()).linger.size).toBe(0);
+  });
+});
+
+describe("inProjectOrder", () => {
+  it("keeps an opened row past the recent few where it was", () => {
+    // Regression: opening the fifth row lifted it into the recent three, so with
+    // the list shown in full it jumped above the rows it sat under.
+    const rows = ["a", "b", "c", "d", "e", "f"].map((k) => row(k, { here: k === "e" }));
+    const p = project("app", rows);
+    const [slice] = arrangeSidebar({ projects: [p], unread: new Set(), nowMs: NOW }).active;
+    expect(slice!.recent.map((s) => s.key)).toEqual(["a", "b", "e"]);
+    const shown = inProjectOrder(p, [...slice!.recent, ...slice!.older]);
+    expect(shown.map((s) => s.key)).toEqual(["a", "b", "c", "d", "e", "f"]);
+  });
+});
+
+describe("tileStatus", () => {
+  it("picks a question over a limit over a plan, and nothing for working or done", () => {
+    expect(tileStatus(["run", "plan", "limited", "ask"])).toBe("ask");
+    expect(tileStatus(["plan", "limited", "ok"])).toBe("limited");
+    expect(tileStatus(["run", "plan"])).toBe("plan");
+    expect(tileStatus(["run", "ok", "bad", "stop", "idle"])).toBeNull();
   });
 });

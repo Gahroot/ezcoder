@@ -953,7 +953,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auth_providers_keep_regional_groups_and_openrouter_last() {
+    fn auth_providers_keep_regional_groups_and_gateways_last() {
         let values: Vec<&str> = AUTH_PROVIDERS
             .iter()
             .map(|provider| provider.value)

@@ -555,6 +555,8 @@ export const MODELS: ModelInfo[] = [
     authStorageKeys: GEMINI_AUTH_KEYS,
   },
   {
+    // Between Hydrogen and Carbon (released 2026-11-18); paid tier only ($3 / $15 per 1M).
+    // 4 Argon is retired: Google routes it to Carbon at Carbon's rates from 2026-12-15.
     id: "gemini-4-neon",
     name: "Gemini 4 Neon",
     provider: "gemini",
@@ -602,7 +604,7 @@ export const MODELS: ModelInfo[] = [
     authStorageKeys: GEMINI_SIGNIN_AUTH_KEYS,
   },
   {
-    // Replaced 3.5 Flash, which Google now routes here (changelog).
+    // Replaced 3.5 Flash (retired here), which Google now routes to this model.
     id: "gemini-3.6-flash",
     name: "Gemini 3.6 Flash",
     provider: "gemini",
@@ -631,6 +633,7 @@ export const MODELS: ModelInfo[] = [
     authStorageKeys: GEMINI_AUTH_KEYS,
   },
   {
+    // Gemini 3.1 Pro is public preview.
     id: "gemini-3.1-pro-preview",
     name: "Gemini 3.1 Pro (Preview)",
     provider: "gemini",
@@ -926,9 +929,10 @@ export const MODELS: ModelInfo[] = [
   },
   // ── OpenRouter ─────────────────────────────────────────
   {
-    // Qwen3.8 Max — Alibaba's flagship (live /endpoints, 2026-09-28): 1M
+    // Qwen3.8 Max — Alibaba's flagship, under its 0902 snapshot id (the bare
+    // `qwen/qwen3.8-max` only redirects here; live /models, 2026-12-07): 1M
     // context, 131,072 output, text + image + video input, reasoning on.
-    id: "qwen/qwen3.8-max",
+    id: "qwen/qwen3.8-max-0902",
     name: "Qwen3.8 Max",
     provider: "openrouter",
     contextWindow: 1_000_000,
@@ -1265,7 +1269,7 @@ const DEFAULT_MODEL_IDS: Partial<Record<Provider, string>> = {
   huggingface: "moonshotai/Kimi-K2.7-Code",
   opencode: "opencode/kimi-k3",
   "opencode-go": "opencode-go/kimi-k3",
-  openrouter: "qwen/qwen3.8-max",
+  openrouter: "qwen/qwen3.8-max-0902",
   sakana: "fugu",
   xai: "grok-4.7",
 };
