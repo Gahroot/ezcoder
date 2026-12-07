@@ -96,11 +96,18 @@ function harness(): { emit: (event: SidecarEvent) => void } {
   };
 }
 
+const APP_BOOT_MS = 5_000;
+
 describe("Fix all in the app", () => {
   it("keeps the Fixes badge across the fresh session each step starts", async () => {
     const { emit } = harness();
     render(<App />);
-    const badge = await screen.findByRole("button", { name: /^Fixes, 0\/3/ });
+    // The whole app boots first; under a loaded parallel run that outlasts the 1s default.
+    const badge = await screen.findByRole(
+      "button",
+      { name: /^Fixes, 0\/3/ },
+      { timeout: APP_BOOT_MS },
+    );
     expect(badge).toBeTruthy();
 
     // Step 2 starts: the transcript resets and the step's header leads it.
@@ -126,12 +133,15 @@ describe("Fix all in the app", () => {
   it("opens the run's own session from the panel, in its folder", async () => {
     const { emit } = harness();
     render(<App />);
-    await screen.findByRole("button", { name: /^Fixes, 0\/3/ });
+    await screen.findByRole("button", { name: /^Fixes, 0\/3/ }, { timeout: APP_BOOT_MS });
     const at = { worktree: "/worktrees/fix-all-1/ez-fix-all-x", sessionPath: "/s/run.jsonl" };
     act(() => emit({ type: "fix_all", data: { ...running(1), ...at } }));
     fireEvent.click(screen.getByRole("button", { name: /^Fixes/ }));
     const panel = await screen.findByRole("dialog", { name: "Fixes" });
-    const opened = vi.spyOn(agent, "selectProject").mockImplementation(async () => {});
+    // Never settles: a settled switch re-hydrates, which would outlive the test.
+    const opened = vi
+      .spyOn(agent, "selectProject")
+      .mockImplementation(() => new Promise<void>(() => {}));
     fireEvent.click(within(panel).getByRole("button", { name: "Open" }));
     await waitFor(() => expect(opened).toHaveBeenCalledWith(at.worktree, at.sessionPath));
   });

@@ -94,7 +94,7 @@ describe("command_passed", () => {
   });
 
   it("treats a cd into the helper's own folder as the same command", () => {
-    // Live goal runs: GG Goals asked for `cd <folder> && npm test`, the worker
+    // Live goal runs: EZ Goals asked for `cd <folder> && npm test`, the worker
     // ran plain `npm test` there, and every check came back unverified, costing
     // a follow-up per worker to prove what had already passed.
     const inFolder: AcceptanceCheck = { type: "command_passed", target: `cd ${cwd} && pnpm test` };

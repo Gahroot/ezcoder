@@ -108,7 +108,7 @@ describe("goal list status across processes", () => {
     const { dir } = created.value;
     const record = (await markGoalStarted(dir, new Date()))!;
 
-    // GG Goals' last message so far is a tool call: mid-turn, as it is while
+    // EZ Goals' last message so far is a tool call: mid-turn, as it is while
     // the phone's `ezcoder acp` is running it.
     const sessions = new SessionManager(path.join(tmp, "sessions"));
     const session = await sessions.create(dir, "anthropic", "test-model");

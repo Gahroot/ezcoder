@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GG Motion reference study: measure a video the user likes so a new video can
+// EZ Motion reference study: measure a video the user likes so a new video can
 // take its rules (pace, stillness, how scenes change), never its scenes.
 //
 // Usage: node reference-study.mjs <reference-video> [--out <folder>]

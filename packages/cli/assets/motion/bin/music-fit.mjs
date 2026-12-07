@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GG Motion music fit: cut a supplied music track to the picture's length out
+// EZ Motion music fit: cut a supplied music track to the picture's length out
 // of whole bars of the original, so it starts, lands and ends on the beat.
 //
 // Usage: node music-fit.mjs <track.(mp3|wav|m4a)> --duration <s>

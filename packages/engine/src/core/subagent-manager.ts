@@ -81,7 +81,7 @@ export interface SubAgentSnapshot {
   recovered?: boolean;
 }
 
-/** A provider and model for spawned children (GG Goals' "Critters" pick). */
+/** A provider and model for spawned children (EZ Goals' "Critters" pick). */
 export interface ChildModelPick {
   provider: Provider;
   model: string;
@@ -102,7 +102,7 @@ export interface SubAgentManagerOptions {
   shareWorkspaceRoots?: boolean;
   /**
    * The agent a child is when the spawn names none. Unset, such a child runs
-   * with no agent prompt and the full tool set (EZ Coder's default). GG Goals
+   * with no agent prompt and the full tool set (EZ Coder's default). EZ Goals
    * sets its builder, so no worker ever runs outside its team's rules.
    */
   defaultAgent?: string;
@@ -111,7 +111,7 @@ export interface SubAgentManagerOptions {
   getModel: () => string;
   /**
    * The provider and model children run on when their agent names no model of
-   * its own (GG Goals' "Critters" pick). Undefined: the parent's. Read at
+   * its own (EZ Goals' "Critters" pick). Undefined: the parent's. Read at
    * spawn time, so a change applies to the next worker started.
    */
   getChildModel?: () => ChildModelPick | undefined;

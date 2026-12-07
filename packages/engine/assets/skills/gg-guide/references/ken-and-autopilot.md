@@ -4,7 +4,7 @@
 
 - Who Nolan is
 - Talking to Nolan with @Nolan
-- Nolan's activity bar
+- Nolan's working line
 - Nolan's model
 - Autopilot
 - Plan decisions
@@ -20,24 +20,23 @@ Nolan is EZ Coder's second agent in a Code window. GG does the building; Nolan i
 
 - Nolan is a separate, read-only agent that sits alongside GG in the same Code window. He can read GG's conversation, but GG never sees what you say to Nolan.
 - Nolan doesn't edit your code. He answers questions, reviews work and reviews plans.
-- Nolan is available in Code windows only. In Chat and Motion there is no Nolan. In a Goal window, GG Goals asks its questions in the chat (see `references/chat-motion-goals.md`).
+- Nolan is available in Code windows only. In Chat and Motion there is no Nolan. In a Goal window, EZ Goals asks its questions in the chat (see `references/chat-motion-goals.md`).
 - Nolan's messages appear in the chat with his critter mark (a wizard) and the name Nolan on top, so you can tell them apart from GG's replies. The mark walks while he types.
 
 ## Talking to Nolan with @Nolan
 
 - Start your message with `@Nolan` followed by your question, for example `@Nolan is this approach sound?`. Upper or lower case both work, and a colon after it is fine.
-- The composer placeholder reminds you: **Type a message, / commands, @ files, @Nolan for help**. Sometimes it shows a tip such as **Need a second opinion? Ask @Nolan** instead.
+- The composer placeholder reads **Ask anything, @ to mention, / for commands**; `@Nolan` is one of the mentions.
 - `@Nolan` only counts at the very start of the message. While it's there, typing `@` doesn't open the file picker.
 - Your `@Nolan` message shows as a ringed bubble, and Nolan's reply streams in below it.
 - Nolan can't take attachments. If you attach files to an `@Nolan` message you'll see "Nolan cannot receive attachments. Remove @Nolan to send them to GG."
 - Nolan can answer while GG is in the middle of a run; the two work at the same time.
 - An `@Nolan` message with nothing after it isn't sent.
 
-## Nolan's activity bar
+## Nolan's working line
 
-- While Nolan is answering, an activity bar shows **Nolan is thinking…** in Nolan's colour, with the elapsed time and his output token count.
+- While Nolan is answering, the working line under his reply shows "Nolan is thinking…" (then "Nolan is writing…") in Nolan's colour, with the time so far.
 - The red Stop button on the composer stops whichever of GG, Autopilot or Nolan is busy.
-- During an Autopilot review the bar reads "Nolan reviewing…".
 
 ## Nolan's model
 

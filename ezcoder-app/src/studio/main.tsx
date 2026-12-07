@@ -10,12 +10,16 @@ import { ZoomController } from "./ZoomController";
 import { TooltipLayer } from "./TooltipLayer";
 import { ImageViewerHost } from "./ImageViewer";
 import { WhatsNewModal } from "./WhatsNewModal";
+import { CloseGuardHost } from "./CloseGuardHost";
+import { HoldToQuit } from "./HoldToQuit";
 import { tagPlatform } from "./platform";
 import { installColorScheme } from "./color-scheme";
 import { parseMode } from "./whatsnew-content";
 import { installMotionAttribute } from "./window-motion";
 import { installResizeQuiet } from "./resize-quiet";
 import { installTitleBar } from "./title-bar";
+import { loadAppVersion } from "./useAppVersion";
+import { loadFileIcons } from "./FileIcon";
 
 // Release history belongs to the notes window, not every workspace's startup.
 const WhatsNewWindow = lazy(() =>
@@ -48,6 +52,8 @@ if (document.documentElement.classList.contains("platform-macos")) installTitleB
 // <html data-theme> picks the light or dark token set (App.css); set it before
 // the first paint so a light window never flashes dark.
 installColorScheme();
+// Known before the first screen paints, so the home view's version label never pops in.
+void loadAppVersion().catch(() => {});
 
 // React render/effect failures land in the shared log file like window errors do.
 function captureReactError(culprit: string, error: unknown, componentStack?: string): void {
@@ -100,6 +106,8 @@ if (params.get("whatsnew") === "1") {
       <TooltipLayer />
       <ImageViewerHost />
       <WhatsNewModal />
+      <CloseGuardHost />
+      {document.documentElement.classList.contains("platform-macos") && <HoldToQuit />}
       <RevealOnFirstFrame />
     </>,
   );
@@ -120,4 +128,8 @@ if (params.get("whatsnew") === "1") {
       />,
     );
   } else document.documentElement.removeAttribute("data-booting");
+  // File-type icons are a lazy chunk: fetch it when idle so the first @ menu or chip draws them at once.
+  const preloadIcons = (): void => void loadFileIcons();
+  if ("requestIdleCallback" in window) window.requestIdleCallback(preloadIcons, { timeout: 5000 });
+  else setTimeout(preloadIcons, 2000);
 }

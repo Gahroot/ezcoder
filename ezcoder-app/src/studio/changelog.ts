@@ -22,6 +22,78 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.141.0",
+    date: "2026-12-08",
+    items: [
+      "Meet `Play`, a whole new way to work, first on the rail. Start a channel, add your projects, and talk to its captain, a little dot-matrix critter with a name of its own. It never touches your code: it hands each job to a fresh `coder` in that project, reads every answer, and decides what happens next, and every reply links straight to the work. It keeps an eye on your CI and pull requests too, and anything risky like a `push`, a merge or a new package always stops for your one-click `Approve`, whatever the job said. Ask for a page and it previews right in the chat, safely sandboxed.",
+      "Replies got a serious glow-up. Ask about numbers and GG draws a real `chart` right in the chat, math lands as clean typeset formulas, and every code block now shows line numbers, wraps long lines on request and copies in one click.",
+      "Type `$` in the message box to pick any skill by name. It drops in as a chip right next to your files, and GG puts it to work the moment you hit send.",
+      "GG's questions now pop up right at the top of the message box with every option ready, so answering takes one click or one number key.",
+      "A fresh coat of paint everywhere: crisp new icons, a proper icon for every `file type`, and tool calls that tuck into tidy blocks with a one-line summary, so even long runs stay easy to follow.",
+    ],
+  },
+  {
+    version: "0.140.0",
+    date: "2026-12-07",
+    items: [
+      "Ask GG to diagram something and it now draws it right in the chat. Flowcharts and `sequence diagrams` land as crisp ASCII art that sweeps in from dust, spreads across the full panel so wide ones fit, and lights up whatever box you hover. Need the code behind it? `source` and `copy` sit right underneath.",
+    ],
+  },
+  {
+    version: "0.139.2",
+    date: "2026-12-06",
+    items: [
+      "Switching sessions and modes is rock solid now. I stopped the whole screen from jumping around when you hop between chats. Your `Readouts` rail and status line stay put, the `Version` label is there from the first frame, and each mode's list is already waiting in the sidebar, so `Code`, `Chat` and `Motion` just snap into place. Panels stay open and responsive while the next session loads.",
+    ],
+  },
+  {
+    version: "0.139.1",
+    date: "2026-12-06",
+    items: [
+      "Your sidebar loads way faster and stays tidy. I taught GG to skip the hundreds of throwaway temp and test folders it used to dig through and to remember what it already read, so your projects pop right in. Projects you haven't touched in `30 days` step aside unless you pin them, and opening a session no longer bumps it out of place or relabels it `now` before it actually does anything.",
+      "Switching projects is calm now. Your chat simply fades in right where it lands instead of flashing a placeholder, and the `Ship` button and project health badge hold steady while you hop around instead of blinking out and back.",
+      "New tools show up without a restart. Hand-edit your `mcp.json` or add a fresh skill, and every open session picks it up on the very next message, in Code, Chat and Motion alike. Closing a window also shuts down any tool server that was still starting up, so nothing lingers in the background.",
+      "Long chats hold together better. After GG compacts a conversation, reopening it picks up the same live session instead of splitting your history in two, and the last reply you saw stays right there. `Live Preview` also catches files dropped into brand new folders the moment they land.",
+    ],
+  },
+  {
+    version: "0.139.0",
+    date: "2026-12-06",
+    items: [
+      "Sessions open in a blink. I start reading a chat the moment your pointer lands on it, so a click puts it on screen in about `40 ms`, already sitting at the right spot with zero jumping. Launching got the same treatment: your last chat is back in about `half a second`, twice as fast as before.",
+      "Replies now stream in butter smooth. I hunted down a hidden hitch that froze the whole window every time a reply started or finished, and it got worse the longer your chat grew. Now it's `0` dropped frames, and scrolling up to read while GG is still writing holds perfectly still.",
+      "The sidebar is calm and steady. Rows glide when they move and fade out when they leave, switching modes fades the list in instead of snapping, every working spinner turns in step, and nothing redraws while you're just sitting there.",
+      "Started a new session and wandered off before typing? It now stays at the top of its project with your draft right where you left it, and you can `Close` it from the right-click menu whenever you're done.",
+      "EZ Coder has a new eye for design. The `ui-design` skill checks color, contrast and the tired look-alike styles AI apps keep shipping, so the interfaces it builds for you look crafted, not generated.",
+    ],
+  },
+  {
+    version: "0.138.0",
+    date: "2026-12-05",
+    items: [
+      "Your sidebar finally keeps up with you. A new `Now` section gathers everything live across every project: what needs you, what's working, and what finished while you were away. Every session shows its status in plain words on a second line, projects show just their last two days, and sleepy ones tuck themselves into `Quiet`. Sessions glide into place as they change, and the one you're in never jumps out from under you.",
+      "Hopping between sessions is instant now. I keep your last `5` chats ready, so switching back shows them immediately, and the loading placeholder only appears when something is genuinely slow.",
+      "The mode buttons on the rail take you straight back to the session you were last in, and a little dot tells you when something finished there while you weren't looking.",
+      "Starting fresh takes one step: hit `New` beside Projects, give it a name, and I create the folder and open a session in it.",
+    ],
+  },
+  {
+    version: "0.137.0",
+    date: "2026-12-05",
+    items: [
+      "No more losing work to a stray `⌘Q`. On a Mac you now hold it for `1.5 seconds` while GG forms out of coral dust and a bar fills up. Let go early and everything stays open, and if agents are still working I tell you how many before you commit.",
+      "Closing things is safe and forgiving now. If an agent is still working, I ask before a window closes or the app quits and show you exactly what would stop. On a Mac, `⌘W` on your last window just tucks it away, and `⌘⇧T` brings back the window you just closed, right at its session.",
+      "The launch screen now wears the same soft grey as the rest of the app, so opening EZ Coder flows straight in with no darker flash.",
+    ],
+  },
+  {
+    version: "0.136.2",
+    date: "2026-12-05",
+    items: [
+      "Opening a session now feels buttery. Your chat lands once, already sitting at your newest message, with no little hop or slide after it appears. Quick switches skip the placeholder entirely, and the last reply's time stays crisp above the message box instead of hiding under the frost.",
+    ],
+  },
+  {
     version: "0.136.1",
     date: "2026-12-04",
     items: [
@@ -136,7 +208,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: "0.127.0",
     date: "2026-12-01",
     items: [
-      "Ship in one click from the top of the window. The `Commit` key is now a smart button that reads your repo and offers exactly the next step for the branch you are on, `Commit & push to main`, `Commit & push to feature, open PR`, `Push` or `Pull`, then shows a confirm with an AI-written commit message you can edit. On your main branch, `Open a PR instead` moves the work to a fresh branch. Your hooks always run, nothing is ever force-pushed, and if git says no you see its exact words with an `Ask GG to fix` button.",
+      "Ship in one click from the top of the window. The `Commit` key is now a smart button that reads your repo and offers exactly the next step for the branch you are on, `Commit & push to main`, `Commit & push to feature, open PR`, `Push` or `Pull`, then shows a confirm with an AI-written commit message you can edit. On your main branch, `Open a PR instead` moves the work to a fresh branch. Your hooks always run, nothing is ever force-pushed, and if git says no you see its exact words with an `Ask EZ Coder to fix` button.",
       "Your `Pinned` list is finally yours to arrange. I made pinned chats, goals and projects draggable: pick one up, watch the others slide aside, and drop it right where you want it. Prefer the keyboard? `Alt+Up` and `Alt+Down` move it too, and the order sticks.",
     ],
   },
@@ -418,8 +490,8 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: "0.108.0",
     date: "2026-11-09",
     items: [
-      "Every mode now has its own skills. Drop one into `GG Chat` and all three chat agents can use it, drop one into `GG Motion` for your videos, and your coding skills stay in code. Just ask for a new skill: the agent knows exactly where it goes, and in code mode it asks whether it's for `this project` or every project.",
-      "Your chats now live in their own tidy `GG Chat` folder, and every chat window is named after what you asked, so you can tell your conversations apart at a glance. Your older chats are all still right there.",
+      "Every mode now has its own skills. Drop one into `EZ Chat` and all three chat agents can use it, drop one into `EZ Motion` for your videos, and your coding skills stay in code. Just ask for a new skill: the agent knows exactly where it goes, and in code mode it asks whether it's for `this project` or every project.",
+      "Your chats now live in their own tidy `EZ Chat` folder, and every chat window is named after what you asked, so you can tell your conversations apart at a glance. Your older chats are all still right there.",
       "Replies never run into each other anymore. When Claude answers twice in a row, each answer gets its own clean bubble instead of mashing together mid-sentence.",
     ],
   },
@@ -537,7 +609,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     items: [
       "MiniMax just got a serious upgrade. `MiniMax M3.1 Flash` is now the default, it works on MiniMax plan keys, and you pick how hard it thinks, from quick to `max`. Your key now finds its own region by itself, whether it came from the global or the China site, and plan problems finally say MiniMax instead of pretending to be Anthropic.",
       "Xiaomi `Token Plan` keys from Europe and China now just work. I made EZ Coder find the cluster that issued your key instead of rejecting it as invalid and throwing it away.",
-      "`GG Goals` now starts when you tell it to, even on small local models. Type `start the goal now` and it goes, a new window opens straight on your saved local model, and one bad setting can no longer wipe the rest of your preferences.",
+      "`EZ Goals` now starts when you tell it to, even on small local models. Type `start the goal now` and it goes, a new window opens straight on your saved local model, and one bad setting can no longer wipe the rest of your preferences.",
     ],
   },
   {
@@ -888,7 +960,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: "0.87.0",
     date: "2026-10-12",
     items: [
-      "Say hello to `Goals`, my brand new mode, now in `Beta`. Tap `New goal` on the home screen, name it, describe the outcome you want, and attach any folders it should know about. GG Goals agrees the plan with you up front, then owns the whole thing end to end, doing the work itself or sending out a little team of critter workers to build, scout, research and check while you walk away. You can watch them get busy on a cozy farm, and any question it asks you waits safely even if you reload. It is fresh out of the oven, so I would love to hear how it goes for you.",
+      "Say hello to `Goals`, my brand new mode, now in `Beta`. Tap `New goal` on the home screen, name it, describe the outcome you want, and attach any folders it should know about. EZ Goals agrees the plan with you up front, then owns the whole thing end to end, doing the work itself or sending out a little team of critter workers to build, scout, research and check while you walk away. You can watch them get busy on a cozy farm, and any question it asks you waits safely even if you reload. It is fresh out of the oven, so I would love to hear how it goes for you.",
       "Rewriting files is smoother now. When the agent needs to replace a file it just does it instead of stalling, and it backs up any lines it had not looked at yet so nothing you care about quietly disappears.",
     ],
   },
@@ -1041,7 +1113,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: "0.76.1",
     date: "2026-10-02",
     items: [
-      "Less waiting on your videos. I sped up `GG Motion` checks by letting up to `4` parts run at once, with the workload matched to your computer. You get back to creating sooner.",
+      "Less waiting on your videos. I sped up `EZ Motion` checks by letting up to `4` parts run at once, with the workload matched to your computer. You get back to creating sooner.",
       "Long chats full of `screenshots` now make better use of what the AI already remembers. I changed how old images are tidied up, so each new picture doesn't keep forcing the AI to reread the same history. Less repeated work as you keep building.",
     ],
   },
@@ -1070,7 +1142,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: "2026-10-01",
     items: [
       "Your helper agents now come to life as little pixel `critters`. Watch them beam in above the chat, wander around, hop with every new task and tell you what they're up to, then wave goodbye when the job is done. Give one a click and see how it reacts.",
-      "`GG Motion` now gets to know your video before it starts. It asks up to `3` plain questions, like where people will mostly watch it, then builds the whole thing without bugging you again. Every render is also screened for harmful flashing, so your videos stay safe for people with photosensitive epilepsy.",
+      "`EZ Motion` now gets to know your video before it starts. It asks up to `3` plain questions, like where people will mostly watch it, then builds the whole thing without bugging you again. Every render is also screened for harmful flashing, so your videos stay safe for people with photosensitive epilepsy.",
       "Your project list is clean again. I stopped it from filling up with hidden tool folders and projects you opened once but never actually worked in, so only your real work shows up.",
       "On `Windows` and `Linux`, the window layout menu no longer hides behind your chat. Every option is right there and ready to click.",
     ],
@@ -1091,7 +1163,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: "2026-09-30",
     items: [
       "Scrolling finally listens to you. I fixed the chat yanking you back to the bottom while the AI is still typing, so scroll up to reread anything and it stays exactly where you put it. Scroll back down and `auto-scroll` picks right back up.",
-      "`GG Motion` now turns your tweaks around faster. I taught it to check just the moments it changed, skip re-checking anything that stayed the same, and see far more of what needs fixing in one go. Your finished video still gets the same careful full check.",
+      "`EZ Motion` now turns your tweaks around faster. I taught it to check just the moments it changed, skip re-checking anything that stayed the same, and see far more of what needs fixing in one go. Your finished video still gets the same careful full check.",
       "Helpers that hit their time limit now bring back what they found. One could work for `10 minutes` and still come back empty-handed, and the reviewer that double-checks your bigger changes could get cut off before giving its verdict. I fixed both, so no effort goes to waste.",
       "I gave the whole app a silkier feel. Tooltips now fade away gently instead of blinking out, buttons and links glide into their hover colors, and in a narrow window the `uncommitted` count shrinks to just its number so your project name stays readable.",
     ],
@@ -1107,7 +1179,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: "0.73.0",
     date: "2026-09-30",
     items: [
-      "Meet `GG Motion`, my brand new video studio. Hit the Motion button on the home screen, describe the video you want, and it plans, designs and renders a real `MP4` for you with its own fonts, music and sound effects. It's still a work in progress, so expect it to keep getting better with every update. For the best results, switch to `Thinking max`: it takes longer, but the videos come out noticeably better.",
+      "Meet `EZ Motion`, my brand new video studio. Hit the Motion button on the home screen, describe the video you want, and it plans, designs and renders a real `MP4` for you with its own fonts, music and sound effects. It's still a work in progress, so expect it to keep getting better with every update. For the best results, switch to `Thinking max`: it takes longer, but the videos come out noticeably better.",
       "Fresh brains just landed. `GPT-6.1 Sol` is the new OpenAI default and `Claude Sonnet 5.5` takes over for Anthropic, both sharper than the models they replace. Just pick them and go.",
       "Helpers that report back honestly. When a helper agent got stuck partway through a task, its half-finished notes could come back looking like a finished answer. Now a stuck helper clearly reports that it failed, so the main agent never builds on work that didn't happen.",
     ],

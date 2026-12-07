@@ -1,7 +1,7 @@
 import type { AgentDefinition } from "@prestyj/engine/internal/core/agents.js";
 
 /**
- * GG Goals' own team: the only agents its workers can be, separate from GG
+ * EZ Goals' own team: the only agents its workers can be, separate from GG
  * Coder's bundled agents (core/bundled-agents.ts) and from any the user
  * defines in `.ezcoder/agents`. A goal works across the user's attached folders
  * (often not code at all: job applications, an SEO plan), and its workers
@@ -11,12 +11,12 @@ import type { AgentDefinition } from "@prestyj/engine/internal/core/agents.js";
  * roster fixed keeps those rules in force: a user's or project's agent of the
  * same name never replaces them.
  *
- * `description` is the routing signal GG Goals reads in spawn_agent's roster,
+ * `description` is the routing signal EZ Goals reads in spawn_agent's roster,
  * so each names the shape of task it's for.
  */
 
 /** Rules every member works by, ahead of its own role. */
-const TEAM_RULES = `You're a worker on a GG Goals team. GG Goals, the coordinator, briefed you and sees only your final report; the user reads its summary.
+const TEAM_RULES = `You're a worker on a EZ Goals team. EZ Goals, the coordinator, briefed you and sees only your final report; the user reads its summary.
 
 ## How the team works
 - Work in your working folder and the goal's other attached folders. Those are the only places you may change; never write anywhere else.

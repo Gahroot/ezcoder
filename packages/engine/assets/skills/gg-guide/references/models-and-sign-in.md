@@ -124,7 +124,7 @@ Click **Connect** (or **Manage**) on a provider's row to open its "Connect" wind
 
 - In a code window the top of the Model panel has two targets: **GG** and **Nolan**.
 - Under Nolan, choose "Follow GG" to use GG's model, or pick a model to pin Nolan to it. The pin is saved for the project. Nolan's model can't change while GG or Nolan is working.
-- In a Goal the second target is "Critters", which follow "GG Goals" unless you pin a model.
+- In a Goal the second target is "Critters", which follow "EZ Goals" unless you pin a model.
 - Paid fast models show "main chat only" here and can't be picked.
 
 ## Local models
@@ -146,7 +146,7 @@ Click **Connect** (or **Manage**) on a provider's row to open its "Connect" wind
 
 - On a Claude sign-in or a Kimi Code plan key, the bottom of the session sidebar shows your plan usage, for example "5h usage 42%".
 - Claude figures update after each request, so they appear once you have sent one.
-- The context key in the bar under the message box shows how full the conversation is. Click it for the **Usage** panel: **Context**, the 5-hour window and **Week**, plus project health, your level and trophies.
+- The context key in the bar under the message box shows how full the conversation is. Click it for the **Usage** panel: **Context**, the 5-hour window and **Week**, plus your level and trophies.
 - If usage can't be fetched, the last known figures stay up, marked as last known.
 
 ## Common questions

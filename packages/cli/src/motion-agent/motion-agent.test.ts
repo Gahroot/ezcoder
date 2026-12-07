@@ -70,7 +70,7 @@ describe("Motion agent", () => {
     for (const skill of skills) {
       expect(skill.source).toBe("motion");
       expect(skill.root).toBe(path.join(bundle.skillsDir, skill.name));
-      expect(skill.content).not.toContain("## GG Motion scope");
+      expect(skill.content).not.toContain("## EZ Motion scope");
       expect(skill.description).not.toContain("Optional specialist reference.");
     }
   });
@@ -84,8 +84,8 @@ describe("Motion agent", () => {
       { skill: "motion" },
       { signal: new AbortController().signal, toolCallId: "motion-skill-test" },
     );
-    expect(result).toContain("GG Motion designs every video itself");
-    expect(result).not.toContain("## GG Motion scope");
+    expect(result).toContain("EZ Motion designs every video itself");
+    expect(result).not.toContain("## EZ Motion scope");
     expect(await fs.readFile(file, "utf8")).toBe(before);
   });
 
@@ -122,7 +122,7 @@ describe("Motion agent", () => {
     }
     // The idea pitch joins the one upfront card; it is not a second stop.
     expect(motion).toContain('"Which idea should we\ngo with?"');
-    expect(motion).toContain('"Let GG Motion choose"');
+    expect(motion).toContain('"Let EZ Motion choose"');
     expect(motion).toContain("at most four questions");
     // Real material only, and the build sheet replaces reading the kit's source.
     expect(motion).toContain("never invent UI, facts, prices or claims");
@@ -528,7 +528,7 @@ describe("Motion agent", () => {
       sessionsDir: "/tmp/gg/sessions",
     });
     const options = optionsOf(agent);
-    expect(options.agentPrompt).toContain("You are GG Motion");
+    expect(options.agentPrompt).toContain("You are EZ Motion");
     expect(options.agentRole).toBe("primary");
     expect(options.agentContext).toBe("none");
     expect(options.promptCacheKeyPrefix).toBe("ggmotion");
@@ -570,7 +570,7 @@ describe("Motion agent", () => {
     expect((options.skills ?? []).map((skill) => skill.name)).toEqual(EXPECTED_SKILLS);
   });
 
-  it("adds the user's GG Motion skills after built-in ones, which win name clashes", async () => {
+  it("adds the user's EZ Motion skills after built-in ones, which win name clashes", async () => {
     const userSkill = (name: string) => ({
       name,
       description: `User ${name}.`,
@@ -594,10 +594,26 @@ describe("Motion agent", () => {
       `New skills go in \`${path.join("/tmp/workspace", ".ezcoder", "skills")}\` as \`<name>/SKILL.md\``,
     );
     expect(options.agentPrompt).toContain(
-      "cannot replace them; EZ Coder and GG Chat cannot use them",
+      "cannot replace them; EZ Coder and EZ Chat cannot use them",
     );
     expect(options.blockedSkills).toEqual([blocked]);
     expect(mergeMotionSkills([], undefined)).toEqual([]);
+
+    // A new chat rereads the user's skills; built-in ones still win clashes.
+    const reloading = await createMotionAgentSession({
+      provider: "anthropic",
+      model: "claude-test",
+      cwd: "/tmp/workspace",
+      sessionsDir: "/tmp/gg/sessions",
+      workspaceSkills: [],
+      reloadWorkspaceSkills: async () => ({
+        skills: [userSkill("late-intro"), userSkill("Motion")],
+        blocked: [blocked],
+      }),
+    });
+    const reloaded = await optionsOf(reloading).reloadSkills!();
+    expect(reloaded.skills.map((skill) => skill.name)).toEqual([...EXPECTED_SKILLS, "late-intro"]);
+    expect(reloaded.blocked).toEqual([blocked]);
   });
 
   it("refuses to resume a session outside the Motion namespace", async () => {

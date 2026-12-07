@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Maintainer tool: validate and render GG Motion's style library.
+// Maintainer tool: validate and render EZ Motion's style library.
 //
 // For every look and piece in assets/motion/library/ it checks the metadata,
 // rejects non-seek-safe or network-dependent code, lints it with the bundled

@@ -1,4 +1,4 @@
-// Shared rules for GG Motion's style library, used by the build script and
+// Shared rules for EZ Motion's style library, used by the build script and
 // the test suite so both enforce exactly the same contract.
 
 export const KINDS = [

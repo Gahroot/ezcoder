@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GG Motion's motion-blur render step. Renders the composition several times per output
+// EZ Motion's motion-blur render step. Renders the composition several times per output
 // frame with the bundled HyperFrames CLI, then averages each frame's sub-frame samples in
 // linear light (never across a hard cut) and encodes with the bundled FFmpeg. A still frame
 // averages to itself, so only moving frames blur. `--draft` measures a plain render's

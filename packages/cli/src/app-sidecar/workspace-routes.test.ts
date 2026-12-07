@@ -19,7 +19,8 @@ vi.mock("./app-settings.js", async (importOriginal) => ({
   })),
 }));
 
-const { handleWorkspaceRoutes, tempRoots } = await import("./workspace-routes.js");
+const { handleWorkspaceRoutes, playSessionPaths, tempRoots } =
+  await import("./workspace-routes.js");
 
 function get(url: string, agentDir: string): Promise<{ status: number; body: unknown }> {
   return new Promise((resolve) => {
@@ -58,10 +59,12 @@ describe("GET /projects", () => {
       projectsRoot: "/home/u/ez-projects",
       excludeRoots: [
         path.join("/home/u/.ezcoder", "goals"),
+        // Play's Lead and channel folders aren't projects.
+        path.join("/home/u/.ezcoder", "play"),
         path.join("/home/u/.ezcoder", "worktrees"),
-        // Chat's and Motion's folders have their own lists (regression: GG Chat as a project).
-        path.join("/home/u/ez-projects", "GG Chat"),
-        path.join("/home/u/ez-projects", "GG Motion"),
+        // Chat's and Motion's folders have their own lists (regression: EZ Chat as a project).
+        path.join("/home/u/ez-projects", "EZ Chat"),
+        path.join("/home/u/ez-projects", "EZ Motion"),
         ...tempRoots(),
       ],
     });
@@ -74,6 +77,37 @@ describe("GET /projects", () => {
     const roots = (discoverProjects.mock.calls[0]?.[0] as { excludeRoots: string[] }).excludeRoots;
     expect(roots).toContain(path.resolve(os.tmpdir()));
     expect(roots).toContain(path.resolve(fs.realpathSync(os.tmpdir())));
+  });
+});
+
+describe("Play's conversations", () => {
+  it("collects every channel's coder sessions, so Code's lists skip them", async () => {
+    const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "ez-play-hidden-"));
+    try {
+      const root = path.join(agentDir, "play");
+      fs.mkdirSync(root, { recursive: true });
+      fs.writeFileSync(
+        path.join(root, "channels.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          channels: [
+            {
+              id: "crew",
+              name: "Crew",
+              folders: ["/work/app", "/work/site"],
+              coders: { "/work/app": "/s/app.jsonl", "/work/site": "/s/site.jsonl" },
+              createdAt: "x",
+            },
+          ],
+        }),
+      );
+      expect([...(await playSessionPaths(agentDir))]).toEqual([
+        path.resolve("/s/app.jsonl"),
+        path.resolve("/s/site.jsonl"),
+      ]);
+    } finally {
+      fs.rmSync(agentDir, { recursive: true, force: true });
+    }
   });
 });
 

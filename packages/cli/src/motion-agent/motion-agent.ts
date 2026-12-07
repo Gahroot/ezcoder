@@ -3,7 +3,11 @@ import {
   AgentSession,
   type AgentSessionOptions,
 } from "@prestyj/engine/internal/core/agent-session.js";
-import { loadMotionSkills, type Skill } from "@prestyj/engine/internal/core/skills.js";
+import {
+  loadMotionSkills,
+  type Skill,
+  type SkillDiscovery,
+} from "@prestyj/engine/internal/core/skills.js";
 import { findMotionBundle, type MotionBundle } from "./motion-bundle.js";
 import { MOTION_SYSTEM_PROMPT } from "./motion-prompt.js";
 import { motionStudioPrompt, readMotionStudioContext } from "./motion-studio-context.js";
@@ -59,6 +63,7 @@ export type MotionAgentOptions = Omit<
   | "selfCorrectionHooks"
   | "projectCustomization"
   | "skills"
+  | "reloadSkills"
   | "contextLimits"
   | "globalSubagents"
   | "loadExtensions"
@@ -69,8 +74,10 @@ export type MotionAgentOptions = Omit<
 > & {
   /** Coder's sessions dir; Motion's store is derived beside it. */
   sessionsDir: string;
-  /** The user's skills from `GG Motion/.ezcoder/skills`; built-in Motion skills win name clashes. */
+  /** The user's skills from `EZ Motion/.ezcoder/skills`; built-in Motion skills win name clashes. */
   workspaceSkills?: readonly Skill[];
+  /** Rereads the user's EZ Motion skills for each new chat. */
+  reloadWorkspaceSkills?: () => Promise<SkillDiscovery>;
 };
 
 /**
@@ -90,10 +97,10 @@ export function motionCliCommand(bundle: MotionBundle, nodePath = process.execPa
   return `${shellQuote(nodePath)} ${shellQuote(bundle.launcher)}`;
 }
 
-/** Where new GG Motion user skills go; empty without a workspace. */
+/** Where new EZ Motion user skills go; empty without a workspace. */
 function motionSkillsPrompt(workspaceDir: string | undefined): string {
   if (!workspaceDir) return "";
-  return `\n\n## User skills\n\nNew skills go in \`${path.join(workspaceDir, ".ezcoder", "skills")}\` as \`<name>/SKILL.md\` with \`name\` and \`description\` frontmatter. They add to the built-in skills and cannot replace them; EZ Coder and GG Chat cannot use them. A new skill loads in the next session.`;
+  return `\n\n## User skills\n\nNew skills go in \`${path.join(workspaceDir, ".ezcoder", "skills")}\` as \`<name>/SKILL.md\` with \`name\` and \`description\` frontmatter. They add to the built-in skills and cannot replace them; EZ Coder and EZ Chat cannot use them. A new skill loads in the next session.`;
 }
 
 /** Motion's prompt with this install's concrete launcher paths filled in. */
@@ -122,7 +129,7 @@ export function motionSfxDir(bundle: MotionBundle): string {
 }
 
 /**
- * Built-in Motion skills plus the user's GG Motion skills. The prompt names
+ * Built-in Motion skills plus the user's EZ Motion skills. The prompt names
  * built-in skills (`motion`, `launch-video`, …), so a user skill never replaces one.
  */
 export function mergeMotionSkills(builtIn: Skill[], workspace: readonly Skill[] = []): Skill[] {
@@ -132,7 +139,7 @@ export function mergeMotionSkills(builtIn: Skill[], workspace: readonly Skill[] 
 
 /**
  * Create a Motion session: focused tools, Motion's own prompt, the bundled
- * Motion skills and the user's GG Motion skills. EZ Coder's global skills,
+ * Motion skills and the user's EZ Motion skills. EZ Coder's global skills,
  * extensions and coder slash commands stay out so the mode is predictable.
  */
 export async function createMotionAgentSession(options: MotionAgentOptions): Promise<AgentSession> {
@@ -140,8 +147,18 @@ export async function createMotionAgentSession(options: MotionAgentOptions): Pro
   if (!bundle) {
     throw new Error("Motion mode is unavailable: this GG install is missing its Motion bundle.");
   }
-  const { sessionsDir, workspaceSkills, ...sessionOptions } = options;
-  const skills = mergeMotionSkills(await loadMotionSkills(bundle), workspaceSkills);
+  const { sessionsDir, workspaceSkills, reloadWorkspaceSkills, ...sessionOptions } = options;
+  const builtInSkills = await loadMotionSkills(bundle);
+  const skills = mergeMotionSkills(builtInSkills, workspaceSkills);
+  const reloadSkills = reloadWorkspaceSkills
+    ? async (): Promise<SkillDiscovery> => {
+        const workspace = await reloadWorkspaceSkills();
+        return {
+          skills: mergeMotionSkills(builtInSkills, workspace.skills),
+          blocked: workspace.blocked,
+        };
+      }
+    : undefined;
   const sessionRootDir = motionSessionsDir(sessionsDir);
   const requestedSession = sessionOptions.sessionId ? path.resolve(sessionOptions.sessionId) : null;
   const resumableSession =
@@ -162,6 +179,7 @@ export async function createMotionAgentSession(options: MotionAgentOptions): Pro
     // Motion folders hold videos, not codebases; coder conventions do not apply.
     agentContext: "none",
     skills,
+    ...(reloadSkills ? { reloadSkills } : {}),
     contextLimits: { skillCatalogBytes: MOTION_SKILL_CATALOG_BYTES },
     promptCacheKeyPrefix: "ggmotion",
     sessionRootDir,

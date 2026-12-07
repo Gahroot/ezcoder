@@ -25,6 +25,7 @@ import { createAppErrorPayload } from "@prestyj/engine/internal/app-error.js";
 import { runSubagentWorkerMode } from "./modes/subagent-worker-mode.js";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
 import { isSteerInterrupted, setStreamDiagnostic } from "@prestyj/agent";
+import type { AgentTool } from "@prestyj/agent";
 import { streamDiagLevel } from "@prestyj/engine/internal/core/stream-diag-level.js";
 import { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
 import { RunLifecycle } from "@prestyj/engine/internal/core/run-lifecycle.js";
@@ -68,6 +69,7 @@ import {
   type NolanModelPref,
 } from "@prestyj/engine/internal/core/nolan-model.js";
 import type { RunOutcome } from "@prestyj/engine/internal/core/session-manager.js";
+import { SessionManager } from "@prestyj/engine/internal/core/session-manager.js";
 import {
   AuthStorage,
   dualAuthProvider,
@@ -89,6 +91,7 @@ import {
   type AuthMethodMeta,
   type AuthProviderMeta,
   getModel,
+  getSummaryModel,
   withoutPaidTier,
   getDefaultThinkingLevel,
   getContextWindow,
@@ -130,11 +133,6 @@ import {
   describeOtherWindows,
 } from "@prestyj/engine/internal/core/shared-checkout-guard.js";
 import type { GitHubCI } from "@prestyj/engine/internal/utils/github-ci.js";
-import type { ProjectHealthScan } from "@prestyj/engine/internal/core/project-health-scan.js";
-import {
-  scoreProjectHealth,
-  type ProjectHealth,
-} from "@prestyj/engine/internal/core/project-health-score.js";
 import { type RepoPolls, createRepoPolls } from "./app-sidecar/repo-polls.js";
 import {
   extractPlanSteps,
@@ -159,10 +157,11 @@ import {
   type AskUserResult,
 } from "@prestyj/engine/internal/core/ask-user.js";
 import { createAskUserTool } from "@prestyj/engine/internal/tools/ask-user.js";
+import { ASK_USER_TIMEOUT_MS } from "@prestyj/engine/internal/core/ask-user.js";
 import { createUsageService } from "./app-sidecar/usage.js";
 import { daemonReadBody, daemonJson, json } from "./app-sidecar/http.js";
 import { runJsonModeIfRequested } from "./app-sidecar/json-mode.js";
-import { createDetachedSessions } from "./app-sidecar/detached-sessions.js";
+import { createDetachedSessions, reattachConversation } from "./app-sidecar/detached-sessions.js";
 import {
   type SseClient,
   type WorkspaceMode,
@@ -197,8 +196,50 @@ import {
   goalCritterPick,
   loadGoalBriefExtras,
 } from "./goals-agent/goals-agent.js";
+import { playRoot, playSessionsDir } from "@prestyj/engine/internal/core/play-store.js";
+import {
+  addChannelFolder,
+  channelIdOfDir,
+  coderThreadOf,
+  ensureChannelLeads,
+  playChannelDir,
+  readChannels,
+  setChannelAbout,
+  setChannelLeadSession,
+  recordJob,
+  unreadProjects,
+} from "@prestyj/engine/internal/core/play-channels.js";
+import type { PlayChannel } from "@prestyj/protocol";
+import {
+  channelProjectsNote,
+  channelPromptTail,
+  createLeadAgentSession,
+  type LeadToolDeps,
+} from "./play-agent/lead-agent.js";
+import { coderPromptTail } from "./play-agent/coder.js";
+import { CODE_FORMATTING } from "./play-agent/formatting.js";
+import { riskyToolCall } from "./play-agent/risky-steps.js";
+import {
+  READER_MAX_TURNS,
+  READER_PROMPT,
+  READER_TOOLS,
+  createProjectReaders,
+  describeProject,
+  readerTask,
+  type ReaderRun,
+} from "./play-agent/project-reader.js";
+import { createPlayMail, type PlayHint, type PlayMailTarget } from "./app-sidecar/play-mail.js";
+import { createPlayWatchers } from "./play-agent/watchers.js";
+import { runGh } from "./app-sidecar/git-ship.js";
+import {
+  buildPlayState,
+  describeChannel,
+  handlePlayRoutes,
+  type PlayRoutesDeps,
+} from "./app-sidecar/play-routes.js";
 import { handleWorkspaceRoutes } from "./app-sidecar/workspace-routes.js";
-import { handleHistoryRoutes } from "./app-sidecar/history-routes.js";
+import { buildHistory, handleHistoryRoutes } from "./app-sidecar/history-routes.js";
+import { readHistorySource, samePath } from "./app-sidecar/history-preview.js";
 import { handlePromptRoutes } from "./app-sidecar/prompt-routes.js";
 import { handleTaskRoutes } from "./app-sidecar/task-routes.js";
 import { handleFeatureMapRoutes } from "./app-sidecar/feature-map-routes.js";
@@ -602,6 +643,9 @@ async function main(): Promise<void> {
       chatAgent: ReturnType<typeof parseChatAgentId>;
       cwd: string;
       sessionPath?: string;
+      /** With playProject: the session is that project's coder in this Play channel. */
+      playChannelId?: string;
+      playProject?: string;
     },
     { preview = false }: { preview?: boolean } = {},
   ): Promise<SessionContext> => {
@@ -628,6 +672,8 @@ async function main(): Promise<void> {
         worktreeSetups,
         pendingCheckoutNotices,
         syncMcpServer,
+        playLeadTools,
+        onPlayChange: announcePlayState,
         // The preview's own session isn't a project window: it gets no map.
         featureMaps: preview ? null : featureMaps,
         // The preview's own session has no window to preview from.
@@ -669,6 +715,7 @@ async function main(): Promise<void> {
           ...ctx,
           sessionPath: () => ctx.session.getState().sessionPath,
           ggWorktreeOf: () => ctx.ggWorktreeOf?.() ?? null,
+          play: () => !!ctx.playChannelId,
           title: () => ctx.session.getSessionPreview(),
           hasLiveProcesses: () =>
             ctx.session.listBackgroundProcesses().some((p) => p.exitCode === null),
@@ -715,6 +762,236 @@ async function main(): Promise<void> {
     exists: (dir) => existsSync(dir),
     log: (level, message, data) => log(level, "fix-all", message, data),
   });
+
+  // Play: each channel's captain and its projects' coders (play-mail.ts, play-routes.ts).
+  const playDir = playRoot(paths.agentDir);
+  // Play sessions the daemon opened with no window: kept in the background while they work.
+  const headlessPlay = new Set<string>();
+  const playTarget = (ctx: SessionContext): PlayMailTarget => ({
+    id: ctx.id,
+    sessionPath: () => ctx.session.getState().sessionPath,
+    isBusy: ctx.isBusy,
+    prompt: async (text, hint) => {
+      if (!ctx.playPrompt) throw new Error("This session can't take Play messages.");
+      const run = ctx.playPrompt(text, hint);
+      // No window shows it: it keeps working in the background and closes once idle.
+      if (headlessPlay.delete(ctx.id)) detachSession(ctx.id);
+      await run;
+    },
+    lastAnswer: () => ctx.lastAnswer?.() ?? "",
+  });
+  // A channel's captain, opened headless when no window has it.
+  const channelOpening = new Map<string, Promise<SessionContext>>();
+  const ensureChannel = (channelId: string): Promise<SessionContext> => {
+    const open = [...sessions.values()].find(
+      (ctx) => ctx.playChannelId === channelId && !ctx.playProject,
+    );
+    if (open) return Promise.resolve(open);
+    let opening = channelOpening.get(channelId);
+    if (!opening) {
+      opening = (async () => {
+        const channel = (await readChannels(playDir)).find((c) => c.id === channelId);
+        if (!channel) throw new Error("This channel is gone.");
+        // Its captain starts only once every project is described: the descriptions are its map.
+        const unread = unreadProjects(channel);
+        if (unread.length > 0) {
+          projectReaders.queue(channelId, unread);
+          throw new Error(`#${channel.name}'s projects are still being read.`);
+        }
+        const ctx = await openSession({
+          mode: "code",
+          chatAgent: parseChatAgentId(undefined),
+          cwd: playChannelDir(paths.agentDir, channelId),
+          ...(channel.leadSessionPath ? { sessionPath: channel.leadSessionPath } : {}),
+        });
+        headlessPlay.add(ctx.id);
+        return ctx;
+      })().finally(() => channelOpening.delete(channelId));
+      channelOpening.set(channelId, opening);
+    }
+    return opening;
+  };
+  let playStateTimer: NodeJS.Timeout | undefined;
+  function announcePlayState(): void {
+    if (playStateTimer) return;
+    playStateTimer = setTimeout(() => {
+      playStateTimer = undefined;
+      void buildPlayState(playRoutes)
+        .then((state) => broadcastAll("play_state", state))
+        .catch((error: unknown) =>
+          log("WARN", "play", "play state failed", { error: String(error) }),
+        );
+    }, 100);
+    playStateTimer.unref?.();
+  }
+  const playMail = createPlayMail({
+    channels: () => readChannels(playDir),
+    // Every job gets a fresh coder: its job text carries all it needs.
+    openCoder: async (channel, project) => {
+      const ctx = await openSession({
+        mode: "code",
+        chatAgent: parseChatAgentId(undefined),
+        cwd: project,
+        playChannelId: channel.id,
+        playProject: project,
+      });
+      headlessPlay.add(ctx.id);
+      return playTarget(ctx);
+    },
+    recordJob: async (channelId, record) => {
+      const recorded = await recordJob(playDir, channelId, record);
+      if (!recorded.ok) throw new Error(recorded.error);
+    },
+    lead: async (channelId) => playTarget(await ensureChannel(channelId)),
+    onChange: announcePlayState,
+    log: (message, data) => log("WARN", "play", message, data),
+  });
+  // GG's CI and PR watchers: each watched channel's projects, checked with gh every few minutes.
+  const playWatchers = createPlayWatchers({
+    agentDir: paths.agentDir,
+    gh: runGh,
+    channels: () => readChannels(playDir),
+    notify: (channelId, from, text) => void playMail.notifyLead(channelId, from, text),
+    log: (message, data) => log("WARN", "play", message, data),
+  });
+  function playLeadTools(
+    confirm: Pick<LeadToolDeps, "confirmFolders">,
+    channelId: string,
+    leadName: string,
+  ): LeadToolDeps {
+    return {
+      channelId,
+      startJob: (input) => playMail.startJob(channelId, input, leadName),
+      channelStatus: async () => {
+        const state = await buildPlayState(playRoutes);
+        const channel = state.channels.find((c) => c.id === channelId);
+        return channel ? describeChannel(channel) : "This channel is gone.";
+      },
+      ...confirm,
+      addFolders: async ({ channelId: id, folders }) => {
+        const lines: string[] = [];
+        let latest: PlayChannel | null = null;
+        for (const folder of folders) {
+          const done = await addChannelFolder(playDir, id, folder);
+          if (done.ok) latest = done.value;
+          lines.push(done.ok ? `Added ${folder}.` : `Not added: ${done.error}.`);
+        }
+        if (latest) {
+          // You hear each one's description in a note once it's read.
+          projectReaders.queue(id, unreadProjects(latest));
+          announcePlayState();
+          lines.push("They're being read now; a note with their descriptions follows.");
+        }
+        return lines.join("\n");
+      },
+    };
+  }
+  /** A channel's projects or descriptions changed: its captain hears at its next turn, and windows update. */
+  async function playProjectsChanged(channelId: string): Promise<void> {
+    announcePlayState();
+    const channel = (await readChannels(playDir)).find((c) => c.id === channelId);
+    if (!channel) return;
+    const note = channelProjectsNote(channel);
+    for (const ctx of sessions.values()) {
+      if (ctx.playChannelId === channelId && !ctx.playProject)
+        ctx.session.notify("play-channel-projects", note);
+    }
+  }
+  /** The model readers start from: a live captain's, else the one the app last used. */
+  const readerBaseModel = async (): Promise<{ provider: Provider; model: string }> => {
+    const lead = [...sessions.values()].find((ctx) => ctx.playChannelId && !ctx.playProject);
+    if (lead) {
+      const st = lead.session.getState();
+      return { provider: st.provider, model: st.model };
+    }
+    await auth.load();
+    const saved = loadSavedSettings(paths.settingsFile, { localModels: true });
+    const { provider, model } = await resolveStartOrFallback(
+      auth,
+      ALL_PROVIDERS,
+      saved.provider ?? "anthropic",
+      saved.model,
+    );
+    return { provider, model };
+  };
+  // One project's reader: a transient, read-only session on the summary model, never stored.
+  const runProjectReader: ReaderRun = async (dir, signal) => {
+    const base = await readerBaseModel();
+    const model = withoutPaidTier(getSummaryModel(base.provider, base.model).id);
+    const reader = new AgentSession({
+      provider: base.provider,
+      model,
+      cwd: dir,
+      systemPrompt: READER_PROMPT,
+      allowedTools: [...READER_TOOLS],
+      transient: true,
+      maxTurns: READER_MAX_TURNS,
+      maxTurnExtensions: 0,
+      signal,
+    });
+    try {
+      await reader.initialize();
+      await reader.prompt(readerTask(dir));
+      return lastAssistantText(reader.getMessages());
+    } finally {
+      await reader.dispose().catch(() => {});
+    }
+  };
+  const projectReaders = createProjectReaders({
+    concurrency: 3,
+    read: (dir) => describeProject(runProjectReader, dir),
+    save: async (channelId, folder, text) => {
+      const saved = await setChannelAbout(playDir, channelId, folder, text);
+      if (!saved.ok) throw new Error(saved.error);
+      await playProjectsChanged(channelId);
+    },
+    onChange: () => announcePlayState(),
+    onError: (error, channelId, folder) =>
+      log("WARN", "play", "saving a project description failed", {
+        channelId,
+        folder,
+        error: String(error),
+      }),
+  });
+  // Channels saved before captains get theirs; projects left unread at the last quit are read now.
+  void ensureChannelLeads(playDir)
+    .catch((error: unknown) =>
+      log("WARN", "play", "saving channels' captains failed", { error: String(error) }),
+    )
+    .then(() => readChannels(playDir))
+    .then(
+      (channels) => {
+        for (const c of channels) {
+          const unread = unreadProjects(c);
+          if (unread.length > 0) projectReaders.queue(c.id, unread);
+        }
+      },
+      (error: unknown) =>
+        log("WARN", "play", "re-reading projects failed", { error: String(error) }),
+    );
+  const playRoutes: PlayRoutesDeps = {
+    agentDir: paths.agentDir,
+    sessions: () =>
+      [...sessions.values()].map((ctx) => ({
+        id: ctx.id,
+        sessionPath: () => ctx.session.getState().sessionPath,
+        isBusy: ctx.isBusy,
+        awaitsUser: ctx.awaitsUser,
+        playChannelId: ctx.playChannelId ?? null,
+        playProject: ctx.playProject ?? null,
+        openAsks: () => ctx.asks?.openPrompts().map((open) => open.prompt) ?? [],
+        answerAsk: (askId, answers) => {
+          if (!ctx.asks?.settle(askId, { action: "answer", answers })) return false;
+          ctx.broadcast("ask_user_answered", { id: askId, answers });
+          return true;
+        },
+      })),
+    mail: playMail,
+    changed: announcePlayState,
+    projectsChanged: (id) => void playProjectsChanged(id),
+    readProjects: (id, folders) => projectReaders.queue(id, folders),
+    readingFor: (id) => projectReaders.readingFor(id),
+  };
 
   // Live preview: one per window, each with its own session in the window's project.
   const livePreview = createLivePreviewManager({
@@ -804,9 +1081,14 @@ async function main(): Promise<void> {
         const sessionPath =
           typeof body.sessionPath === "string" && body.sessionPath ? body.sessionPath : undefined;
         // Still working in the background since a window left it: take it back.
-        const liveId = sessionPath ? detached.reattach(sessionPath, mode, chatAgent) : null;
+        const liveId = sessionPath
+          ? await reattachConversation(detached, sessionPath, mode, chatAgent, (stale) =>
+              new SessionManager(paths.sessionsDir).resolveCanonicalSession(stale, requestedCwd),
+            )
+          : null;
         const live = liveId ? sessions.get(liveId) : undefined;
         if (live) {
+          headlessPlay.delete(live.id);
           log("INFO", "app-sidecar", "detached session reattached", { id: live.id });
           daemonJson(res, 200, {
             sessionId: live.id,
@@ -880,6 +1162,35 @@ async function main(): Promise<void> {
       void livePreview.onSessionClosed(id);
       void closeSession(id);
       daemonJson(res, 200, { ok: true });
+      return;
+    }
+
+    // A session's transcript before a window has opened it (hovered, or just
+    // clicked): from the session when the daemon has it open, else its file.
+    if (method === "GET" && url.startsWith("/history-preview?")) {
+      const query = new URLSearchParams(url.slice("/history-preview?".length));
+      const sessionPath = query.get("path");
+      if (!sessionPath) {
+        daemonJson(res, 400, { error: "path is required" });
+        return;
+      }
+      void (async () => {
+        const source = await readHistorySource(
+          sessionPath,
+          query.get("cwd") ?? path.dirname(sessionPath),
+          paths.sessionsDir,
+          (canonical) =>
+            Array.from(sessions.values()).find((ctx) => {
+              const own = ctx.session.getState().sessionPath;
+              return own !== undefined && samePath(own, canonical);
+            })?.session,
+        );
+        if (!source) {
+          daemonJson(res, 404, { error: "this session can't be previewed" });
+          return;
+        }
+        daemonJson(res, 200, { history: await buildHistory(source) });
+      })().catch((error: unknown) => daemonJson(res, 500, { error: String(error) }));
       return;
     }
 
@@ -966,6 +1277,9 @@ async function main(): Promise<void> {
       return;
     }
 
+    // Play's team, requests and the Lead's folder are app-wide.
+    if (handlePlayRoutes(playRoutes, req, res, url, method)) return;
+
     // ── Per-session delegation ───────────────────────────────────────────
     const id = sessionIdFromReq(req, url);
     const ctx = id ? sessions.get(id) : undefined;
@@ -982,6 +1296,7 @@ async function main(): Promise<void> {
     // knows the token — it set GG_APP_TOKEN; the field serves other spawners).
     process.stdout.write(`GG_APP_LISTENING ${addr.port} ${authToken}\n`);
     log("INFO", "app-sidecar", "daemon listening", { port: String(addr.port), host });
+    playWatchers.start();
   });
 
   // A daemon killed hard never stopped its radio player; stop it now so the
@@ -1001,6 +1316,7 @@ async function main(): Promise<void> {
       // teardown is still pending then, these would never be stopped.
       for (const c of sessions.values()) c.stopBackgroundProcesses();
       clearInterval(parentWatch);
+      playWatchers.stop();
       // Radio playback is app-wide (one stream across all windows), so it stops
       // at the daemon level, not per session.
       stopRadio();
@@ -1120,6 +1436,14 @@ async function createSession(
     worktreeSetups: WorktreeSetups;
     /** Chat rows for conversations that reopened somewhere new for their branch. */
     pendingCheckoutNotices: Map<string, string>;
+    /** A Play captain's tools, given how this session asks the user to confirm, its channel and name. */
+    playLeadTools: (
+      confirm: Pick<LeadToolDeps, "confirmFolders">,
+      channelId: string,
+      leadName: string,
+    ) => LeadToolDeps;
+    /** A Play session's questions changed: the requests tray updates. */
+    onPlayChange: () => void;
   },
   opts: {
     id: string;
@@ -1127,6 +1451,8 @@ async function createSession(
     chatAgent: ChatAgentId;
     cwd: string;
     sessionPath?: string;
+    playChannelId?: string;
+    playProject?: string;
   },
 ): Promise<SessionContext> {
   const {
@@ -1156,7 +1482,7 @@ async function createSession(
   const cwd = mode === "chat" ? chatWorkspaceDir(opts.cwd) : opts.cwd;
   // Motion's workspace is a dedicated folder the app names inside the projects
   // root; create it on first use so a fresh install can start a video at once.
-  // GG Chat's folder likewise; both get a ready skills folder.
+  // EZ Chat's folder likewise; both get a ready skills folder.
   if (mode === "motion" || mode === "chat")
     await fs.mkdir(path.join(cwd, ".ezcoder", "skills"), { recursive: true });
   // A coding session whose cwd is a Goal folder is that goal's coordinator.
@@ -1164,6 +1490,30 @@ async function createSession(
     mode === "code" && isGoalDir(goalsRoot(paths.agentDir), cwd)
       ? await readGoal(cwd).then((record) => (record ? { dir: cwd, record } : null))
       : null;
+  // Play: a channel's captain by its folder; a project's coder by the channel and project it
+  // was opened for, or the conversation it reopens (recorded under the channel's coders).
+  const playFolder = playRoot(paths.agentDir);
+  const channelFolderId = mode === "code" && !goal ? channelIdOfDir(paths.agentDir, cwd) : null;
+  const playChannels =
+    channelFolderId || opts.playChannelId || (mode === "code" && !goal && opts.sessionPath)
+      ? await readChannels(playFolder)
+      : [];
+  const playChannel = channelFolderId
+    ? (playChannels.find((c) => c.id === channelFolderId) ?? null)
+    : null;
+  if (playChannel) await fs.mkdir(cwd, { recursive: true });
+  const playCoder =
+    mode !== "code" || goal || playChannel
+      ? null
+      : opts.playChannelId && opts.playProject
+        ? (() => {
+            const channel = playChannels.find((c) => c.id === opts.playChannelId);
+            return channel ? { channel, project: opts.playProject } : null;
+          })()
+        : opts.sessionPath
+          ? (coderThreadOf(playChannels, opts.sessionPath) ?? null)
+          : null;
+  const isPlaySession = playChannel !== null || playCoder !== null;
   // Git state needs only the folder: its git processes run alongside the
   // session's own setup instead of after it.
   const initialGitPending = readWindowGit(cwd, goal?.record ?? null);
@@ -1329,7 +1679,8 @@ async function createSession(
   const asks = createAskUserBridge({
     broadcast: (prompt) => {
       broadcast("ask_user", prompt);
-      // Code windows only: GG Goals' start card and chat/motion stay with the user.
+      if (isPlaySession) deps.onPlayChange();
+      // Code windows only: EZ Goals' start card and chat/motion stay with the user.
       if (autopilot && mode !== "chat" && mode !== "motion" && !goal) nolanAnswerAsk(prompt);
     },
     timeoutMs: () =>
@@ -1344,10 +1695,13 @@ async function createSession(
       log("WARN", "app-sidecar", "ask_user deadline passed; agent proceeding", { id: prompt.id });
       broadcast("ask_user_deferred", { id: prompt.id });
     },
-    onClosed: (ids) => broadcast("ask_user_closed", { ids }),
+    onClosed: (ids) => {
+      broadcast("ask_user_closed", { ids });
+      if (isPlaySession) deps.onPlayChange();
+    },
     onLateAnswer: (late) => {
       log("INFO", "app-sidecar", "ask_user late answer queued", { id: late.prompt.id });
-      // A late "Start the goal now" starts the goal before GG Goals hears it,
+      // A late "Start the goal now" starts the goal before EZ Goals hears it,
       // so the run it wakes into may already hand out work.
       void startGoalFrom({ action: "answer", answers: late.answers }, late.prompt.questions).then(
         () =>
@@ -1364,7 +1718,7 @@ async function createSession(
       );
     },
   });
-  // A goal starts when the user picks "Start the goal now" from GG Goals'
+  // A goal starts when the user picks "Start the goal now" from EZ Goals'
   // question: answered while it waits, or late, after its deadline (see
   // onLateAnswer). Recorded once, and announced so the window can switch to
   // the goal's world view. Never throws: a failed write leaves it briefing.
@@ -1383,7 +1737,7 @@ async function createSession(
     ).catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       log("WARN", "app-sidecar", "couldn't record goal start", { error: message });
-      // Silent, GG Goals just asked the start question again and again.
+      // Silent, EZ Goals just asked the start question again and again.
       broadcastError("error", "goal start", new Error(`Couldn't start the goal: ${message}`));
       return null;
     });
@@ -1430,9 +1784,48 @@ async function createSession(
   };
   const askUserTool = createAskUserTool(async (request) => {
     const result = await asks.park(request);
+    if (isPlaySession) deps.onPlayChange();
     await startGoalFrom(result, request.questions);
     return result;
   });
+  const RISKY_TOOLS = new Set(["bash", "edit", "write"]);
+  // A Play coder's risky steps (push, merge, branch delete, installs, manifest
+  // and .env edits) wait for the user's yes in code, whatever the job said.
+  const gateRiskyStep = (tool: AgentTool): AgentTool => {
+    if (!playCoder || !RISKY_TOOLS.has(tool.name)) return tool;
+    const project = path.basename(playCoder.project);
+    return {
+      ...tool,
+      // Room for the user's answer on top of the tool's own time.
+      timeoutMs: (tool.timeoutMs ?? 300_000) + ASK_USER_TIMEOUT_MS + 30_000,
+      execute: async (args, context) => {
+        const step = await riskyToolCall(tool.name, args, cwd);
+        if (!step) return tool.execute(args, context);
+        const command =
+          tool.name === "bash" && typeof (args as { command?: unknown }).command === "string"
+            ? (args as { command: string }).command
+            : undefined;
+        const result = await asks.park({
+          questions: [
+            {
+              id: "approve",
+              kind: "confirm",
+              question: `Allow the ${project} coder: ${step}?`,
+              detail: command ?? `In ${playCoder.project}`,
+            },
+          ],
+        });
+        deps.onPlayChange();
+        const answer = result.action === "answer" ? result.answers.approve : undefined;
+        if (typeof answer === "string" && /^y(es)?\b/i.test(answer.trim())) {
+          log("INFO", "play", "risky step approved", { step, project });
+          return tool.execute(args, context);
+        }
+        log("INFO", "play", "risky step blocked", { step, project, action: result.action });
+        return `Error: Blocked by Play: the user didn't approve ${step}. Carry on without it and say so in your reply.`;
+      },
+    };
+  };
 
   // The session file path to resume (passed by the daemon's POST /session);
   // empty/unset starts a fresh session. A file that's gone (retention cleaned
@@ -1472,22 +1865,27 @@ async function createSession(
   };
   let session!: AgentSession;
   if (mode === "chat") {
-    // Only GG Chat's own skills: EZ Coder's global and built-in ones stay in code mode.
-    const chatSkills = await discoverSkillsWithBlocked({
-      globalSkillsDir: paths.skillsDir,
-      projectDir: cwd,
-      workspaceOnly: true,
-    });
-    // GG's own guide is the one built-in skill Chat gets: people ask it how the app works.
-    // A workspace skill with the same name still wins.
-    const guide = chatSkills.skills.some((s) => s.name === "ez-guide")
-      ? undefined
-      : await loadBundledSkill("ez-guide");
+    // Only EZ Chat's own skills: EZ Coder's global and built-in ones stay in code mode.
+    const loadChatSkills = async () => {
+      const found = await discoverSkillsWithBlocked({
+        globalSkillsDir: paths.skillsDir,
+        projectDir: cwd,
+        workspaceOnly: true,
+      });
+      // GG's own guide is the one built-in skill Chat gets: people ask it how the app works.
+      // A workspace skill with the same name still wins.
+      const guide = found.skills.some((s) => s.name === "ez-guide")
+        ? undefined
+        : await loadBundledSkill("ez-guide");
+      return { skills: guide ? [...found.skills, guide] : found.skills, blocked: found.blocked };
+    };
+    const chatSkills = await loadChatSkills();
     session = createChatAgent(chatAgent, {
       ...baseSessionOptions,
       sessionsDir: paths.sessionsDir,
-      skills: guide ? [...chatSkills.skills, guide] : chatSkills.skills,
+      skills: chatSkills.skills,
       blockedSkills: chatSkills.blocked,
+      reloadSkills: loadChatSkills,
       additionalTools: [
         askUserTool,
         ...buildMemoryTools(memoryStore),
@@ -1506,21 +1904,24 @@ async function createSession(
       },
     });
   } else if (mode === "motion") {
-    // Only GG Motion's own skills, added to the built-in Motion ones.
-    const motionSkills = await discoverSkillsWithBlocked({
-      globalSkillsDir: paths.skillsDir,
-      projectDir: cwd,
-      workspaceOnly: true,
-    });
+    // Only EZ Motion's own skills, added to the built-in Motion ones.
+    const loadMotionWorkspaceSkills = () =>
+      discoverSkillsWithBlocked({
+        globalSkillsDir: paths.skillsDir,
+        projectDir: cwd,
+        workspaceOnly: true,
+      });
+    const motionSkills = await loadMotionWorkspaceSkills();
     session = await createMotionAgentSession({
       ...baseSessionOptions,
       sessionsDir: paths.sessionsDir,
       workspaceSkills: motionSkills.skills,
+      reloadWorkspaceSkills: loadMotionWorkspaceSkills,
       blockedSkills: motionSkills.blocked,
       additionalTools: [askUserTool],
     });
   } else if (goal) {
-    // A Goal window talks to GG Goals, the orchestrator, not the coding agent.
+    // A Goal window talks to EZ Goals, the orchestrator, not the coding agent.
     session = createGoalsAgentSession({
       ...baseSessionOptions,
       goal,
@@ -1531,10 +1932,51 @@ async function createSession(
       getChildModel: () => goalCritterPick(goal?.record),
       additionalTools: [askUserTool],
     });
+  } else if (playChannel) {
+    // A Play channel's captain: sends jobs to its projects' coders, never writes code.
+    const confirm = async (id: string, question: string, detail?: string): Promise<boolean> => {
+      const result = await asks.park({
+        questions: [{ id, kind: "confirm", question, ...(detail ? { detail } : {}) }],
+      });
+      deps.onPlayChange();
+      const answer = result.action === "answer" ? result.answers[id] : undefined;
+      return typeof answer === "string" && /^y(es)?\b/i.test(answer.trim());
+    };
+    // Its projects, fixed at start; changes arrive as notes.
+    const channelTail = channelPromptTail(playChannel);
+    session = createLeadAgentSession({
+      ...baseSessionOptions,
+      getSystemPromptTail: () => channelTail,
+      additionalTools: [askUserTool],
+      name: playChannel.lead.name,
+      tools: deps.playLeadTools(
+        {
+          confirmFolders: async ({ folders }) => {
+            const list = folders.map((f) => path.basename(f) || f).join(", ");
+            return confirm(
+              "folders",
+              `Add ${list} to #${playChannel.name}'s projects?`,
+              folders.join("\n"),
+            );
+          },
+        },
+        playChannel.id,
+        playChannel.lead.name,
+      ),
+    });
   } else {
     const startLivePreview = deps.livePreview;
+    // A Play coder's project, channel and captain, fixed for the session's life.
+    const coderTail = playCoder
+      ? coderPromptTail(playCoder.project, playCoder.channel, playCoder.channel.lead.name)
+      : null;
     session = new AgentSession({
       ...baseSessionOptions,
+      getSystemPromptTail: () => coderTail ?? CODE_FORMATTING,
+      // Coders' sessions are stored apart, so Code's project lists never show them.
+      ...(playCoder
+        ? { sessionRootDir: playSessionsDir(paths.agentDir), wrapTool: gateRiskyStep }
+        : {}),
       additionalTools: startLivePreview
         ? [askUserTool, createLivePreviewTool((args) => startLivePreview(opts.id, args))]
         : [askUserTool],
@@ -1563,6 +2005,17 @@ async function createSession(
     });
   }
   await session.initialize();
+  // A channel reopens in the conversation it last had.
+  const channelSessionPath = playChannel ? session.getState().sessionPath : undefined;
+  if (playChannel && channelSessionPath && channelSessionPath !== playChannel.leadSessionPath) {
+    await setChannelLeadSession(playFolder, playChannel.id, channelSessionPath).catch(
+      (error: unknown) =>
+        log("WARN", "play", "recording the channel's conversation failed", {
+          error: String(error),
+        }),
+    );
+    deps.onPlayChange();
+  }
   // Old uploads of this project go to the trash, once per project per launch,
   // a while after the open: it reads the project's recent conversations, which
   // would hold up this window's transcript load.
@@ -1836,26 +2289,6 @@ async function createSession(
   let gitHubIssues: number | null = null;
   let gitHubPRs: number | null = null;
   let gitHubCI: GitHubCI | null = null;
-  // Latest Project Health scan (code mode only); scored with the live CI result.
-  let projectHealthScan: ProjectHealthScan | null = null;
-  // Footer extras go out on every git/CI/task change; score only when the scan
-  // or CI result actually changed.
-  let scoredHealth: {
-    scan: ProjectHealthScan;
-    ci: GitHubCI | null;
-    health: ProjectHealth | null;
-  } | null = null;
-  function currentProjectHealth(): ProjectHealth | null {
-    if (!projectHealthScan) return null;
-    if (scoredHealth?.scan !== projectHealthScan || scoredHealth.ci !== gitHubCI) {
-      scoredHealth = {
-        scan: projectHealthScan,
-        ci: gitHubCI,
-        health: scoreProjectHealth(projectHealthScan, gitHubCI),
-      };
-    }
-    return scoredHealth.health;
-  }
   function currentContextWindow(): number {
     const st = session.getState();
     return getContextWindow(st.model, { provider: st.provider, accountId: st.accountId });
@@ -1871,11 +2304,12 @@ async function createSession(
     gitHubPRs: number | null;
     gitHubRepoUrl: string | null;
     gitHubCI: GitHubCI | null;
-    projectHealth: ProjectHealth | null;
     tasks: ReturnType<typeof session.listBackgroundProcesses>;
     additionalRoots: string[];
     worktreeOf: string | null;
     ggWorktreeOf: string | null;
+    play: boolean;
+    playAt: { channelId: string; project: string | null } | null;
     sessionPath: string;
   } {
     return {
@@ -1887,13 +2321,20 @@ async function createSession(
       gitHubPRs,
       gitHubCI,
       gitHubRepoUrl: gitHubSlug ? `https://github.com/${gitHubSlug}` : null,
-      projectHealth: currentProjectHealth(),
       tasks: session.listBackgroundProcesses(),
       // Roots added with /add-dir — the header shows a badge when non-empty.
       additionalRoots: session.getAdditionalRoots(),
       worktreeOf,
       // The sidebar lists a GG worktree's sessions under its project.
       ggWorktreeOf,
+      // The window reports itself as Play's, so Code's lists never show it.
+      play: isPlaySession,
+      // Which channel, and which project's coder (null: its captain).
+      playAt: playChannel
+        ? { channelId: playChannel.id, project: null }
+        : playCoder
+          ? { channelId: playCoder.channel.id, project: playCoder.project }
+          : null,
       // A new session's file appears with its first message; the app's sidebar
       // matches its window to the listed session by it.
       sessionPath: session.getState().sessionPath,
@@ -2649,7 +3090,6 @@ async function createSession(
       // teardown isn't delayed by the network. Broadcasts itself on change.
       repoWatch.gitHubCounts?.refresh();
       repoWatch.ci.refresh();
-      repoWatch.health?.refresh();
       featureMap?.runEnded();
       // Serialize behind any marker/tool-triggered refresh so the terminal
       // progress snapshot uses the live plan file. Once every canonical step
@@ -3042,7 +3482,7 @@ async function createSession(
   // A background task that fails, or a child agent that finishes, after the
   // agent ended its turn would otherwise wait for the user's next message.
   // The coding agent only: chat agents start no background work, Motion owns
-  // its own render flow, and GG Goals drives its workers itself.
+  // its own render flow, and EZ Goals drives its workers itself.
   if (mode !== "chat" && mode !== "motion" && !goal) {
     idleWake = new IdleWakeController({
       isBusy: () =>
@@ -3236,25 +3676,14 @@ async function createSession(
       gitHubCI = next;
       broadcast("extras", footerExtras());
     });
-    // Project Health is a code-workspace signal; chat and motion windows skip the scan.
-    const health =
-      mode === "code"
-        ? repoPolls.projectHealth.subscribe(repoKey, (next) => {
-            if (JSON.stringify(next) === JSON.stringify(projectHealthScan)) return;
-            projectHealthScan = next;
-            broadcast("extras", footerExtras());
-          })
-        : null;
     return {
       gitHubCounts,
       ci,
-      health,
       unsubscribe(): void {
         branch.unsubscribe();
         dirtyFiles.unsubscribe();
         gitHubCounts?.unsubscribe();
         ci.unsubscribe();
-        health?.unsubscribe();
       },
     };
   }
@@ -3291,7 +3720,6 @@ async function createSession(
       gitHubIssues = null;
       gitHubPRs = null;
       gitHubCI = null;
-      projectHealthScan = null;
       repoWatch = watchRepo(gitCwd);
     }
     broadcast("extras", footerExtras());
@@ -3684,12 +4112,33 @@ async function createSession(
     nolanAutoSession?.stopBackgroundProcesses();
   }
 
+  // A Play message: a prompt the daemon starts, its bubble marked with who sent it.
+  // Claimed synchronously, so the session reads as busy from the first moment.
+  const playPrompt = async (text: string, hint: PlayHint): Promise<void> => {
+    if (running || autopilotActive || !runClaim.claim()) throw new Error("This session is busy.");
+    try {
+      await session.persistAppMarker("user_hint", hint, 1).catch(() => {});
+      broadcast("play_prompt", { text, ...hint });
+      await runAgent(text, () => session.prompt(text));
+      await runStrandedQueue();
+    } finally {
+      runClaim.release();
+      offerPendingPlan();
+    }
+  };
+
   return {
     id: opts.id,
     mode,
     get chatAgent() {
       return chatAgent;
     },
+    playChannelId: playChannel?.id ?? playCoder?.channel.id ?? null,
+    playProject: playCoder?.project ?? null,
+    asks,
+    ...(isPlaySession
+      ? { playPrompt, lastAnswer: () => lastAssistantText(session.getMessages()) }
+      : {}),
     cwd,
     sessionPath: opts.sessionPath,
     session,
@@ -3711,6 +4160,7 @@ async function createSession(
       // A Fix all run's session lives until the run is stopped or dismissed.
       (fixAll?.owns() ?? false),
     awaitsUser: () => pendingPlanPath !== null || asks.openPrompts().some((open) => !open.deferred),
+    planReady: () => pendingPlanPath !== null && !asks.openPrompts().some((open) => !open.deferred),
     gitDir: () => gitCwd,
     ggWorktreeOf: () => ggWorktreeOf,
     fixAll: () => fixAll,

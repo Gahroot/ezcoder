@@ -262,9 +262,9 @@ describe("AppShell", () => {
     const { rerender } = render(<AppShell {...p} />);
     expect(screen.getByText("EZ Coder")).toBeTruthy();
     for (const [view, name] of [
-      ["chat", "GG Chat"],
-      ["goal", "GG Goals"],
-      ["motion", "GG Motion"],
+      ["chat", "EZ Chat"],
+      ["goal", "EZ Goals"],
+      ["motion", "EZ Motion"],
     ] as const) {
       rerender(
         <AppShell
@@ -739,5 +739,30 @@ describe("the title row's new key", () => {
     expect(within(top()).queryByRole("button", { name: "New session" })).toBeNull();
     rerender(<AppShell {...props({ layout: "solo" })} />);
     expect(within(top()).getByRole("button", { name: "New session" })).toBeTruthy();
+  });
+});
+
+describe("AppShell's list slot", () => {
+  it("swaps only the session list: the brand and sidebar key stay, unlike Settings' side", () => {
+    const { rerender } = render(
+      <AppShell
+        {...props({
+          list: <nav aria-label="Play">team</nav>,
+          sidebar: { ...props().sidebar, view: "chat" },
+        })}
+      />,
+    );
+    expect(screen.getByRole("navigation", { name: "Play" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Sessions" })).toBeNull();
+    expect(document.querySelector(".lstrip .pixel-brand")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Hide sidebar/ })).toBeTruthy();
+    rerender(<AppShell {...props({ side: <div>settings list</div> })} />);
+    expect(document.querySelector(".lstrip .pixel-brand")).toBeNull();
+  });
+
+  it("keeps the list hidden while the user has hidden the sidebar", () => {
+    render(<AppShell {...props({ layout: "rail", list: <nav aria-label="Play">team</nav> })} />);
+    expect(document.querySelector(".peek nav[aria-label='Play']")).toBeTruthy();
+    expect(document.querySelector(".lcol")).toBeNull();
   });
 });

@@ -18,7 +18,7 @@ describe("withContextFiles", () => {
   });
 
   it("hands over files the parent read, so the child doesn't read them again", async () => {
-    // Live goal runs: GG Goals read every file to plan, then each worker read
+    // Live goal runs: EZ Goals read every file to plan, then each worker read
     // them all again before it could start.
     await fs.writeFile(path.join(dir, "a.js"), "const a = 1;\n");
     const brief = await withContextFiles("Fix a.", ["a.js"], dir);

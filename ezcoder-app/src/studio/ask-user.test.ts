@@ -149,7 +149,7 @@ describe("closeAsksNotIn", () => {
 describe("withOpenAsks", () => {
   it("puts back cards for questions the agent still waits on", () => {
     // Live bug: a reload rebuilt the transcript from history, which keeps the
-    // tool call but not the card, so GG Goals sat waiting on a question
+    // tool call but not the card, so EZ Goals sat waiting on a question
     // nobody could see.
     const open = parseOpenAskPrompts([
       { prompt: { id: "ask-1", questions: [q("tool")] }, deferred: false },

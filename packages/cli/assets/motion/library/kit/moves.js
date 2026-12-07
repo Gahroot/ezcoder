@@ -1,4 +1,4 @@
-// GG Motion move kit: springs, arrivals, handoffs, contact, an operated
+// EZ Motion move kit: springs, arrivals, handoffs, contact, an operated
 // camera and a pressing cursor for HyperFrames compositions.
 //
 // Install with `node library.mjs kit <project>` and put the printed <script>

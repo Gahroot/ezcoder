@@ -40,7 +40,7 @@ EZ Coder is a desktop coding agent that gets more out of the AI subscription you
 - **More work per plan.** Fastest and leanest of 20 agents I raced on the same model. Claude Code used 169% more for the same work.
 - **Real code, not guesses.** Agent Steroids searches real, current open-source code on your machine. No rate-limited MCP server, no limits.
 - **Done means checked.** Nolan Autopilot keeps the work going until it's actually verified.
-- **Ship it properly, even as a beginner.** Coding is only part of it. One-click checks for security, compliance, data safety, accessibility, tests and more, plus a Project health score, so you don't need to know what to ask for.
+- **Ship it properly, even as a beginner.** Coding is only part of it. One-click checks for security, compliance, data safety, accessibility, tests and more, so you don't need to know what to ask for.
 - **Your subscriptions.** Claude, ChatGPT, Kimi Code, MiniMax and MiMo plans, any API key, or local models.
 
 | Agent              | Time for the full suite | Usage per suite | Time vs EZ Coder | Usage vs EZ Coder |
@@ -70,9 +70,9 @@ EZ Coder is a desktop coding agent that gets more out of the AI subscription you
 
 ## Also included
 
-- **GG Goals:** hand over a whole goal; a team of workers sees it through.
+- **EZ Goals:** hand over a whole goal; a team of workers sees it through.
 - **Chat:** conversations that remember context.
-- **GG Motion:** turns your ideas into videos.
+- **EZ Motion:** turns your ideas into videos.
 
 ## Get started
 

@@ -28,7 +28,7 @@ export const GOAL_CONTEXT_MAX = 20;
 export const GOAL_INSTRUCTIONS_MAX = 4000;
 /** The goal's memory file in its folder: decisions and preferences learned along the way. */
 export const GOAL_MEMORY_FILE = "MEMORY.md";
-/** How much of the memory file is loaded into GG Goals' brief. */
+/** How much of the memory file is loaded into EZ Goals' brief. */
 export const GOAL_MEMORY_MAX = 16_000;
 
 const contextItemSchema = z.object({
@@ -47,14 +47,14 @@ const goalRecordSchema = z.object({
   kickoffAt: z.string().optional(),
   /** When the user chose to start the goal (briefing over, work begins). Set once. */
   startedAt: z.string().optional(),
-  /** The model GG Goals' workers ("critters") run on; absent: GG Goals' own. */
+  /** The model EZ Goals' workers ("critters") run on; absent: EZ Goals' own. */
   critterModel: z.object({ provider: z.string().min(1), model: z.string().min(1) }).optional(),
   /** Standing instructions: rules for the whole goal ("don't touch CI"). */
   instructions: z.string().max(GOAL_INSTRUCTIONS_MAX).optional(),
-  /** Paused by the user: GG Goals stops at the next safe point and doesn't carry on by itself. */
+  /** Paused by the user: EZ Goals stops at the next safe point and doesn't carry on by itself. */
   pausedAt: z.string().optional(),
   /**
-   * The user stopped GG Goals' run (Esc, Stop): its unfinished turn is theirs,
+   * The user stopped EZ Goals' run (Esc, Stop): its unfinished turn is theirs,
    * not a crash, so it doesn't pick itself back up. Cleared when it runs again.
    */
   stoppedAt: z.string().optional(),
@@ -250,7 +250,7 @@ export async function listGoals(root: string): Promise<Array<{ dir: string; reco
 }
 
 /**
- * True while a goal still needs GG Goals' automatic first reply: the kickoff
+ * True while a goal still needs EZ Goals' automatic first reply: the kickoff
  * was never started and the conversation has no user or assistant message yet.
  * The system prompt is not conversation, so it does not count.
  */
@@ -272,7 +272,7 @@ export function goalPhase(record: GoalRecord): GoalPhase {
  * True when an ask_user result is the user choosing to start the goal. An
  * answer comes back as the option's `value` when it has one, so pass the
  * questions asked: an option labelled GOAL_START_OPTION counts by its value
- * too (live bug: GG Goals gave it the value "start", the answer came back as
+ * too (live bug: EZ Goals gave it the value "start", the answer came back as
  * "start", and the goal never started).
  */
 export function isGoalStartAnswer(
@@ -324,7 +324,7 @@ function isStartLabel(label: string): boolean {
 }
 
 /**
- * True when a message the user typed during the briefing tells GG Goals to
+ * True when a message the user typed during the briefing tells EZ Goals to
  * start ("Start the goal now", "yes, start the goal"). Small local models
  * often can't show the start card (live run: qwen3 4B wrote the ask_user call
  * as text, then retried a refused write while the user typed "start" twice),
@@ -340,7 +340,7 @@ export function isGoalStartMessage(text: string): boolean {
 
 /**
  * Start the goal if `result` is the user choosing to, whether it came back
- * while GG Goals was still waiting on its question or after the question's
+ * while EZ Goals was still waiting on its question or after the question's
  * deadline passed (a late answer). Returns the started record, or null when
  * the answer isn't the start option or the goal had already started.
  */
@@ -357,7 +357,7 @@ export async function startGoalOnAnswer(
 
 /**
  * Pin the model the goal's workers run on, or clear it (null) so they follow
- * GG Goals' model. Returns the updated record; null when the goal is gone.
+ * EZ Goals' model. Returns the updated record; null when the goal is gone.
  */
 export async function setGoalCritterModel(
   dir: string,
@@ -390,7 +390,7 @@ export async function markGoalStarted(dir: string, now: Date): Promise<GoalRecor
 /**
  * Change a goal's attached context or standing instructions. Paths are
  * re-resolved on disk like at creation; an empty instructions string clears
- * them. Takes effect for the goal's next session (GG Goals' brief is fixed
+ * them. Takes effect for the goal's next session (EZ Goals' brief is fixed
  * for a session, so its prompt cache holds).
  */
 export async function updateGoal(
@@ -435,7 +435,7 @@ export async function setGoalPaused(
   });
 }
 
-/** Mark the user stopping GG Goals' run (true), or its running again (false). */
+/** Mark the user stopping EZ Goals' run (true), or its running again (false). */
 export async function setGoalStopped(
   dir: string,
   stopped: boolean,
@@ -453,7 +453,7 @@ export async function setGoalStopped(
 }
 
 /**
- * The goal's memory: what GG Goals has written down in its folder's
+ * The goal's memory: what EZ Goals has written down in its folder's
  * MEMORY.md (decisions, the user's preferences and corrections, what's done
  * and what's left). Empty when there's none yet. Long files are cut to
  * GOAL_MEMORY_MAX, with a note, so the brief stays bounded.
@@ -512,7 +512,7 @@ export const GOAL_HOLD_OPTION = "Hang on, I want to discuss it more";
  * The coordinator's standing brief, appended to the system prompt of a session
  * whose cwd is a goal folder. Static for the goal's lifetime.
  */
-/** What GG Goals' brief carries besides the goal itself, read once per session. */
+/** What EZ Goals' brief carries besides the goal itself, read once per session. */
 export interface GoalBriefExtras {
   /** The goal folder's MEMORY.md (see readGoalMemory); empty when there's none. */
   memory?: string;
@@ -602,7 +602,7 @@ export function renderGoalPrompt(
   ].join("\n");
 }
 
-/** What GG Goals is told when the user changes the goal's settings mid-session. */
+/** What EZ Goals is told when the user changes the goal's settings mid-session. */
 export function goalSettingsNote(record: GoalRecord): string {
   const context =
     record.context.length > 0
@@ -619,7 +619,7 @@ export function goalSettingsNote(record: GoalRecord): string {
 /**
  * Whether a started goal was cut off mid-work and should pick itself back up
  * when its session opens again: it isn't paused, and either a worker was
- * interrupted by the restart or GG Goals' own last turn never finished (its
+ * interrupted by the restart or EZ Goals' own last turn never finished (its
  * last message is a tool call, or a tool result or message with no reply
  * after it).
  */
@@ -648,7 +648,7 @@ export function goalWasInterrupted(
 }
 
 /**
- * The note behind GG Goals' first run after the goal was interrupted (the
+ * The note behind EZ Goals' first run after the goal was interrupted (the
  * app closed or crashed mid-work): workers don't survive a restart, so it
  * checks what got done and carries on with the rest. Cut off mid-briefing,
  * it asks its question again instead.

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDetachedSessions, type DetachableSession } from "./detached-sessions.js";
+import {
+  createDetachedSessions,
+  reattachConversation,
+  type DetachableSession,
+} from "./detached-sessions.js";
 
 function setup() {
   const live = new Map<
@@ -50,6 +54,16 @@ describe("detached sessions", () => {
     expect(announce).toHaveBeenLastCalledWith(reg.list());
   });
 
+  // Regression: a Play session left working showed in Code's sidebar.
+  it("keeps a Play session alive without listing it", () => {
+    const { add, reg } = setup();
+    const lead = add("lead", "/s/lead.jsonl", true);
+    Object.assign(lead, { play: () => true });
+    expect(reg.detach("lead")).toBe(true);
+    expect(reg.list()).toEqual([]);
+    expect(reg.size).toBe(1);
+  });
+
   // A Fix all run works in a worktree: the sidebar lists it under the project it names.
   it("names the project of a session working in one of its worktrees", () => {
     const { add, reg } = setup();
@@ -80,6 +94,24 @@ describe("detached sessions", () => {
     a.waiting = false;
     reg.sweep();
     expect(close).toHaveBeenCalledWith("a");
+  });
+
+  it("lists a session with a plan to review as plan, and a question over it as ask", () => {
+    const { add, reg, announce } = setup();
+    const a = add("a", "/s/a.jsonl", true);
+    reg.detach("a");
+    let planReady = true;
+    Object.assign(a, { planReady: () => planReady });
+    a.busy = false;
+    a.waiting = true;
+    reg.sweep();
+    expect(reg.list()).toMatchObject([{ sessionPath: "/s/a.jsonl", status: "plan" }]);
+    expect(announce).toHaveBeenLastCalledWith(reg.list());
+
+    planReady = false;
+    reg.sweep();
+    expect(reg.list()).toMatchObject([{ status: "ask" }]);
+    expect(announce).toHaveBeenLastCalledWith(reg.list());
   });
 
   it("lets an idle session close as before", () => {
@@ -224,5 +256,34 @@ describe("why a session stays without a window", () => {
     expect(reg.reasonFor("a")).toBe("waiting on the user");
     a.waiting = false;
     expect(reg.reasonFor("a")).toBeNull();
+  });
+});
+
+describe("reattachConversation", () => {
+  // Compaction moved the conversation to a new file while it worked in the
+  // background; a window reopening it by the old path must get that session back.
+  it("finds a detached session through the conversation's newest checkpoint", async () => {
+    const { add, reg } = setup();
+    add("a", "/s/compacted.jsonl", true);
+    reg.detach("a");
+    const newest = vi.fn(async () => "/s/compacted.jsonl");
+    await expect(
+      reattachConversation(reg, "/s/original.jsonl", "code", "general", newest),
+    ).resolves.toBe("a");
+    expect(reg.size).toBe(0);
+  });
+
+  it("skips the lookup when the path matches, and misses an unrelated conversation", async () => {
+    const { add, reg } = setup();
+    add("a", "/s/a.jsonl", true);
+    reg.detach("a");
+    const newest = vi.fn(async (p: string) => p);
+    await expect(reattachConversation(reg, "/s/a.jsonl", "code", "general", newest)).resolves.toBe(
+      "a",
+    );
+    expect(newest).not.toHaveBeenCalled();
+    await expect(
+      reattachConversation(reg, "/s/b.jsonl", "code", "general", newest),
+    ).resolves.toBeNull();
   });
 });

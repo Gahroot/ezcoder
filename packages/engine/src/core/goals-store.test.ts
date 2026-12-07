@@ -167,7 +167,7 @@ describe("goals store", () => {
       }),
     ).toBe(true);
     expect(isGoalStartAnswer({ action: "answer", answers: { q: GOAL_HOLD_OPTION } })).toBe(false);
-    // Live run: GG Goals gave the start option a value, and the answer came back as it.
+    // Live run: EZ Goals gave the start option a value, and the answer came back as it.
     const asked = [
       {
         id: "start",
@@ -272,7 +272,7 @@ describe("goals store", () => {
   it("starts a goal from a start answer that arrives after the question's deadline", async () => {
     // Regression: past ask_user's soft deadline the answer comes back as a
     // late answer (only its answers, no "answer" action), which never
-    // started the goal, leaving GG Goals unable to hand out any work.
+    // started the goal, leaving EZ Goals unable to hand out any work.
     const created = await createGoal(root, { name: "Late", goal: "g" }, NOW);
     if (!created.ok) throw new Error(created.error);
     const { dir, record } = created.value;
@@ -417,7 +417,7 @@ describe("goals store", () => {
     if (!started) throw new Error("not started");
     const toolCall = { role: "assistant", content: [{ type: "tool_call", id: "1", name: "bash" }] };
     const replied = { role: "assistant", content: [{ type: "text", text: "Done." }] };
-    // GG Goals' own turn stopped mid-tool: resume.
+    // EZ Goals' own turn stopped mid-tool: resume.
     expect(goalWasInterrupted(started, [toolCall], [])).toBe(true);
     expect(goalWasInterrupted(started, [toolCall, { role: "tool" }], [])).toBe(true);
     // A message it never got to answer.

@@ -1,5 +1,5 @@
 /**
- * GG Goals over ACP (`_gg/goals/*`, `_gg/goal/*`, `_gg/goal_state`): the pure
+ * EZ Goals over ACP (`_gg/goals/*`, `_gg/goal/*`, `_gg/goal_state`): the pure
  * pieces, kept out of `acp-mode.ts` so the transport stays readable. The goal
  * list rows come from the same `summarizeGoal` the desktop sidecar uses.
  */

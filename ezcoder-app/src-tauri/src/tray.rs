@@ -39,7 +39,6 @@ pub(crate) mod tray_id {
 #[cfg(any(target_os = "macos", windows, test))]
 /// How many live sessions the tray menu lists.
 pub(crate) const TRAY_SESSION_ROWS: usize = 8;
-#[cfg(any(target_os = "macos", windows, test))]
 const TRAY_TITLE_CHARS: usize = 48;
 
 /// A session working with no window, as the webview reports it.
@@ -59,6 +58,7 @@ pub(crate) struct TrayBackground {
 pub(crate) enum TrayLive {
     Run,
     Ask,
+    Plan,
 }
 
 #[cfg(any(target_os = "macos", windows, test))]
@@ -83,14 +83,12 @@ pub(crate) struct TraySession {
     pub(crate) target: TrayTarget,
 }
 
-#[cfg(any(target_os = "macos", windows, test))]
-fn path_key(path: &str) -> String {
+pub(crate) fn path_key(path: &str) -> String {
     // Windows paths compare case-insensitively, like the webview's sessionKey.
     path.replace('\\', "/").to_lowercase()
 }
 
-#[cfg(any(target_os = "macos", windows, test))]
-fn row_title(title: Option<&str>, cwd: Option<&str>) -> String {
+pub(crate) fn row_title(title: Option<&str>, cwd: Option<&str>) -> String {
     let fallback = cwd
         .and_then(|c| std::path::Path::new(c).file_name())
         .map(|n| n.to_string_lossy().into_owned())
@@ -130,6 +128,7 @@ pub(crate) fn tray_sessions(
         let status = match w.status {
             WinStatus::Run => TrayLive::Run,
             WinStatus::Ask => TrayLive::Ask,
+            WinStatus::Plan => TrayLive::Plan,
             WinStatus::Idle if in_bg => TrayLive::Run,
             _ => continue,
         };
@@ -158,7 +157,7 @@ pub(crate) fn tray_sessions(
         });
     }
     // Stable: keeps windows-then-background order within each group.
-    rows.sort_by_key(|r| r.status != TrayLive::Ask);
+    rows.sort_by_key(|r| r.status == TrayLive::Run);
     rows.truncate(TRAY_SESSION_ROWS);
     rows
 }
@@ -168,6 +167,7 @@ pub(crate) fn tray_sessions(
 pub(crate) fn tray_row_label(row: &TraySession) -> String {
     match row.status {
         TrayLive::Ask => format!("Needs you \u{b7} {}", row.title),
+        TrayLive::Plan => format!("Plan ready \u{b7} {}", row.title),
         TrayLive::Run => format!("Running \u{b7} {}", row.title),
     }
 }
@@ -587,6 +587,33 @@ mod tests {
         );
         assert_eq!(rows[0].target, TrayTarget::Window("project-3".into()));
         assert!(matches!(rows[2].target, TrayTarget::Background { .. }));
+    }
+
+    #[test]
+    fn a_plan_to_review_sits_with_the_questions_and_a_limit_is_not_live() {
+        let windows = [
+            win("main", WinStatus::Run, Some("/s/a"), Some("Checkout")),
+            win(
+                "project-2",
+                WinStatus::Plan,
+                Some("/s/b"),
+                Some("New sidebar"),
+            ),
+            win(
+                "project-3",
+                WinStatus::Limited,
+                Some("/s/c"),
+                Some("Capped"),
+            ),
+        ];
+        let labels: Vec<String> = tray_sessions(&windows, &[])
+            .iter()
+            .map(tray_row_label)
+            .collect();
+        assert_eq!(
+            labels,
+            ["Plan ready \u{b7} New sidebar", "Running \u{b7} Checkout"]
+        );
     }
 
     #[test]

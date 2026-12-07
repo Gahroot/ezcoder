@@ -34,7 +34,7 @@ function goalStatePayload(ctx: SessionRouteContext) {
       !goalRunningElsewhere(goal.dir),
     instructions: goal.record.instructions ?? "",
     context: goal.record.context,
-    // The workers' pinned model; null: they follow GG Goals' model.
+    // The workers' pinned model; null: they follow EZ Goals' model.
     critterModel: goalCritterPick(goal.record)?.model ?? null,
   };
 }

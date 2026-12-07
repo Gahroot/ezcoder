@@ -514,7 +514,7 @@
     },
     {
       "id": "chat-mode",
-      "name": "GG Chat",
+      "name": "EZ Chat",
       "area": "Modes",
       "say": "Chats with general, research or companion agents that remember things about you.",
       "files": [
@@ -571,7 +571,7 @@
     },
     {
       "id": "motion",
-      "name": "GG Motion",
+      "name": "EZ Motion",
       "area": "Modes",
       "say": "Makes videos and animations from a prompt using the Motion skills library.",
       "files": [

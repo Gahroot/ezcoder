@@ -40,8 +40,8 @@ describe("tallyGoal", () => {
     expect(tallyGoal(tally, seen(["a", "working"]))).toBe(tally);
   });
 
-  it("counts GG Goals as working only while it does hands-on work itself", () => {
-    // Hybrid: GG Goals edits and runs commands itself; the header shouldn't
+  it("counts EZ Goals as working only while it does hands-on work itself", () => {
+    // Hybrid: EZ Goals edits and runs commands itself; the header shouldn't
     // read "0 working" while it does.
     expect(coordinatorAtWork([{ name: "edit", status: "running" }])).toBe(true);
     expect(coordinatorAtWork([{ name: "bash", status: "running" }])).toBe(true);

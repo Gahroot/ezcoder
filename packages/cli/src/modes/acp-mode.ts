@@ -190,7 +190,7 @@ class InvalidParams extends Error {}
 export interface AcpAgentSession {
   readonly eventBus: Pick<EventBus, "on">;
   initialize(): Promise<void>;
-  /** `provenance` marks GG Goals' hidden kickoff/resume instructions. */
+  /** `provenance` marks EZ Goals' hidden kickoff/resume instructions. */
   prompt(content: string, provenance?: MessageProvenance): Promise<void>;
   /** Image prompts (`promptCapabilities.image`); without it images are ignored. */
   promptWithAttachments?(text: string, attachments: SessionAttachment[]): Promise<void>;
@@ -202,7 +202,7 @@ export interface AcpAgentSession {
   listQueuedMessages?(): Array<{ id: string; text: string }>;
   cancelQueuedMessage?(id: string): boolean;
   drainQueue?(): string;
-  /** GG Goals' workers, for `_gg/goal_state`. */
+  /** EZ Goals' workers, for `_gg/goal_state`. */
   listSubAgents?(): SubAgentSnapshot[];
   /** Adds a goal's attached folder to the workspace. */
   addDirectory?(dir: string): Promise<{ ok: true } | { ok: false; error: string }>;
@@ -283,7 +283,7 @@ export interface AcpPlanHooks {
 export interface AcpSessionContext {
   /** The session's working directory: the goal folder for a goal session. */
   cwd: string;
-  /** Set when the cwd is a goal folder: build a GG Goals coordinator. */
+  /** Set when the cwd is a goal folder: build a EZ Goals coordinator. */
   goal: { dir: string; record: GoalRecord } | null;
   /** The goal's brief extras (memory, attached projects' rules), read once. */
   goalExtras?: GoalBriefExtras;
@@ -2117,7 +2117,7 @@ export async function runAcpMode(options: AcpModeOptions): Promise<void> {
     ((signal: AbortSignal, hooks: AcpPlanHooks, context: AcpSessionContext): AcpAgentSession => {
       const additionalTools = context.askUserTool ? [context.askUserTool] : [];
       if (context.goal) {
-        // A goal folder's session is GG Goals, the coordinator, as on the desktop.
+        // A goal folder's session is EZ Goals, the coordinator, as on the desktop.
         return createGoalsAgentSession({
           provider: options.provider,
           model: options.model,
@@ -2217,7 +2217,7 @@ export async function runAcpMode(options: AcpModeOptions): Promise<void> {
     sessionCwd = goal ? goal.dir : options.cwd;
     const goalExtras = goal ? await loadGoalBriefExtras(goal) : undefined;
     abort = new AbortController();
-    // Plan review is for coding sessions only; GG Goals has no plan mode.
+    // Plan review is for coding sessions only; EZ Goals has no plan mode.
     sessionPlanReview = clientPlanReview && !goal;
     autopilot.enabled = goal ? false : await loadAutopilot(sessionCwd).catch(() => false);
     autopilot.reviewing = false;
@@ -2530,7 +2530,7 @@ export async function runAcpMode(options: AcpModeOptions): Promise<void> {
       .trim();
   }
 
-  /** `_meta.gg.goalTurn` on a `session/prompt`: GG Goals' kickoff or resume. */
+  /** `_meta.gg.goalTurn` on a `session/prompt`: EZ Goals' kickoff or resume. */
   function goalTurnOf(params: unknown): "kickoff" | "resume" | undefined {
     const turn = (params as { _meta?: { gg?: { goalTurn?: unknown } } } | undefined)?._meta?.gg
       ?.goalTurn;
@@ -2607,7 +2607,7 @@ export async function runAcpMode(options: AcpModeOptions): Promise<void> {
   }
 
   /**
-   * GG Goals' kickoff / resume as an ordinary turn, with the hidden runtime
+   * EZ Goals' kickoff / resume as an ordinary turn, with the hidden runtime
    * provenance the desktop uses. Nothing to do answers `end_turn` at once.
    */
   async function runGoalTurn(kind: "kickoff" | "resume"): Promise<unknown> {
@@ -2755,7 +2755,7 @@ export async function runAcpMode(options: AcpModeOptions): Promise<void> {
     });
     if (!updated.ok) throw new InvalidParams(updated.error);
     if (goal === current) goal = { dir: current.dir, record: updated.value };
-    // GG Goals' brief is fixed for the session (prompt cache): it hears the new
+    // EZ Goals' brief is fixed for the session (prompt cache): it hears the new
     // settings at its next turn, and they're in the brief from the next session.
     target.notify?.("goal-settings", goalSettingsNote(updated.value));
     for (const item of updated.value.context) {

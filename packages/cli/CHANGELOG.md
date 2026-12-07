@@ -1,5 +1,66 @@
 # @prestyj/cli
 
+## 7.9.0
+
+### Minor Changes
+
+- Add Play channels (captains, per-project coders, CI/PR watchers and approval-gated risky steps), a `/skills` route for the `$` skill picker, restored tool blocks in history, and Gemini 4 model updates; remove Project Health.
+
+### Patch Changes
+
+- @prestyj/ai@7.9.0
+- @prestyj/agent@7.9.0
+- @prestyj/core@7.9.0
+- @prestyj/engine@7.9.0
+- @prestyj/protocol@7.9.0
+
+## 7.8.1
+
+### Patch Changes
+
+- Faster project and session listing, hand-edited mcp.json and new skills reach open sessions, compaction keeps the last reply, and closing a session stops MCP servers still connecting
+  - @prestyj/ai@7.8.1
+  - @prestyj/agent@7.8.1
+  - @prestyj/core@7.8.1
+  - @prestyj/engine@7.8.1
+  - @prestyj/protocol@7.8.1
+
+## 7.8.0
+
+### Minor Changes
+
+- Add the ui-design skill (color, contrast and slop-lint scripts) and a history-preview route that lets the app show a saved session instantly, including any interrupted-run notice
+
+### Patch Changes
+
+- @prestyj/ai@7.8.0
+- @prestyj/agent@7.8.0
+- @prestyj/core@7.8.0
+- @prestyj/engine@7.8.0
+- @prestyj/protocol@7.8.0
+
+## 7.7.6
+
+### Patch Changes
+
+- Session lists now include each session's last-active time (`lastActiveMs`), so the desktop sidebar can group recent work, and the in-app guide covers the new sidebar layout.
+  - @prestyj/ai@7.7.6
+  - @prestyj/agent@7.7.6
+  - @prestyj/core@7.7.6
+  - @prestyj/engine@7.7.6
+  - @prestyj/protocol@7.7.6
+
+## 7.7.5
+
+### Patch Changes
+
+- Document the desktop app's close guard and hold-⌘Q-to-quit in the gg-guide skill
+  - @prestyj/ai@7.7.5
+  - @prestyj/agent@7.7.5
+  - @prestyj/core@7.7.5
+  - @prestyj/engine@7.7.5
+  - @prestyj/protocol@7.7.5
+
 ## 7.7.4
 
 ### Patch Changes
@@ -576,7 +637,7 @@
 
 ### Minor Changes
 
-- Give Code, Chat and Motion their own skills: Chat and Motion load only skills from their own `.ezcoder/skills` folder, each agent's prompt says where new skills go, and chats now live in a `GG Chat` folder inside the projects root.
+- Give Code, Chat and Motion their own skills: Chat and Motion load only skills from their own `.ezcoder/skills` folder, each agent's prompt says where new skills go, and chats now live in a `EZ Chat` folder inside the projects root.
 
 ### Patch Changes
 
@@ -996,7 +1057,7 @@
 
 ### Minor Changes
 
-- Add GG Goals, Autopilot Nolan and the desktop's session extras to `ezcoder acp`. ACP clients can now list, create, update, pause and delete goals and follow their workers (`_gg/goals/*`, `_gg/goal/*`, `_gg/goal_state`). They can also turn autopilot on and follow its review cycle (`_gg/autopilot/set`, `_gg/autopilot_state`, `_gg/autopilot_event`), steer a run mid-turn through a prompt queue (`_gg/queue`), read the checklist, answer the agent's questions (`_gg/ask_user`) and follow plan review (`_gg/plan_state`). Goal list rows now come from one summary shared with the desktop sidecar. The in-process grep now scans large trees on worker threads, rejects files with a byte prefilter, skips gitignored directories during the walk instead of after it, and raises its file cap from 10k to 100k, so it no longer hides matches beyond the first 10k files.
+- Add EZ Goals, Autopilot Nolan and the desktop's session extras to `ezcoder acp`. ACP clients can now list, create, update, pause and delete goals and follow their workers (`_gg/goals/*`, `_gg/goal/*`, `_gg/goal_state`). They can also turn autopilot on and follow its review cycle (`_gg/autopilot/set`, `_gg/autopilot_state`, `_gg/autopilot_event`), steer a run mid-turn through a prompt queue (`_gg/queue`), read the checklist, answer the agent's questions (`_gg/ask_user`) and follow plan review (`_gg/plan_state`). Goal list rows now come from one summary shared with the desktop sidecar. The in-process grep now scans large trees on worker threads, rejects files with a byte prefilter, skips gitignored directories during the walk instead of after it, and raises its file cap from 10k to 100k, so it no longer hides matches beyond the first 10k files.
 
 ### Patch Changes
 
@@ -1017,7 +1078,7 @@
 
 ### Patch Changes
 
-- Report the Steroids corpus size on disk, and give GG Goals' builder and checker workers the `steroids` tool with guidance to use it
+- Report the Steroids corpus size on disk, and give EZ Goals' builder and checker workers the `steroids` tool with guidance to use it
   - @prestyj/ai@5.79.3
   - @prestyj/agent@5.79.3
   - @prestyj/core@5.79.3
@@ -1026,7 +1087,7 @@
 
 ### Patch Changes
 
-- 6325d41: Fix three problems found in a long GG Goals run. A worker resumed with `followup_task` now gets folders attached to the goal after it started, so its write tool can reach them instead of the worker editing through the shell. Adding or removing a folder mid-conversation no longer rewrites the cached system prompt (which re-sent ~75k tokens uncached); the model is told through the environment-change note instead. Stale tool output is now pruned only once the context reaches half the compaction limit, since below that each prune re-sent far more uncached tokens than it freed.
+- 6325d41: Fix three problems found in a long EZ Goals run. A worker resumed with `followup_task` now gets folders attached to the goal after it started, so its write tool can reach them instead of the worker editing through the shell. Adding or removing a folder mid-conversation no longer rewrites the cached system prompt (which re-sent ~75k tokens uncached); the model is told through the environment-change note instead. Stale tool output is now pruned only once the context reaches half the compaction limit, since below that each prune re-sent far more uncached tokens than it freed.
 - Updated dependencies
   - @prestyj/ai@5.79.2
   - @prestyj/agent@5.79.2
@@ -1045,7 +1106,7 @@
 
 ### Minor Changes
 
-- Add GG Goals (beta): a goal orchestrator that briefs with you, then drives the work itself or with a team of builder, scout, researcher and checker workers, with goal storage, sidecar goal routes, and questions that survive reload. The write tool now overwrites instead of refusing, listing and backing up unseen lines it removes, and sed/head line views count as reads.
+- Add EZ Goals (beta): a goal orchestrator that briefs with you, then drives the work itself or with a team of builder, scout, researcher and checker workers, with goal storage, sidecar goal routes, and questions that survive reload. The write tool now overwrites instead of refusing, listing and backing up unseen lines it removes, and sed/head line views count as reads.
 
 ### Patch Changes
 
@@ -1243,7 +1304,7 @@
 
 ### Minor Changes
 
-- GG Motion now screens every render for harmful flashing (WCAG 2.3.1, more than three flashes a second), reports audio loudness and true peak instead of a bare pass/fail, and asks a few plain-language questions before starting a new video from an open prompt.
+- EZ Motion now screens every render for harmful flashing (WCAG 2.3.1, more than three flashes a second), reports audio loudness and true peak instead of a bare pass/fail, and asks a few plain-language questions before starting a new video from an open prompt.
 
 ### Patch Changes
 
@@ -1292,7 +1353,7 @@
 
 ### Minor Changes
 
-- Add GG Motion, the desktop app's video workspace: it plans, designs and renders MP4 videos from a prompt, using bundled fonts, music, sound effects, a style library and 3D, and designs every video from a shared motion-language guide rather than fixed templates. Motion is still a work in progress; `max` thinking gives the best results. Replace Claude Sonnet 5 with Claude Sonnet 5.5 (same 1M context and 128K output, now with `xhigh`) as the Anthropic default and compaction model. Sub-agent turns that stop on a loop error now fail instead of passing the child's mid-task narration off as its answer, and the `read` tool's error explains that `offset` takes one line number, not a range.
+- Add EZ Motion, the desktop app's video workspace: it plans, designs and renders MP4 videos from a prompt, using bundled fonts, music, sound effects, a style library and 3D, and designs every video from a shared motion-language guide rather than fixed templates. Motion is still a work in progress; `max` thinking gives the best results. Replace Claude Sonnet 5 with Claude Sonnet 5.5 (same 1M context and 128K output, now with `xhigh`) as the Anthropic default and compaction model. Sub-agent turns that stop on a loop error now fail instead of passing the child's mid-task narration off as its answer, and the `read` tool's error explains that `offset` takes one line number, not a range.
 - 331e868: Replace GPT-6 Sol with GPT-6.1 Sol (`gpt-6.1-sol`, released 2026-09-29). It keeps Sol's shape — 1.05M context on the public Responses API, 272K on the ChatGPT OAuth/Codex route, 128K output, text+image input, $2/$10 per MTok (cached input $0.10) — but now starts at `low` effort, matching OpenAI's Codex catalog. It runs the full ladder up to `ultra`, where it gets the proactive async-subagent orchestration prompt.
 
   GPT-6.1 Sol is the new OpenAI default (registry, CLI, benchmarks), and GPT-6 Luna stays the fast subagent model. The login hub, footer names, README, and the "not in catalog" error hint now say GPT-6.1 Sol. `gpt-6-sol` is retired: a saved session still on it falls back to the provider default on next start. GPT-6 ids with a point release (`gpt-6.1-*`) now get the Codex responses-lite transport and the six-rung effort ladder; a bare `gpt-6-` prefix check would have missed them.
@@ -2755,7 +2816,7 @@
 
 ### Minor Changes
 
-- Add persistent Jiwa behavior instructions for GG Chat, with dedicated curation tools and safer loop detection that avoids interrupting healthy progress.
+- Add persistent Jiwa behavior instructions for EZ Chat, with dedicated curation tools and safer loop detection that avoids interrupting healthy progress.
 
 ### Patch Changes
 

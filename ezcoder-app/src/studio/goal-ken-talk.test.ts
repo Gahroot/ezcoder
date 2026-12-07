@@ -43,7 +43,7 @@ describe("splitNolanLine", () => {
   });
 
   it("speaks a line that opens the message when none ends it", () => {
-    // Live run: GG Goals led its final summary with the line, and the farm's
+    // Live run: EZ Goals led its final summary with the line, and the farm's
     // box stayed silent for the turn.
     const text =
       "[ken:happy] All three reports are written. Each is over 1,000 words.\n\nAll three are in reports/:\n\n- **solar.md**\n- **wind.md**";

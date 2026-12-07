@@ -216,7 +216,7 @@ describe("GitShipModal", () => {
     render(<GitShipModal {...props} />);
     expect(screen.getByText("The commit failed.")).toBeDefined();
     expect(screen.getByText("lint failed: a.ts")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Ask GG to fix" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask EZ Coder to fix" }));
     expect(props.onAskAgent).toHaveBeenCalledWith(
       shipFixPrompt("Commit & push to main", "The commit failed.", "lint failed: a.ts"),
       "Fix: Commit & push to main",
@@ -239,7 +239,7 @@ describe("GitShipModal", () => {
     );
     expect(screen.getByText("main and origin/main have both moved on.")).toBeDefined();
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.getByRole("button", { name: "Ask GG to fix" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Ask EZ Coder to fix" })).toBeDefined();
   });
 });
 
@@ -279,6 +279,21 @@ describe("ShipButton", () => {
     stateMock.mockReturnValue(new Promise(() => {}));
     render(<ShipButton {...props()} project="/repo" />);
     expect(screen.getByRole("button", { name: "Commit 3 files" })).toBeDefined();
+  });
+
+  it("shows only the new project's own status when the project changes", async () => {
+    // Regression: the key kept the last project's status until the new one's read landed.
+    stateMock.mockResolvedValue(status());
+    const view = render(<ShipButton {...props()} project="/one" />);
+    await screen.findByRole("button", { name: "Commit 3 files" });
+    stateMock.mockReturnValue(new Promise(() => {}));
+    view.rerender(<ShipButton {...props()} project="/two" live={false} />);
+    expect(screen.queryByRole("button", { name: "Commit 3 files" })).toBeNull();
+    // Back on a project it has read: its key shows at once, without asking again.
+    stateMock.mockClear();
+    view.rerender(<ShipButton {...props()} project="/one" live={false} />);
+    expect(screen.getByRole("button", { name: "Commit 3 files" })).toBeDefined();
+    expect(stateMock).not.toHaveBeenCalled();
   });
 
   it("pulls without a confirm", async () => {
@@ -350,7 +365,7 @@ describe("ShipButton", () => {
     expect(await screen.findByText("The commit failed.")).toBeDefined();
     expect(screen.getByText("lint failed: a.ts")).toBeDefined();
     expect(p.onShipped).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Ask GG to fix" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask EZ Coder to fix" }));
     expect(p.onAskAgent).toHaveBeenCalled();
     // Closing re-reads the repo: let that land before the test ends.
     await act(async () => {});

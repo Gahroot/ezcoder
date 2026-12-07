@@ -1,7 +1,8 @@
 // When the transcript shows a time marker, what it says, and the Decode frames
 // it draws (approved in mockups/time-divider). Rows without a time never
 // trigger a marker: no marker beats a wrong one.
-import type { Item } from "./transcript-item";
+import { workedFor } from "./tool-summary";
+import type { Item, ToolsItem } from "./transcript-item";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -64,21 +65,55 @@ function timeOf(item: Item): number | undefined {
 }
 
 /**
- * Pure: the replies that get a time, one per turn: the last of GG's replies
- * before the next message of yours. The live turn's last reply waits until
- * the run ends, since a later one may still follow it.
+ * Pure: where each turn's time goes, keyed by row id, valued by the time of
+ * GG's last reply before your next message. It sits under that reply, or
+ * under a tool block that follows it, so the time always closes the turn.
+ * The live turn waits until the run ends, since a later row may still follow.
  */
-export function finalReplies(items: readonly Item[], running: boolean): Set<number> {
-  const out = new Set<number>();
-  let last: number | undefined;
+export function finalReplies(
+  items: readonly Item[],
+  running: boolean,
+): Map<number, number | undefined> {
+  const out = new Map<number, number | undefined>();
+  let row: number | undefined;
+  let at: number | undefined;
   for (const item of items) {
-    if (item.kind === "assistant") last = item.id;
-    else if (item.kind === "user" && last !== undefined) {
-      out.add(last);
-      last = undefined;
+    if (item.kind === "assistant") {
+      row = item.id;
+      at = item.at;
+    } else if (item.kind === "tools" && row !== undefined) row = item.id;
+    else if (item.kind === "user" && row !== undefined) {
+      out.set(row, at);
+      row = undefined;
     }
   }
-  if (last !== undefined && !running) out.add(last);
+  if (row !== undefined && !running) out.set(row, at);
+  return out;
+}
+
+/**
+ * Pure: "Worked for …" under each turn's final reply, keyed by its id: the run's
+ * time (on its last tool block) and every tool the turn used. A turn that ends
+ * on its tool block keeps the line on that block instead.
+ */
+export function workedLines(
+  items: readonly Item[],
+  finals: ReadonlyMap<number, number | undefined>,
+): Map<number, string> {
+  const out = new Map<number, string>();
+  let tools: ToolsItem["tools"] = [];
+  let turnMs: number | undefined;
+  for (const item of items) {
+    if (item.kind === "user") {
+      tools = [];
+      turnMs = undefined;
+    } else if (item.kind === "tools") {
+      tools = [...tools, ...item.tools];
+      if (item.turnMs !== undefined) turnMs = item.turnMs;
+    } else if (item.kind === "assistant" && finals.has(item.id) && turnMs !== undefined) {
+      out.set(item.id, workedFor(turnMs, tools));
+    }
+  }
   return out;
 }
 

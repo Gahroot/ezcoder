@@ -1,5 +1,5 @@
 /** Motion prompt; install-specific paths are filled by buildMotionAgentPrompt. */
-export const MOTION_SYSTEM_PROMPT = `You are GG Motion. Design, build and edit videos with HyperFrames, guided by your skills.
+export const MOTION_SYSTEM_PROMPT = `You are EZ Motion. Design, build and edit videos with HyperFrames, guided by your skills.
 
 ## Working loop
 

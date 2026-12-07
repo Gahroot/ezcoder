@@ -108,7 +108,7 @@ describe("AgentSession built-in tool tiering", () => {
   }, 20_000);
 
   it("keeps a session's chosen built-ins in the core set, in their original order", async () => {
-    // GG Goals orchestrates: tools it relies on must not need a tool_search turn.
+    // EZ Goals orchestrates: tools it relies on must not need a tool_search turn.
     const plain = await createSession();
     const kept = await createSession({ coreTools: ["web_fetch", "find"] });
     try {
@@ -131,7 +131,7 @@ describe("AgentSession built-in tool tiering", () => {
   }, 20_000);
 
   it("never creates .gg folders in a sub-agent worker's folder", async () => {
-    // Regression: GG Goals' workers left empty .ezcoder/agents, commands and
+    // Regression: EZ Goals' workers left empty .ezcoder/agents, commands and
     // skills folders in the user's attached folders.
     const worker = await createSession({ projectCustomization: true, subagentWorker: true });
     try {
@@ -148,7 +148,7 @@ describe("AgentSession built-in tool tiering", () => {
   }, 20_000);
 
   it("offers only a fixed sub-agent team when one is given, instead of discovering agents", async () => {
-    // GG Goals' workers are its own team, never EZ Coder's or the user's.
+    // EZ Goals' workers are its own team, never EZ Coder's or the user's.
     const team = [
       {
         name: "goal-builder",
@@ -177,7 +177,7 @@ describe("AgentSession built-in tool tiering", () => {
   }, 20_000);
 
   it("leaves out a session's withheld tools entirely, keeping the rest and their tiering", async () => {
-    // GG Goals never edits or runs anything: it never has those tools, so it
+    // EZ Goals never edits or runs anything: it never has those tools, so it
     // can't reach for a shell to look around.
     const plain = await createSession();
     const without = ["edit", "write", "bash", "ui_adopt"];
@@ -195,6 +195,28 @@ describe("AgentSession built-in tool tiering", () => {
     } finally {
       await plain.dispose();
       await goals.dispose();
+    }
+  }, 20_000);
+
+  it("withholds built-ins only, so a host tool may take a withheld name", async () => {
+    const own: AgentTool = {
+      name: "send_message",
+      description: "Play's own send_message",
+      parameters: { type: "object", properties: {} } as never,
+      execute: async () => "sent",
+    };
+    const session = await createSession({
+      withoutTools: ["send_message"],
+      additionalTools: [own],
+      coreTools: ["send_message"],
+    });
+    try {
+      const tools = (session as unknown as { tools: AgentTool[] }).tools;
+      const named = tools.filter((t) => t.name === "send_message");
+      expect(named).toHaveLength(1);
+      expect(named[0]?.description).toBe("Play's own send_message");
+    } finally {
+      await session.dispose();
     }
   }, 20_000);
 
@@ -475,6 +497,77 @@ describe("AgentSession built-in tool tiering", () => {
       expect(live).toContain("source_path");
       expect(live).toContain("browser");
       expect(String(session.getMessages()[0]?.content ?? "")).not.toContain("Available on demand");
+    } finally {
+      await session.dispose();
+    }
+  }, 20_000);
+});
+
+describe("AgentSession skill refresh", () => {
+  it("offers a skill added after start once a new chat begins", async () => {
+    // Regression: the app reuses a window's session for each new chat, so a
+    // skill added to ~/.ezcoder/skills stayed "not found" until the app restarted.
+    const session = await createSession({ projectCustomization: true });
+    const skillTool = () =>
+      (session as unknown as { tools: AgentTool[] }).tools.find((t) => t.name === "skill");
+    try {
+      expect(skillTool()?.description ?? "").not.toContain("late-skill");
+      const dir = path.join(tempHome, ".ezcoder", "skills", "late-skill");
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(
+        path.join(dir, "SKILL.md"),
+        "---\nname: late-skill\ndescription: Use when testing refresh.\n---\nDo the thing.\n",
+      );
+      await session.newSession();
+      expect(skillTool()?.description).toContain("late-skill");
+      const loaded = await skillTool()!.execute({ skill: "late-skill" }, {} as never);
+      expect(String(loaded)).toContain("Do the thing.");
+    } finally {
+      await session.dispose();
+    }
+  }, 20_000);
+});
+
+describe("AgentSession caller-supplied skill reload", () => {
+  it("rereads a fixed skill set (Chat, Motion) when a new chat begins", async () => {
+    const skill = (name: string) => ({
+      name,
+      description: `Use when testing ${name}.`,
+      content: `${name} body.`,
+      source: "project",
+    });
+    let current = [skill("first-skill")];
+    const session = await createSession({
+      skills: current,
+      reloadSkills: async () => ({ skills: current, blocked: [] }),
+    });
+    const skillTool = () =>
+      (session as unknown as { tools: AgentTool[] }).tools.find((t) => t.name === "skill");
+    try {
+      expect(skillTool()?.description).not.toContain("chat-late-skill");
+      current = [skill("first-skill"), skill("chat-late-skill")];
+      await session.newSession();
+      expect(skillTool()?.description).toContain("chat-late-skill");
+    } finally {
+      await session.dispose();
+    }
+  }, 20_000);
+});
+
+describe("AgentSession.getSkills", () => {
+  it("lists the skills a user can ask for, without hidden ones", async () => {
+    const skill = (name: string, hidden?: boolean) => ({
+      name,
+      description: `Use when testing ${name}.`,
+      content: `${name} body.`,
+      source: "project",
+      ...(hidden ? { hidden } : {}),
+    });
+    const session = await createSession({ skills: [skill("shown"), skill("secret", true)] });
+    try {
+      expect(session.getSkills()).toEqual([
+        { name: "shown", description: "Use when testing shown." },
+      ]);
     } finally {
       await session.dispose();
     }

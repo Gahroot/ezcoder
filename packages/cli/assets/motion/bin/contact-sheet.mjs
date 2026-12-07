@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GG Motion contact sheet: tile frame PNGs into one labeled grid image so a
+// EZ Motion contact sheet: tile frame PNGs into one labeled grid image so a
 // critique pass costs one image read instead of N (each image read re-prices
 // the whole context). `hf snapshot` already writes a full-size sheet; the
 // main use here is --phone, which shows the same frames at phone size.

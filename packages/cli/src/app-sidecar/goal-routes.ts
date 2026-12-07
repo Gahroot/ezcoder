@@ -169,8 +169,8 @@ export function handleGoalRoutes(
     return true;
   }
 
-  // Pin the model GG Goals' workers run on, or clear it (null) so they follow
-  // GG Goals. Applies to the next worker started; running ones keep theirs,
+  // Pin the model EZ Goals' workers run on, or clear it (null) so they follow
+  // EZ Goals. Applies to the next worker started; running ones keep theirs,
   // so this needs no run lock.
   if (method === "POST" && url === "/goal/critter-model") {
     const goal = ctx.goal;
@@ -262,7 +262,7 @@ export function handleGoalRoutes(
           return;
         }
         ctx.goal = { dir: goal.dir, record: updated.value };
-        // GG Goals' brief is fixed for the session (prompt cache): tell it the
+        // EZ Goals' brief is fixed for the session (prompt cache): tell it the
         // new settings at its next turn instead, and they're in the brief from
         // the next session on.
         ctx.session.notify("goal-settings", goalSettingsNote(updated.value));
@@ -318,8 +318,8 @@ export function handleGoalRoutes(
 
   // Carry a goal on: after a pause, or when its window opens after the app
   // was closed mid-work. Lifts any pause, then, if the goal was cut off
-  // (a worker interrupted, or GG Goals' own turn unfinished), runs once with
-  // the resume note so GG Goals checks what's done and continues. Idempotent:
+  // (a worker interrupted, or EZ Goals' own turn unfinished), runs once with
+  // the resume note so EZ Goals checks what's done and continues. Idempotent:
   // nothing to resume answers { resumed: false }.
   if (method === "POST" && url === "/goal/resume") {
     const goal = ctx.goal;

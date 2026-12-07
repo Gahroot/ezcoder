@@ -1,7 +1,7 @@
-/** Folder name of GG Motion's video workspace inside the projects root. */
-export const MOTION_FOLDER_NAME = "GG Motion";
-/** Folder name of GG Chat's workspace inside the projects root. */
-export const CHAT_FOLDER_NAME = "GG Chat";
+/** Folder name of EZ Motion's video workspace inside the projects root. */
+export const MOTION_FOLDER_NAME = "EZ Motion";
+/** Folder name of EZ Chat's workspace inside the projects root. */
+export const CHAT_FOLDER_NAME = "EZ Chat";
 
 /** `name` inside the projects root, joined with the root's own separator. */
 function workspaceFolderPath(projectsRoot: string, name: string): string {
@@ -10,12 +10,12 @@ function workspaceFolderPath(projectsRoot: string, name: string): string {
   return `${root}${sep}${name}`;
 }
 
-/** GG Motion's workspace path inside the projects root. */
+/** EZ Motion's workspace path inside the projects root. */
 export function motionWorkspacePath(projectsRoot: string): string {
   return workspaceFolderPath(projectsRoot, MOTION_FOLDER_NAME);
 }
 
-/** GG Chat's workspace path inside the projects root. */
+/** EZ Chat's workspace path inside the projects root. */
 export function chatWorkspacePath(projectsRoot: string): string {
   return workspaceFolderPath(projectsRoot, CHAT_FOLDER_NAME);
 }

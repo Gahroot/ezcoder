@@ -17,7 +17,7 @@ interface Props {
 }
 
 /**
- * A goal's standing instructions: rules GG Goals and its workers follow for
+ * A goal's standing instructions: rules EZ Goals and its workers follow for
  * the whole goal ("Keep old URLs working", "Use British spelling"). Shared by New
  * goal and Goal settings.
  */
@@ -35,7 +35,7 @@ export function GoalInstructionsField({
       optional
       htmlFor={id}
       hintId={hintId}
-      hint="Rules for the whole goal. GG Goals and its workers follow them throughout."
+      hint="Rules for the whole goal. EZ Goals and its workers follow them throughout."
     >
       <TextArea
         id={id}

@@ -19,7 +19,7 @@ interface Props {
 
 /**
  * Change a goal after creating it: its standing instructions and its attached
- * folders and files. GG Goals picks the change up in the goal's next session.
+ * folders and files. EZ Goals picks the change up in the goal's next session.
  */
 export function GoalSettingsModal({
   context: initialContext,
@@ -73,7 +73,7 @@ export function GoalSettingsModal({
         <SetNote>
           {busy
             ? "The goal is working. Pause it to change its settings."
-            : "GG Goals picks up the change on its next step."}
+            : "EZ Goals picks up the change on its next step."}
         </SetNote>
       </div>
       {error && <SetNote tone="bad">{error}</SetNote>}

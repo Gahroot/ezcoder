@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GG Motion PDF ingest: text per page, metadata, and embedded images, using the
+// EZ Motion PDF ingest: text per page, metadata, and embedded images, using the
 // `unpdf` package GG already ships. No network, no extra installs.
 //
 // Usage: node pdf-extract.mjs <input.pdf> <output-dir>

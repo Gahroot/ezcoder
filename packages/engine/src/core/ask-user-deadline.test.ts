@@ -70,7 +70,7 @@ describe("ask_user soft deadline", () => {
   });
 
   it("lists every open question with its prompt, so a reloaded window can show it again", async () => {
-    // Live bug: a webview reload while GG Goals waited on a question lost the
+    // Live bug: a webview reload while EZ Goals waited on a question lost the
     // card, and nothing re-sent it.
     const { bridge, call, lastPrompt } = harness();
     const first = call("Use Postgres?");

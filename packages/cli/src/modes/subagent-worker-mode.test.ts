@@ -16,7 +16,7 @@ afterEach(() => {
 
 describe("addSharedRoots", () => {
   it("adds every shared root, skipping ones already covered or gone", async () => {
-    // GG Goals' workers reach all of a goal's attached folders; one that has
+    // EZ Goals' workers reach all of a goal's attached folders; one that has
     // since been removed must not stop the worker from starting.
     const addDirectory = vi.fn(async (dir: string) =>
       dir === "/goal/site"

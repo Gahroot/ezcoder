@@ -36,7 +36,7 @@ EZ Coder es un agente de programación de escritorio que saca más partido a la 
 - **Más trabajo por plan.** El más rápido y eficiente de 20 agentes que puse a competir con el mismo modelo. Claude Code consumió un 169% más para el mismo trabajo.
 - **Código real, no suposiciones.** Agent Steroids busca código abierto real y actual en tu equipo. Sin servidores MCP con límite de peticiones, sin límites.
 - **Terminado significa comprobado.** Nolan Autopilot sigue trabajando hasta que todo está realmente verificado.
-- **Publica bien, aunque estés empezando.** Programar es solo una parte. Revisiones con un clic de seguridad, cumplimiento normativo, protección de datos, accesibilidad, tests y más, además de una puntuación de Project health, para que no necesites saber qué pedir.
+- **Publica bien, aunque estés empezando.** Programar es solo una parte. Revisiones con un clic de seguridad, cumplimiento normativo, protección de datos, accesibilidad, tests y más, para que no necesites saber qué pedir.
 - **Tus suscripciones.** Planes de Claude, ChatGPT, Kimi Code, MiniMax y MiMo, cualquier clave de API o modelos locales.
 
 | Agente             | Tiempo de la batería completa | Consumo por batería | Tiempo vs EZ Coder | Consumo vs EZ Coder |
@@ -66,9 +66,9 @@ EZ Coder es un agente de programación de escritorio que saca más partido a la 
 
 ## También incluye
 
-- **GG Goals:** entrega un objetivo completo y un equipo de workers lo lleva hasta el final.
+- **EZ Goals:** entrega un objetivo completo y un equipo de workers lo lleva hasta el final.
 - **Chat:** conversaciones que recuerdan el contexto.
-- **GG Motion:** convierte tus ideas en vídeos.
+- **EZ Motion:** convierte tus ideas en vídeos.
 
 ## Primeros pasos
 

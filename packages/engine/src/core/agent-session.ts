@@ -103,8 +103,13 @@ import {
 } from "./compaction/compactor.js";
 import { getHistoryMessageVisibility } from "./session-history.js";
 import { sourceFingerprint as computeSourceFingerprint } from "./session-compaction.js";
-import { discoverSkillsWithBlocked, type BlockedSkill, type Skill } from "./skills.js";
-import { ensureAppDirs } from "../config.js";
+import {
+  discoverSkillsWithBlocked,
+  type BlockedSkill,
+  type Skill,
+  type SkillDiscovery,
+} from "./skills.js";
+import { ensureAppDirs, getAppPaths, loadSavedSettings, projectScopeAllowed } from "../config.js";
 import { liveGoalDirs } from "./goals-store.js";
 import { trashFor } from "./trash.js";
 import {
@@ -113,6 +118,7 @@ import {
   type SystemPromptEnvironment,
 } from "../system-prompt.js";
 import {
+  createSkillTool,
   createTools,
   createWebSearchTool,
   type LspManager,
@@ -138,7 +144,7 @@ import {
 import { applyAsyncSubagentPolicy } from "./subagent-policy.js";
 import { resolveStrictTools, type CodexShapeSetting } from "./codex-request-shape.js";
 import { subAgentDescription } from "../tools/subagent.js";
-import { getAllMcpServers, usesZaiMcpServers } from "./mcp/index.js";
+import { getAllMcpServers, globalMcpPath, projectMcpPath, usesZaiMcpServers } from "./mcp/index.js";
 import type { MCPElicitHandler } from "./mcp/index.js";
 import type { MCPServerConfig } from "./mcp/types.js";
 import {
@@ -425,7 +431,7 @@ export interface AgentSessionOptions {
   /**
    * Told when an agent loop starts (true) and when the outermost one ends
    * (false), however it ended. Nested loops (a template prompt inside a run)
-   * don't repeat it. GG Goals uses it to tell other processes the goal is
+   * don't repeat it. EZ Goals uses it to tell other processes the goal is
    * being worked on (`core/goal-run-marker.ts`). A throwing listener is
    * ignored: it must never fail or wedge a run.
    */
@@ -479,7 +485,7 @@ export interface AgentSessionOptions {
   /**
    * Wrap each built-in tool once, at registration. Must keep the tool's name,
    * description and parameters (only `execute` may change), so the tool block
-   * stays prompt-cache stable. Used by GG Goals to gate its own editing.
+   * stays prompt-cache stable. Used by EZ Goals to gate its own editing.
    */
   wrapTool?: (tool: AgentTool) => AgentTool;
   /**
@@ -487,19 +493,19 @@ export interface AgentSessionOptions {
    * tiering) and left out of the system prompt's Tools section. Unlike
    * `allowedTools`, the rest of the tool set and its tiering are untouched.
    * Fixed for the session, so the cached tool block never changes. Used by
-   * GG Goals, which never edits or runs anything itself.
+   * EZ Goals, which never edits or runs anything itself.
    */
   withoutTools?: readonly string[];
   /**
    * A fixed team of sub-agents, replacing agent discovery (project, global
    * and bundled): the only agents spawn_agent and subagent can start. Used by
-   * GG Goals, whose workers follow their own rules (goals-agent/goal-team.ts).
+   * EZ Goals, whose workers follow their own rules (goals-agent/goal-team.ts).
    */
   subAgents?: readonly AgentDefinition[];
   /**
    * Start every spawned child with this session's extra workspace roots too
    * (less the folder it works in), so it can read and change all of them.
-   * GG Goals' workers work across all of a goal's attached folders.
+   * EZ Goals' workers work across all of a goal's attached folders.
    */
   shareRootsWithSubAgents?: boolean;
   /** The sub-agent a spawned child is when the spawn names none (one of `subAgents`). */
@@ -556,6 +562,8 @@ export interface AgentSessionOptions {
   skills?: readonly Skill[];
   /** Skills the caller's own discovery refused, shown alongside `skills`. */
   blockedSkills?: readonly BlockedSkill[];
+  /** With `skills`: reread them for each new chat, so skills added since start show up. */
+  reloadSkills?: () => Promise<SkillDiscovery>;
   /**
    * Background check of the project's lockfiles for packages flagged as
    * malware after install. Default on, except under vitest.
@@ -745,6 +753,8 @@ export class AgentSession {
   private skills: Skill[] = [];
   /** Skills discovery refused to load (safety scan); shown to the user, named by the skill tool. */
   private blockedSkills: BlockedSkill[] = [];
+  /** Rereads this session's skills; a new chat calls it. */
+  private reloadSkills: (() => Promise<SkillDiscovery>) | undefined;
   /** Lockfile entries now known to be malware (background check), for the app/CLI to show. */
   private installedThreats: InstalledThreat[] = [];
   private installedWatchStop: (() => void) | undefined;
@@ -874,6 +884,13 @@ export class AgentSession {
     this.lspManager?.clearPendingDiagnostics();
     void this.subAgentManager?.interruptAll();
   };
+  /** Set once the startup MCP connect settles; a config resync waits for it. */
+  private mcpStartupDone = false;
+  // Set first by dispose: a background MCP connect still resolving config must not start children after it.
+  private disposed = false;
+  /** mtimes of the mcp.json and settings files when they were last read. */
+  private mcpConfigStamp: string | undefined;
+  private mcpChangeQueue: Promise<unknown> = Promise.resolve();
   /** MCP client, deferred tool_search catalog and cached-stub reconcile state. */
   private readonly mcp = new McpToolRegistry(
     () => this.tools,
@@ -1058,14 +1075,14 @@ export class AgentSession {
     this.sessionManager = new SessionManager(this.opts.sessionRootDir ?? paths.sessionsDir);
 
     const projectCustomization = this.opts.projectCustomization !== false;
-    // A real project folder: not Motion (own skills), not GG Goals (goal notes
+    // A real project folder: not Motion (own skills), not EZ Goals (goal notes
     // folder, agentContext "none"), not chat (no project customization).
     this.projectSession =
       projectCustomization &&
       !this.opts.skills &&
       (this.opts.agentContext ?? "project") === "project";
     // A sub-agent worker never creates them: the session that owns the
-    // project does. GG Goals' workers work in the user's attached folders,
+    // project does. EZ Goals' workers work in the user's attached folders,
     // which mustn't gain empty .gg folders as a side effect.
     if (projectCustomization && !this.opts.subagentWorker) {
       // Ensure project-local .gg directories exist.
@@ -1077,11 +1094,11 @@ export class AgentSession {
     if (this.opts.skills) {
       this.skills = [...this.opts.skills];
       this.blockedSkills = [...(this.opts.blockedSkills ?? [])];
+      this.reloadSkills = this.opts.reloadSkills;
     } else if (projectCustomization) {
-      const discovery = await discoverSkillsWithBlocked({
-        globalSkillsDir: paths.skillsDir,
-        projectDir: this.cwd,
-      });
+      this.reloadSkills = () =>
+        discoverSkillsWithBlocked({ globalSkillsDir: paths.skillsDir, projectDir: this.cwd });
+      const discovery = await this.reloadSkills();
       this.skills = discovery.skills;
       this.blockedSkills = discovery.blocked;
       this.startInstalledPackageWatch();
@@ -1178,7 +1195,13 @@ export class AgentSession {
           }
         : {}),
     });
-    const tools = [...builtInTools, ...(this.opts.additionalTools ?? [])];
+    // Withheld names drop built-ins only: a host's own tool may take a withheld name (Play's Lead
+    // has its own send_message in place of the sub-agent one).
+    const without = new Set(this.opts.withoutTools ?? []);
+    const tools = [
+      ...builtInTools.filter((t) => !without.has(t.name)),
+      ...(this.opts.additionalTools ?? []),
+    ];
     // Internal-only tool, appended last so public sessions keep a
     // byte-identical tool block (prefix-cache stability).
     if (isInternalDiagnosticsEnabled()) {
@@ -1189,9 +1212,7 @@ export class AgentSession {
     // a hallucinated call can't mutate the repo — and buildSystemPrompt below is
     // fed the same filtered names so the Tools section matches exactly.
     this.tools = this.opts.allowedTools ? tools.filter((t) => this.isToolAllowed(t.name)) : tools;
-    const without = new Set(this.opts.withoutTools ?? []);
-    if (without.size > 0) this.tools = this.tools.filter((t) => !without.has(t.name));
-    // A host may wrap built-ins (GG Goals holds back its own editing once a
+    // A host may wrap built-ins (EZ Goals holds back its own editing once a
     // goal is underway). Same names and schemas, so the cached tool block and
     // the system prompt's Tools section are unchanged.
     if (this.opts.wrapTool) {
@@ -1215,7 +1236,7 @@ export class AgentSession {
       // wait_agent.
       this.promoteFollowUpTools();
       const partition = partitionToolsByTier(this.tools);
-      // A session can keep chosen built-ins in its core set (GG Goals
+      // A session can keep chosen built-ins in its core set (EZ Goals
       // orchestrates, so its agent tools are always at hand). Fixed for the
       // session, so the cached tool block stays byte-stable.
       const keep = new Set(this.opts.coreTools ?? []);
@@ -1404,6 +1425,87 @@ export class AgentSession {
   }
 
   /**
+   * The servers this session should have now, from provider defaults and the
+   * mcp.json files; null when this session takes no MCP servers at all.
+   */
+  private async resolveMcpServers(fromDisk = false): Promise<MCPServerConfig[] | null> {
+    // Allow-listed (read-only advisory) sessions enforce a fixed tool set by
+    // name. An MCP server is only connected when its name is explicitly
+    // whitelisted via `allowedMcpServers`. With no whitelist, skip
+    // MCP entirely — dynamic `mcp__server__tool` names could never match a fixed
+    // allow-list, and connecting would waste resources spawning stdio servers.
+    const mcpWhitelist = this.opts.allowedMcpServers;
+    if (this.opts.allowedTools && (!mcpWhitelist || mcpWhitelist.length === 0)) return null;
+    let apiKey: string | undefined;
+    if (usesZaiMcpServers(this.provider, this.model)) {
+      try {
+        const glmCreds = await this.authStorage.resolveCredentials("glm", {
+          storageKeys: apiKeyStorageKeys("glm"),
+        });
+        apiKey = glmCreds.accessToken;
+      } catch {
+        // GLM not configured — skip Z.AI MCP servers
+      }
+    }
+    // Stamped before reading, so an edit made during the read is seen next time.
+    this.mcpConfigStamp = await this.readMcpConfigStamp();
+    // A resync reads trust from disk: another window may have trusted this
+    // project since, and the app's own live sync already reads it that way.
+    const saved = fromDisk ? loadSavedSettings() : undefined;
+    const allowProjectScope = saved
+      ? projectScopeAllowed(saved.trustProjectMcpServers, saved.trustedProjects, this.cwd)
+      : this.settingsManager.isProjectTrusted(this.cwd);
+    const servers = await getAllMcpServers(this.provider, apiKey, this.cwd, {
+      allowProjectScope,
+    });
+    // Whitelisted allow-listed session: connect ONLY the named servers, never
+    // the user's full configured set (which could include mutating tools). The
+    // whitelist only restricts in allow-list mode (the documented contract) so
+    // a normal session is never affected by a stray allowedMcpServers.
+    return this.opts.allowedTools && mcpWhitelist
+      ? servers.filter((s) => mcpWhitelist.includes(s.name))
+      : servers;
+  }
+
+  private async readMcpConfigStamp(): Promise<string> {
+    const files = [globalMcpPath(), projectMcpPath(this.cwd), getAppPaths().settingsFile];
+    const times = await Promise.all(
+      files.map((file) =>
+        fs.stat(file).then(
+          (st) => `${st.mtimeMs}:${st.size}`,
+          () => "-",
+        ),
+      ),
+    );
+    return times.join("|");
+  }
+
+  /**
+   * mcp.json edited by hand (or by the agent) since it was last read: bring
+   * just the servers that changed in line, as the app's MCP screen does.
+   */
+  private async syncMcpConfigIfChanged(): Promise<void> {
+    // Never wait on the startup connect: a slow server must not hold up a message.
+    if (!this.mcp.manager || !this.mcpStartupDone) return;
+    if ((await this.readMcpConfigStamp()) === this.mcpConfigStamp) return;
+    try {
+      const servers = await this.resolveMcpServers(true);
+      if (!servers) return;
+      const wanted = new Map(servers.map((s) => [s.name, s]));
+      for (const name of new Set([...wanted.keys(), ...this.mcp.serverNames()])) {
+        const config = wanted.get(name);
+        // Unchanged (even if it failed to connect): never reconnect it per message.
+        if (config && this.mcp.serverState(name)?.config === JSON.stringify(config)) continue;
+        await this.applyMcpServerChange(name, config);
+      }
+    } catch (err) {
+      log("WARN", "mcp", "MCP config resync failed", {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
    * Connect all configured MCP servers and append their tools to `this.tools`.
    * Resolves the GLM api key first (Z.AI's bundled servers need it). Never
    * throws — a failed connect is logged and skipped — so it is safe to either
@@ -1415,40 +1517,15 @@ export class AgentSession {
   private async connectMcpServers(): Promise<void> {
     const mcpManager = this.mcp.manager;
     if (!mcpManager) return;
-    // Allow-listed (read-only advisory) sessions enforce a fixed tool set by
-    // name. An MCP server is only connected when its name is explicitly
-    // whitelisted via `allowedMcpServers`. With no whitelist, skip
-    // MCP entirely — dynamic `mcp__server__tool` names could never match a fixed
-    // allow-list, and connecting would waste resources spawning stdio servers.
-    const mcpWhitelist = this.opts.allowedMcpServers;
-    if (this.opts.allowedTools && (!mcpWhitelist || mcpWhitelist.length === 0)) return;
     try {
-      let apiKey: string | undefined;
-      if (usesZaiMcpServers(this.provider, this.model)) {
-        try {
-          const glmCreds = await this.authStorage.resolveCredentials("glm", {
-            storageKeys: apiKeyStorageKeys("glm"),
-          });
-          apiKey = glmCreds.accessToken;
-        } catch {
-          // GLM not configured — skip Z.AI MCP servers
-        }
-      }
-      let servers = await getAllMcpServers(this.provider, apiKey, this.cwd, {
-        allowProjectScope: this.settingsManager.isProjectTrusted(this.cwd),
-      });
-      // Whitelisted allow-listed session: connect ONLY the named servers, never
-      // the user's full configured set (which could include mutating tools). The
-      // whitelist only restricts in allow-list mode (the documented contract) so
-      // a normal session is never affected by a stray allowedMcpServers.
-      if (this.opts.allowedTools && mcpWhitelist) {
-        servers = servers.filter((s) => mcpWhitelist.includes(s.name));
-      }
+      const servers = await this.resolveMcpServers();
+      if (!servers) return;
       // Seed the catalog from the on-disk cache BEFORE connecting. With
       // `backgroundMcpConnect` the first turns would otherwise run against an
       // empty catalog and tool_search would answer "the catalog is empty" for
       // capabilities that genuinely exist — a wrong answer, not a slow one.
       await this.seedMcpCatalogFromCache(servers);
+      if (this.disposed) return;
 
       const results = await mcpManager.connectAllDetailed(servers);
       this.mcp.recordServers(servers, results);
@@ -1479,6 +1556,8 @@ export class AgentSession {
         "mcp",
         `MCP initialization failed: ${err instanceof Error ? err.message : String(err)}`,
       );
+    } finally {
+      this.mcpStartupDone = true;
     }
   }
 
@@ -1493,6 +1572,16 @@ export class AgentSession {
    * re-rendered system prompt. Returns null when nothing changed here.
    */
   async applyMcpServerChange(
+    name: string,
+    config: MCPServerConfig | undefined,
+  ): Promise<McpServerChange | null> {
+    // One at a time: the app's live sync and a config resync can land together.
+    const run = this.mcpChangeQueue.then(() => this.applyMcpServerChangeNow(name, config));
+    this.mcpChangeQueue = run.catch(() => {});
+    return run;
+  }
+
+  private async applyMcpServerChangeNow(
     name: string,
     config: MCPServerConfig | undefined,
   ): Promise<McpServerChange | null> {
@@ -4093,6 +4182,7 @@ export class AgentSession {
     // new session's /history, and get re-persisted into the new file by the
     // next compaction — the cross-session duplicate-marker propagation bug.
     this.markers.clear();
+    if (!preserveConversation) await this.refreshSkills();
     // Detect languages before the first render so the opening prompt already
     // carries their packs and only a genuinely new language needs an update.
     this.refreshActiveLanguages();
@@ -4204,6 +4294,43 @@ export class AgentSession {
       timestamp: new Date().toISOString(),
       label: title,
     });
+  }
+
+  /**
+   * The app reuses a window's session for each new chat, so skills added or
+   * removed since it started would otherwise stay invisible until a restart.
+   */
+  private async refreshSkills(): Promise<void> {
+    if (!this.reloadSkills) return;
+    let discovery: SkillDiscovery;
+    try {
+      discovery = await this.reloadSkills();
+    } catch (error) {
+      // A failed reread keeps the skills this session already had.
+      log("WARN", "skills", "Skill reload failed", {
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    this.skills = discovery.skills;
+    this.blockedSkills = discovery.blocked;
+    if (this.opts.allowedTools && !this.isToolAllowed("skill")) return;
+    if (this.opts.withoutTools?.includes("skill")) return;
+    const fresh = createSkillTool(this.skills, this.contextLimits, this.blockedSkills);
+    const tool = this.opts.wrapTool ? this.opts.wrapTool(fresh) : fresh;
+    // Replaced in place: a new conversation, so the tool order stays as it was.
+    if (this.tools.some((t) => t.name === "skill")) {
+      this.tools = this.tools.map((t) => (t.name === "skill" ? tool : t));
+    } else if (this.skills.length > 0) {
+      this.tools = [...this.tools, tool];
+    }
+  }
+
+  /** Skills the user can ask for by name: everything but hidden ones. */
+  getSkills(): { name: string; description: string }[] {
+    return this.skills
+      .filter((s) => !s.hidden)
+      .map((s) => ({ name: s.name, description: s.description }));
   }
 
   /** Skills the safety scan kept out of this session, for the app/CLI to show. */
@@ -4924,6 +5051,7 @@ export class AgentSession {
    * update is saved in order with the rest of the conversation.
    */
   private async announceNewLanguages(): Promise<void> {
+    await this.syncMcpConfigIfChanged();
     const mcpNotice = this.takeMcpNotice();
     if (mcpNotice) {
       this.messages.push(mcpNotice);
@@ -5769,6 +5897,7 @@ export class AgentSession {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true;
     // First and synchronous: nothing below may delay this, or a hung teardown
     // step leaves background commands running after the app has quit.
     this.stopBackgroundProcesses();

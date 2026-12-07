@@ -1,4 +1,4 @@
-# GG Motion style library
+# EZ Motion style library
 
 Curated, render-verified building blocks for Motion videos, used through
 `bin/library.mjs`. Two kinds of entry:

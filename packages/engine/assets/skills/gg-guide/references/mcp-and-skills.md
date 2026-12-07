@@ -120,8 +120,8 @@ When new skills load: skills are read when a session starts, so a new skill is a
 
 Each mode keeps its own skills:
 
-- Chat: user skills go in the GG Chat workspace's `.ezcoder/skills/` folder as `<name>/SKILL.md`. Every Chat session and all three chat agents can use them. Chat does not use the built-in or global coding skills, and Coder and Motion can't use Chat's skills.
-- Motion: user skills go in the GG Motion workspace's `.ezcoder/skills/` folder. They add to Motion's built-in video skills but cannot replace them. Coder and Chat can't use them.
+- Chat: user skills go in the EZ Chat workspace's `.ezcoder/skills/` folder as `<name>/SKILL.md`. Every Chat session and all three chat agents can use them. Chat does not use the built-in or global coding skills, and Coder and Motion can't use Chat's skills.
+- Motion: user skills go in the EZ Motion workspace's `.ezcoder/skills/` folder. They add to Motion's built-in video skills but cannot replace them. Coder and Chat can't use them.
 - Coder: global skills in `~/.ezcoder/skills/` or project skills in `.ezcoder/skills/`. When you ask for a new skill in Coder, the agent asks whether it is for this project or every project.
 - In every mode, a new skill loads in the next session or chat.
 

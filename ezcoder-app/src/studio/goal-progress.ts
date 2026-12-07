@@ -2,7 +2,7 @@
 // working right now, and how many tasks have finished (and failed) so far.
 //
 // Finished tasks are counted as they happen, not read off the current list: a
-// worker GG Goals hands a follow-up goes from done back to working, and its
+// worker EZ Goals hands a follow-up goes from done back to working, and its
 // first task still counts as done.
 
 import type { FloorAgent } from "./floor-agents";
@@ -31,7 +31,7 @@ export function floorPhase(status: FloorAgent["status"]): WorkerPhase {
 }
 
 /**
- * The tally after seeing `workers` (key and phase, GG Goals left out): each
+ * The tally after seeing `workers` (key and phase, EZ Goals left out): each
  * worker that reaches done or failed (from working, or seen first already
  * there, as when a window resumes) adds one task to that count; one going
  * back to work (a follow-up, a retry) takes nothing away. Returns `prev`
@@ -58,14 +58,14 @@ export function tallyGoal(
   return { phases, working, done, failed };
 }
 
-/** GG Goals' own tools that are hands-on work (not reading, planning, managing or waiting). */
+/** EZ Goals' own tools that are hands-on work (not reading, planning, managing or waiting). */
 const HANDS_ON = new Set(["edit", "write", "bash"]);
 
-/** GG Goals itself in the tally, while it does hands-on work. */
+/** EZ Goals itself in the tally, while it does hands-on work. */
 export const COORDINATOR_KEY = "ez-goals";
 
 /**
- * GG Goals itself, for the header's working count: working while it runs
+ * EZ Goals itself, for the header's working count: working while it runs
  * one of its own hands-on tools (it does small and connected work itself),
  * not while it reads, plans, starts workers or waits on them. Only counted
  * while working: its turns aren't tasks, so never done or failed.

@@ -115,7 +115,7 @@ describe("SubAgentManager", () => {
   });
 
   it("starts a child in a folder of the parent's workspace, and only there", async () => {
-    // GG Goals coordinates from its notes folder and sends each worker to the
+    // EZ Goals coordinates from its notes folder and sends each worker to the
     // attached project it works on.
     const home = await tempDir();
     const project = await tempDir();
@@ -149,7 +149,7 @@ describe("SubAgentManager", () => {
   });
 
   it("gives a child the parent's other roots too when they're shared, less its own folder", async () => {
-    // GG Goals' workers reach every attached folder, not only the one they work in.
+    // EZ Goals' workers reach every attached folder, not only the one they work in.
     const home = await tempDir();
     const site = await tempDir();
     const docs = await tempDir();
@@ -194,7 +194,7 @@ describe("SubAgentManager", () => {
   });
 
   it("starts a child that names no agent as the default agent, when there is one", async () => {
-    // Live run: GG Goals left out `agent` and the worker ran with EZ Coder's
+    // Live run: EZ Goals left out `agent` and the worker ran with EZ Coder's
     // generic prompt instead of its team's rules.
     const spawnAs = async (defaultAgent?: string): Promise<Record<string, unknown>> => {
       const instance = manager({ defaultAgent });

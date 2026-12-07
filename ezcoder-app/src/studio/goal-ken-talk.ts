@@ -1,4 +1,4 @@
-// GG Goals used to end a message with one spoken line, `[ken:face] line`, for
+// EZ Goals used to end a message with one spoken line, `[ken:face] line`, for
 // the goal farm's dialogue box. The farm is gone and the prompt no longer asks
 // for it, but older goal chats still hold such lines: the chat hides them.
 
@@ -24,17 +24,17 @@ const FACE_SET: ReadonlySet<string> = new Set(KEN_FACES);
 
 // `[ken:face] line` on its own line, at the end of a message (the prompt asks
 // for the last line). Tolerant of backticks and stray spacing, and of a face
-// GG Goals made up (it falls back to neutral).
+// EZ Goals made up (it falls back to neutral).
 const KEN_LINE = /(?:^|\n)[ \t]*`?\[ken:([a-z]+)\]`?[ \t]*([^\n]*)[ \t]*$/i;
 // A stray marker anywhere else (live runs: one opened a message with it):
 // never shown in the chat, its words kept.
 const STRAY_MARKER = /(^|\n)[ \t]*`?\[ken:[a-z]+\]`?[ \t]*/gi;
 // The fallback when no line ends the message: one that opens it (live run:
-// GG Goals led its final summary with the line, so Nolan said nothing).
+// EZ Goals led its final summary with the line, so Nolan said nothing).
 const OPENING_KEN_LINE = /^[ \t]*`?\[ken:([a-z]+)\]`?[ \t]*([^\n]*)/i;
 
 /**
- * Nolan's spoken line at the end of a GG Goals message, if it has one, and the
+ * Nolan's spoken line at the end of a EZ Goals message, if it has one, and the
  * message without it. The line is cleaned for the box: Markdown marks
  * dropped, whitespace collapsed, and clipped at a word to KEN_LINE_MAX.
  */

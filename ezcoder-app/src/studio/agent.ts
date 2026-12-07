@@ -7,7 +7,7 @@ import type { StopSource } from "./run-stopped";
 import { invoke } from "@tauri-apps/api/core";
 import type { ChatErrorData } from "./chat-error";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { error as logError, info as logInfo } from "@tauri-apps/plugin-log";
+import { error as pluginError, info as pluginInfo } from "@tauri-apps/plugin-log";
 import {
   isPermissionGranted,
   requestPermission,
@@ -55,6 +55,7 @@ import type {
   RadioStation,
   BlockedSkill,
   SlashCommandInfo as SlashCommand,
+  SkillInfo,
   TrophyTier,
   TrophyView as Trophy,
   TrophySnapshot,
@@ -80,8 +81,38 @@ import type {
   PrCardData,
   PrRef,
   PrStatus,
+  PlayAskQuestion as PlayAskQuestionView,
+  PlayBubble,
+  PlayChannel,
+  PlayChannelCreateInput,
+  PlayChannelState,
+  PlayChannelUpdateInput,
+  PlayCoderState,
+  PlayCoderStatus,
+  PlayCritter,
+  PlayJobRecord,
+  PlayLead,
+  PlayRequest,
+  PlayState,
+  PlayTint,
+  PlayWatch,
 } from "@prestyj/protocol";
 export type {
+  PlayAskQuestionView,
+  PlayBubble,
+  PlayChannel,
+  PlayChannelCreateInput,
+  PlayChannelState,
+  PlayChannelUpdateInput,
+  PlayCoderState,
+  PlayCoderStatus,
+  PlayCritter,
+  PlayJobRecord,
+  PlayLead,
+  PlayRequest,
+  PlayState,
+  PlayTint,
+  PlayWatch,
   PrAnswer,
   PrCardData,
   PrRef,
@@ -124,6 +155,7 @@ export type {
   RadioStation,
   BlockedSkill,
   SlashCommand,
+  SkillInfo,
   TrophyTier,
   Trophy,
   TrophySnapshot,
@@ -146,6 +178,12 @@ export type {
   ChatAgentId,
   WorkspaceMode,
 };
+
+// A log write that fails (the bridge is gone) must not turn a handled error into a rejection.
+const logError = (...args: Parameters<typeof pluginError>): Promise<void> =>
+  pluginError(...args).catch(() => {});
+const logInfo = (...args: Parameters<typeof pluginInfo>): Promise<void> =>
+  pluginInfo(...args).catch(() => {});
 
 // Per-window event bus. The Rust side emits agent traffic with `emit_to` the
 // specific window label, so each window must listen on ITS OWN webview target —
@@ -230,11 +268,11 @@ export interface BackgroundTask {
 
 /**
  * Product name shown when a window has no project context to title it. A Goal
- * window is a code-mode session whose agent is GG Goals.
+ * window is a code-mode session whose agent is EZ Goals.
  */
 export function workspaceProductName(mode: WorkspaceMode, isGoal = false): string {
-  if (isGoal) return "GG Goals";
-  return mode === "chat" ? "GG Chat" : mode === "motion" ? "GG Motion" : "EZ Coder";
+  if (isGoal) return "EZ Goals";
+  return mode === "chat" ? "EZ Chat" : mode === "motion" ? "EZ Motion" : "EZ Coder";
 }
 
 export interface MemorySnapshot {
@@ -288,6 +326,10 @@ export interface AgentState {
   worktreeOf?: string | null;
   /** The same, only for a GG-made worktree (`~/.ezcoder/worktrees`): the sidebar lists it under that project. */
   ggWorktreeOf?: string | null;
+  /** A Play session (a channel's captain or a coder): its window reports mode "play". */
+  play?: boolean;
+  /** A Play session's channel, and its coder's project (null: the captain). Absent on older sidecars. */
+  playAt?: { channelId: string; project: string | null } | null;
   /** True when the project cwd is inside a git work tree. */
   isGitRepo?: boolean;
   /** Tracked, staged, and untracked files not yet committed. */
@@ -301,9 +343,6 @@ export interface AgentState {
   gitHubRepoUrl?: string | null;
   /** GitHub Actions for the current commit; null when no runs are available. */
   gitHubCI?: GitHubCI | null;
-  /** Raw Project Health from the sidecar (code mode); validate with
-   *  `parseProjectHealth` before use. null until the first scan lands. */
-  projectHealth?: unknown;
   /** Extra workspace roots added with /add-dir. Absent on older sidecars. */
   additionalRoots?: string[];
   /** True when the active model can accept native video input. */
@@ -1259,9 +1298,24 @@ export interface HistoryEntry {
   prCard?: PrCardData;
   /** On a user row: the PR card this message answered. */
   prAnswer?: PrAnswer;
+  /** On a user row: a Play message or reply, and who sent it. */
+  play?: PlayBubble;
   /** Tool-produced images rendered inline (same as live `images` items),
    *  reconstructed from ImageContent blocks in persisted tool results. */
   toolImages?: Array<{ src: string; path?: string }>;
+  /** A run of tool calls between reply text (same as live `tools` items). */
+  tools?: {
+    calls: Array<{
+      id: string;
+      name: string;
+      args: Record<string, unknown>;
+      isError: boolean;
+      result?: string;
+      at?: number;
+    }>;
+    /** The turn's last block: the turn's time, for "Worked for …". */
+    turnMs?: number;
+  };
   /** Sub-agent delegation group (same as live `subagent_group` items). */
   subagentGroup?: Array<{
     agentName?: string;
@@ -1278,6 +1332,28 @@ export async function listHistory(): Promise<HistoryEntry[]> {
   } catch (e) {
     await logError(`agent_history failed: ${String(e)}`);
     return [];
+  }
+}
+
+/**
+ * A session's transcript before this window opens it (a hovered or just-clicked
+ * sidebar row), so it can show at once. Null when it can't be previewed (an
+ * archived conversation) or the read failed: the normal open still follows.
+ */
+export async function previewHistory(
+  sessionPath: string,
+  cwd: string,
+): Promise<HistoryEntry[] | null> {
+  // No waitForReady: only the daemon serves it (Rust waits for its port), so a
+  // launching window can show its chat before its own session has started.
+  try {
+    const res = await invoke<{ history?: HistoryEntry[] }>("agent_history_preview", {
+      path: sessionPath,
+      cwd,
+    });
+    return res.history ?? null;
+  } catch {
+    return null;
   }
 }
 
@@ -1796,6 +1872,18 @@ export async function listCommands(): Promise<SlashCommand[]> {
   }
 }
 
+/** List the skills the `$` picker offers; empty when the sidecar can't say. */
+export async function listSkills(): Promise<SkillInfo[]> {
+  try {
+    await waitForReady();
+    const res = await invoke<{ skills: SkillInfo[] }>("agent_skills");
+    return res.skills ?? [];
+  } catch (e) {
+    await logError(`agent_skills failed: ${String(e)}`);
+    return [];
+  }
+}
+
 /**
  * List models available to the logged-in providers, or `null` when the fetch
  * itself failed.
@@ -1976,7 +2064,7 @@ export interface GoalStateInfo {
   instructions?: string;
   /** The goal's attached folders and files. */
   context?: GoalContextItem[];
-  /** The workers' ("critters'") pinned model; null: they follow GG Goals' model. */
+  /** The workers' ("critters'") pinned model; null: they follow EZ Goals' model. */
   critterModel?: string | null;
 }
 
@@ -2007,7 +2095,7 @@ export async function createGoal(input: {
 
 /**
  * Change this window's goal: its attached folders/files and/or its standing
- * instructions (an empty string clears them). GG Goals picks the change up
+ * instructions (an empty string clears them). EZ Goals picks the change up
  * in the goal's next session. Refused while the goal is working.
  */
 export async function updateGoal(change: {
@@ -2039,12 +2127,108 @@ export async function resumeGoal(): Promise<boolean> {
 
 /**
  * Pin the model this goal's workers run on, or clear it (null) so they follow
- * GG Goals. Applies to the next worker started. Returns the effective pick.
+ * EZ Goals. Applies to the next worker started. Returns the effective pick.
  */
 export async function setCritterModel(
   model: string | null,
 ): Promise<{ critterModel: string | null }> {
   return invoke<{ critterModel: string | null }>("agent_set_critter_model", { model });
+}
+
+// ── Play ─────────────────────────────────────────────────────────────────
+
+/** Play's channels, each captain's and coder's status and the open requests; kept current by `play_state` events. */
+export async function getPlayState(): Promise<PlayState> {
+  await waitForReady();
+  return invoke<PlayState>("agent_play_state");
+}
+
+/** Start a channel from its name; it gets its own captain. */
+export async function createPlayChannel(input: PlayChannelCreateInput): Promise<PlayChannel> {
+  await waitForReady();
+  const res = await invoke<{ channel: PlayChannel }>("agent_play_channel_create", { input });
+  return res.channel;
+}
+
+/** Rename a channel, or turn its CI or PR watcher on or off. */
+export async function updatePlayChannel(
+  id: string,
+  input: PlayChannelUpdateInput,
+): Promise<PlayChannel> {
+  await waitForReady();
+  const res = await invoke<{ channel: PlayChannel }>("agent_play_channel_update", { id, input });
+  return res.channel;
+}
+
+/** Turn one project's CI or PR watcher on or off. */
+export function setPlayProjectWatch(
+  id: string,
+  folder: string,
+  watch: Partial<PlayWatch>,
+): Promise<PlayChannel> {
+  return updatePlayChannel(id, { projectWatch: { folder, watch } });
+}
+
+/**
+ * Add one more project to a channel (it's read and described); returns the new list.
+ * `watch` sets its own watchers, else it uses the channel's default.
+ */
+export async function addPlayFolder(
+  id: string,
+  path: string,
+  watch?: Partial<PlayWatch>,
+): Promise<string[]> {
+  await waitForReady();
+  const res = await invoke<{ folders: string[] }>("agent_play_folder_add", {
+    id,
+    path,
+    ...(watch ? { watch } : {}),
+  });
+  return res.folders;
+}
+
+/** Take a project off a channel's list; returns the new list. */
+export async function removePlayFolder(id: string, path: string): Promise<string[]> {
+  await waitForReady();
+  const res = await invoke<{ folders: string[] }>("agent_play_folder_remove", { id, path });
+  return res.folders;
+}
+
+/** Set a channel project's description; returns the channel's descriptions. */
+export async function setPlayProjectAbout(
+  id: string,
+  folder: string,
+  text: string,
+): Promise<Record<string, string>> {
+  await waitForReady();
+  const res = await invoke<{ about: Record<string, string> }>("agent_play_about_set", {
+    id,
+    folder,
+    text,
+  });
+  return res.about;
+}
+
+/** Read a channel project again; its new description arrives with the next play state. */
+export async function refreshPlayProjectAbout(id: string, folder: string): Promise<void> {
+  await waitForReady();
+  await invoke("agent_play_about_refresh", { id, folder });
+}
+
+/** Delete a channel; its conversations stay where they were stored. */
+export async function removePlayChannel(id: string): Promise<void> {
+  await waitForReady();
+  await invoke("agent_play_channel_remove", { id });
+}
+
+/** Answer a captain's or coder's open question from the requests tray. */
+export async function answerPlayRequest(
+  sessionId: string,
+  askId: string,
+  answers: Record<string, string | string[]>,
+): Promise<void> {
+  await waitForReady();
+  await invoke("agent_play_answer", { sessionId, askId, answers });
 }
 
 /** Delete a Goal: its folder and coordinator sessions. Attached context is untouched. */
@@ -2097,7 +2281,7 @@ export async function searchFiles(query: string): Promise<FileHit[]> {
 
 /**
  * List the latest sessions for a project, one chat agent, every chat agent
- * (`"all"`), or GG Motion (`"motion"`). Throws on failure, so a failed load
+ * (`"all"`), or EZ Motion (`"motion"`). Throws on failure, so a failed load
  * is never mistaken for "no sessions".
  */
 export async function listSessions(
@@ -2224,6 +2408,57 @@ export async function openWhatsNewWindow(mode: "hype" | "calm"): Promise<void> {
   }
 }
 
+// ── Close guard ─────────────────────────────────────────────────────────────
+
+/** Rust asking this window to confirm a quit or close that would stop agents. */
+export interface CloseGuardPrompt {
+  id: number;
+  kind: "quit" | "window";
+  count: number;
+  titles: string[];
+}
+
+export async function onCloseGuard(cb: (prompt: CloseGuardPrompt) => void): Promise<() => void> {
+  return await appWindow.listen<CloseGuardPrompt>("close-guard", (e) => cb(e.payload));
+}
+
+/** True when this window should show the prompt; false when it's stale or shown natively. */
+export async function ackCloseGuard(id: number): Promise<boolean> {
+  try {
+    return await invoke<boolean>("close_guard_ack", { id });
+  } catch (e) {
+    await logError(`close_guard_ack failed: ${String(e)}`);
+    return false;
+  }
+}
+
+export async function answerCloseGuard(id: number, confirm: boolean): Promise<void> {
+  try {
+    await invoke("close_guard_answer", { id, confirm });
+  } catch (e) {
+    await logError(`close_guard_answer failed: ${String(e)}`);
+  }
+}
+
+/** Held ⌘Q filled its bar: quit now. */
+export async function quitApp(): Promise<void> {
+  try {
+    await invoke("quit_app");
+  } catch (e) {
+    await logError(`quit_app failed: ${String(e)}`);
+  }
+}
+
+/** How many agents quitting would stop; 0 when unknown. */
+export async function runningAgentCount(): Promise<number> {
+  try {
+    return await invoke<number>("running_agent_count");
+  } catch (e) {
+    await logError(`running_agent_count failed: ${String(e)}`);
+    return 0;
+  }
+}
+
 // ── macOS menu-bar tray ────────────────────────────────────────────────────
 
 /** An action picked from the macOS menu-bar menu. */
@@ -2334,11 +2569,15 @@ export async function onWindowOrder(cb: (e: WindowOrderEvent) => void): Promise<
 
 // ── Live sessions across windows (Rust's window_sessions.rs) ───────────────
 
-/** A session's state as the sidebar shows it. */
-export type SessionStatus = "run" | "ask" | "bad" | "ok" | "stop" | "idle";
+/**
+ * A session's state as the sidebar shows it. `ask`: a question waits on you;
+ * `plan`: a plan waits for review; `limited`: it hit a usage or rate limit.
+ */
+export type SessionStatus = "run" | "ask" | "plan" | "limited" | "bad" | "ok" | "stop" | "idle";
 
 /** The kind of session a window holds; a Goal is a code window with a goal. */
-export type WindowSessionMode = "code" | "chat" | "goal" | "motion";
+/** "play": a Play session, which Code's, Chat's and Motion's lists all skip. */
+export type WindowSessionMode = "code" | "chat" | "goal" | "motion" | "play";
 
 /** What one workspace window is working on right now. */
 export interface WindowSession {

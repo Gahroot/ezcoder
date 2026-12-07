@@ -162,7 +162,7 @@ describe("goal kickoff route", () => {
       body: { context: [{ path: site, kind: "folder" }], instructions: "No CI." },
     });
     expect(ctx.session.addDirectory).toHaveBeenCalledWith(site);
-    // GG Goals hears about it at its next turn, not only next session.
+    // EZ Goals hears about it at its next turn, not only next session.
     expect(ctx.session.notify).toHaveBeenCalledWith(
       "goal-settings",
       expect.stringContaining("Standing instructions: No CI."),

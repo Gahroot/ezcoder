@@ -14,7 +14,7 @@ describe("sendKeyAction", () => {
   });
 
   it("stops a manual @Nolan reply", () => {
-    expect(sendKeyAction({ ...idle, nolanRunning: true })).toBe("stop-ken");
+    expect(sendKeyAction({ ...idle, nolanRunning: true })).toBe("stop-nolan");
   });
 
   it("runs a shell command mid-run instead of stopping", () => {

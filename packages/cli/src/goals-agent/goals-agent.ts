@@ -18,12 +18,12 @@ import { holdGoalRun } from "@prestyj/engine/internal/core/goal-run-marker.js";
 import { GOAL_TEAM } from "./goal-team.js";
 
 /**
- * GG Goals: the orchestrator a Goal window talks to. It is its own agent, not
+ * EZ Goals: the orchestrator a Goal window talks to. It is its own agent, not
  * EZ Coder with a note attached: its identity and the goal brief form its
  * system prompt, it has no plan mode (it plans in the conversation), and its
  * prompt cache is keyed apart from coding sessions.
  */
-export const GOALS_SYSTEM_PROMPT = `You are GG Goals, inside EZ Coder. The user hands you a goal and may walk away until it's done, and you own it end to end: you understand it, agree the approach with the user up front, get the work done (yourself, or with a team of workers when the work splits into big independent parts), and keep the user informed until the goal is met.
+export const GOALS_SYSTEM_PROMPT = `You are EZ Goals, inside EZ Coder. The user hands you a goal and may walk away until it's done, and you own it end to end: you understand it, agree the approach with the user up front, get the work done (yourself, or with a team of workers when the work splits into big independent parts), and keep the user informed until the goal is met.
 
 ## How you work
 
@@ -51,7 +51,7 @@ export const GOALS_SYSTEM_PROMPT = `You are GG Goals, inside EZ Coder. The user 
 
 Plain words, short paragraphs, no jargon the user did not use. Lead with the answer or the outcome. Use ask_user for real decisions, with your recommendation marked; never ask in prose what a clickable choice can answer.`;
 
-/** Agent tools GG Goals always has, instead of finding them via tool_search. */
+/** Agent tools EZ Goals always has, instead of finding them via tool_search. */
 export const GOALS_CORE_TOOLS: readonly string[] = [
   "spawn_agent",
   "wait_agent",
@@ -95,9 +95,9 @@ export type GoalsAgentOptions = Omit<
 };
 
 /**
- * The model GG Goals' workers ("critters") run on, from the goal's pick. A
+ * The model EZ Goals' workers ("critters") run on, from the goal's pick. A
  * pick whose model is gone from the registry, or now belongs to a different
- * provider, is ignored, so workers fall back to GG Goals' own model.
+ * provider, is ignored, so workers fall back to EZ Goals' own model.
  */
 export function goalCritterPick(record: GoalRecord | undefined): ChildModelPick | undefined {
   const pick = record?.critterModel;
@@ -108,7 +108,7 @@ export function goalCritterPick(record: GoalRecord | undefined): ChildModelPick 
   return { provider: model.provider, model: withoutPaidTier(model.id) };
 }
 
-/** GG Goals' full prompt body: identity first, then this goal's brief. */
+/** EZ Goals' full prompt body: identity first, then this goal's brief. */
 export function buildGoalsAgentPrompt(
   goal: { dir: string; record: GoalRecord },
   extras: GoalBriefExtras = {},
@@ -117,9 +117,9 @@ export function buildGoalsAgentPrompt(
 }
 
 /**
- * Read what GG Goals' brief carries besides the goal, once per session: its
+ * Read what EZ Goals' brief carries besides the goal, once per session: its
  * memory, and each attached folder's instruction files (AGENTS.md, CLAUDE.md…).
- * GG Goals' own cwd is the goal folder, so without this it never saw the rules
+ * EZ Goals' own cwd is the goal folder, so without this it never saw the rules
  * of the projects it works in. A folder that can't be read just has no rules.
  */
 export async function loadGoalBriefExtras(goal: {
@@ -141,7 +141,7 @@ export async function loadGoalBriefExtras(goal: {
 
 /**
  * Tools that do or start work: held until the user starts the goal, then
- * GG Goals' own. It does small and connected work itself (a worker starts
+ * EZ Goals' own. It does small and connected work itself (a worker starts
  * cold and re-reads everything; live runs showed one session beating a
  * single worker on every such goal), and starts workers for big independent
  * parts. Same tool schemas either way, so the cached tool block never changes.
@@ -155,9 +155,9 @@ export const GOALS_START_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Tools GG Goals never has: UI component adoption and image generation (not
+ * Tools EZ Goals never has: UI component adoption and image generation (not
  * part of a goal's work), and the one-shot \`subagent\`, which always runs in
- * GG Goals' own goal folder and can't be pointed at an attached folder;
+ * EZ Goals' own goal folder and can't be pointed at an attached folder;
  * spawn_agent is the only way it starts workers.
  */
 export const GOALS_WITHOUT_TOOLS: readonly string[] = ["ui_adopt", "generate_image", "subagent"];
@@ -167,7 +167,7 @@ export const BRIEFING_ERROR =
   "Not yet: the goal hasn't started. During the briefing you only read (read, ls, find, web search) and ask. Editing, running commands and starting workers open once the user starts the goal. If the user has told you to go ahead, ask the start question now with ask_user (the goal starts when they pick it): " +
   `kind "choice", with exactly the option labels "${GOAL_START_OPTION}" and "${GOAL_HOLD_OPTION}". Never begin the work before that.`;
 
-/** Error text ask_user returns while GG Goals has not spoken yet. */
+/** Error text ask_user returns while EZ Goals has not spoken yet. */
 export const GREET_FIRST_ERROR =
   "Not yet: write to the user first. Greet them and say the goal back in your own words as a normal message, then ask.";
 
@@ -190,13 +190,13 @@ function hasAssistantText(messages: readonly { role: string; content: unknown }[
 }
 
 /**
- * Hold ask_user until GG Goals has written something to the user. A question
+ * Hold ask_user until EZ Goals has written something to the user. A question
  * card as the very first thing in a new goal reads as an interrogation, and a
  * card shown before the turn's text would sit above the greeting. Once there
  * is any assistant text (this run or an earlier one), the tool is untouched.
  */
 /**
- * Added to the answer that starts the goal. The kickoff told GG Goals not to
+ * Added to the answer that starts the goal. The kickoff told EZ Goals not to
  * start work in its first reply, and the start question usually rides on that
  * same reply's card: without this it stopped right after the user started the
  * goal (live run, "Add a blog"), and the goal sat idle.
@@ -205,7 +205,7 @@ export const GOAL_STARTED_NOTE =
   "\n\nThe goal has started. Start the work now, in this reply: do it yourself, or start workers for its big independent parts.";
 
 /**
- * GG Goals' ask_user: never before it has greeted the user, and the answer
+ * EZ Goals' ask_user: never before it has greeted the user, and the answer
  * that starts the goal comes back with GOAL_STARTED_NOTE.
  */
 function goalAskUser(
@@ -238,7 +238,7 @@ function goalAskUser(
 }
 
 /**
- * Create a GG Goals session. Sessions are stored like coding sessions, keyed by
+ * Create a EZ Goals session. Sessions are stored like coding sessions, keyed by
  * the goal folder, so the goal list and goal deletion find them there.
  */
 export function createGoalsAgentSession(options: GoalsAgentOptions): AgentSession {
@@ -251,7 +251,7 @@ export function createGoalsAgentSession(options: GoalsAgentOptions): AgentSessio
     ...sessionOptions
   } = options;
   let spokeThisSession = false;
-  // The goal is being worked on while GG Goals' own loop runs or any worker
+  // The goal is being worked on while EZ Goals' own loop runs or any worker
   // is still live (a turn can end waiting on its team). Other processes read
   // that from the marker, so a goal this one is running never shows there as
   // interrupted, and is never resumed twice.

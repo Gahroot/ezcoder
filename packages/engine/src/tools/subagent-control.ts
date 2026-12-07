@@ -89,7 +89,7 @@ export function createSubAgentControlTools(
   // prompt and the full toolset.
   const agentNames = manager.agents.map((agent) => agent.name);
   const anyAgent = agentNames.length > 0 ? z.enum(agentNames as [string, ...string[]]) : z.string();
-  // A fixed team (GG Goals) must pick each worker's role: left out, every task
+  // A fixed team (EZ Goals) must pick each worker's role: left out, every task
   // went to the default builder, research without web search included.
   const agentParam =
     manager.defaultAgent && agentNames.length > 0

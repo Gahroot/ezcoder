@@ -360,7 +360,7 @@ class ScriptedSession {
   }
 
   async prompt(content, provenance) {
-    // GG Goals' hidden kickoff/resume instruction.
+    // EZ Goals' hidden kickoff/resume instruction.
     if (provenance?.visibility === "hidden") {
       this.#messages.push({ role: "user", content, provenance });
       this.#messages.push({ role: "assistant", content: [{ type: "text", text: "Hi." }] });

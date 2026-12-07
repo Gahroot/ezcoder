@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GG Motion's HyperFrames launcher.
+// EZ Motion's HyperFrames launcher.
 //
 // GG ships one pinned HyperFrames CLI with the app and one matching set of
 // skills (../plugin.json carries the version). This launcher is the only way
@@ -22,7 +22,7 @@ const bundleRoot = fileURLToPath(new URL("../", import.meta.url));
 function bundledVersion() {
   const manifest = JSON.parse(readFileSync(join(bundleRoot, "plugin.json"), "utf8"));
   if (manifest.name !== "hyperframes" || typeof manifest.version !== "string") {
-    throw new Error(`Invalid GG Motion manifest: ${join(bundleRoot, "plugin.json")}`);
+    throw new Error(`Invalid EZ Motion manifest: ${join(bundleRoot, "plugin.json")}`);
   }
   return manifest.version;
 }
@@ -68,7 +68,7 @@ function main(rawArgs) {
   const args = withPrivacyDefaults(rawArgs);
   if (args[0] === "skills") {
     throw new Error(
-      "HyperFrames skills are bundled with GG Motion and update with GG releases. Do not install or update them.",
+      "HyperFrames skills are bundled with EZ Motion and update with GG releases. Do not install or update them.",
     );
   }
   const version = bundledVersion();

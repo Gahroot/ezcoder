@@ -43,7 +43,7 @@ describe("specialist chat agents", () => {
     expect(options.additionalTools?.map((tool) => tool.name)).toContain("delegate_to_agent");
   });
 
-  it("moves a chat at the projects root into the GG Chat folder, once", () => {
+  it("moves a chat at the projects root into the EZ Chat folder, once", () => {
     const root = path.resolve("/tmp/ez-projects");
     const chatFolder = path.join(root, CHAT_FOLDER_NAME);
     expect(chatWorkspaceDir(root)).toBe(chatFolder);

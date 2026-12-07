@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GG Motion cue export: load a composition the way a render does and write the
+// EZ Motion cue export: load a composition the way a render does and write the
 // sound cues its script marked with `kit.cue(tl, at, sfx)` to a JSON file that
 // score-synth reads (`"cues": "cues.json"` in the score). Retime the animation,
 // export again, and every sound moves with its event.

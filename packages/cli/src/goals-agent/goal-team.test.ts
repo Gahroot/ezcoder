@@ -9,7 +9,7 @@ const byName = (name: string) => {
   return agent;
 };
 
-describe("GG Goals' team", () => {
+describe("EZ Goals' team", () => {
   it("is its own roster: builder, scout, researcher and checker, none of EZ Coder's agents", () => {
     expect(GOAL_TEAM.map((a) => a.name)).toEqual(["builder", "scout", "researcher", "checker"]);
     // Nothing shared with EZ Coder's bundled agents: a change to one never changes the other.
@@ -56,7 +56,7 @@ describe("GG Goals' team", () => {
       expect(agent.systemPrompt).not.toMatch(/git checkout -b/);
       expect(agent.systemPrompt).toMatch(/Start with one line: done, blocked, or failed/);
       // Live run: a builder's `npm test; echo $?` couldn't count as proof, so
-      // GG Goals sent a whole checker to run the tests again.
+      // EZ Goals sent a whole checker to run the tests again.
       expect(agent.systemPrompt).toMatch(/on its own as the last thing you do, as a plain command/);
       // Live run: a worker ran `npm install -g netlify-cli` on the user's machine.
       expect(agent.systemPrompt).toMatch(/Never change the machine itself: no global installs/);

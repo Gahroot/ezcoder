@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Maintainer tool: (re)download GG Motion's bundled font library into
+// Maintainer tool: (re)download EZ Motion's bundled font library into
 // assets/motion/fonts/. Not run at build or install time; the fetched files
 // are checked in so the app works offline.
 //
