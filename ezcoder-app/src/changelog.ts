@@ -17,6 +17,14 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.143.0",
+    date: "2026-12-07",
+    items: [
+      "Gemini is all Gemini 4 now. The picker lists `Gemini 4 Hydrogen`, `Neon` and `Carbon`, the older 3.x models are gone, and Hydrogen is the new default. If you had an old Gemini model saved, you'll land on Hydrogen automatically.",
+      "You can finally dial Gemini's thinking down. It used to be stuck on `high`; now you can pick `low`, `medium` or `high`, so quick questions come back faster.",
+    ],
+  },
+  {
     version: "0.142.0",
     date: "2026-12-07",
     items: [
