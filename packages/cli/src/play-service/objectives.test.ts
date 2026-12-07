@@ -15,9 +15,10 @@ import { createPlayDesktopApprovals } from "./desktop.js";
 let tmp: string;
 let playDir: string;
 let key: string;
-const A = "/repos/app";
-const B = "/repos/api";
-const C = "/repos/web";
+// Channels store folders resolved (a drive letter is prepended on Windows).
+const A = path.resolve("/repos/app");
+const B = path.resolve("/repos/api");
+const C = path.resolve("/repos/web");
 const ctx = { signal: new AbortController().signal, toolCallId: "t" };
 
 function proposal(): PlayProposal {
