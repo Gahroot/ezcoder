@@ -1,6 +1,8 @@
 import { useState } from "react";
 import {
+  answerPlayApproval,
   answerPlayRequest,
+  type PlayApprovalRequest,
   type PlayAskQuestionView,
   type PlayRequest,
   type PlayState,
@@ -58,6 +60,138 @@ export function requestsFor(
   });
 }
 
+function samePath(a: string, b: string): boolean {
+  const norm = (p: string): string => p.replace(/[\\/]+$/, "").replace(/\\/g, "/");
+  return norm(a) === norm(b);
+}
+
+/** An objective's approvals a place shows: a captain, its whole channel's; a coder, its project's. */
+export function approvalsFor(
+  approvals: readonly PlayApprovalRequest[],
+  place: PlayTrayPlace | null,
+): PlayApprovalRequest[] {
+  if (!place) return [];
+  return approvals.filter(
+    (a) =>
+      a.state === "pending" &&
+      a.channelId === place.channelId &&
+      (place.project === null || samePath(a.project, place.project)),
+  );
+}
+
+const RISK_LABELS: Record<string, string> = {
+  push: "Push",
+  merge: "Merge",
+  deploy: "Deploy",
+  destructive: "Destructive",
+  credential: "Credentials",
+  dependency: "Dependencies",
+  external: "External comms",
+  financial: "Financial",
+};
+
+/** An approval's risk class as a label: its class, or what kind of request it is. */
+export function riskLabel(approval: PlayApprovalRequest): string {
+  if (approval.riskClass) return RISK_LABELS[approval.riskClass] ?? approval.riskClass;
+  return approval.kind === "scope" ? "Scope" : "Question";
+}
+
+/** Approving a risky step (push, merge, deploy…) takes a second, deliberate click. */
+export function needsConfirm(approval: PlayApprovalRequest): boolean {
+  return approval.kind === "risky" || Boolean(approval.riskClass);
+}
+
+/** "expires in 3h", "expires in 12m", or "expired". */
+export function expiryLabel(expiresAt: string, now = Date.now()): string {
+  const ms = Date.parse(expiresAt) - now;
+  if (Number.isNaN(ms)) return "";
+  if (ms <= 0) return "expired";
+  const min = Math.ceil(ms / 60_000);
+  if (min < 60) return `expires in ${min}m`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `expires in ${h}h` : `expires in ${Math.round(h / 24)}d`;
+}
+
+/** One objective approval: what, why, what follows, its risk class and when it lapses. */
+function ApprovalRow({
+  approval,
+  busy,
+  onAnswer,
+}: {
+  readonly approval: PlayApprovalRequest;
+  readonly busy: boolean;
+  readonly onAnswer: (decision: "approve" | "deny") => void;
+}): React.ReactElement {
+  const [confirming, setConfirming] = useState(false);
+  const risk = riskLabel(approval);
+  const what =
+    approval.kind === "scope" && approval.addProjects?.length
+      ? `${approval.action.summary} (${approval.addProjects.map(folderName).join(", ")})`
+      : approval.action.summary;
+  return (
+    <div className="play-tq play-tq-appr" data-confirm={confirming || undefined}>
+      <DotCritter critter={coderCritter(approval.project)} size={24} mood="needs" />
+      <div className="play-tq-t" title={approval.action.detail || undefined}>
+        <b>{what}</b>
+        <span>
+          {folderName(approval.project)} · <em className="play-risk">{risk}</em> ·{" "}
+          {expiryLabel(approval.expiresAt)}
+        </span>
+        {approval.why && <span title={approval.why}>Why: {approval.why}</span>}
+        {approval.consequence && (
+          <span title={approval.consequence}>Consequence: {approval.consequence}</span>
+        )}
+        {confirming && (
+          <span className="play-tq-warn" role="alert">
+            Approve this {risk.toLowerCase()} step? It runs as soon as you confirm.
+          </span>
+        )}
+      </div>
+      <div className="play-tq-acts">
+        {confirming ? (
+          <>
+            <button
+              type="button"
+              className="key key-sm"
+              disabled={busy}
+              onClick={() => setConfirming(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="key key-sm primary"
+              disabled={busy}
+              onClick={() => onAnswer("approve")}
+            >
+              Yes, approve
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="key key-sm"
+              disabled={busy}
+              onClick={() => onAnswer("deny")}
+            >
+              Deny
+            </button>
+            <button
+              type="button"
+              className="key key-sm primary"
+              disabled={busy}
+              onClick={() => (needsConfirm(approval) ? setConfirming(true) : onAnswer("approve"))}
+            >
+              Approve
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** The to-dos inbox, inside the message box above the input. */
 export function PlayRequestsTray({
   state,
@@ -73,7 +207,16 @@ export function PlayRequestsTray({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const requests = requestsFor(state?.requests ?? [], place);
-  if (requests.length === 0) return null;
+  const approvals = approvalsFor(state?.approvals ?? [], place);
+  const count = requests.length + approvals.length;
+  if (count === 0) return null;
+  const decide = (approval: PlayApprovalRequest, decision: "approve" | "deny"): void => {
+    setBusy(approval.approvalId);
+    setError(null);
+    void answerPlayApproval(approval.approvalId, decision)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(null));
+  };
   const answer = (request: PlayRequest, questionId: string, value: string): void => {
     setBusy(request.askId);
     setError(null);
@@ -92,12 +235,20 @@ export function PlayRequestsTray({
         <span className="play-tray-mark" aria-hidden="true" />
         <span className="play-tray-ttl">Needs you</span>
         <span className="play-tray-cnt">
-          {requests.length} request{requests.length === 1 ? "" : "s"}
+          {count} request{count === 1 ? "" : "s"}
         </span>
         <SolarIcon name="chev" className="play-tray-chev" />
       </button>
       {open && (
         <div className="play-tray-b">
+          {approvals.map((approval) => (
+            <ApprovalRow
+              key={approval.approvalId}
+              approval={approval}
+              busy={busy === approval.approvalId}
+              onAnswer={(decision) => decide(approval, decision)}
+            />
+          ))}
           {requests.map((request) => {
             const channel = state?.channels.find((c) => c.id === request.channelId);
             // Who asked: the channel's captain, or the coder of a project in it.

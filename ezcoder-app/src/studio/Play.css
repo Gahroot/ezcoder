@@ -1172,3 +1172,114 @@
 .play-demo-key:hover {
   color: var(--text);
 }
+
+/* An objective approval in the tray: why, consequence and a confirm step for risky classes */
+.play-tq-appr {
+  align-items: start;
+  padding-block: var(--space-2);
+}
+.play-tq-appr .play-tq-acts {
+  align-self: center;
+}
+.play-risk {
+  font-style: normal;
+  color: var(--heat);
+}
+.play-tq-t .play-tq-warn {
+  color: var(--error);
+  white-space: normal;
+}
+
+/* An objective channel's card, above the requests tray */
+.play-obj-mark {
+  width: 8px;
+  height: 8px;
+  margin: 0 3px;
+  border-radius: 2px;
+  background: var(--bright);
+}
+.play-obj[data-archived] .play-obj-mark {
+  background: var(--text-dim);
+}
+.play-obj .play-tray-ttl {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.play-obj-state {
+  flex: none;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-button);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+.play-obj .play-tray-cnt {
+  min-width: 0;
+}
+.play-obj-b {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-inline: var(--deck-gutter, var(--space-6));
+}
+.play-obj-h {
+  margin: var(--space-3) 0 var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.play-obj-note {
+  margin: var(--space-1) 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.play-obj-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.play-obj-job {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4);
+}
+.play-obj-jstate {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.play-obj-job[data-state="running"] .play-obj-jstate {
+  color: var(--bright);
+}
+.play-obj-job[data-state="completed"] .play-obj-jstate {
+  color: var(--text);
+}
+.play-obj-job[data-state="failed"] .play-obj-jstate,
+.play-obj-job[data-state="blocked"] .play-obj-jstate {
+  color: var(--error);
+}
+.play-obj-jt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.play-obj-jt b {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+.play-obj-jt span {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.play-obj-hist li {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-4);
+  font-size: var(--fs-sm);
+}
+.play-obj-hist time {
+  color: var(--text-muted);
+  font-family: var(--mono);
+}

@@ -1048,6 +1048,37 @@ pub(crate) async fn agent_play_answer(
     sidecar_json(res).await
 }
 
+/// `/play/approval`'s body: one objective approval and the operator's decision.
+pub(crate) fn play_approval_body(
+    approval_id: &str,
+    decision: &str,
+) -> Result<serde_json::Value, String> {
+    if decision != "approve" && decision != "deny" {
+        return Err(format!("unknown decision: {decision}"));
+    }
+    Ok(serde_json::json!({ "approvalId": approval_id, "decision": decision }))
+}
+
+/// Proxy: approve or deny an objective's approval request from the requests tray
+/// (an operator click in the app: the sidecar mints the `via:"desktop"` grant).
+#[tauri::command]
+pub(crate) async fn agent_play_approval(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+    approval_id: String,
+    decision: String,
+) -> Result<serde_json::Value, String> {
+    let body = play_approval_body(&approval_id, &decision)?;
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let res = client
+        .post(format!("{}/play/approval", sidecar_base(port)))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
 #[cfg(test)]
 mod play_tests {
     use super::*;
@@ -1074,6 +1105,19 @@ mod play_tests {
             play_folder_add_body("/p", Some(serde_json::json!({ "ci": false, "pr": true }))),
             serde_json::json!({ "path": "/p", "watch": { "ci": false, "pr": true } })
         );
+    }
+
+    #[test]
+    fn play_approval_body_takes_approve_or_deny_only() {
+        assert_eq!(
+            play_approval_body("pa_1", "approve").unwrap(),
+            serde_json::json!({ "approvalId": "pa_1", "decision": "approve" })
+        );
+        assert_eq!(
+            play_approval_body("pa_1", "deny").unwrap(),
+            serde_json::json!({ "approvalId": "pa_1", "decision": "deny" })
+        );
+        assert!(play_approval_body("pa_1", "maybe").is_err());
     }
 
     #[test]

@@ -195,6 +195,7 @@ import { useShell } from "./useShell";
 import { AppShell } from "./AppShell";
 import { NEW_LABEL, type IconRailProps, type StartMode } from "./IconRail";
 import { folderName as projectFolderName, PlaySidebar } from "./PlaySidebar";
+import { PlayObjectiveCard } from "./PlayObjective";
 import { PlayRequestsTray } from "./PlayRequestsTray";
 import { PlayProjectsKey, PlayProjectsPane } from "./PlayProjectsPane";
 import { PlayChannelNew } from "./PlayChannelNew";
@@ -5212,20 +5213,29 @@ function App(): React.ReactElement {
                   hydrated={hydrated}
                   top={
                     playShown ? (
-                      <PlayRequestsTray
-                        state={play.state}
-                        place={
-                          playThread
-                            ? {
-                                channelId: playThread.channel.id,
-                                project: playCoderProject,
-                                sessionPath:
-                                  playThread.kind === "coder" ? playThread.sessionPath : null,
-                              }
-                            : null
-                        }
-                        onView={viewPlayRequest}
-                      />
+                      <>
+                        {playThread?.kind === "channel" && playThread.channel.objectiveId && (
+                          <PlayObjectiveCard
+                            key={playThread.channel.id}
+                            state={play.state}
+                            channel={playThread.channel}
+                          />
+                        )}
+                        <PlayRequestsTray
+                          state={play.state}
+                          place={
+                            playThread
+                              ? {
+                                  channelId: playThread.channel.id,
+                                  project: playCoderProject,
+                                  sessionPath:
+                                    playThread.kind === "coder" ? playThread.sessionPath : null,
+                                }
+                              : null
+                          }
+                          onView={viewPlayRequest}
+                        />
+                      </>
                     ) : null
                   }
                   // A Goal works in a git repo too: its branch key opens the Git panel.

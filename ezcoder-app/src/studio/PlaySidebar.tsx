@@ -61,6 +61,7 @@ export function coderUnread(
 
 function leadPreview(channel: PlayChannelState, asking: boolean): string {
   if (asking) return "Needs you";
+  if (channel.archived) return "Objective ended · history";
   if (channel.folders.length === 0) return "Add projects to start";
   if (channel.reading.length > 0) return "Reading projects…";
   // The project count is the row's chip.
@@ -115,9 +116,14 @@ export function PlaySidebar({
   const requests = state?.requests ?? [];
   const channels = state?.channels ?? [];
   const q = query.trim().toLowerCase();
-  const groups = channels.flatMap((c) => {
+  const approvals = state?.approvals ?? [];
+  // Archived objective channels are history: they list after the live ones.
+  const ordered = [...channels.filter((c) => !c.archived), ...channels.filter((c) => c.archived)];
+  const groups = ordered.flatMap((c) => {
     const hit = !q || `${c.name} ${c.lead.name} team lead`.toLowerCase().includes(q);
-    const leadCount = leadUnread(c, requests);
+    const leadCount =
+      leadUnread(c, requests) +
+      approvals.filter((a) => a.channelId === c.id && a.state === "pending").length;
     const showLead = hit;
     const coders = c.coders.filter(
       (k) => hit || `${folderName(k.project)} coder`.toLowerCase().includes(q),
@@ -249,11 +255,15 @@ export function PlaySidebar({
                             />
                           }
                           name={c.lead.name}
-                          {...(c.folders.length > 0
-                            ? {
-                                chip: `${c.folders.length} project${c.folders.length === 1 ? "" : "s"}`,
-                              }
-                            : {})}
+                          {...(c.archived
+                            ? { chip: "Archived" }
+                            : c.objectiveId
+                              ? { chip: "Objective" }
+                              : c.folders.length > 0
+                                ? {
+                                    chip: `${c.folders.length} project${c.folders.length === 1 ? "" : "s"}`,
+                                  }
+                                : {})}
                           preview={leadPreview(c, leadCount > 0)}
                           count={leadCount}
                           current={current?.kind === "channel" && current.id === c.id}

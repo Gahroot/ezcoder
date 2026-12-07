@@ -83,6 +83,7 @@ import type {
   PrCardData,
   PrRef,
   PrStatus,
+  PlayApprovalRequest,
   PlayAskQuestion as PlayAskQuestionView,
   PlayBubble,
   PlayChannel,
@@ -92,14 +93,18 @@ import type {
   PlayCoderState,
   PlayCoderStatus,
   PlayCritter,
+  PlayEvent,
+  PlayJob,
   PlayJobRecord,
   PlayLead,
+  PlayObjectiveView,
   PlayRequest,
   PlayState,
   PlayTint,
   PlayWatch,
 } from "@prestyj/protocol";
 export type {
+  PlayApprovalRequest,
   PlayAskQuestionView,
   PlayBubble,
   PlayChannel,
@@ -109,8 +114,11 @@ export type {
   PlayCoderState,
   PlayCoderStatus,
   PlayCritter,
+  PlayEvent,
+  PlayJob,
   PlayJobRecord,
   PlayLead,
+  PlayObjectiveView,
   PlayRequest,
   PlayState,
   PlayTint,
@@ -2257,6 +2265,15 @@ export async function answerPlayRequest(
 ): Promise<void> {
   await waitForReady();
   await invoke("agent_play_answer", { sessionId, askId, answers });
+}
+
+/** Approve or deny an objective's approval request: an operator click in the app (via "desktop"). */
+export async function answerPlayApproval(
+  approvalId: string,
+  decision: "approve" | "deny",
+): Promise<void> {
+  await waitForReady();
+  await invoke("agent_play_approval", { approvalId, decision });
 }
 
 /** Delete a Goal: its folder and coordinator sessions. Attached context is untouched. */

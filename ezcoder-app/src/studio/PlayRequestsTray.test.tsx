@@ -6,11 +6,17 @@ vi.mock("./studio-ticker", () => ({
   subscribeTick: () => () => {},
   studioMotionAllowed: () => false,
 }));
-const api = vi.hoisted(() => ({ answerPlayRequest: vi.fn() }));
+const api = vi.hoisted(() => ({ answerPlayRequest: vi.fn(), answerPlayApproval: vi.fn() }));
 vi.mock("./agent", () => api);
 
-import { PlayRequestsTray, quickAnswers, requestsFor } from "./PlayRequestsTray";
-import type { PlayState } from "./agent";
+import {
+  PlayRequestsTray,
+  approvalsFor,
+  expiryLabel,
+  quickAnswers,
+  requestsFor,
+} from "./PlayRequestsTray";
+import type { PlayApprovalRequest, PlayState } from "./agent";
 
 const STATE: PlayState = {
   channels: [
@@ -63,6 +69,7 @@ const CAPTAIN = { channelId: "web", project: null };
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   api.answerPlayRequest.mockReset();
+  api.answerPlayApproval.mockReset();
 });
 afterEach(cleanup);
 
@@ -164,5 +171,103 @@ describe("PlayRequestsTray", () => {
       { label: "A", value: "A", primary: true },
     ]);
     expect(quickAnswers({ id: "q", question: "x", kind: "text" })).toBeNull();
+  });
+});
+
+const APPROVAL: PlayApprovalRequest = {
+  approvalId: "pa_1",
+  kind: "risky",
+  objectiveId: "po_1",
+  jobId: "pj_1",
+  channelId: "web",
+  sessionId: "s9",
+  askId: "k9",
+  project: "/work/app",
+  riskClass: "push",
+  action: { summary: "git push origin fix", detail: "2 commits" },
+  why: "Open the pull request",
+  consequence: "The branch is public",
+  blocksDelivery: true,
+  actionHash: "h",
+  state: "pending",
+  createdAt: "2026-12-07T10:00:00Z",
+  expiresAt: new Date(Date.now() + 3 * 3_600_000).toISOString(),
+};
+const SCOPE: PlayApprovalRequest = {
+  ...APPROVAL,
+  approvalId: "pa_2",
+  kind: "scope",
+  riskClass: undefined,
+  action: { summary: "Add a project", detail: "" },
+  addProjects: ["/work/api"],
+};
+
+describe("PlayRequestsTray: objective approvals", () => {
+  const withApprovals = (approvals: PlayApprovalRequest[]): PlayState => ({
+    ...STATE,
+    requests: [],
+    approvals,
+  });
+
+  it("shows what, why, consequence, risk class and expiry", () => {
+    render(<PlayRequestsTray state={withApprovals([APPROVAL])} place={CAPTAIN} onView={vi.fn()} />);
+    expect(screen.getByText("git push origin fix")).toBeTruthy();
+    expect(screen.getByText("Push")).toBeTruthy();
+    expect(screen.getByText(/expires in 3h/)).toBeTruthy();
+    expect(screen.getByText("Why: Open the pull request")).toBeTruthy();
+    expect(screen.getByText("Consequence: The branch is public")).toBeTruthy();
+    expect(screen.getByText("1 request")).toBeTruthy();
+  });
+
+  it("asks again before approving a risky class, and denies at once", async () => {
+    api.answerPlayApproval.mockResolvedValue(undefined);
+    render(<PlayRequestsTray state={withApprovals([APPROVAL])} place={CAPTAIN} onView={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(api.answerPlayApproval).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("push step");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, approve" }));
+    await waitFor(() => expect(api.answerPlayApproval).toHaveBeenCalledWith("pa_1", "approve"));
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Yes, approve" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(api.answerPlayApproval).toHaveBeenLastCalledWith("pa_1", "deny");
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Deny" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+  });
+
+  it("approves a scope request in one click, and says when it didn't land", async () => {
+    api.answerPlayApproval.mockRejectedValue(new Error("not_pending"));
+    render(<PlayRequestsTray state={withApprovals([SCOPE])} place={CAPTAIN} onView={vi.fn()} />);
+    expect(screen.getByText("Add a project (api)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(api.answerPlayApproval).toHaveBeenCalledWith("pa_2", "approve");
+    expect((await screen.findByRole("alert")).textContent).toContain("not_pending");
+  });
+
+  it("picks a place's approvals", () => {
+    expect(approvalsFor([APPROVAL], CAPTAIN)).toEqual([APPROVAL]);
+    expect(approvalsFor([APPROVAL], CODER)).toEqual([APPROVAL]);
+    expect(approvalsFor([APPROVAL], { channelId: "web", project: "/work/other" })).toEqual([]);
+    expect(approvalsFor([APPROVAL], { channelId: "ops", project: null })).toEqual([]);
+    expect(approvalsFor([{ ...APPROVAL, state: "approved" }], CAPTAIN)).toEqual([]);
+    expect(approvalsFor([APPROVAL], null)).toEqual([]);
+  });
+
+  it("words an expiry", () => {
+    const now = Date.parse("2026-12-07T10:00:00Z");
+    expect(expiryLabel("2026-12-07T10:05:00Z", now)).toBe("expires in 5m");
+    expect(expiryLabel("2026-12-07T13:00:00Z", now)).toBe("expires in 3h");
+    expect(expiryLabel("2026-12-10T10:00:00Z", now)).toBe("expires in 3d");
+    expect(expiryLabel("2026-12-07T09:00:00Z", now)).toBe("expired");
   });
 });

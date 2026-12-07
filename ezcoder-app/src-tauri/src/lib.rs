@@ -297,6 +297,7 @@ pub fn run() {
             commands::agent_admin::agent_play_about_set,
             commands::agent_admin::agent_play_about_refresh,
             commands::agent_admin::agent_play_answer,
+            commands::agent_admin::agent_play_approval,
             commands::agent_admin::agent_sessions,
             commands::agent_admin::agent_files,
             commands::agent_admin::agent_set_project_hidden,
