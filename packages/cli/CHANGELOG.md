@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 6.1.0
+
+### Minor Changes
+
+- Sync upstream v0.141.0: Play channels, skills added mid-session reach new chats, MCP servers shut down cleanly when a session closes, faster session open and project discovery. Adds an opt-in Google sign-in for Gemini that only appears on machines with their own Antigravity client set up.
+
+### Patch Changes
+
+- @prestyj/ai@6.1.0
+- @prestyj/agent@6.1.0
+- @prestyj/core@6.1.0
+- @prestyj/engine@6.1.0
+- @prestyj/protocol@6.1.0
+
 ## 6.0.0
 
 ### Major Changes

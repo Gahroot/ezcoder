@@ -1,6 +1,6 @@
 {
   "name": "@prestyj/protocol",
-  "version": "6.0.0",
+  "version": "6.1.0",
   "type": "module",
   "description": "TypeScript types for the HTTP contract between the EZ Coder desktop app and its engine sidecar. Types only, no runtime code.",
   "author": "Nolan Grout",
