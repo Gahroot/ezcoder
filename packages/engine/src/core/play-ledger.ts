@@ -586,6 +586,18 @@ export class PlayLedger {
     return a ? clone(a) : null;
   }
 
+  /** Every artifact, oldest first (optionally one objective's or one job's). */
+  artifactList(filter: { objectiveId?: string; jobId?: string } = {}): PlayArtifact[] {
+    return [...this.artifactsById.values()]
+      .filter(
+        (a) =>
+          (!filter.objectiveId || a.objectiveId === filter.objectiveId) &&
+          (!filter.jobId || a.jobId === filter.jobId),
+      )
+      .map(clone)
+      .sort((a, b) => a.addedAt.localeCompare(b.addedAt));
+  }
+
   artifactsOf(objectiveId: string): PlayArtifact[] {
     return [...this.artifactsById.values()].filter((a) => a.objectiveId === objectiveId).map(clone);
   }
@@ -1192,6 +1204,19 @@ export class PlayLedger {
         criteria: (j.evidence?.criteria ?? []).map((c) => ({ ...c })),
         risks: [...(j.evidence?.risks ?? [])],
         blockers: [...(j.evidence?.blockers ?? [])],
+        artifacts: this.artifactsOf(objectiveId)
+          .filter((a) => a.jobId === j.jobId)
+          .sort((a, b) => a.addedAt.localeCompare(b.addedAt))
+          .map((a) => ({
+            id: a.id,
+            kind: a.kind,
+            name: a.name,
+            contentType: a.contentType,
+            bytes: a.bytes,
+            ...(a.caption ? { caption: a.caption } : {}),
+            ...(a.criterionId ? { criterionId: a.criterionId } : {}),
+            ...(a.url ? { url: a.url } : {}),
+          })),
       })),
     };
     if (o.verifiedBy) out.verifiedBy = { ...o.verifiedBy };
@@ -1700,6 +1725,10 @@ export class PlayLedger {
           artifactId: artifact.id,
           kind: artifact.kind,
           bytes: artifact.bytes,
+          contentType: artifact.contentType,
+          ...(artifact.caption ? { caption: artifact.caption } : {}),
+          ...(artifact.criterionId ? { criterionId: artifact.criterionId } : {}),
+          ...(artifact.url ? { url: artifact.url } : {}),
         },
       );
       return clone(artifact);

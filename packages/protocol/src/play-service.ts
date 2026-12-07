@@ -102,15 +102,44 @@ export interface PlayCheck {
   observed: boolean;
 }
 
+/**
+ * image | video | report (pdf, md, txt, html) | preview (a link, e.g. a local
+ * dev server or a deploy preview; never fetched by Play). `screenshot`,
+ * `recording` and `other` are kept only for artifacts recorded before
+ * `artifacts.v2`; new ones are image | video | report | preview.
+ */
+export type PlayArtifactKind =
+  "image" | "video" | "report" | "preview" | "screenshot" | "recording" | "other";
+
 export interface PlayArtifact {
   id: string;
   name: string;
-  kind: "screenshot" | "recording" | "preview" | "report" | "other";
+  kind: PlayArtifactKind;
+  /** 0 for a preview (a link, no bytes). */
   bytes: number;
+  /** Sniffed from the bytes; `text/uri-list` for a preview. */
   contentType: string;
   jobId: string;
   objectiveId: string;
   addedAt: string;
+  /** What it shows, in a sentence (sanitized). */
+  caption?: string;
+  /** The acceptance criterion it is evidence for. */
+  criterionId?: string;
+  /** A preview's http(s) URL. */
+  url?: string;
+}
+
+/** An artifact as the evidence export lists it (no file paths). */
+export interface PlayEvidenceArtifact {
+  id: string;
+  kind: PlayArtifactKind;
+  name: string;
+  contentType: string;
+  bytes: number;
+  caption?: string;
+  criterionId?: string;
+  url?: string;
 }
 
 /** A job's delivery evidence: observed (git) and claimed (the coder's report). */
@@ -294,6 +323,8 @@ export interface PlayEvidenceExport {
     criteria: { id: string; status: PlayCriterionStatus; note: string }[];
     risks: string[];
     blockers: string[];
+    /** Additive (`artifacts.v2`): the job's images, videos, reports and previews. */
+    artifacts: PlayEvidenceArtifact[];
   }[];
   verifiedBy?: { via: string; at: string };
 }

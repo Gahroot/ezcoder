@@ -228,7 +228,7 @@ import {
   createLeadAgentSession,
   type LeadToolDeps,
 } from "./play-agent/lead-agent.js";
-import { coderPromptTail } from "./play-agent/coder.js";
+import { coderPromptTail, objectiveJobTail } from "./play-agent/coder.js";
 import { CODE_FORMATTING } from "./play-agent/formatting.js";
 import { createPlayCoderGate, type PlayJobGateInput } from "./play-agent/job-gate.js";
 import {
@@ -2225,9 +2225,7 @@ async function createSession(
     // A Play coder's project, channel and captain, fixed for the session's life.
     const coderTail = playCoder
       ? coderPromptTail(playCoder.project, playCoder.channel, playCoder.channel.lead.name) +
-        (opts.playJob
-          ? `\n\nThis is a Play objective job: work only in its git worktree ${cwd} (your working directory), on its branch. Never change ${playCoder.project}'s main checkout.`
-          : "")
+        (opts.playJob ? `\n\n${objectiveJobTail(cwd, playCoder.project)}` : "")
       : null;
     session = new AgentSession({
       ...baseSessionOptions,

@@ -150,7 +150,7 @@ DAVE-Objective: ${o.source.proposalId}
 Play-Objective: ${o.objectiveId}
 
 ## When you finish
-Run the project's relevant checks (tests, typecheck, lint). Then call ${REPORT_EVIDENCE_TOOL} once: a summary, every criterion above with pass, fail or unknown and how you know, the checks you ran with their exit codes, risks, blockers, decisions the operator must make, and any screenshots, recordings or reports as artifacts (files inside the worktree). Finishing is a claim; the operator verifies.`;
+Run the project's relevant checks (tests, typecheck, lint). Then call ${REPORT_EVIDENCE_TOOL} once: a summary, every criterion above with pass, fail or unknown and how you know, the checks you ran with their exit codes, risks, blockers, decisions the operator must make, and artifacts. The operator reviews from their phone: when the change has a visible result, capture it (a screenshot with the browser tool if you have it, a short recording, or a test-run report saved as a file in the worktree) and attach it as an image, video or report artifact with a caption and the criterionId it shows; a running dev server or deploy preview can be attached as a preview URL. Finishing is a claim; the operator verifies.`;
 }
 
 export class PlayScheduler {
@@ -303,6 +303,7 @@ export class PlayScheduler {
       onReport: (c) => {
         claimed = c;
       },
+      secrets: this.deps.secrets?.() ?? [],
     });
     const live = this.live.get(job.jobId)!;
     let result: { ok: boolean; error?: string };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CODER_RISKY_STEPS, coderPromptTail } from "./coder.js";
+import { CODER_RISKY_STEPS, coderPromptTail, objectiveJobTail } from "./coder.js";
 import { CODE_FORMATTING } from "./formatting.js";
 
 describe("Play coder", () => {
@@ -23,6 +23,20 @@ describe("Play coder", () => {
     expect(tail).toContain("draw a ```chart block");
     expect(tail).toContain("A ```mermaid block");
     expect(tail).toContain("you are @site");
+  });
+});
+
+describe("objectiveJobTail", () => {
+  it("keeps the coder in its worktree and asks for visual evidence via report_evidence", () => {
+    const tail = objectiveJobTail("/wt/ez-1", "/work/site");
+    expect(tail).toContain("work only in its git worktree /wt/ez-1");
+    expect(tail).toContain("Never change /work/site's main checkout");
+    expect(tail).toContain("When your change has a visible result");
+    expect(tail).toContain("screenshot with the browser tool");
+    expect(tail).toContain("test-run report");
+    expect(tail).toContain("report_evidence");
+    expect(tail).toContain("criterionId");
+    expect(tail).toContain("preview URL");
   });
 });
 

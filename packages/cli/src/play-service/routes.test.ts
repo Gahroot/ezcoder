@@ -536,6 +536,36 @@ describe("/play/v1", () => {
     });
     expect(byId.status).toBe(200);
     expect(Buffer.from(await byId.arrayBuffer()).equals(png)).toBe(true);
+    // The listing (all, or one objective's / job's), and a preview served as a link.
+    const preview = ledger!.addArtifact({
+      name: "Dev server",
+      kind: "preview",
+      bytes: 0,
+      contentType: "text/uri-list",
+      url: "http://localhost:5173/",
+      caption: "Export page",
+      criterionId: "ac1",
+      jobId: "pj_y",
+      objectiveId: o.objectiveId,
+    });
+    const list = await call("GET", `/play/v1/artifacts?objectiveId=${o.objectiveId}`);
+    expect(list.status).toBe(200);
+    expect((list.json.artifacts as { id: string }[]).map((a) => a.id)).toEqual([
+      art.id,
+      evil.id,
+      stored.id,
+      preview.id,
+    ]);
+    expect((await call("GET", "/play/v1/artifacts?jobId=pj_y")).json.artifacts).toEqual([
+      expect.objectContaining({
+        kind: "preview",
+        url: "http://localhost:5173/",
+        caption: "Export page",
+      }),
+    ]);
+    const link = await call("GET", `/play/v1/artifacts/${preview.id}`);
+    expect(link).toMatchObject({ status: 200, text: "http://localhost:5173/\r\n" });
+    expect(link.type).toContain("text/uri-list");
     expect(sniffContentType(Buffer.from("%PDF-1.7"))).toBe("application/pdf");
     expect(sniffContentType(Buffer.from([0, 1, 2, 0xff]))).toBe("application/octet-stream");
   });

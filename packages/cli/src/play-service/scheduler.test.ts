@@ -20,6 +20,11 @@ let repoB: string;
 let key: string;
 let now: Date;
 
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(24),
+]);
+
 const GIT_ID = ["-c", "user.name=Play Test", "-c", "user.email=play@test.invalid"];
 
 function git(cwd: string, ...args: string[]): string {
@@ -143,7 +148,7 @@ function fakeCoders() {
         const wt = input.worktree.path;
         if (commit) {
           fs.writeFileSync(path.join(wt, `${commit}.txt`), `${commit}\n`);
-          fs.writeFileSync(path.join(wt, "shot.png"), "png");
+          fs.writeFileSync(path.join(wt, "shot.png"), PNG);
           git(wt, "add", `${commit}.txt`);
           git(
             wt,
@@ -163,7 +168,16 @@ function fakeCoders() {
               risks: ["none known"],
               blockers: [],
               decisionsNeeded: ["push the branch"],
-              artifacts: commit ? [{ path: "shot.png", kind: "screenshot" }] : [],
+              artifacts: commit
+                ? [
+                    {
+                      path: "shot.png",
+                      kind: "screenshot",
+                      caption: "The export button",
+                      criterionId: input.job.criteria[0],
+                    },
+                  ]
+                : [],
             },
             { signal: new AbortController().signal, toolCallId: "r" },
           );
@@ -309,10 +323,13 @@ describe("PlayScheduler", () => {
     expect(api.evidence?.summary).not.toContain("sk-ant-api03");
     // Artifacts are copied under the objective.
     const [artifact] = ledger.artifactsOf(objectiveId);
-    expect(artifact?.kind).toBe("screenshot");
-    expect(fs.readFileSync(playArtifactFile(playDir, objectiveId, artifact!.id), "utf8")).toBe(
-      "png",
-    );
+    expect(artifact).toMatchObject({
+      kind: "image",
+      contentType: "image/png",
+      caption: "The export button",
+      criterionId: "ac2",
+    });
+    expect(fs.readFileSync(playArtifactFile(playDir, objectiveId, artifact!.id))).toEqual(PNG);
 
     // The evidence export, exactly per contract.
     const doc = JSON.parse(fs.readFileSync(evidenceFile(playDir, objectiveId), "utf8"));
@@ -341,8 +358,20 @@ describe("PlayScheduler", () => {
         "risks",
         "state",
         "worktree",
+        "artifacts",
       ].sort(),
     );
+    const exported = doc.jobs.flatMap((j: { artifacts: unknown[] }) => j.artifacts);
+    expect(exported).toHaveLength(2);
+    expect(exported).toContainEqual({
+      id: artifact!.id,
+      kind: "image",
+      name: "shot.png",
+      contentType: "image/png",
+      bytes: PNG.length,
+      caption: "The export button",
+      criterionId: "ac2",
+    });
     expect(JSON.stringify(doc)).not.toMatch(/sk-ant|service-token/);
     expect(ledger.evidenceHashOf(objectiveId)).toMatch(/^[0-9a-f]{64}$/);
     expect(notes.some((n) => n.includes('Job "Job api"') && n.includes("completed"))).toBe(true);
@@ -551,6 +580,79 @@ describe("PlayScheduler", () => {
     expect(ledger.jobsOf(objectiveId)[0]?.evidence?.criteria).toEqual([
       { id: "ac1", status: "unknown", note: "x".slice(1) },
     ]);
+    await scheduler.stop();
+  });
+});
+
+describe("report_evidence artifacts", () => {
+  it("sniffs types, enforces kinds and the 25 MB cap, and keeps previews as links", async () => {
+    const ledger = openLedger();
+    const objectiveId = authorize(ledger, { summary: "one", jobs: [job("a", repoA, [], ["ac1"])] });
+    const { coders, openCoder } = fakeCoders();
+    const { scheduler } = makeScheduler(ledger, openCoder);
+    scheduler.start();
+    await until(() => coders.length === 1);
+    const wt = coders[0]!.input.worktree.path;
+    fs.writeFileSync(path.join(wt, "ok.png"), PNG);
+    fs.writeFileSync(path.join(wt, "fake.png"), "not a png at all");
+    fs.writeFileSync(path.join(wt, "run.md"), "# Tests\n\n12 passed\n");
+    fs.writeFileSync(path.join(wt, "data.json"), "{}");
+    fs.writeFileSync(
+      path.join(wt, "clip.mp4"),
+      Buffer.from("\0\0\0\x18ftypisom\0\0\0\0", "latin1"),
+    );
+    const big = path.join(wt, "big.pdf");
+    fs.writeFileSync(big, "%PDF-1.7\n");
+    fs.truncateSync(big, 25 * 1024 * 1024 + 1);
+    const tool = coders[0]!.input.tools[0]!;
+    const out = String(
+      await tool.execute(
+        {
+          summary: "x",
+          criteria: [{ id: "ac1", status: "pass", note: "seen" }],
+          checks: [],
+          risks: [],
+          blockers: [],
+          decisionsNeeded: [],
+          artifacts: [
+            { path: "ok.png", kind: "image", caption: "Home page", criterionId: "ac1" },
+            { path: "fake.png", kind: "image" },
+            { path: "run.md", kind: "report", caption: "Test run" },
+            { path: "data.json", kind: "report" },
+            { path: "clip.mp4", kind: "image" },
+            { path: "clip.mp4", kind: "video", criterionId: "ac9" },
+            { path: "big.pdf", kind: "report" },
+            { kind: "preview", url: "http://localhost:5173/export", caption: "Dev server" },
+            { kind: "preview", url: "https://user:pw@example.com/" },
+            { kind: "preview", url: "file:///etc/passwd" },
+            { kind: "preview", path: "ok.png" },
+          ],
+        },
+        { signal: new AbortController().signal, toolCallId: "r" },
+      ),
+    );
+    expect(out).toContain("fake.png: its contents aren't image/png");
+    expect(out).toContain("data.json: not an allowed type");
+    expect(out).toContain("clip.mp4: a image can't be a video file");
+    expect(out).toContain("ac9 isn't one of this job's criteria");
+    expect(out).toContain("big.pdf: larger than 25 MB");
+    expect(out).toContain("url carries credentials");
+    expect(out).toContain("only http(s) urls");
+    expect(out).toContain("preview: url is required");
+    const saved = ledger.artifactList({ objectiveId });
+    expect(saved.map((a) => [a.kind, a.name, a.contentType])).toEqual([
+      ["image", "ok.png", "image/png"],
+      ["report", "run.md", "text/markdown"],
+      ["video", "clip.mp4", "video/mp4"],
+      ["preview", "localhost:5173", "text/uri-list"],
+    ]);
+    expect(saved[0]).toMatchObject({ caption: "Home page", criterionId: "ac1" });
+    expect(saved[2]?.criterionId).toBeUndefined();
+    expect(saved[3]).toMatchObject({ url: "http://localhost:5173/export", bytes: 0 });
+    // A preview is a link: no file is stored for it.
+    expect(fs.existsSync(playArtifactFile(playDir, objectiveId, saved[3]!.id))).toBe(false);
+    await coders[0]!.finish({ report: false });
+    await scheduler.idle();
     await scheduler.stop();
   });
 });

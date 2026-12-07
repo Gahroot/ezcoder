@@ -297,6 +297,17 @@ export function handlePlayServiceRoutes(
       case "GET /events":
         streamEvents(deps, ledger, req, res, url);
         return true;
+      case "GET /artifacts": {
+        const objectiveId = url.searchParams.get("objectiveId") ?? undefined;
+        const jobId = url.searchParams.get("jobId") ?? undefined;
+        send(res, 200, {
+          artifacts: ledger.artifactList({
+            ...(objectiveId ? { objectiveId } : {}),
+            ...(jobId ? { jobId } : {}),
+          }),
+        });
+        return true;
+      }
       case "GET /artifacts/:id":
         sendArtifact(deps, ledger, res, parts[1]!);
         return true;
@@ -413,6 +424,20 @@ function sendArtifact(
     send(res, 404, { error: "not_found" });
     return;
   }
+  if (artifact.kind === "preview") {
+    // A link only: Play never fetches it.
+    if (!artifact.url) {
+      send(res, 404, { error: "not_found", detail: "preview has no url" });
+      return;
+    }
+    res.writeHead(200, {
+      "content-type": "text/uri-list; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    });
+    res.end(`${artifact.url}\r\n`);
+    return;
+  }
   const dir = path.join(deps.playDir, "artifacts", artifact.objectiveId);
   // report_evidence stores the bytes under the artifact's id; older files under its name.
   const byId = path.join(dir, path.basename(artifact.id));
@@ -440,10 +465,17 @@ function sendArtifact(
       if (n === 0) break;
       read += n;
     }
+    const sniffed = sniffContentType(bytes.subarray(0, 512));
+    // Text reports keep their recorded type (markdown, html); binary types are the bytes'.
+    const textReport =
+      sniffed.startsWith("text/plain") &&
+      (artifact.contentType === "text/markdown" || artifact.contentType === "text/html");
     res.writeHead(200, {
-      "content-type": sniffContentType(bytes.subarray(0, 512)),
+      "content-type": textReport ? `${artifact.contentType}; charset=utf-8` : sniffed,
       "content-length": String(read),
       "x-content-type-options": "nosniff",
+      "content-security-policy":
+        "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
       "cache-control": "no-store",
     });
     res.end(bytes.subarray(0, read));

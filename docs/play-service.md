@@ -77,11 +77,36 @@ service answers health (`leaseHolder:false`) and pair; everything else is 503
 | `GET /approvals?state=pending` | | `{approvals}` |
 | `POST /approvals/:id/answer` | `{grant(decision\|scope), answer?}` | `{approval, decision}` |
 | `GET /events?after=<seq>` | | SSE (`id: seq`, `event: play`, `data: Event`; `Last-Event-ID` honoured; `event: truncated` when older events were dropped). `&once=1` → `{events, truncated, lastSeq}` |
-| `GET /artifacts/:id` | | bytes, sniffed content type, ≤ 25 MB |
+| `GET /artifacts?objectiveId=&jobId=` | | `{artifacts:[{id, kind, name, contentType, bytes, caption?, criterionId?, url?, jobId, objectiveId, addedAt}]}` oldest first |
+| `GET /artifacts/:id` | | bytes, sniffed content type, ≤ 25 MB; a preview answers `text/uri-list` (its URL) |
 | `GET /channels` | | `{channels:[{id, name, folders, objectiveId, archived, jobs}]}` |
 | `POST /channels/:id/message` | `{text, grant(control: {channelId, action:"message", textHash: sha256(text)})}` | 202 |
 
 Other errors: 400 `invalid`, 404 `not_found`, 409 `invalid_transition` / `budget`, 413 body too large.
+
+## Visual evidence (artifacts)
+
+A coder attaches evidence with `report_evidence` `artifacts: [{kind, path?, url?, name?, caption?, criterionId?}]`
+(≤ 20 per call; `packages/cli/src/play-service/report-evidence.ts`):
+
+| kind | What | Accepted |
+|---|---|---|
+| `image` | screenshot | png, jpeg, webp, gif |
+| `video` | recording | mp4 (m4v), mov, webm |
+| `report` | test-run or other report | pdf, md, txt (log), html |
+| `preview` | a link: local dev server or deploy preview | http(s) URL, no credentials or tokens, ≤ 2 KB |
+
+Files must be inside the job's worktree, ≤ 25 MB, and their bytes must sniff as the
+extension's type (a `.png` that isn't a PNG is refused; text only as md/txt/html).
+Legacy kinds `screenshot`/`recording`/`other` are accepted and recorded as image/video/the
+file's class. `criterionId` must be one of the job's criteria (else it is dropped, with a
+note). A preview is stored as a link and **never fetched** by Play. Captions and names are
+sanitized. Bytes live at `artifacts/<objectiveId>/<artifactId>`; each one emits
+`artifact.added` (`data: {artifactId, kind, bytes, contentType, caption?, criterionId?, url?}`)
+and appears per job in the evidence export (`jobs[].artifacts: [{id, kind, name, contentType,
+bytes, caption?, criterionId?, url?}]`, additive to `play.evidence/v1`). Objective-job coders'
+prompt tail tells them to capture a visible result (browser-tool screenshot, recording or
+test-run report) and attach it.
 
 ## Approvals
 

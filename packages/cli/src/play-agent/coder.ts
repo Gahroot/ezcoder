@@ -36,3 +36,16 @@ export function coderPromptTail(
     playFormatting(path.basename(project)),
   ].join("\n");
 }
+
+/**
+ * Added to a coder's tail when it runs a Play objective job: its worktree, and
+ * the visual evidence the operator reviews from their phone.
+ */
+export function objectiveJobTail(worktree: string, project: string): string {
+  return [
+    `This is a Play objective job: work only in its git worktree ${worktree} (your working directory), on its branch. Never change ${project}'s main checkout.`,
+    "",
+    "## Visual evidence",
+    "The operator reviews this job from their phone, often by voice, without opening EZ Coder. When your change has a visible result (UI, page, output, report), capture it before you finish: a screenshot with the browser tool if you have it, a short recording, or a test-run report saved as a file in the worktree. Attach it with report_evidence as an image, video or report artifact (png, jpeg, webp, gif, mp4, mov, webm, pdf, md, txt or html; ≤ 25 MB), with a one-line caption and the criterionId it shows. A running dev server or deploy preview can be attached as a preview URL.",
+  ].join("\n");
+}
