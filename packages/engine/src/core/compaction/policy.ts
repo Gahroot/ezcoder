@@ -60,8 +60,7 @@ const PROVIDER_WINDOW_CAPS: Partial<Record<Provider, number | "uncapped">> = {
   // Code Assist route (packages/cli/src/ui/constants.ts
   // DEFAULT_COMPRESSION_THRESHOLD = 0.5; tokenLimit 1_048_576 for every
   // Gemini model), and implicit caching on Code Assist is unverified. 616K ×
-  // 0.85 = 524K ≈ 50% of 1,048,576. Flash and Flash Lite are flat-priced at any
-  // prompt size; 3.1 Pro has its own price-line cap in MODEL_WINDOW_CAPS.
+  // 0.85 = 524K ≈ 50% of 1,048,576.
   gemini: 616_000,
   // Price line: xAI bills the WHOLE request at 2× ($4 / $1 cached / $12) once a
   // grok-4.7 prompt reaches 200K tokens (docs.x.ai/developers/pricing;
@@ -78,13 +77,7 @@ const PROVIDER_WINDOW_CAPS: Partial<Record<Provider, number | "uncapped">> = {
  * Per-model caps, checked before the provider's rule: a model whose pricing
  * differs from the rest of its provider.
  */
-const MODEL_WINDOW_CAPS: Readonly<Record<string, number>> = {
-  // Price line: Gemini 3.1 Pro bills the WHOLE request at $4 / $18 instead of
-  // $2 / $12 once the prompt passes 200K tokens (Gemini API pricing); the
-  // Flash models stay flat. On a Code Assist licence this compacts earlier than
-  // Gemini CLI's 50%, which keeps API-key users off the higher rate.
-  "gemini-3.1-pro-preview": 200_000,
-};
+const MODEL_WINDOW_CAPS: Readonly<Record<string, number>> = {};
 
 /** Conservative ceiling for providers with NO evidence either way (Sakana, and
  *  the Hugging Face and OpenCode gateways — whose served window, caching and

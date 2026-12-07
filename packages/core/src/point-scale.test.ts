@@ -22,7 +22,7 @@ describe("pointScale", () => {
   it.each([
     "claude-opus-5-5",
     "gpt-6.2-sol",
-    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
     "qwen2.5vl:7b",
     "local/ollama/qwen2.5-vl:32b",
     "qwen3:8b",

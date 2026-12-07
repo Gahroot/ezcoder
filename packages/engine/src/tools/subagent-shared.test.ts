@@ -84,7 +84,7 @@ describe("selectSubAgent", () => {
 
   it.each([
     ["anthropic", "claude-opus-5-5"],
-    ["gemini", "gemini-3.8-flash"],
+    ["gemini", "gemini-4-hydrogen"],
     ["glm", "glm-5.3"],
     ["deepseek", "deepseek-v4-pro"],
   ] as const)(

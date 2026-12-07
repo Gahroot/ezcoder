@@ -59,6 +59,9 @@ const MINIMAX_EFFORT_THINKING_LEVELS: readonly ThinkingLevel[] = [
   "xhigh",
   "max",
 ];
+// Gemini 3+ takes thinkingLevel LOW / MEDIUM / HIGH (the transport sends `toGemini3ThinkingLevel`);
+// verified live on Gemini 4 Hydrogen over the Google sign-in, 2026-12-07.
+const GEMINI_THINKING_LEVELS: readonly ThinkingLevel[] = ["low", "medium", "high"];
 /**
  * Effort ladder for locally hosted models. `xhigh`/`ultra` are deliberately
  * absent: no local server defines them (Ollama 0.32 answers
@@ -153,6 +156,12 @@ export function getSupportedThinkingLevels(
   if (isMoonshotK3Model(provider, model)) return MOONSHOT_K3_THINKING_LEVELS;
   if (provider === "deepseek") return DEEPSEEK_THINKING_LEVELS;
 
+  if (provider === "gemini") {
+    const maxIndex = GEMINI_THINKING_LEVELS.indexOf(maxLevel);
+    if (maxIndex === -1) return GEMINI_THINKING_LEVELS;
+    return GEMINI_THINKING_LEVELS.slice(0, maxIndex + 1);
+  }
+
   if (isMiniMaxEffortModel(provider, model)) return MINIMAX_EFFORT_THINKING_LEVELS;
 
   if (isGlmModel(provider)) {
@@ -210,6 +219,7 @@ export function getNextThinkingLevel(
     isGlmModel(provider) ||
     isMiniMaxEffortModel(provider, model) ||
     provider === "deepseek" ||
+    provider === "gemini" ||
     // Local servers take a real effort level, not just on/off: Ollama accepts
     // low/medium/high on `reasoning_effort` (verified against 0.32) and the
     // other OpenAI-compatible servers use the same three. A model that can't

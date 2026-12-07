@@ -14,10 +14,10 @@ export const ANTIGRAVITY_DEFAULT_VERSION = "2.5.5";
  * Registry model id → Antigravity wire id. Only ids with evidence are listed;
  * a model missing here is never sent over the Antigravity route.
  */
+// Verified live 2026-12-07: the sign-in lists and answers `gemini-4-hydrogen-sonar` (1M in,
+// 64K out, images and video) and 404s `gemini-4-neon` / `gemini-4-carbon`.
 export const ANTIGRAVITY_WIRE_MODELS: Readonly<Record<string, string>> = {
-  "gemini-3.8-flash": "gemini-3.8-flash-tiered",
-  "gemini-3.6-flash": "gemini-3.6-flash-tiered",
-  "gemini-3.1-pro-preview": "gemini-pro-agent",
+  "gemini-4-hydrogen": "gemini-4-hydrogen-sonar",
 };
 
 export function antigravityWireModel(model: string): string | undefined {

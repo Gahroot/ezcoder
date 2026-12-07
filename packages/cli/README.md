@@ -79,7 +79,7 @@ Switch mid-conversation with `/model`. Not locked to anyone.
 | ----------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------- |
 | **Anthropic**     | Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5 (Fable and Opus have Fast variants)                             | OAuth            |
 | **OpenAI**        | GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra, GPT-6 Luna (each with a Fast variant)                                  | OAuth            |
-| **Gemini**        | Gemini 4 Hydrogen, Neon, Carbon, Gemini 3.1 Pro (Preview), 3.8 Flash, 3.6 Flash, 3.5 / 3.1 Flash Lite                | AI Studio API key |
+| **Gemini**        | Gemini 4 Hydrogen, Neon, Carbon                                                                                      | AI Studio API key |
 | **xAI (Grok)**    | Grok 4.7                                                                                                          | OAuth or API key |
 | **Moonshot**      | Kimi K3, K2.8 Preview (Kimi sign-in), K2.7 Code, K2.7 Code HighSpeed                                              | OAuth or API key |
 | **Z.AI (GLM)**    | GLM-5.4, GLM-5.3, GLM-5.3-Flash                                                                                   | API key          |
@@ -96,7 +96,7 @@ Every hosted model above except GLM-5.3, DeepSeek V4 Pro, and GPT-OSS 120B accep
 
 The same conversation, the same tools, the same project context — only the model changes. Use a strong reasoning model when you need it, swap to a fast cheap one for grunt work, never restart your session.
 
-**Attachments.** Drag, paste, or type a path to attach images and video in the chat input. Video is sent natively to models that support it (Gemini 3.x, every Moonshot Kimi model, MiniMax M3, MiMo-V2.6, Qwen3.8 Max); for other models the video is saved to a temp file and the model is told to inspect it with ffmpeg or its own tools.
+**Attachments.** Drag, paste, or type a path to attach images and video in the chat input. Video is sent natively to models that support it (Gemini 4, every Moonshot Kimi model, MiniMax M3, MiMo-V2.6, Qwen3.8 Max); for other models the video is saved to a temp file and the model is told to inspect it with ffmpeg or its own tools.
 
 ---
 

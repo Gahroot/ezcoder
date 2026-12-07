@@ -629,46 +629,29 @@ describe("model registry context windows", () => {
   });
 
   it("offers the Google sign-in only for Gemini models with an Antigravity wire id", () => {
-    for (const id of ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-pro-preview"]) {
-      expect(ANTIGRAVITY_WIRE_MODELS[id]).toBeTruthy();
-      expect(getAuthStorageKeys("gemini", id)).toEqual([GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY]);
-    }
-    for (const id of [
-      "gemini-4-hydrogen",
-      "gemini-4-neon",
-      "gemini-4-carbon",
-      "gemini-3.5-flash-lite",
-      "gemini-3.1-flash-lite",
-    ]) {
+    expect(ANTIGRAVITY_WIRE_MODELS["gemini-4-hydrogen"]).toBe("gemini-4-hydrogen-sonar");
+    expect(getAuthStorageKeys("gemini", "gemini-4-hydrogen")).toEqual([
+      GEMINI_ANTIGRAVITY_KEY,
+      GEMINI_API_KEY,
+    ]);
+    for (const id of ["gemini-4-neon", "gemini-4-carbon"]) {
       expect(ANTIGRAVITY_WIRE_MODELS[id]).toBeUndefined();
       expect(getAuthStorageKeys("gemini", id)).toEqual([GEMINI_API_KEY]);
     }
   });
 
-  it("lists Gemini models on the public API", () => {
+  it("lists only the Gemini 4 models on the public API", () => {
     expect(getDefaultModel("gemini")).toMatchObject({
-      id: "gemini-3.1-flash-lite",
-      name: "Gemini 3.1 Flash Lite",
+      id: "gemini-4-hydrogen",
+      name: "Gemini 4 Hydrogen",
       provider: "gemini",
     });
     expect(getModelsForProvider("gemini").map((model) => model.id)).toEqual([
-      "gemini-3.1-flash-lite",
       "gemini-4-hydrogen",
       "gemini-4-neon",
       "gemini-4-carbon",
-      "gemini-3.8-flash",
-      "gemini-3.6-flash",
-      "gemini-3.5-flash-lite",
-      "gemini-3.1-pro-preview",
     ]);
-    for (const id of [
-      "gemini-4-hydrogen",
-      "gemini-4-neon",
-      "gemini-4-carbon",
-      "gemini-3.8-flash",
-      "gemini-3.6-flash",
-      "gemini-3.5-flash-lite",
-    ]) {
+    for (const id of ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]) {
       expect(getModel(id)).toMatchObject({
         contextWindow: 1_048_576,
         maxOutputTokens: 65_536,
@@ -679,12 +662,19 @@ describe("model registry context windows", () => {
       // Summaries intentionally stay on the selected Gemini model.
       expect(getSummaryModel("gemini", id).id).toBe(id);
     }
-    // Retired: Google routes gemini-3.7-flash to 3.8 Flash since 2026-10-08.
-    expect(getModel("gemini-3.7-flash")).toBeUndefined();
-    // Retired: Google routes 4 Argon to 4 Carbon and 3.5 Flash to 3.6 Flash.
-    expect(getModel("gemini-4-argon")).toBeUndefined();
-    expect(getModel("gemini-3-flash")).toBeUndefined();
-    expect(getContextWindow("gemini-3.1-flash-lite", { provider: "gemini" })).toBe(1_048_576);
+    // Retired: Gemini 3.x and 4 Argon (Google routes Argon to Carbon).
+    for (const id of [
+      "gemini-3.1-flash-lite",
+      "gemini-3.8-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-pro-preview",
+      "gemini-3.7-flash",
+      "gemini-3-flash",
+      "gemini-4-argon",
+    ]) {
+      expect(getModel(id)).toBeUndefined();
+    }
   });
 
   it("retargets deepseek-v4-pro to the 0813 stable build under the same id", () => {

@@ -564,18 +564,18 @@ describe("ACP mode over stdio", () => {
       params: {
         sessionId: "acp-fixture-session",
         configId: "model",
-        value: "gemini-3.1-flash-lite",
+        value: "gemini-4-hydrogen",
       },
     });
     const afterModel = (await client.until(4)).at(-1)!.result!.configOptions as ConfigOption[];
     expect(afterModel.find((option) => option.id === "model")!.currentValue).toBe(
-      "gemini-3.1-flash-lite",
+      "gemini-4-hydrogen",
     );
-    // Flash Lite's ceiling is `high`, so the ladder must shrink with the model
+    // Hydrogen's ceiling is `high`, so the ladder must shrink with the model
     // rather than keep offering a level it would silently ignore.
-    const flashLiteLevels = afterModel.find((option) => option.id === "thinking")!.options;
-    expect(flashLiteLevels.some((option) => option.value === "max")).toBe(false);
-    expect(flashLiteLevels.at(-1)).toMatchObject({ value: "high" });
+    const hydrogenLevels = afterModel.find((option) => option.id === "thinking")!.options;
+    expect(hydrogenLevels.some((option) => option.value === "max")).toBe(false);
+    expect(hydrogenLevels.at(-1)).toMatchObject({ value: "high" });
     // The level set before the switch is still legal here, so it must survive.
     expect(afterModel.find((option) => option.id === "thinking")!.currentValue).toBe("high");
   });
@@ -599,11 +599,11 @@ describe("ACP mode over stdio", () => {
       params: {
         sessionId: "acp-fixture-session",
         configId: "model",
-        value: "gemini-3.1-flash-lite",
+        value: "gemini-4-hydrogen",
       },
     });
     const options = (await client.until(4)).at(-1)!.result!.configOptions as ConfigOption[];
-    // Reporting `max` here would be a control that lies: Flash Lite has no such tier,
+    // Reporting `max` here would be a control that lies: Hydrogen has no such tier,
     // so the session's real effort is `high` and the client must be told that.
     expect(options.find((option) => option.id === "thinking")!.currentValue).toBe("high");
   });

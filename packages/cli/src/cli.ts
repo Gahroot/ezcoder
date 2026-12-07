@@ -456,7 +456,7 @@ export function main(): void | Promise<void> {
 
   function getHardcodedDefault(p: string): string {
     if (p === "openai") return "gpt-6.2-sol";
-    if (p === "gemini") return "gemini-3.1-flash-lite";
+    if (p === "gemini") return "gemini-4-hydrogen";
     if (p === "glm") return "glm-5.4";
     if (p === "moonshot") return "kimi-k3";
     if (p === "minimax") return "MiniMax-M3.1-Flash";
@@ -1181,7 +1181,7 @@ async function runSessions(): Promise<void> {
 
   function getDefault(p: string): string {
     if (p === "openai") return "gpt-6.2-sol";
-    if (p === "gemini") return "gemini-3.1-flash-lite";
+    if (p === "gemini") return "gemini-4-hydrogen";
     if (p === "glm") return "glm-5.4";
     if (p === "moonshot") return "kimi-k3";
     if (p === "minimax") return "MiniMax-M3.1-Flash";

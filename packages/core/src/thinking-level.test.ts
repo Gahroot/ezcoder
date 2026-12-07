@@ -13,7 +13,7 @@ describe("getLowestThinkingLevel", () => {
   it.each([
     ["anthropic", "claude-opus-5-5"],
     ["openai", "gpt-6.2-sol"],
-    ["gemini", "gemini-3.8-flash"],
+    ["gemini", "gemini-4-hydrogen"],
     ["glm", "glm-5.3"],
     ["deepseek", "deepseek-v4-pro"],
     ["xai", "grok-4.7"],
@@ -31,6 +31,17 @@ describe("getLowestThinkingLevel", () => {
 });
 
 describe("thinking-level helpers", () => {
+  it.each(["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"])(
+    "offers Gemini %s low, medium and high, and cycles through them",
+    (model) => {
+      expect(getSupportedThinkingLevels("gemini", model)).toEqual(["low", "medium", "high"]);
+      expect(getNextThinkingLevel("gemini", model, undefined)).toBe("low");
+      expect(getNextThinkingLevel("gemini", model, "low")).toBe("medium");
+      expect(getNextThinkingLevel("gemini", model, "medium")).toBe("high");
+      expect(getNextThinkingLevel("gemini", model, "high")).toBeUndefined();
+    },
+  );
+
   it("cycles GPT-6.2 Astra through the full six-rung ladder up to ultra", () => {
     expect(getSupportedThinkingLevels("openai", "gpt-6.2-astra")).toEqual([
       "low",

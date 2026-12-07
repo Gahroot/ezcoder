@@ -893,7 +893,7 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
     ...oauthCreds("ag-token"),
     baseUrl: ANTIGRAVITY_URL,
     projectId: "proj-1",
-    antigravityModels: ["gemini-3.8-flash-tiered", "gemini-pro-agent"],
+    antigravityModels: ["gemini-4-hydrogen-sonar", "gemini-3.8-flash-tiered"],
     ...overrides,
   });
   const aiStudioKey = () => ({ ...oauthCreds("aistudio-key", "") });
@@ -907,12 +907,15 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
     expect(storage.getStoredBaseUrl("gemini")).toBe(ANTIGRAVITY_URL);
 
     await expect(
-      storage.resolveCredentials("gemini", { storageKeys: SIGNIN_KEYS, model: "gemini-3.8-flash" }),
+      storage.resolveCredentials("gemini", {
+        storageKeys: SIGNIN_KEYS,
+        model: "gemini-4-hydrogen",
+      }),
     ).resolves.toMatchObject({ accessToken: "ag-token", projectId: "proj-1" });
     await expect(
       storage.resolveCredentials("gemini", {
         storageKeys: [GEMINI_API_KEY],
-        model: "gemini-4-hydrogen",
+        model: "gemini-4-neon",
       }),
     ).resolves.toMatchObject({ accessToken: "aistudio-key", baseUrl: GEMINI_API_KEY_BASE_URL });
   });
@@ -921,24 +924,33 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
     const storage = await makeStorage();
     await storage.setCredentials(GEMINI_ANTIGRAVITY_KEY, signIn());
     const err = await storage
-      .resolveCredentials("gemini", { storageKeys: [GEMINI_API_KEY], model: "gemini-4-hydrogen" })
+      .resolveCredentials("gemini", { storageKeys: [GEMINI_API_KEY], model: "gemini-4-neon" })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(GeminiModelNeedsApiKeyError);
     expect(err).toBeInstanceOf(NotLoggedInError);
     expect((err as Error).message).toBe(
-      "Gemini 4 Hydrogen isn't available through the Google sign-in. Add a Google AI Studio API key to use it.",
+      "Gemini 4 Neon isn't available through the Google sign-in. Add a Google AI Studio API key to use it.",
     );
   });
 
   it("falls to the key when the account's catalogue lacks a mapped model", async () => {
     const storage = await makeStorage();
-    await storage.setCredentials(GEMINI_ANTIGRAVITY_KEY, signIn());
+    await storage.setCredentials(
+      GEMINI_ANTIGRAVITY_KEY,
+      signIn({ antigravityModels: ["gemini-3.8-flash-tiered"] }),
+    );
     await expect(
-      storage.resolveCredentials("gemini", { storageKeys: SIGNIN_KEYS, model: "gemini-3.6-flash" }),
+      storage.resolveCredentials("gemini", {
+        storageKeys: SIGNIN_KEYS,
+        model: "gemini-4-hydrogen",
+      }),
     ).rejects.toBeInstanceOf(GeminiModelNeedsApiKeyError);
     await storage.setCredentials(GEMINI_API_KEY, aiStudioKey());
     await expect(
-      storage.resolveCredentials("gemini", { storageKeys: SIGNIN_KEYS, model: "gemini-3.6-flash" }),
+      storage.resolveCredentials("gemini", {
+        storageKeys: SIGNIN_KEYS,
+        model: "gemini-4-hydrogen",
+      }),
     ).resolves.toMatchObject({ accessToken: "aistudio-key" });
   });
 
@@ -946,7 +958,7 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
     const storage = await makeStorage();
     await storage.setCredentials(GEMINI_ANTIGRAVITY_KEY, signIn());
     await storage.markUsageExhausted(GEMINI_ANTIGRAVITY_KEY, Math.floor(Date.now() / 1000) + 3600);
-    const opts = { storageKeys: SIGNIN_KEYS, model: "gemini-3.8-flash" };
+    const opts = { storageKeys: SIGNIN_KEYS, model: "gemini-4-hydrogen" };
     await expect(storage.resolveCredentials("gemini", opts)).resolves.toMatchObject({
       accessToken: "ag-token",
     });
@@ -968,7 +980,10 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
       new Error('Google token request failed (400): {"error":"invalid_grant"}'),
     );
     await expect(
-      storage.resolveCredentials("gemini", { storageKeys: SIGNIN_KEYS, model: "gemini-3.8-flash" }),
+      storage.resolveCredentials("gemini", {
+        storageKeys: SIGNIN_KEYS,
+        model: "gemini-4-hydrogen",
+      }),
     ).resolves.toMatchObject({ accessToken: "aistudio-key" });
     expect(await storage.hasCredentials(GEMINI_ANTIGRAVITY_KEY)).toBe(false);
     expect(await storage.hasCredentials(GEMINI_API_KEY)).toBe(true);
@@ -1004,7 +1019,7 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
     expect(creds).toMatchObject({
       accessToken: "ag-fresh",
       projectId: "proj-1",
-      antigravityModels: ["gemini-3.8-flash-tiered", "gemini-pro-agent"],
+      antigravityModels: ["gemini-4-hydrogen-sonar", "gemini-3.8-flash-tiered"],
     });
     expect(await storage.getCredentials(GEMINI_ANTIGRAVITY_KEY)).toMatchObject({
       accessToken: "ag-fresh",
@@ -1031,9 +1046,9 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
     );
     discoverAntigravityAccount.mockResolvedValue({
       projectId: "proj-new",
-      models: ["gemini-3.8-flash-tiered"],
+      models: ["gemini-4-hydrogen-sonar"],
     });
-    const opts = { storageKeys: SIGNIN_KEYS, model: "gemini-3.8-flash" };
+    const opts = { storageKeys: SIGNIN_KEYS, model: "gemini-4-hydrogen" };
     const [a, b] = await Promise.all([
       storage.resolveCredentials("gemini", opts),
       storage.resolveCredentials("gemini", opts),
@@ -1045,7 +1060,7 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
     expect(discoverAntigravityAccount).toHaveBeenCalledWith("ag-token");
     expect(await storage.getCredentials(GEMINI_ANTIGRAVITY_KEY)).toMatchObject({
       projectId: "proj-new",
-      antigravityModels: ["gemini-3.8-flash-tiered"],
+      antigravityModels: ["gemini-4-hydrogen-sonar"],
     });
   });
 

@@ -118,7 +118,7 @@ describe("resolveCompactionPolicy", () => {
     expect(
       resolveCompactionPolicy({
         provider: "gemini",
-        model: "gemini-3.8-flash",
+        model: "gemini-4-hydrogen",
         contextWindow: 1_048_576,
       }).targetTokens,
     ).toBe(400_000); // Gemini CLI line 523.6K, then the 400K default trigger
@@ -134,14 +134,6 @@ describe("resolveCompactionPolicy", () => {
         contextWindow: 1_050_000,
       }).targetTokens,
     ).toBe(231_200);
-    // Gemini 3.1 Pro's own price line (200K) wins over the provider's 616K cap.
-    expect(
-      resolveCompactionPolicy({
-        provider: "gemini",
-        model: "gemini-3.1-pro-preview",
-        contextWindow: 1_048_576,
-      }).targetTokens,
-    ).toBe(170_000);
     // MiMo: measured TTFT cliff past 200K (12.5s vs 7.3s at 150–200K).
     expect(
       resolveCompactionPolicy({

@@ -521,26 +521,12 @@ export const MODELS: ModelInfo[] = [
     maxThinkingLevel: "xhigh",
   },
   // ── Gemini ─────────────────────────────────────────
+  // Only Gemini 4 ships (GA Nov 2026, ai.google.dev/gemini-api/docs/changelog): a unified 1M
+  // window and 64K synchronous output. The Gemini 3.x models are retired here; a saved session
+  // on one falls back to the provider default. Neon and Carbon need an AI Studio key.
   {
-    id: "gemini-3.1-flash-lite",
-    name: "Gemini 3.1 Flash Lite",
-    provider: "gemini",
-    contextWindow: 1_048_576,
-    maxOutputTokens: 65_536,
-    supportsThinking: true,
-    supportsImages: true,
-    supportsVideo: true,
-    maxVideoBytes: 20 * 1024 * 1024,
-    costTier: "low",
-    maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_AUTH_KEYS,
-  },
-  // Keep 3.1 Flash Lite first for the default and fast-model routing.
-  // Gemini 4 (GA Nov 2026, ai.google.dev/gemini-api/docs/changelog): a unified 1M window and
-  // 64K synchronous output. Hydrogen also takes an `xhigh` thinking level; the ladder here
-  // stops at `high` like the other Gemini models.
-  {
-    // The fast everyday model, on the free tier too ($1.50 / $7.50 per 1M paid).
+    // The fast everyday model, on the free tier too ($1.50 / $7.50 per 1M paid). The default,
+    // and the only Gemini the Google (Antigravity) sign-in serves.
     id: "gemini-4-hydrogen",
     name: "Gemini 4 Hydrogen",
     provider: "gemini",
@@ -552,7 +538,7 @@ export const MODELS: ModelInfo[] = [
     maxVideoBytes: 20 * 1024 * 1024,
     costTier: "medium",
     maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_AUTH_KEYS,
+    authStorageKeys: GEMINI_SIGNIN_AUTH_KEYS,
   },
   {
     // Between Hydrogen and Carbon (released 2026-11-18); paid tier only ($3 / $15 per 1M).
@@ -584,68 +570,6 @@ export const MODELS: ModelInfo[] = [
     costTier: "high",
     maxThinkingLevel: "high",
     authStorageKeys: GEMINI_AUTH_KEYS,
-  },
-  // Gemini 3.7
-  // Flash is retired: Google deprecated it on 2026-10-08 and routes every
-  // `gemini-3.7-flash` request to 3.8 Flash (ai.google.dev/gemini-api/docs/
-  // changelog), so a saved session on it falls back to the provider default.
-  {
-    id: "gemini-3.8-flash",
-    name: "Gemini 3.8 Flash",
-    provider: "gemini",
-    contextWindow: 1_048_576,
-    maxOutputTokens: 65_536,
-    supportsThinking: true,
-    supportsImages: true,
-    supportsVideo: true,
-    maxVideoBytes: 20 * 1024 * 1024,
-    costTier: "low",
-    maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_SIGNIN_AUTH_KEYS,
-  },
-  {
-    // Replaced 3.5 Flash (retired here), which Google now routes to this model.
-    id: "gemini-3.6-flash",
-    name: "Gemini 3.6 Flash",
-    provider: "gemini",
-    contextWindow: 1_048_576,
-    maxOutputTokens: 65_536,
-    supportsThinking: true,
-    supportsImages: true,
-    supportsVideo: true,
-    maxVideoBytes: 20 * 1024 * 1024,
-    costTier: "low",
-    maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_SIGNIN_AUTH_KEYS,
-  },
-  {
-    id: "gemini-3.5-flash-lite",
-    name: "Gemini 3.5 Flash Lite",
-    provider: "gemini",
-    contextWindow: 1_048_576,
-    maxOutputTokens: 65_536,
-    supportsThinking: true,
-    supportsImages: true,
-    supportsVideo: true,
-    maxVideoBytes: 20 * 1024 * 1024,
-    costTier: "low",
-    maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_AUTH_KEYS,
-  },
-  {
-    // Gemini 3.1 Pro is public preview.
-    id: "gemini-3.1-pro-preview",
-    name: "Gemini 3.1 Pro (Preview)",
-    provider: "gemini",
-    contextWindow: 1_048_576,
-    maxOutputTokens: 65_536,
-    supportsThinking: true,
-    supportsImages: true,
-    supportsVideo: true,
-    maxVideoBytes: 20 * 1024 * 1024,
-    costTier: "high",
-    maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_SIGNIN_AUTH_KEYS,
   },
   // ── Moonshot (Kimi) ────────────────────────────────────
   // K3 is Kimi's 2.8T-parameter flagship for long-horizon coding, knowledge
@@ -1261,7 +1185,7 @@ export function getVideoByteLimit(modelId: string): number | undefined {
 const DEFAULT_MODEL_IDS: Partial<Record<Provider, string>> = {
   xiaomi: "mimo-v2.6-pro",
   openai: "gpt-6.2-sol",
-  gemini: "gemini-3.1-flash-lite",
+  gemini: "gemini-4-hydrogen",
   glm: "glm-5.4",
   moonshot: "kimi-k3",
   minimax: "MiniMax-M3.1-Flash",

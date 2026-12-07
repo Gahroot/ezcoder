@@ -192,7 +192,7 @@ describe("AgentSession model switch", () => {
       for (const [provider, model] of [
         ["openai", "gpt-6.2-sol"],
         ["anthropic", "claude-fable-5-2"],
-        ["gemini", "gemini-3.1-pro-preview"],
+        ["gemini", "gemini-4-hydrogen"],
         ["openai", "custom-future-model"],
       ]) {
         await session.switchModel(provider, model);
@@ -452,14 +452,14 @@ describe("AgentSession model switch", () => {
         expiresAt: Date.now() + 3_600_000,
         baseUrl: ANTIGRAVITY_BASE_URL,
         projectId: "proj-1",
-        antigravityModels: ["gemini-3.8-flash-tiered"],
+        antigravityModels: ["gemini-4-hydrogen-sonar"],
       };
       await fs.writeFile(authPath, JSON.stringify(auth));
 
       const { AgentSession } = await import("./agent-session.js");
       const session = new AgentSession({
         provider: "gemini",
-        model: "gemini-3.8-flash",
+        model: "gemini-4-hydrogen",
         cwd: tempProject,
         systemPrompt: "stable role prompt",
         transient: true,

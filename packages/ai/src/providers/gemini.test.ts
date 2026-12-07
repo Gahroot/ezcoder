@@ -809,7 +809,7 @@ describe("streamGemini", () => {
         })}\n\n`,
         { status: 200, headers: { "content-type": "text/event-stream" } },
       );
-    const agOptions = (model = "gemini-3.8-flash") => ({
+    const agOptions = (model = "gemini-4-hydrogen") => ({
       provider: "gemini" as const,
       model,
       baseUrl: AG_URL,
@@ -827,40 +827,39 @@ describe("streamGemini", () => {
         Record<string, unknown>;
     };
 
-    it.each([
-      ["gemini-3.8-flash", "gemini-3.8-flash-tiered"],
-      ["gemini-3.6-flash", "gemini-3.6-flash-tiered"],
-      ["gemini-3.1-pro-preview", "gemini-pro-agent"],
-    ])("sends %s as %s in Antigravity's envelope", async (model, wire) => {
-      const fetchMock = vi.fn().mockResolvedValue(okSse());
-      globalThis.fetch = fetchMock;
-      const result = streamGemini(agOptions(model));
-      await result.response;
-      const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-      expect(url.toString()).toBe(`${AG_URL}/v1internal:streamGenerateContent?alt=sse`);
-      expect(init.headers).toMatchObject({
-        Authorization: "Bearer ag-token",
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-        "User-Agent": expect.stringMatching(/^antigravity\/\S+ \w+\/\w+$/),
-      });
-      const body = JSON.parse(init.body as string);
-      expect(body).toMatchObject({
-        model: wire,
-        userAgent: "antigravity",
-        requestType: "agent",
-        project: "proj-1",
-        requestId: expect.stringMatching(/^agent-/),
-        request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] },
-      });
-      expect(body.request.session_id).toBeUndefined();
-    });
+    it.each([["gemini-4-hydrogen", "gemini-4-hydrogen-sonar"]])(
+      "sends %s as %s in Antigravity's envelope",
+      async (model, wire) => {
+        const fetchMock = vi.fn().mockResolvedValue(okSse());
+        globalThis.fetch = fetchMock;
+        const result = streamGemini(agOptions(model));
+        await result.response;
+        const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+        expect(url.toString()).toBe(`${AG_URL}/v1internal:streamGenerateContent?alt=sse`);
+        expect(init.headers).toMatchObject({
+          Authorization: "Bearer ag-token",
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+          "User-Agent": expect.stringMatching(/^antigravity\/\S+ \w+\/\w+$/),
+        });
+        const body = JSON.parse(init.body as string);
+        expect(body).toMatchObject({
+          model: wire,
+          userAgent: "antigravity",
+          requestType: "agent",
+          project: "proj-1",
+          requestId: expect.stringMatching(/^agent-/),
+          request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] },
+        });
+        expect(body.request.session_id).toBeUndefined();
+      },
+    );
 
     it("refuses an unmapped model without calling fetch", async () => {
       const fetchMock = vi.fn();
       globalThis.fetch = fetchMock;
-      await expect(streamGemini(agOptions("gemini-4-hydrogen")).response).rejects.toThrow(
-        "gemini-4-hydrogen has no Antigravity model id",
+      await expect(streamGemini(agOptions("gemini-4-neon")).response).rejects.toThrow(
+        "gemini-4-neon has no Antigravity model id",
       );
       expect(fetchMock).not.toHaveBeenCalled();
     });
