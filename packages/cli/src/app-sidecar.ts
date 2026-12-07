@@ -251,6 +251,7 @@ import {
   startObjectiveJob,
 } from "./play-service/objective-captain.js";
 import { createPlayDesktopApprovals } from "./play-service/desktop.js";
+import { PLAY_TEST_MODEL, playTestMode } from "./play-service/test-mode.js";
 import { runGh } from "./app-sidecar/git-ship.js";
 import {
   buildPlayState,
@@ -1072,6 +1073,9 @@ async function main(): Promise<void> {
 
   // Play objectives (lease holder only): a channel per objective, its captain's
   // planning turn, and the scheduler running authorized jobs (play-service/wiring.ts).
+  // EZ_PLAY_TEST=1 + EZ_PLAY_TEST_SCRIPT: scripted captains and coders; a bad script fails here.
+  const playTest = playTestMode();
+  if (playTest) log("WARN", "play-service", "Play TEST MODE: scripted palsu captains and coders");
   const playObjectives =
     playService.ledger && playService.broker
       ? createPlayObjectiveWiring({
@@ -1079,7 +1083,13 @@ async function main(): Promise<void> {
           broker: playService.broker,
           playDir,
           worktreesRoot: path.join(paths.agentDir, "worktrees"),
-          readProjects: (id, folders) => projectReaders.queue(id, folders),
+          // Test mode: no project readers (their model isn't scripted); the targets' names describe them.
+          ...(playTest
+            ? { readProjects: () => {}, describeWaitMs: 0 }
+            : {
+                readProjects: (id: string, folders: readonly string[]) =>
+                  projectReaders.queue(id, folders),
+              }),
           notifyLead: (id, from, text) => playMail.notifyLead(id, from, text),
           isLeaseHolder: () => playService.runsPlayLoops(),
           secrets: () => [authToken],
@@ -2070,9 +2080,10 @@ async function createSession(
   }
 
   let abort = new AbortController();
+  // Play's test mode: its sessions run on the scripted palsu provider (play-service/test-mode.ts).
+  const playTestSession = isPlaySession && playTestMode() !== null;
   const baseSessionOptions = {
-    provider,
-    model,
+    ...(playTestSession ? PLAY_TEST_MODEL : { provider, model }),
     cwd,
     thinkingLevel,
     sessionId: resumeSessionPath,
@@ -2634,7 +2645,11 @@ async function createSession(
   const savedLocalModel = preferred === "local" ? savedModel : undefined;
   const initialLocalScan = scanLocalModels(false)
     .then(async (probes) => {
-      const selection = chooseStartupLocalModel(probes, savedLocalModel, loggedIn);
+      const selection = chooseStartupLocalModel(
+        probes,
+        savedLocalModel,
+        loggedIn || playTestSession,
+      );
       // Sessions which can pick a local model are not published until this
       // resolves. Neither /state nor a first prompt can see the fallback.
       if (selection) await session.switchModel("local", selection);

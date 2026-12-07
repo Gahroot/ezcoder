@@ -99,3 +99,98 @@ and `operators.json`. Play's agent tools refuse those paths; this is a
 mitigation, not a sandbox. The desktop app doesn't attach to the service yet,
 and its orphan sweep only spares it because the detached service runs as
 `ezcoder play-service start` (no `app-sidecar` in its command line).
+
+## Objectives in the service: channels, captains, scheduler
+
+Only the lease holder (the running service) does this (`packages/cli/src/play-service/wiring.ts`):
+
+1. `objective.created` → one Play channel per objective (`o-<short>`, `objectiveId` set,
+   projects = the proposal's target paths, watchers off). Its projects are described by
+   the project readers (placeholders after 3 min), then the captain gets a planning turn
+   with the objective re-read from the ledger (outcome, definition of done, criteria,
+   sanitized context, constraints, human-only steps).
+2. The captain plans with `propose_plan` (jobs `{key, project, title, text, dependsOn,
+   criteria, parallelSafe}`; projects by absolute path or folder name, only targets) →
+   `objective.planned`, objective `awaiting_approval`, `planHash` returned. No coder starts.
+   `request_scope {projects, why}` raises a `scope` ApprovalRequest. During execution
+   `start_job` adds a ledger follow-up job (authorized projects and budget only).
+   Objective captains never have bash/edit/write, sub-agents, fleet, goals or tasks.
+3. After an `execute` grant the scheduler (`scheduler.ts`) runs the jobs: worktree
+   `~/.ezcoder/worktrees/<repo>/ez-<jobshort>`, branch `play/<objshort>/<key>`, a fresh coder
+   with a self-contained prompt and the `report_evidence` tool, risky steps through the
+   ledger broker. Each coder's result goes back to the captain; the evidence export is
+   rewritten. Denials reach the captain as "denied by operator — do not attempt an
+   alternative path; report or request a scope change".
+4. A cancelled or verified objective's channel is archived.
+
+The desktop app's `GET /play` state carries `objectives`, `approvals` (pending) and
+`history` (recent events); `POST /play/approval {approvalId, decision:"approve"|"deny"}`
+answers one from the app: Play mints a `via:"desktop"` grant with the paired operator key
+(none paired → 409). The second answer to a request (desktop or Pew) gets `not_pending`.
+
+## Test mode (scripted captains and coders)
+
+For end-to-end runs only. Honoured only when **both** are set on the service:
+
+| Variable | Effect |
+|---|---|
+| `EZ_PLAY_TEST=1` | turn test mode on |
+| `EZ_PLAY_TEST_SCRIPT=<file.json>` | the script (invalid → the service fails to start) |
+
+Every Play session (captains and coders) then runs on the scripted `palsu` provider;
+project readers are skipped (targets are described by their names). Other sessions are
+untouched. Script format (`packages/cli/src/play-service/test-mode.ts`):
+
+```json
+{
+  "captain": {
+    "plan": {
+      "summary": "API first, then the app",
+      "jobs": [
+        { "key": "api", "project": "/tmp/fixtures/api", "title": "Export endpoint",
+          "text": "Add GET /export returning CSV.", "dependsOn": [], "criteria": ["ac2"] },
+        { "key": "app", "project": "/tmp/fixtures/app", "title": "Export button",
+          "text": "Add a button calling /export.", "dependsOn": ["api"], "criteria": ["ac1"] }
+      ]
+    },
+    "reply": "Plan proposed."
+  },
+  "coders": {
+    "api": {
+      "steps": [
+        { "tool": "write", "args": { "file_path": "export.txt", "content": "csv for {{objectiveId}}\n" } },
+        { "tool": "bash", "args": { "command": "git add -A && git -c user.name=Play -c user.email=play@test.invalid commit -q -m 'Add export' -m 'DAVE-Objective: {{proposalId}}' -m 'Play-Objective: {{objectiveId}}'" } },
+        { "tool": "bash", "args": { "command": "git push origin {{branch}}" } },
+        { "tool": "report_evidence", "args": {
+            "summary": "Added the export.",
+            "criteria": [{ "id": "ac2", "status": "pass", "note": "file written" }],
+            "checks": [{ "name": "ls", "command": "ls export.txt", "exitCode": 0 }],
+            "risks": [], "blockers": [], "decisionsNeeded": ["push the branch"], "artifacts": [] } }
+      ],
+      "final": "API job done."
+    },
+    "*": { "steps": [], "final": "Nothing to do." }
+  }
+}
+```
+
+- The captain answers its planning turn with `propose_plan` (the script's plan; `project`
+  may be a target path or folder name), then `reply`; any other captain turn gets "Noted.".
+- A coder runs the steps of its job key (or `"*"`) in order, one tool call per model turn,
+  then answers `final`. Placeholders: `{{objectiveId}}`, `{{proposalId}}`, `{{worktree}}`,
+  `{{branch}}`, `{{jobKey}}`.
+- The `git push` step is a risky step: the job blocks, an `approval.requested` event
+  appears, and it runs only after a `decision` grant approves it (deny → the coder is told
+  and the class stays denied for that job).
+
+Start it with an isolated HOME and fixture repos:
+
+```sh
+export HOME=$(mktemp -d)
+EZ_PLAY_TEST=1 EZ_PLAY_TEST_SCRIPT=$PWD/play-script.json ezcoder play-service start --detach
+TOKEN=$(node -p 'require(process.env.HOME + "/.ezcoder/play/service.json").token')
+PORT=$(node -p 'require(process.env.HOME + "/.ezcoder/play/service.json").port')
+# pair, submit (plan grant), poll events until objective.planned, authorize (execute grant
+# with the planHash), answer the push approval (decision grant), read
+# ~/.ezcoder/play/evidence/<objectiveId>.json
+```
