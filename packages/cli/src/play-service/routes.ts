@@ -393,7 +393,9 @@ function sendArtifact(
     return;
   }
   const dir = path.join(deps.playDir, "artifacts", artifact.objectiveId);
-  const file = path.join(dir, path.basename(artifact.name));
+  // report_evidence stores the bytes under the artifact's id; older files under its name.
+  const byId = path.join(dir, path.basename(artifact.id));
+  const file = fs.existsSync(byId) ? byId : path.join(dir, path.basename(artifact.name));
   let fd: number;
   try {
     // No following links out of the artifacts folder.

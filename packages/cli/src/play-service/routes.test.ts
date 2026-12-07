@@ -496,6 +496,21 @@ describe("/play/v1", () => {
     });
     expect((await call("GET", `/play/v1/artifacts/${evil.id}`)).status).toBe(404);
     expect((await call("GET", "/play/v1/artifacts/pf_nope")).status).toBe(404);
+    // report_evidence's layout: the bytes stored under the artifact's id.
+    const stored = ledger!.addArtifact({
+      name: "Export screen",
+      kind: "screenshot",
+      bytes: png.length,
+      contentType: "image/png",
+      jobId: "pj_x",
+      objectiveId: o.objectiveId,
+    });
+    fs.writeFileSync(path.join(dir, stored.id), png);
+    const byId = await fetch(`${base}/play/v1/artifacts/${stored.id}`, {
+      headers: { "x-ez-token": TOKEN },
+    });
+    expect(byId.status).toBe(200);
+    expect(Buffer.from(await byId.arrayBuffer()).equals(png)).toBe(true);
     expect(sniffContentType(Buffer.from("%PDF-1.7"))).toBe("application/pdf");
     expect(sniffContentType(Buffer.from([0, 1, 2, 0xff]))).toBe("application/octet-stream");
   });

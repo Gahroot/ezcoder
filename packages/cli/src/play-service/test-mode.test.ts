@@ -118,4 +118,33 @@ describe("Play test mode responses", () => {
     expect(PLAY_TEST_MODEL.provider).toBe("palsu");
     expect(PLAY_TEST_CREDENTIALS.expiresAt).toBeGreaterThan(Date.now() + 365 * 86_400_000);
   });
+
+  it("runs scripted captain turns matched by their message", () => {
+    const script: PlayTestScript = {
+      ...SCRIPT,
+      captain: {
+        ...SCRIPT.captain,
+        turns: [
+          {
+            when: "authorized the plan",
+            steps: [{ tool: "request_scope", args: { projects: ["/r/web"], why: "UI" } }],
+            reply: "Asked for scope.",
+          },
+        ],
+      },
+    };
+    const auth = user("The operator authorized the plan for po_1.");
+    expect(calls(playTestResponse(script, [auth]))[0]).toMatchObject({ name: "request_scope" });
+    expect(JSON.stringify(playTestResponse(script, [auth, assistant(), tool()]).content)).toContain(
+      "Asked for scope.",
+    );
+    expect(JSON.stringify(playTestResponse(script, [user("Reply from api")]).content)).toContain(
+      "Noted.",
+    );
+    expect(() =>
+      parsePlayTestScript(
+        JSON.stringify({ ...SCRIPT, captain: { ...SCRIPT.captain, turns: [{ steps: [] }] } }),
+      ),
+    ).toThrow(/when and steps/);
+  });
 });

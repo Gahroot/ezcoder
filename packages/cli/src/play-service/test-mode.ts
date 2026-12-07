@@ -19,7 +19,9 @@ import {
  * - a coder (its first message is a Play job prompt) runs its job key's
  *   `steps` in order, one tool call per model turn, then answers `final`;
  * - a captain answers its planning turn with `propose_plan` (the script's
- *   plan), then `captain.reply`; any other turn gets "Noted.".
+ *   plan), then `captain.reply`; a turn whose message contains a
+ *   `captain.turns[].when` runs that turn's steps, then its reply; any other
+ *   turn gets "Noted.".
  * Placeholders in step args and the plan: {{objectiveId}}, {{proposalId}},
  * {{worktree}}, {{branch}}, {{jobKey}} (coders only).
  */
@@ -40,10 +42,19 @@ export interface PlayTestStep {
   args: Record<string, unknown>;
 }
 
+/** A scripted captain turn: on a user message containing `when`, run `steps`, then `reply`. */
+export interface PlayTestCaptainTurn {
+  when: string;
+  steps: PlayTestStep[];
+  reply?: string;
+}
+
 export interface PlayTestScript {
   captain: {
     plan: { summary: string; jobs: Record<string, unknown>[] };
     reply?: string;
+    /** Other scripted turns, first match wins (e.g. request_scope once the plan is authorized). */
+    turns?: PlayTestCaptainTurn[];
   };
   /** By job key; "*" for any other job. */
   coders: Record<string, { steps: PlayTestStep[]; final?: string }>;
@@ -93,19 +104,21 @@ export function playTestResponse(script: PlayTestScript, messages: Message[]): A
       String(fill(coder?.final ?? `Job ${vars.jobKey} done; evidence reported.`, vars)),
     );
   }
-  let planAt = -1;
-  messages.forEach((m, i) => {
-    if (m.role === "user" && textOf(m).includes(PLANNING)) planAt = i;
-  });
-  if (planAt >= 0) {
-    const after = messages.slice(planAt + 1);
-    const lastUser = messages.reduce((n, m, i) => (m.role === "user" ? i : n), -1);
-    if (lastUser === planAt) {
-      if (!after.some((m) => m.role === "assistant")) {
-        return palsuToolCall("propose_plan", script.captain.plan as Record<string, unknown>);
-      }
-      return palsuText(script.captain.reply ?? "Plan proposed; it waits for the operator.");
+  const lastUser = messages.reduce((n, m, i) => (m.role === "user" ? i : n), -1);
+  if (lastUser < 0) return palsuText("Noted.");
+  const text = textOf(messages[lastUser]!);
+  const done = messages.slice(lastUser + 1).filter((m) => m.role === "assistant").length;
+  if (text.includes(PLANNING)) {
+    if (done === 0) {
+      return palsuToolCall("propose_plan", script.captain.plan as Record<string, unknown>);
     }
+    return palsuText(script.captain.reply ?? "Plan proposed; it waits for the operator.");
+  }
+  const turn = script.captain.turns?.find((t) => text.includes(t.when));
+  if (turn) {
+    const step = turn.steps[done];
+    if (step) return palsuToolCall(step.tool, step.args);
+    return palsuText(turn.reply ?? "Done.");
   }
   return palsuText("Noted.");
 }
@@ -117,6 +130,10 @@ export function parsePlayTestScript(raw: string): PlayTestScript {
   if (!s.captain?.plan || !Array.isArray(s.captain.plan.jobs))
     throw new Error("captain.plan.jobs is required");
   if (!s.coders || typeof s.coders !== "object") throw new Error("coders is required");
+  for (const t of s.captain.turns ?? []) {
+    if (typeof t.when !== "string" || !t.when || !Array.isArray(t.steps))
+      throw new Error("captain.turns need when and steps");
+  }
   for (const [key, c] of Object.entries(s.coders)) {
     if (!Array.isArray(c.steps)) throw new Error(`coders.${key}.steps must be an array`);
     for (const step of c.steps) {
