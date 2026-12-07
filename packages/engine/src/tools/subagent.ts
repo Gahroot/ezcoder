@@ -102,6 +102,8 @@ export function createSubAgentTool(
   planModeRef?: { current: boolean },
   goalModeRef?: { current: GoalMode },
   getParentThinkingLevel?: () => ThinkingLevel | undefined,
+  /** Extra environment for the child process (Play's job gate). */
+  childEnv?: Record<string, string>,
 ): AgentTool<typeof SubAgentParams> {
   return {
     name: "subagent",
@@ -331,7 +333,7 @@ export function createSubAgentTool(
             {
               cwd: childCwd,
               stdio: ["ignore", "pipe", "pipe"],
-              env: childSubAgentEnv(),
+              env: { ...childSubAgentEnv(), ...childEnv },
             },
           );
           activeChild = child;

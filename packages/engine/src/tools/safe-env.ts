@@ -66,6 +66,8 @@ const ENV_ALLOWLIST = new Set([
   "PROCESSOR_ARCHITECTURE",
   // Git Bash override for the agent shell (see core/shell.ts).
   "EZ_BASH",
+  // Play's job gate: agents started below a Play job refuse risky steps (core/play-gate.ts).
+  "EZ_PLAY_JOB_GATE",
 ]);
 
 export function getSafeToolEnv(sourceEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {

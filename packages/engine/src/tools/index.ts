@@ -125,6 +125,12 @@ export interface CreateToolsOptions {
   /** Persistent child workers omit every subagent tool to enforce one-level fan-out. */
   disableSubagents?: boolean;
   /**
+   * Extra environment for every child agent process (sub-agents and persistent
+   * workers). Play's objective coders pass the job gate here, so their children
+   * refuse risky steps in their own runtime.
+   */
+  childEnv?: Record<string, string>;
+  /**
    * Enable LSP diagnostics after edit/write (default true). Servers are
    * resolved from the project/PATH only and spawn lazily on the first edit of
    * a matching file — disabling this is a pure opt-out, not a capability loss.
@@ -401,6 +407,7 @@ export async function createTools(
         planModeRef,
         goalModeRef,
         opts.getThinkingLevel,
+        opts.childEnv,
       ),
     );
     subAgentManager = new SubAgentManager({
@@ -421,7 +428,10 @@ export async function createTools(
       onState: opts.onSubAgentState,
       notifications: opts.notifications,
       // This machine at its agent limit: hand the next one to a free paired node.
-      overflowMachine: defaultOverflowMachine,
+      // Gated children never leave this machine: a remote node wouldn't carry the gate.
+      ...(opts.childEnv
+        ? { childEnv: opts.childEnv }
+        : { overflowMachine: defaultOverflowMachine }),
     });
     tools.push(...createSubAgentControlTools(subAgentManager, planModeRef));
   }

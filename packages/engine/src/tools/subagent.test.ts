@@ -406,3 +406,32 @@ describe("subAgentDescription", () => {
     expect(text).toContain("`spawn_agent`");
   });
 });
+
+describe("createSubAgentTool Play job gate", () => {
+  it("passes Play's job gate to the child process environment", async () => {
+    spawnMock.mockImplementationOnce(() => mockExit("", 0, "done"));
+    await createSubAgentTool(
+      process.cwd(),
+      [owl],
+      () => "openai",
+      () => "gpt-6.2-sol",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { EZ_PLAY_JOB_GATE: "1" },
+    ).execute(
+      { agent: "owl", task: "Inspect." },
+      { signal: new AbortController().signal, toolCallId: "gate-call" },
+    );
+    const options = spawnMock.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv };
+    expect(options.env.EZ_PLAY_JOB_GATE).toBe("1");
+  });
+
+  it("leaves the gate out when no Play job asked for it", async () => {
+    spawnMock.mockImplementationOnce(() => mockExit("", 0, "done"));
+    await runOwl();
+    const options = spawnMock.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv };
+    expect(options.env.EZ_PLAY_JOB_GATE).toBeUndefined();
+  });
+});

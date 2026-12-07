@@ -154,6 +154,7 @@ import {
   type CodexShapeSetting,
 } from "./codex-request-shape.js";
 import { subAgentDescription } from "../tools/subagent.js";
+import { PLAY_JOB_GATE_ENV, playChildGateActive, wrapToolForPlayChild } from "./play-gate.js";
 import { getAllMcpServers, globalMcpPath, projectMcpPath, usesZaiMcpServers } from "./mcp/index.js";
 import type { MCPElicitHandler } from "./mcp/index.js";
 import type { MCPServerConfig } from "./mcp/types.js";
@@ -506,6 +507,16 @@ export interface AgentSessionOptions {
    * stays prompt-cache stable. Used by EZ Goals to gate its own editing.
    */
   wrapTool?: (tool: AgentTool) => AgentTool;
+  /**
+   * Wrap each MCP tool as it's added (same rules as `wrapTool`). Play gates
+   * its coders' MCP calls with this.
+   */
+  wrapMcpTool?: (tool: AgentTool) => AgentTool;
+  /**
+   * Extra environment for this session's child agent processes (sub-agents and
+   * persistent workers). Play passes its job gate down this way.
+   */
+  childEnv?: Record<string, string>;
   /**
    * Built-in tools this session never has, removed at registration (before
    * tiering) and left out of the system prompt's Tools section. Unlike
@@ -1229,6 +1240,7 @@ export class AgentSession {
       // `subagent` here created a timeout sandwich: the nested call could consume
       // the child's entire 10-minute turn budget, discarding all nested results.
       disableSubagents: this.opts.subagentWorker,
+      ...(this.childEnvFor() ? { childEnv: this.childEnvFor() } : {}),
       onSubAgentState: (snapshot) => this.eventBus.emit("subagent_state", snapshot),
       notifications: this.notifications,
       ...(this.opts.askUser ? { askUser: this.opts.askUser } : {}),
@@ -1269,6 +1281,10 @@ export class AgentSession {
     if (this.opts.wrapTool) {
       const wrap = this.opts.wrapTool;
       this.tools = this.tools.map((t) => wrap(t));
+    }
+    // Below a Play job: refuse risky steps and Play's secrets in code (core/play-gate.ts).
+    if (playChildGateActive()) {
+      this.tools = this.tools.map((t) => wrapToolForPlayChild(t, () => this.cwd));
     }
     // Both delegation tools carry the agent roster; when both survive the
     // allow-list, `subagent` points at `spawn_agent`'s copy instead.
@@ -1719,7 +1735,19 @@ export class AgentSession {
    */
   private addMcpTools(mcpTools: AgentTool[]): void {
     const defer = !this.opts.allowedTools && this.settingsManager.get("deferredMcpTools");
-    this.mcp.addMcpTools(mcpTools, defer);
+    const wrap = this.opts.wrapMcpTool;
+    const gated = playChildGateActive();
+    const tools = mcpTools.map((t) => {
+      const own = wrap ? wrap(t) : t;
+      return gated ? wrapToolForPlayChild(own, () => this.cwd) : own;
+    });
+    this.mcp.addMcpTools(tools, defer);
+  }
+
+  /** The child-process environment Play asks for, also inherited below a gated job. */
+  private childEnvFor(): Record<string, string> | undefined {
+    if (this.opts.childEnv) return this.opts.childEnv;
+    return playChildGateActive() ? { [PLAY_JOB_GATE_ENV]: "1" } : undefined;
   }
 
   /**
@@ -4511,7 +4539,8 @@ export class AgentSession {
     if (this.opts.allowedTools && !this.isToolAllowed("skill")) return;
     if (this.opts.withoutTools?.includes("skill")) return;
     const fresh = createSkillTool(this.skills, this.contextLimits, this.blockedSkills);
-    const tool = this.opts.wrapTool ? this.opts.wrapTool(fresh) : fresh;
+    const wrapped = this.opts.wrapTool ? this.opts.wrapTool(fresh) : fresh;
+    const tool = playChildGateActive() ? wrapToolForPlayChild(wrapped, () => this.cwd) : wrapped;
     // Replaced in place: a new conversation, so the tool order stays as it was.
     if (this.tools.some((t) => t.name === "skill")) {
       this.tools = this.tools.map((t) => (t.name === "skill" ? tool : t));

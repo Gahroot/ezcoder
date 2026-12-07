@@ -103,6 +103,8 @@ export interface ChildModelPick {
 
 export interface SubAgentManagerOptions {
   cwd: string;
+  /** Extra environment for every worker process (Play's job gate). */
+  childEnv?: Record<string, string>;
   /**
    * Other folders a child may be started in (the parent's extra workspace
    * roots). A child's `cwd` must be the parent's cwd, one of these, or inside
@@ -991,7 +993,7 @@ export class SubAgentManager {
       {
         cwd,
         stdio: ["pipe", "pipe", "pipe"],
-        env: childSubAgentEnv(),
+        env: { ...childSubAgentEnv(), ...this.options.childEnv },
         detached: process.platform !== "win32",
       },
     );

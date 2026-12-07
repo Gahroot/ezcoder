@@ -25,7 +25,6 @@ import { createAppErrorPayload } from "@prestyj/engine/internal/app-error.js";
 import { runSubagentWorkerMode } from "./modes/subagent-worker-mode.js";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
 import { isSteerInterrupted, setStreamDiagnostic } from "@prestyj/agent";
-import type { AgentTool } from "@prestyj/agent";
 import { streamDiagLevel } from "@prestyj/engine/internal/core/stream-diag-level.js";
 import { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
 import { defaultOverflowMachine } from "@prestyj/engine/internal/core/subagent-manager.js";
@@ -231,7 +230,7 @@ import {
 } from "./play-agent/lead-agent.js";
 import { coderPromptTail } from "./play-agent/coder.js";
 import { CODE_FORMATTING } from "./play-agent/formatting.js";
-import { riskyToolCall } from "./play-agent/risky-steps.js";
+import { createPlayCoderGate, type PlayJobGateInput } from "./play-agent/job-gate.js";
 import {
   READER_MAX_TURNS,
   READER_PROMPT,
@@ -687,6 +686,8 @@ async function main(): Promise<void> {
       /** With playProject: the session is that project's coder in this Play channel. */
       playChannelId?: string;
       playProject?: string;
+      /** An objective job's coder: approvals go through the broker and wait (job-gate.ts). */
+      playJob?: PlayJobGateInput;
     },
     { preview = false }: { preview?: boolean } = {},
   ): Promise<SessionContext> => {
@@ -1546,6 +1547,7 @@ async function createSession(
     sessionPath?: string;
     playChannelId?: string;
     playProject?: string;
+    playJob?: PlayJobGateInput;
   },
 ): Promise<SessionContext> {
   const {
@@ -1883,44 +1885,43 @@ async function createSession(
     await startGoalFrom(result, request.questions);
     return result;
   });
-  const RISKY_TOOLS = new Set(["bash", "edit", "write"]);
-  // A Play coder's risky steps (push, merge, branch delete, installs, manifest
-  // and .env edits) wait for the user's yes in code, whatever the job said.
-  const gateRiskyStep = (tool: AgentTool): AgentTool => {
-    if (!playCoder || !RISKY_TOOLS.has(tool.name)) return tool;
-    const project = path.basename(playCoder.project);
-    return {
-      ...tool,
-      // Room for the user's answer on top of the tool's own time.
-      timeoutMs: (tool.timeoutMs ?? 300_000) + ASK_USER_TIMEOUT_MS + 30_000,
-      execute: async (args, context) => {
-        const step = await riskyToolCall(tool.name, args, cwd);
-        if (!step) return tool.execute(args, context);
-        const command =
-          tool.name === "bash" && typeof (args as { command?: unknown }).command === "string"
-            ? (args as { command: string }).command
-            : undefined;
-        const result = await asks.park({
-          questions: [
-            {
-              id: "approve",
-              kind: "confirm",
-              question: `Allow the ${project} coder: ${step}?`,
-              detail: command ?? `In ${playCoder.project}`,
-            },
-          ],
-        });
-        deps.onPlayChange();
-        const answer = result.action === "answer" ? result.answers.approve : undefined;
-        if (typeof answer === "string" && /^y(es)?\b/i.test(answer.trim())) {
-          log("INFO", "play", "risky step approved", { step, project });
-          return tool.execute(args, context);
-        }
-        log("INFO", "play", "risky step blocked", { step, project, action: result.action });
-        return `Error: Blocked by Play: the user didn't approve ${step}. Carry on without it and say so in your reply.`;
-      },
-    };
-  };
+  // A Play coder's risky steps (push, merge, deploy, destructive, credential,
+  // dependency, external, financial) wait for the operator in code, whatever the
+  // job said; Play's and Pew's secrets are refused (play-agent/job-gate.ts).
+  const playGate = playCoder
+    ? createPlayCoderGate({
+        project: playCoder.project,
+        cwd: () => cwd,
+        agentDir: paths.agentDir,
+        askTimeoutMs: ASK_USER_TIMEOUT_MS,
+        ...(opts.playJob
+          ? {
+              job: {
+                ...opts.playJob,
+                channelId: playCoder.channel.id,
+                sessionId: () => session.getState().sessionId,
+              },
+            }
+          : {}),
+        askUser: async (step, detail) => {
+          const result = await asks.park({
+            questions: [
+              {
+                id: "approve",
+                kind: "confirm",
+                question: `Allow the ${path.basename(playCoder.project)} coder: ${step}?`,
+                detail,
+              },
+            ],
+          });
+          deps.onPlayChange();
+          const answer = result.action === "answer" ? result.answers.approve : undefined;
+          return typeof answer === "string" && /^y(es)?\b/i.test(answer.trim());
+        },
+        log: (message, data) =>
+          log("INFO", "play", message, { ...data, project: playCoder.project }),
+      })
+    : null;
 
   // The session file path to resume (passed by the daemon's POST /session);
   // empty/unset starts a fresh session. A file that's gone (retention cleaned
@@ -2070,7 +2071,16 @@ async function createSession(
       getSystemPromptTail: () => coderTail ?? CODE_FORMATTING,
       // Coders' sessions are stored apart, so Code's project lists never show them.
       ...(playCoder
-        ? { sessionRootDir: playSessionsDir(paths.agentDir), wrapTool: gateRiskyStep }
+        ? {
+            sessionRootDir: playSessionsDir(paths.agentDir),
+            ...(playGate
+              ? {
+                  wrapTool: playGate.wrapTool,
+                  wrapMcpTool: playGate.wrapMcpTool,
+                  ...(playGate.childEnv ? { childEnv: playGate.childEnv } : {}),
+                }
+              : {}),
+          }
         : {}),
       additionalTools: startLivePreview
         ? [askUserTool, createLivePreviewTool((args) => startLivePreview(opts.id, args))]
