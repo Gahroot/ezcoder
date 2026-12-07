@@ -17,6 +17,14 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.144.0",
+    date: "2026-12-07",
+    items: [
+      "Your Google sign-in now unlocks Claude too. `Claude Opus 5.5 (Google)` and `Claude Sonnet 5.5 (Google)` show up under Gemini, kept apart from your Anthropic Claude models, and run on your Google plan with `low`, `medium` or `high` thinking.",
+      "Play can now run as a background service that keeps going after you close a window, and can start when you log in. Objectives get their own channel, jobs work in their own worktrees, risky steps wait for your approval, and the evidence each job collects, screenshots and videos included, comes back in one export.",
+    ],
+  },
+  {
     version: "0.143.0",
     date: "2026-12-07",
     items: [
