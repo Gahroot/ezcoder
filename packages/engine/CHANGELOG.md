@@ -1,5 +1,15 @@
 # @prestyj/engine
 
+## 6.4.1
+
+### Patch Changes
+
+- e283e12: Fleet no longer sends agents to a machine set to Docker-only (it refuses them): Code, Goals and Play skip it and say why. `ezcoder node config --docker-only on|off` now turns that setting off again (before, only editing node.json could), and the app's machine list says when a machine is Docker-only and how to allow agents.
+  - @prestyj/ai@6.4.1
+  - @prestyj/agent@6.4.1
+  - @prestyj/core@6.4.1
+  - @prestyj/protocol@6.4.1
+
 ## 6.4.0
 
 ### Minor Changes
