@@ -95,6 +95,9 @@ const engineRoot = join(repoRoot, "packages", "engine");
 const ezcoderRequire = createRequire(join(ezcoderRoot, "package.json"));
 const engineRequire = createRequire(join(engineRoot, "package.json"));
 const enginePkg = JSON.parse(readFileSync(join(engineRoot, "package.json"), "utf8"));
+// The bundle has no package.json beside it, so the CLI version is baked in
+// (Play's /play/v1/health and service.json report it).
+const cliVersion = JSON.parse(readFileSync(join(ezcoderRoot, "package.json"), "utf8")).version;
 const ENGINE_DEPS = new Set([
   ...Object.keys(enginePkg.dependencies ?? {}),
   ...Object.keys(enginePkg.optionalDependencies ?? {}),
@@ -356,6 +359,7 @@ async function main() {
     format: "esm",
     target: "node22",
     external: EXTERNAL,
+    define: { __EZ_CLI_VERSION__: JSON.stringify(cliVersion) },
     // ESM bundles that reference `require`/__dirname need a banner shim so the
     // few CJS-interop call sites in dependencies keep working under Node ESM.
     banner: {

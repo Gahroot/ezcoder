@@ -10,7 +10,12 @@ import type { Provider } from "@prestyj/ai";
 // is re-bundled into a sibling package, where the relative path
 // no longer points at ezcoder's manifest — so it crashes the CLI. Walking up
 // from import.meta.url always finds a valid manifest and never throws.
+// The desktop app's bundled sidecar has no manifest to walk up to; its bundler
+// defines __EZ_CLI_VERSION__ instead.
+declare const __EZ_CLI_VERSION__: string | undefined;
+
 function resolveCliVersion(): string {
+  if (typeof __EZ_CLI_VERSION__ === "string" && __EZ_CLI_VERSION__) return __EZ_CLI_VERSION__;
   let dir = dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 6; i++) {
     try {

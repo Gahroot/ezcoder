@@ -25,6 +25,21 @@ function fail(msg) {
   process.exit(1);
 }
 
+/**
+ * The bundle has no package.json to read its version from, so the bundler bakes
+ * it in. Without it Play reports 0.0.0 and Pew treats the service as outdated.
+ */
+function smokeCliVersion() {
+  const { version } = JSON.parse(
+    readFileSync(join(here, "..", "..", "packages", "cli", "package.json"), "utf8"),
+  );
+  const bundle = readFileSync(sidecar, "utf8");
+  if (bundle.includes("__EZ_CLI_VERSION__") || !bundle.includes(JSON.stringify(version))) {
+    fail(`bundled sidecar does not carry the CLI version ${version}`);
+  }
+  console.log(`smoke: bundled sidecar reports CLI version ${version}`);
+}
+
 /** Locate the staged eznode binary (named with the host target triple). */
 function nodeBin() {
   const triple = execFileSync("rustc", ["--print", "host-tuple"], {
@@ -297,6 +312,7 @@ async function main() {
   console.log(`smoke: ${node} ${sidecar}`);
 
   smokeTypescriptLanguageServer(node);
+  smokeCliVersion();
   smokeOpenSrc(node);
   smokeSandboxRuntime(node);
   smokeMotionBundle(node);
@@ -410,7 +426,9 @@ async function main() {
   // Live preview must find its packaged overlay: start one against a stub dev
   // server, load the page through the proxy and its page script from the frame server.
   const dev = createServer((_req, r) =>
-    r.writeHead(200, { "content-type": "text/html" }).end("<html><head></head><body>ok</body></html>"),
+    r
+      .writeHead(200, { "content-type": "text/html" })
+      .end("<html><head></head><body>ok</body></html>"),
   );
   await new Promise((r) => dev.listen(0, "127.0.0.1", r));
   try {
