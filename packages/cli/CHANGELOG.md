@@ -1,5 +1,17 @@
 # @prestyj/cli
 
+## 6.3.1
+
+### Patch Changes
+
+- 23d10ce: The EZ Coder app's built-in Play service now reports its real version instead of 0.0.0, so Pew and `ezcoder play-service status` see which EZ Coder is running Play.
+- Updated dependencies [945c62f]
+  - @prestyj/ai@6.3.1
+  - @prestyj/agent@6.3.1
+  - @prestyj/core@6.3.1
+  - @prestyj/engine@6.3.1
+  - @prestyj/protocol@6.3.1
+
 ## 6.3.0
 
 ### Minor Changes

@@ -1,5 +1,15 @@
 # @prestyj/engine
 
+## 6.3.1
+
+### Patch Changes
+
+- Updated dependencies [945c62f]
+  - @prestyj/ai@6.3.1
+  - @prestyj/agent@6.3.1
+  - @prestyj/core@6.3.1
+  - @prestyj/protocol@6.3.1
+
 ## 6.3.0
 
 ### Minor Changes
