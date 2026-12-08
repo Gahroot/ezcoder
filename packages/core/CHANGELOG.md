@@ -1,5 +1,12 @@
 # @prestyj/core
 
+## 6.5.0
+
+### Patch Changes
+
+- f052b86: Fleet: sharing your model login with a machine no longer signs either computer out. Subscription logins are now lent as a short-lived login that this computer renews whenever it sends work there; API keys are shared as before.
+  - @prestyj/ai@6.5.0
+
 ## 6.4.1
 
 ### Patch Changes

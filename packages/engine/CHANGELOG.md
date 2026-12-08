@@ -1,5 +1,23 @@
 # @prestyj/engine
 
+## 6.5.0
+
+### Minor Changes
+
+- f052b86: Fleet jobs can now use Docker themselves. Add `"nestedDocker": true` to a job's `docker` block in `.ezcoder/fleet.json` (for example with the `docker:27-cli` image) and `docker build`, `docker compose up` and Testcontainers work inside the job. The machine gives each such job its own private Docker daemon and removes it when the job ends, fails, times out or is cancelled, or after a restart; the job never gets the machine's own Docker. Machines with rootless Docker allow it by default; on rootful Docker the owner turns it on with `ezcoder node config --nested-docker on`. `ezcoder fleet nodes`, `ezcoder node doctor` and the Machines panel show which machines allow it, and these jobs only go to those machines (older machines are asked to update).
+- f052b86: Workbench can now call an app's own actions without a browser: `ezcoder-workbench adopt` adds a small dependency-free runtime to the app, then `actions`, `call`, `state`, `session`, `workflow`, `catalog sync|check` and `doctor` run and check them in milliseconds. These direct calls count as functional evidence, never as a UI journey.
+
+### Patch Changes
+
+- f052b86: Fleet: sharing your model login with a machine no longer signs either computer out. Subscription logins are now lent as a short-lived login that this computer renews whenever it sends work there; API keys are shared as before.
+- f052b86: Fleet machines can run remote agents and hosted goals again: a machine installed from npm looked for a file that no longer ships and every remote agent failed to start. Fleet machines also no longer update themselves in the background (only `ezcoder fleet update` updates them, after their work finishes), and the desktop app reports its real version to your machines instead of 0.0.0, so update notices show again.
+- f052b86: Helper agents, goal workers and Play jobs can now work for up to 6 hours instead of stopping after 10 to 60 minutes. A helper that stops making progress for 20 minutes while no tool of its own is running is stopped and says so, so a stuck agent still doesn't sit for hours. Ad hoc Fleet jobs default to 6 hours too (still adjustable up to 24).
+- Updated dependencies [f052b86]
+  - @prestyj/core@6.5.0
+  - @prestyj/ai@6.5.0
+  - @prestyj/agent@6.5.0
+  - @prestyj/protocol@6.5.0
+
 ## 6.4.1
 
 ### Patch Changes
