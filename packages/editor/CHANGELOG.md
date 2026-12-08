@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.60
+
+### Patch Changes
+
+- Updated dependencies [285c4b9]
+  - @prestyj/cli@6.4.0
+  - @prestyj/ai@6.4.0
+  - @prestyj/agent@6.4.0
+
 ## 0.8.59
 
 ### Patch Changes

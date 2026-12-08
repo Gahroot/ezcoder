@@ -1,5 +1,11 @@
 # @prestyj/agent
 
+## 6.4.0
+
+### Patch Changes
+
+- @prestyj/ai@6.4.0
+
 ## 6.3.1
 
 ### Patch Changes
