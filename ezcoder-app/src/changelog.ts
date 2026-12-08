@@ -17,6 +17,15 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.144.1",
+    date: "2026-12-08",
+    items: [
+      'Claude and Gemini over your Google sign-in no longer say "usage limit reached" when Google is only busy. Short capacity throttles are now retried for a few seconds, and if one persists the message says Google is throttling, not that your quota is gone.',
+      "Fixed replies that failed with a parse error when Google sent two lines of data in one chunk.",
+      "Play's built-in service now reports the real EZ Coder version instead of 0.0.0.",
+    ],
+  },
+  {
     version: "0.144.0",
     date: "2026-12-07",
     items: [
