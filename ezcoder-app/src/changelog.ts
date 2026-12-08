@@ -17,6 +17,15 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.146.0",
+    date: "2026-12-08",
+    items: [
+      "`Workbench` can now drive your app's own actions directly: I wire a small adapter into the app, then create, read and check things through the same code and login rules your UI uses, in milliseconds instead of a browser run. Anything about how the app looks still gets a real browser check, and a direct check never passes as one.",
+      "Your other machines are more dependable. Helpers there start reliably again, jobs can build and run Docker images inside their own private Docker, and a shared subscription login is lent for a short time instead of copied, so neither machine signs the other out.",
+      "Helpers, goal workers and Play jobs can now keep going for up to 6 hours on big tasks. If one stops making progress for 20 minutes, I stop it and tell you why.",
+    ],
+  },
+  {
     version: "0.145.1",
     date: "2026-12-08",
     items: [
