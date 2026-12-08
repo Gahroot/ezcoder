@@ -184,25 +184,30 @@ describe("EZ's activity in the chat", () => {
     await waitFor(() => expect(lastStatus()).toBe("bad"));
   });
 
-  it("says in the chat when a read-only turn leaves earlier work unchecked", async () => {
-    const { emit } = harness();
-    render(<App />);
-    await screen.findByRole("combobox", undefined, { timeout: APP_BOOT_MS });
-    act(() => emit(ev("run_start")));
-    act(() =>
-      emit(
-        ev("run_end", {
-          verification: "failed",
-          turnVerification: { changed: false, verification: "not_recorded" },
-        }),
-      ),
-    );
-    expect(
-      await screen.findByText(
-        "Earlier checks in this session failed, and this turn didn't change that.",
-        undefined,
-        { timeout: APP_BOOT_MS },
-      ),
-    ).toBeTruthy();
-  });
+  it(
+    "says in the chat when a read-only turn leaves earlier work unchecked",
+    async () => {
+      const { emit } = harness();
+      render(<App />);
+      await screen.findByRole("combobox", undefined, { timeout: APP_BOOT_MS });
+      act(() => emit(ev("run_start")));
+      act(() =>
+        emit(
+          ev("run_end", {
+            verification: "failed",
+            turnVerification: { changed: false, verification: "not_recorded" },
+          }),
+        ),
+      );
+      expect(
+        await screen.findByText(
+          "Earlier checks in this session failed, and this turn didn't change that.",
+          undefined,
+          { timeout: APP_BOOT_MS },
+        ),
+      ).toBeTruthy();
+      // Boot and the notice can each take up to APP_BOOT_MS on a slow CI runner.
+    },
+    3 * APP_BOOT_MS,
+  );
 });

@@ -361,7 +361,8 @@ describe("defaultCliEntry (the CLI a node starts agents with)", () => {
   it("never names a file that doesn't exist: the engine has no cli.js since the split", async () => {
     const fsMod = await import("node:fs");
     const { defaultCliEntry } = await import("./server.js");
-    const self = new URL(import.meta.url).pathname;
+    const { fileURLToPath } = await import("node:url");
+    const self = fileURLToPath(import.meta.url);
     // Started by `ezcoder node serve`: argv[1] is the CLI.
     const entry = defaultCliEntry(self);
     expect(fsMod.existsSync(entry)).toBe(true);
