@@ -184,6 +184,28 @@ Only the lease holder (the running service) does this (`packages/cli/src/play-se
    alternative path; report or request a scope change".
 4. A cancelled or verified objective's channel is archived.
 
+### On the Fleet (`play-service/fleet-coder.ts`)
+
+Each job's coder runs on a paired Fleet machine when one can take it now, else on this
+computer as before. Usable = online, signed in to the coder's model provider, a free agent
+slot, no memory/CPU pressure, and EZ Coder `PLAY_GATE_MIN_VERSION` (6.3.0) or newer: older
+nodes ignore `EZ_PLAY_JOB_GATE` and are skipped (`ezcoder fleet update <name>`). The repo
+needs an origin remote with pushed history (the node rebuilds it from origin plus a patch).
+
+- The coder is a remote child of the job's session: same model, the session's child env
+  (the gate marker) sent with it, and the node re-checked before any work is sent. Risky
+  steps are refused there (nobody can approve them remotely) and come back as decisions.
+- Its edits sync back into the job's worktree uncommitted; Play commits them on the job
+  branch with the trailers (the repo's hooks run; a refusal leaves them uncommitted and
+  the captain is told). Its report arrives as a ```` ```play-evidence ```` JSON block in its
+  final answer and goes through the job's `report_evidence` tool; artifacts it saved under
+  `.play-evidence/` come back with its edits and are copied before that folder is removed.
+- If the machine couldn't start it (refused, unreachable, failed before its first turn),
+  the job runs here instead. A failure after work started is the job's result.
+- Concurrency: the ledger's limits plus the free Play-capable Fleet slots (probed every
+  15 s) and the jobs already running remotely. Jobs past this computer's share wait for
+  a slot otherwise. The job records `machine`; the objective card says "on groot2".
+
 The desktop app's `GET /play` state carries `objectives`, `approvals` (pending) and
 `history` (recent events); `POST /play/approval {approvalId, decision:"approve"|"deny"}`
 answers one from the app: Play mints a `via:"desktop"` grant with the paired operator key

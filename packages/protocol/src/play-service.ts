@@ -178,6 +178,8 @@ export interface PlayJob {
   branch: string | null;
   sessionPath: string | null;
   sessionId: string | null;
+  /** The Fleet machine the job's coder runs (ran) on; absent or null = this computer. */
+  machine?: string | null;
   /** Risk classes the operator denied in this job: later requests are denied at once. */
   deniedClasses: string[];
   evidence: PlayJobEvidence | null;

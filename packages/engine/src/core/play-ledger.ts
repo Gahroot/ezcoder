@@ -273,6 +273,7 @@ export class PlayLedger {
   readonly playDir: string;
   readonly dir: string;
   readonly limits: PlayLedgerLimits;
+  private readonly baseConcurrency: { global: number; perObjective: number };
   private readonly now: () => Date;
   private readonly objectivesById = new Map<string, PlayObjective>();
   private readonly jobsById = new Map<string, PlayJob>();
@@ -290,6 +291,10 @@ export class PlayLedger {
     this.playDir = opts.playDir;
     this.dir = path.join(opts.playDir, "ledger");
     this.limits = { ...DEFAULT_PLAY_LIMITS, ...opts.limits };
+    this.baseConcurrency = {
+      global: this.limits.globalConcurrency,
+      perObjective: this.limits.perObjectiveConcurrency,
+    };
     this.now = opts.now ?? (() => new Date());
   }
 
@@ -1093,6 +1098,18 @@ export class PlayLedger {
     return null;
   }
 
+  /**
+   * Extra jobs that may run at once because Fleet machines have free slots for them
+   * (the scheduler sets it; 0 = this computer's limits only). Added to the configured
+   * global and per-objective concurrency.
+   */
+  setFleetSlots(extra: number): void {
+    const n = Math.max(0, Math.floor(extra));
+    const limits = this.limits as { globalConcurrency: number; perObjectiveConcurrency: number };
+    limits.globalConcurrency = this.baseConcurrency.global + n;
+    limits.perObjectiveConcurrency = this.baseConcurrency.perObjective + n;
+  }
+
   /** Atomically claim the next runnable job (scheduler only, under the lease): it becomes `running`. */
   claimNext(): PlayJob | null {
     return this.transact(() => {
@@ -1115,7 +1132,7 @@ export class PlayLedger {
   /** Where a claimed job runs (worktree, branch, session). */
   attachJob(
     jobId: string,
-    patch: Pick<Partial<PlayJob>, "worktree" | "branch" | "sessionPath" | "sessionId">,
+    patch: Pick<Partial<PlayJob>, "worktree" | "branch" | "sessionPath" | "sessionId" | "machine">,
   ): PlayJob {
     return this.transact(() => {
       const j = this.mustJob(jobId);

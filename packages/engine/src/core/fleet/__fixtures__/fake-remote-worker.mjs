@@ -39,6 +39,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       had_roots: frame.options.additionalRoots !== undefined,
       depth: process.env.EZ_SUBAGENT_DEPTH,
       leaked: process.env.SECRET_TOKEN ?? null,
+      play_gate: process.env.EZ_PLAY_JOB_GATE ?? null,
     });
     return;
   }

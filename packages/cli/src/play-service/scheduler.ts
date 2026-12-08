@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import type { AgentTool } from "@prestyj/agent";
 import type { PlayEvent, PlayJob, PlayObjective } from "@prestyj/protocol";
@@ -14,6 +15,16 @@ import {
 } from "./evidence.js";
 import { REPORT_EVIDENCE_TOOL, createReportEvidenceTool } from "./report-evidence.js";
 import { prepareJobWorktree, type JobWorktree } from "./worktrees.js";
+import { PLAY_EVIDENCE_DIR, PLAY_EVIDENCE_FENCE, parsePlayEvidence } from "./fleet-coder.js";
+import { playGit } from "./git.js";
+
+/** The author of Play's own commits when this computer has no git identity. */
+const PLAY_GIT_IDENTITY = [
+  "-c",
+  "user.name=EZ Coder Play",
+  "-c",
+  "user.email=play@ezcoder.invalid",
+];
 
 /**
  * Play's scheduler: plain code, not the captain. Only the lease holder runs
@@ -43,13 +54,24 @@ export interface OpenCoderInput {
   playJob: PlayJobGateRef;
   /** The coder's report_evidence tool. */
   tools: AgentTool[];
+  /** The prompt for a coder on a Fleet machine (no local tools there; see fleet-coder.ts). */
+  remotePrompt: (machine: string) => string;
+  /** Where the coder runs: a Fleet machine, or null for this computer. */
+  onPlaced: (machine: string | null) => void;
 }
 
 export interface PlayCoderHandle {
   sessionId: string;
   sessionPath: string | null;
-  /** Settles when the coder's run ends. */
-  done: Promise<{ ok: boolean; error?: string; answer?: string }>;
+  /** Settles when the coder's run ends; `machine` = it ran on that Fleet machine. */
+  done: Promise<{
+    ok: boolean;
+    error?: string;
+    answer?: string;
+    machine?: string;
+    /** Why it ran here after a Fleet machine couldn't start it. */
+    fellBack?: string;
+  }>;
   /** Stop the run (cancel, pause, wall time). */
   abort: (reason: string) => void;
 }
@@ -68,11 +90,20 @@ export interface PlaySchedulerDeps {
   secrets?: () => readonly string[];
   log?: (message: string, data?: Record<string, unknown>) => void;
   tickMs?: number;
+  /**
+   * Free agent slots on Fleet machines that can take Play coders (fleet-coder.ts).
+   * While there are some, more jobs run at once (they go there). Unset: this computer only.
+   */
+  fleetSlots?: () => Promise<number>;
+  /** How often fleetSlots is asked again (default 15 s). */
+  fleetRefreshMs?: number;
 }
 
 interface LiveJob {
   handle: PlayCoderHandle | null;
   aborted: string | null;
+  /** The Fleet machine its coder runs on, once known. */
+  machine: string | null;
 }
 
 const LIVE_STATES = new Set(["running", "blocked"]);
@@ -88,8 +119,11 @@ export function coderJobPrompt(input: {
   worktree: JobWorktree;
   upstream: readonly PlayJob[];
   secrets?: readonly string[];
+  /** The coder runs on this Fleet machine (fleet-coder.ts), not here. */
+  remote?: { machine: string };
 }): string {
   const { objective: o, job, worktree: wt } = input;
+  const remote = input.remote;
   const p = o.proposal;
   const secrets = input.secrets ?? [];
   const clean = (s: string, max = 6000) => sanitizeText(s, secrets, max);
@@ -97,7 +131,12 @@ export function coderJobPrompt(input: {
   const constraints = [
     "Don't push, merge, deploy or publish, change dependencies, change credentials or .env files, or send anything to external services. These steps stop for the operator's separate approval; attempt one only when the job can't be delivered without it.",
     `If a step is denied: ${PLAY_DENIED_MESSAGE}. Never look for another way to do it.`,
-    "Work only inside this worktree. Never read or change ~/.ezcoder/play or Pew's files.",
+    ...(remote
+      ? [
+          `You run on the Fleet machine ${remote.machine}, where nobody can approve a risky step: such steps are refused there. Don't attempt them; list each one under decisionsNeeded.`,
+          "Work only inside the current folder. Never read or change ~/.ezcoder/play or Pew's files.",
+        ]
+      : ["Work only inside this worktree. Never read or change ~/.ezcoder/play or Pew's files."]),
     ...p.constraints.extra.map((e) => clean(e, 500)),
   ];
   const upstream = input.upstream.map((u) => {
@@ -117,8 +156,12 @@ export function coderJobPrompt(input: {
   return `# Play job: ${clean(job.title, 200)}
 
 You are a coder on an authorized Play objective. You remember nothing from earlier jobs; this message is all you get.
-Work in this git worktree: ${wt.path}
-Branch: ${wt.branch} (a worktree of ${wt.root}; never switch branches, never touch the main checkout)
+${
+  remote
+    ? `You run on the Fleet machine ${remote.machine}, in a checkout of this job's branch ${wt.branch} (the current folder). Your changes come back to the operator's computer, where Play commits them on that branch. Never switch branches.`
+    : `Work in this git worktree: ${wt.path}
+Branch: ${wt.branch} (a worktree of ${wt.root}; never switch branches, never touch the main checkout)`
+}
 
 ## Objective
 ${clean(p.title, 200)}
@@ -143,14 +186,32 @@ ${bullets(constraints)}
 ## Upstream jobs
 ${upstream.length ? upstream.join("\n\n") : "None: this job starts from the repository's HEAD."}
 
-## Commits
-Commit your work on ${wt.branch}. End every commit message with these trailers:
+${remote ? remoteFinish(wt.branch) : localFinish(wt.branch, o)}`;
+}
+
+function localFinish(branch: string, o: PlayObjective): string {
+  return `## Commits
+Commit your work on ${branch}. End every commit message with these trailers:
 
 DAVE-Objective: ${o.source.proposalId}
 Play-Objective: ${o.objectiveId}
 
 ## When you finish
 Run the project's relevant checks (tests, typecheck, lint). Then call ${REPORT_EVIDENCE_TOOL} once: a summary, every criterion above with pass, fail or unknown and how you know, the checks you ran with their exit codes, risks, blockers, decisions the operator must make, and artifacts. The operator reviews from their phone: when the change has a visible result, capture it (a screenshot with the browser tool if you have it, a short recording, or a test-run report saved as a file in the worktree) and attach it as an image, video or report artifact with a caption and the criterionId it shows; a running dev server or deploy preview can be attached as a preview URL. Finishing is a claim; the operator verifies.`;
+}
+
+function remoteFinish(branch: string): string {
+  return `## Commits
+Don't commit: leave your changes in the working tree. Play commits them on ${branch} with the objective's trailers when they're back.
+
+## When you finish
+Run the project's relevant checks (tests, typecheck, lint). Then end your final answer with one fenced block tagged ${PLAY_EVIDENCE_FENCE} holding a JSON object (the operator's computer records it as your ${REPORT_EVIDENCE_TOOL} report):
+
+\`\`\`${PLAY_EVIDENCE_FENCE}
+{"summary": "...", "criteria": [{"id": "ac1", "status": "pass", "note": "how you know"}], "checks": [{"name": "tests", "command": "npm test", "exitCode": 0}], "risks": [], "blockers": [], "decisionsNeeded": [], "artifacts": [{"kind": "image", "path": "${PLAY_EVIDENCE_DIR}/after.png", "caption": "...", "criterionId": "ac1"}]}
+\`\`\`
+
+Give every criterion above with pass, fail or unknown and how you know, the checks you ran with their exit codes, risks, blockers and decisions the operator must make. The operator reviews from their phone: when the change has a visible result, save a screenshot, short recording or test-run report under ${PLAY_EVIDENCE_DIR}/ in this folder (it comes back with your changes and isn't committed) and list it as an image, video or report artifact with a caption and the criterionId it shows. Don't attach preview URLs: a dev server on this machine isn't reachable from the operator's. Finishing is a claim; the operator verifies.`;
 }
 
 export class PlayScheduler {
@@ -163,6 +224,12 @@ export class PlayScheduler {
   private readonly pendingExports = new Set<string>();
   private exportTimer: NodeJS.Timeout | null = null;
   private stopped = false;
+  /** Free Play-capable Fleet slots at the last probe (minus jobs claimed for them since). */
+  private fleetFree = 0;
+  private fleetAt = 0;
+  private fleetProbe: Promise<void> | null = null;
+  /** The Fleet share currently added to the ledger's concurrency. */
+  private fleetExtra = 0;
 
   constructor(private readonly deps: PlaySchedulerDeps) {}
 
@@ -253,10 +320,17 @@ export class PlayScheduler {
       const state = ledger.job(id)?.state;
       if (!state || !LIVE_STATES.has(state)) this.abortJob(id, `the job is ${state ?? "gone"}`);
     }
+    this.refreshFleet();
+    this.applyFleetSlots();
     for (;;) {
       const job = ledger.claimNext();
       if (!job) break;
-      this.live.set(job.jobId, { handle: null, aborted: null });
+      this.live.set(job.jobId, { handle: null, aborted: null, machine: null });
+      // Past this computer's share: the job is expected on a Fleet slot (the next probe corrects it).
+      if (this.deps.fleetSlots && this.localShare() > this.localLimit()) {
+        this.fleetFree = Math.max(0, this.fleetFree - 1);
+        this.applyFleetSlots();
+      }
       const run = this.run(job)
         .catch((error: unknown) =>
           this.deps.log?.("play job run failed", { jobId: job.jobId, error: String(error) }),
@@ -268,6 +342,57 @@ export class PlayScheduler {
         });
       this.running.add(run);
     }
+  }
+
+  /** Live jobs not (yet) on a Fleet machine. */
+  private localShare(): number {
+    let n = 0;
+    for (const l of this.live.values()) if (!l.machine) n++;
+    return n;
+  }
+
+  /** The ledger's own concurrency, without the Fleet share. */
+  private localLimit(): number {
+    return this.deps.ledger.limits.globalConcurrency - this.fleetExtra;
+  }
+
+  /**
+   * Let the ledger run this computer's jobs plus one per remote coder and free Fleet
+   * slot. While this computer is over its own share (a job claimed for a Fleet slot is
+   * still being placed, or ran here after all), no more are claimed for Fleet slots.
+   */
+  private applyFleetSlots(): void {
+    if (!this.deps.fleetSlots) return;
+    let remote = 0;
+    for (const l of this.live.values()) if (l.machine) remote++;
+    const overLocal = this.localShare() > this.localLimit();
+    const extra = remote + (overLocal ? 0 : this.fleetFree);
+    if (extra === this.fleetExtra) return;
+    this.fleetExtra = extra;
+    this.deps.ledger.setFleetSlots(extra);
+  }
+
+  /** Probe Fleet capacity again when it's stale (or `now`); a change re-runs the scheduler. */
+  private refreshFleet(now = false): void {
+    const probe = this.deps.fleetSlots;
+    if (!probe || this.stopped || this.fleetProbe) return;
+    if (!now && Date.now() - this.fleetAt < (this.deps.fleetRefreshMs ?? 15_000)) return;
+    this.fleetProbe = probe()
+      .then(
+        (n) => Math.max(0, Math.floor(n)),
+        (error: unknown) => {
+          this.deps.log?.("probing Fleet capacity failed", { error: String(error) });
+          return 0;
+        },
+      )
+      .then((free) => {
+        const before = this.fleetExtra;
+        this.fleetFree = free;
+        this.fleetAt = Date.now();
+        this.fleetProbe = null;
+        this.applyFleetSlots();
+        if (this.fleetExtra > before && !this.stopped) void this.tick();
+      });
   }
 
   private finish(jobId: string, to: "completed" | "failed", error?: string): void {
@@ -306,7 +431,7 @@ export class PlayScheduler {
       secrets: this.deps.secrets?.() ?? [],
     });
     const live = this.live.get(job.jobId)!;
-    let result: { ok: boolean; error?: string };
+    let result: Awaited<PlayCoderHandle["done"]>;
     try {
       const handle = await this.deps.openCoder({
         objective,
@@ -314,6 +439,15 @@ export class PlayScheduler {
         worktree,
         prompt,
         tools: [report as unknown as AgentTool],
+        remotePrompt: (machine) =>
+          coderJobPrompt({ objective, job, worktree, upstream, secrets, remote: { machine } }),
+        onPlaced: (machine) => {
+          live.machine = machine;
+          if ((ledger.job(job.jobId)?.machine ?? null) !== machine)
+            ledger.attachJob(job.jobId, { machine });
+          this.refreshFleet(true);
+          if (!this.stopped) void this.tick();
+        },
         playJob: {
           objectiveId: job.objectiveId,
           jobId: job.jobId,
@@ -334,6 +468,12 @@ export class PlayScheduler {
     } catch (error) {
       result = { ok: false, error: String((error as Error).message ?? error) };
     }
+    let commitNote: string | null = null;
+    if (result.machine) {
+      // Its report came back in its answer; its edits came back uncommitted.
+      await this.remoteReport(job, report, result.answer);
+      commitNote = await this.commitRemoteWork(job, objective, worktree, result.machine);
+    }
     try {
       const observed = await gitEvidence(worktree.path, worktree.base, job.objectiveId);
       ledger.setEvidence(
@@ -352,6 +492,12 @@ export class PlayScheduler {
       const ev = ended.evidence;
       const lines = [
         `Job "${ended.title}" (${path.basename(ended.project)}) is ${ended.state}${ended.error ? `: ${ended.error}` : ""}.`,
+        result.machine
+          ? `It ran on the Fleet machine ${result.machine}.`
+          : result.fellBack
+            ? `It ran on this computer: ${result.fellBack}.`
+            : "",
+        commitNote ?? "",
         `Branch ${ended.branch ?? "?"}, ${ev?.commits.length ?? 0} commit(s), ${ev?.changedFiles.length ?? 0} file(s) changed.`,
         ev?.reported
           ? `Coder's report (a claim): ${ev.summary}`
@@ -361,10 +507,85 @@ export class PlayScheduler {
         ...(ev?.decisionsNeeded.length
           ? [`Decisions needed: ${ev.decisionsNeeded.join("; ")}`]
           : []),
-      ];
+      ].filter(Boolean);
       this.deps.notifyCaptain?.(job.objectiveId, lines.join("\n"));
     }
     this.queueExport(job.objectiveId);
+  }
+
+  /** A remote coder's ```play-evidence block, recorded through the job's own report_evidence tool. */
+  private async remoteReport(
+    job: PlayJob,
+    report: ReturnType<typeof createReportEvidenceTool>,
+    answer: string | undefined,
+  ): Promise<void> {
+    const raw = parsePlayEvidence(answer);
+    if (raw === null) {
+      this.deps.log?.("remote coder sent no evidence block", { jobId: job.jobId });
+      return;
+    }
+    const parsed = report.parameters.safeParse(raw);
+    if (!parsed.success) {
+      this.deps.log?.("remote coder's evidence block is invalid", {
+        jobId: job.jobId,
+        error: parsed.error.message,
+      });
+      return;
+    }
+    try {
+      await report.execute(parsed.data, {
+        signal: new AbortController().signal,
+        toolCallId: `play-remote-${job.jobId}`,
+      });
+    } catch (error) {
+      this.deps.log?.("recording a remote coder's evidence failed", {
+        jobId: job.jobId,
+        error: String(error),
+      });
+    }
+  }
+
+  /**
+   * A remote coder's edits come back uncommitted: drop its artifact folder (the
+   * artifacts were copied already) and commit the rest on the job branch.
+   */
+  private async commitRemoteWork(
+    job: PlayJob,
+    objective: PlayObjective,
+    worktree: JobWorktree,
+    machine: string,
+  ): Promise<string | null> {
+    const cwd = worktree.path;
+    try {
+      await fs.rm(path.join(cwd, PLAY_EVIDENCE_DIR), { recursive: true, force: true });
+      await playGit(cwd, ["add", "-A"]);
+      const staged = await playGit(cwd, ["diff", "--cached", "--name-only"]);
+      if (!staged.trim()) return null;
+      const subject = sanitizeText(`Play job: ${job.title}`, this.deps.secrets?.() ?? [], 72);
+      const commit = [
+        "commit",
+        "-q",
+        "-m",
+        subject,
+        "-m",
+        `Coded on the Fleet machine ${machine}.`,
+        "-m",
+        `DAVE-Objective: ${objective.source.proposalId}\nPlay-Objective: ${objective.objectiveId}`,
+      ];
+      await playGit(cwd, commit).catch(async (error: unknown) => {
+        // No git identity on this computer: commit as Play rather than leave the work loose.
+        if (!/tell me who you are|identity unknown|empty ident/i.test(String(error))) throw error;
+        await playGit(cwd, [...PLAY_GIT_IDENTITY, ...commit]);
+      });
+      return null;
+    } catch (error) {
+      const detail = sanitizeText(String((error as Error).message ?? error), [], 300);
+      this.deps.log?.("committing a remote coder's work failed", {
+        jobId: job.jobId,
+        error: detail,
+      });
+      return `Its changes came back but couldn't be committed (${detail}); they're uncommitted in ${cwd}.`;
+    }
   }
 
   private onEvent(e: PlayEvent): void {

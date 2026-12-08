@@ -28,6 +28,7 @@ import { isSteerInterrupted, setStreamDiagnostic } from "@prestyj/agent";
 import { streamDiagLevel } from "@prestyj/engine/internal/core/stream-diag-level.js";
 import { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
 import { defaultOverflowMachine } from "@prestyj/engine/internal/core/subagent-manager.js";
+import { pickPlayNode, playFleetFreeSlots, runPlacedCoder } from "./play-service/fleet-coder.js";
 import { RunLifecycle } from "@prestyj/engine/internal/core/run-lifecycle.js";
 import { RunClaim } from "@prestyj/engine/internal/core/run-claim.js";
 import { IdleWakeController } from "@prestyj/engine/internal/core/idle-wake.js";
@@ -1121,7 +1122,29 @@ async function main(): Promise<void> {
           secrets: () => [authToken],
           onChange: announcePlayState,
           log: (message, data) => log("WARN", "play-service", message, data),
-          openCoder: async ({ objective, job, worktree, prompt, playJob, tools }) => {
+          // Play on the Fleet: free Play-capable slots on paired machines (play-service/fleet-coder.ts).
+          // Counted for the default coder model; a job whose project uses another runs here.
+          ...(playTest
+            ? {}
+            : {
+                fleetSlots: async () =>
+                  playFleetFreeSlots({
+                    provider: await readerBaseModel().then(
+                      (m) => m.provider,
+                      () => undefined,
+                    ),
+                  }),
+              }),
+          openCoder: async ({
+            objective,
+            job,
+            worktree,
+            prompt,
+            playJob,
+            tools,
+            remotePrompt,
+            onPlaced,
+          }) => {
             if (!objective.channelId) throw new Error("The objective has no channel yet.");
             const ctx = await openSession({
               mode: "code",
@@ -1143,19 +1166,46 @@ async function main(): Promise<void> {
                 startedAt: new Date().toISOString(),
               });
             }
-            const done = target
-              .prompt(prompt, {
-                playMessage: { from: "Play", messageId: job.jobId, title: job.title },
-              })
-              .then(
-                () => ({ ok: true, answer: target.lastAnswer() }),
-                (error: unknown) => ({ ok: false, error: String(error) }),
-              );
+            const runLocal = () =>
+              target
+                .prompt(prompt, {
+                  playMessage: { from: "Play", messageId: job.jobId, title: job.title },
+                })
+                .then(
+                  () => ({ ok: true, answer: target.lastAnswer() }),
+                  (error: unknown) => ({ ok: false, error: String(error) }),
+                );
+            // A Fleet machine that can take it now runs it (test mode: always here).
+            const pick = playTest
+              ? { reason: "Play test mode" }
+              : await pickPlayNode(worktree.path, {
+                  provider: ctx.session.getState().provider,
+                }).catch((error: unknown) => ({ reason: String(error) }));
+            log("INFO", "play-service", "Play job placement", {
+              jobId: job.jobId,
+              machine: pick.node ?? "this computer",
+              reason: pick.reason,
+            });
+            const placed = runPlacedCoder({
+              session: {
+                spawn: (label, task, options) => ctx.session.spawnSubAgent(label, task, options),
+                wait: (id, timeoutMs) => ctx.session.waitSubAgents([id], "all", timeoutMs),
+                interrupt: () => ctx.session.interruptSubAgents(),
+              },
+              cwd: worktree.path,
+              label: `Play: ${job.title}`.slice(0, 80),
+              node: pick.node,
+              remotePrompt,
+              runLocal,
+              abortLocal: () => ctx.abortRun?.(),
+              onPlaced,
+              log: (message, data) => log("INFO", "play-service", message, data),
+            });
             return {
               sessionId: ctx.session.getState().sessionId,
               sessionPath,
-              done,
-              abort: () => ctx.abortRun?.(),
+              done: placed.done,
+              abort: (reason) => placed.abort(reason),
             };
           },
         })

@@ -5,7 +5,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getAppPaths } from "@prestyj/core";
-import { controllerVersion, pinnedFetch, PinnedTlsAgent } from "./client.js";
+import { compareVersions, controllerVersion, pinnedFetch, PinnedTlsAgent } from "./client.js";
 import { FLEET_PROTOCOL, PROTOCOL_HEADER, VERSION_HEADER, type NodeInfo } from "./protocol.js";
 
 export interface FleetNodeEntry {
@@ -303,4 +303,24 @@ export async function acquireAgentNode(
     }
     await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 2_000));
   }
+}
+
+/**
+ * First EZ Coder release whose agents honour Play's child gate (`EZ_PLAY_JOB_GATE`):
+ * risky steps refused, Play's files protected, no agent CLIs. Older nodes ignore it.
+ */
+export const PLAY_GATE_MIN_VERSION = "6.3.0";
+
+/** Why `name` can't run work below a Play job (its EZ Coder can't enforce the gate), or undefined. */
+export function playGateNodeProblem(
+  name: string,
+  info: Pick<NodeInfo, "version"> | undefined,
+): string | undefined {
+  if (!info) return `Machine "${name}" is unreachable.`;
+  if (info.version && compareVersions(info.version, PLAY_GATE_MIN_VERSION) >= 0) return undefined;
+  return (
+    `Machine "${name}" runs EZ Coder ${info.version || "(unknown version)"}, which can't enforce ` +
+    `Play's safety gate (${PLAY_GATE_MIN_VERSION} or newer is needed). ` +
+    `Update it with \`ezcoder fleet update ${name}\`.`
+  );
 }

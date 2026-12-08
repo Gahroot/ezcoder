@@ -122,7 +122,9 @@ describe("agents route module", () => {
 
   it("bridges stdio, runs in the node workspace, and buffers output across a re-attach", async () => {
     const n = await node();
-    const { res } = await createAgent(n, "a1", { env: { SECRET_TOKEN: "leak", EXTRA: "1" } });
+    const { res } = await createAgent(n, "a1", {
+      env: { SECRET_TOKEN: "leak", EXTRA: "1", EZ_PLAY_JOB_GATE: "1" },
+    });
     const first = await attach(n, "a1");
     expect(first.resumed()).toBe("0");
     first.send({
@@ -140,6 +142,8 @@ describe("agents route module", () => {
     expect(init.process_cwd).toBe(res.body.cwd);
     expect(init.had_roots).toBe(false);
     expect(init.leaked).toBeNull();
+    // Play's gate marker reaches the worker (a 6.3+ worker then refuses risky steps).
+    expect(init.play_gate).toBe("1");
     expect(String(init.child_session_path)).toContain(n.dataDir);
 
     // A held turn completes while nobody is attached: its output is buffered.

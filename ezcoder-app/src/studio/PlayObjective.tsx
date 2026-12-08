@@ -34,6 +34,14 @@ export function stageOf(objective: PlayObjectiveView): string {
   }
 }
 
+/** " · on groot2" while a job's coder runs on a Fleet machine, " · ran on groot2" after. */
+export function machineLabel(job: Pick<PlayJob, "machine" | "state">): string {
+  if (!job.machine) return "";
+  return job.state === "running" || job.state === "blocked"
+    ? ` · on ${job.machine}`
+    : ` · ran on ${job.machine}`;
+}
+
 /** A job's prerequisites, by title where the plan has them. */
 export function dependsLabel(job: PlayJob, jobs: readonly PlayJob[]): string {
   return job.dependsOn.map((key) => jobs.find((j) => j.key === key)?.title ?? key).join(", ");
@@ -133,6 +141,7 @@ export function PlayObjectiveCard({
                         </b>
                         <span className="trunc">
                           {folderName(job.project)}
+                          {machineLabel(job)}
                           {after ? ` · after ${after}` : ""}
                           {job.error ? ` · ${job.error}` : ""}
                         </span>

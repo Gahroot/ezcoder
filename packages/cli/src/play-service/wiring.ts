@@ -35,6 +35,8 @@ export interface PlayObjectiveWiringDeps {
   /** One turn for a channel's captain (play-mail's notifyLead). */
   notifyLead: (channelId: string, from: string, text: string) => Promise<void>;
   openCoder: PlaySchedulerDeps["openCoder"];
+  /** Free Play-capable Fleet slots (jobs beyond this computer's share go there). */
+  fleetSlots?: PlaySchedulerDeps["fleetSlots"];
   isLeaseHolder: () => boolean;
   secrets?: () => readonly string[];
   onChange?: () => void;
@@ -95,6 +97,7 @@ export function createPlayObjectiveWiring(deps: PlayObjectiveWiringDeps): PlayOb
     worktreesRoot: deps.worktreesRoot,
     broker: deps.broker,
     openCoder: deps.openCoder,
+    ...(deps.fleetSlots ? { fleetSlots: deps.fleetSlots } : {}),
     notifyCaptain: tell,
     isLeaseHolder: deps.isLeaseHolder,
     secrets,

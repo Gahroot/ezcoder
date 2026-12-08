@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./agent", () => ({ answerPlayApproval: vi.fn(), answerPlayRequest: vi.fn() }));
 
-import { PlayObjectiveCard, dependsLabel, objectiveHistory, stageOf } from "./PlayObjective";
+import {
+  PlayObjectiveCard,
+  dependsLabel,
+  machineLabel,
+  objectiveHistory,
+  stageOf,
+} from "./PlayObjective";
 import type { PlayChannelState, PlayJob, PlayObjectiveView, PlayState } from "./agent";
 
 afterEach(cleanup);
@@ -168,5 +174,14 @@ describe("objective helpers", () => {
     expect(dependsLabel(JOBS[1]!, JOBS)).toBe("Fix the form");
     expect(dependsLabel(job({ dependsOn: ["zz"] }), JOBS)).toBe("zz");
     expect(objectiveHistory(STATE.history, "po_1").map((e) => e.seq)).toEqual([3, 1]);
+  });
+});
+
+describe("machineLabel", () => {
+  it("says where a job's coder runs on the Fleet, and nothing for this computer", () => {
+    expect(machineLabel({ machine: "groot2", state: "running" })).toBe(" · on groot2");
+    expect(machineLabel({ machine: "groot2", state: "completed" })).toBe(" · ran on groot2");
+    expect(machineLabel({ machine: null, state: "running" })).toBe("");
+    expect(machineLabel({ state: "queued" })).toBe("");
   });
 });

@@ -71,6 +71,11 @@ export interface RemoteWorkerSpawn {
   vetNode?: (node: FleetNodeEntry) => Promise<void>;
   /** Told once when every usable node is full and the start waits for a slot. */
   onQueued?: (reason: string) => void;
+  /**
+   * Extra env for the worker on the node (the parent's child env, e.g. Play's
+   * gate marker). The node drops anything credential-like; the depth marker is ours.
+   */
+  env?: Record<string, string>;
   /** Re-check interval while queued (default 2 s). */
   queuePollMs?: number;
   /** Give up waiting for a slot after this long (default 6 h). */
@@ -576,7 +581,10 @@ export class RemoteWorkerProcess extends EventEmitter {
         id: this.remoteAgentId,
         project: prepared.project,
         source: prepared.source,
-        env: { [SUB_AGENT_DEPTH_ENV]: String(currentSubAgentDepth() + 1) },
+        env: {
+          ...this.spawnOptions.env,
+          [SUB_AGENT_DEPTH_ENV]: String(currentSubAgentDepth() + 1),
+        },
       };
       const node = await this.createOnFreeNode(request);
       this.stateDir = path.join(stateRoot, this.remoteAgentId);

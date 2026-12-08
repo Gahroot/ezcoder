@@ -37,6 +37,8 @@ import {
   SUB_AGENT_TIMEOUT_MS,
 } from "../tools/subagent-shared.js";
 import type { RemoteWorkerSpawn } from "./fleet/remote-agent.js";
+import type { FleetNodeEntry } from "./fleet/remote-agent-nodes.js";
+import { PLAY_JOB_GATE_ENV } from "./play-gate.js";
 import { readWorkbenchEvidence, type WorkbenchEvidence } from "../workbench/evidence.js";
 import { createAgentWorker } from "./cloud/cloud-agent.js";
 
@@ -166,6 +168,13 @@ export interface SubAgentManagerOptions {
    * or undefined. Unset: no overflow (the app passes defaultOverflowMachine).
    */
   overflowMachine?: (cwd: string, provider: string | undefined) => Promise<string | undefined>;
+}
+
+/** Below a Play job: refuse a node whose EZ Coder can't enforce Play's gate. */
+async function vetPlayGateNode(node: FleetNodeEntry): Promise<void> {
+  const { probeNode, playGateNodeProblem } = await import("./fleet/remote-agent-nodes.js");
+  const problem = playGateNodeProblem(node.name, await probeNode(node));
+  if (problem) throw new Error(problem);
 }
 
 /** Overflow for a full machine: the best paired node with a free slot, when the code can reach it. */
@@ -906,9 +915,14 @@ export class SubAgentManager {
       resume?: { node: string; remoteAgentId: string };
     },
   ): RemoteWorkerHandle {
+    const childEnv = this.options.childEnv;
     const spawnOptions: RemoteWorkerSpawn = {
       machine: target.machine,
       ...(target.provider && { modelProvider: target.provider }),
+      // The child env (Play's gate marker) goes with it; a node too old to honour
+      // the gate is refused before any work is sent.
+      ...(childEnv && { env: childEnv }),
+      ...(childEnv?.[PLAY_JOB_GATE_ENV] && { vetNode: vetPlayGateNode }),
       cwd,
       localAgentId: agentId,
       stateRoot: this.options.remoteStateDir ?? path.join(this.sessionRootDir, "remote"),

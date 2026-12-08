@@ -670,3 +670,247 @@ describe("sanitizeText", () => {
     expect(out).toContain("a-very-long-component-name-with-many-words-in-it");
   });
 });
+
+describe("PlayScheduler on the Fleet", () => {
+  /** A coder that "ran" on a Fleet machine: edits come back uncommitted, the report in its answer. */
+  function remoteCoders(machine = "groot2", opts: { evidence?: boolean } = {}) {
+    const opened: OpenCoderInput[] = [];
+    const finishers: Array<() => void> = [];
+    const openCoder = async (input: OpenCoderInput): Promise<PlayCoderHandle> => {
+      opened.push(input);
+      input.onPlaced(machine);
+      const wt = input.worktree.path;
+      const done = new Promise<Awaited<PlayCoderHandle["done"]>>((resolve) => {
+        finishers.push(() => {
+          fs.writeFileSync(path.join(wt, `${input.job.key}.txt`), "from the node\n");
+          fs.mkdirSync(path.join(wt, ".play-evidence"), { recursive: true });
+          fs.writeFileSync(path.join(wt, ".play-evidence", "after.png"), PNG);
+          const report = {
+            summary: `Did ${input.job.key} on ${machine}`,
+            criteria: input.job.criteria.map((id) => ({ id, status: "pass", note: "tested" })),
+            checks: [{ name: "unit tests", command: "pnpm test", exitCode: 0 }],
+            decisionsNeeded: ["push the branch"],
+            artifacts: [
+              {
+                kind: "image",
+                path: ".play-evidence/after.png",
+                caption: "After",
+                criterionId: input.job.criteria[0],
+              },
+            ],
+          };
+          const answer =
+            opts.evidence === false
+              ? "Done."
+              : `Done.\n\n\`\`\`play-evidence\n${JSON.stringify(report)}\n\`\`\``;
+          resolve({ ok: true, answer, machine });
+        });
+      });
+      let stop!: (r: Awaited<PlayCoderHandle["done"]>) => void;
+      const stopped = new Promise<Awaited<PlayCoderHandle["done"]>>((r) => (stop = r));
+      return {
+        sessionId: `s-${opened.length}`,
+        sessionPath: null,
+        done: Promise.race([done, stopped]),
+        abort: (reason) => stop({ ok: false, error: reason, machine }),
+      };
+    };
+    return { opened, finishers, openCoder };
+  }
+
+  it("commits a remote coder's edits with the trailers, records its evidence block and where it ran", async () => {
+    const ledger = openLedger();
+    const id = authorize(ledger, { summary: "one", jobs: [job("a1", repoA, [], ["ac1"])] });
+    const { opened, finishers, openCoder } = remoteCoders();
+    const { scheduler, notes } = makeScheduler(ledger, openCoder);
+    scheduler.start();
+    await until(() => opened.length === 1);
+    const remotePrompt = opened[0]!.remotePrompt("groot2");
+    expect(remotePrompt).toContain("Fleet machine groot2");
+    expect(remotePrompt).toContain("```play-evidence");
+    expect(remotePrompt).toContain("Don't commit");
+    expect(remotePrompt).not.toContain(opened[0]!.worktree.path);
+    expect(opened[0]!.prompt).toContain(opened[0]!.worktree.path);
+    await until(() => ledger.jobsOf(id)[0]?.machine === "groot2");
+    finishers[0]!();
+    await until(() => ledger.jobsOf(id)[0]?.state === "completed");
+    await scheduler.idle();
+    const j = ledger.jobsOf(id)[0]!;
+    expect(j.machine).toBe("groot2");
+    expect(j.evidence?.reported).toBe(true);
+    expect(j.evidence?.summary).toContain("Did a1 on groot2");
+    expect(j.evidence?.criteria).toEqual([{ id: "ac1", status: "claimed_pass", note: "tested" }]);
+    expect(j.evidence?.decisionsNeeded).toEqual(["push the branch"]);
+    expect(j.evidence?.commits).toHaveLength(1);
+    expect(j.evidence?.commits[0]?.trailers).toBe(true);
+    expect(j.evidence?.changedFiles).toEqual(["a1.txt"]);
+    expect(j.evidence?.artifacts).toHaveLength(1);
+    const wt = j.worktree!;
+    expect(fs.existsSync(path.join(wt, ".play-evidence"))).toBe(false);
+    expect(git(wt, "status", "--porcelain")).toBe("");
+    expect(notes.join("\n")).toContain("It ran on the Fleet machine groot2.");
+    await scheduler.stop();
+  });
+
+  it("still commits a remote coder's edits when it sent no evidence block", async () => {
+    const ledger = openLedger();
+    const id = authorize(ledger, { summary: "one", jobs: [job("a1", repoA, [], ["ac1"])] });
+    const { opened, finishers, openCoder } = remoteCoders("groot2", { evidence: false });
+    const { scheduler } = makeScheduler(ledger, openCoder);
+    scheduler.start();
+    await until(() => opened.length === 1);
+    finishers[0]!();
+    await until(() => ledger.jobsOf(id)[0]?.state === "completed");
+    await scheduler.idle();
+    const j = ledger.jobsOf(id)[0]!;
+    expect(j.evidence?.reported).toBe(false);
+    expect(j.evidence?.commits).toHaveLength(1);
+    await scheduler.stop();
+  });
+
+  it("leaves a remote coder's edits uncommitted, and says so, when the repo's commit hook refuses", async () => {
+    const hooks = path.join(repoA, ".git", "hooks");
+    fs.writeFileSync(path.join(hooks, "pre-commit"), "#!/bin/sh\necho no >&2\nexit 1\n", {
+      mode: 0o755,
+    });
+    const ledger = openLedger();
+    const id = authorize(ledger, { summary: "one", jobs: [job("a1", repoA, [], ["ac1"])] });
+    const { opened, finishers, openCoder } = remoteCoders();
+    const { scheduler, notes } = makeScheduler(ledger, openCoder);
+    scheduler.start();
+    await until(() => opened.length === 1);
+    finishers[0]!();
+    await until(() => ledger.jobsOf(id)[0]?.state === "completed");
+    await scheduler.idle();
+    const j = ledger.jobsOf(id)[0]!;
+    expect(j.evidence?.commits).toHaveLength(0);
+    expect(fs.readFileSync(path.join(j.worktree!, "a1.txt"), "utf8")).toBe("from the node\n");
+    expect(notes.join("\n")).toContain("couldn't be committed");
+    await scheduler.stop();
+  });
+
+  it("runs more jobs at once while Fleet machines have free slots", async () => {
+    const jobs = [job("a1", repoA, [], [], true), job("a2", repoA, [], [], true)];
+    jobs.push(job("a3", repoA, [], [], true));
+    // This computer alone: one at a time.
+    {
+      const ledger = openLedger({ globalConcurrency: 1, perObjectiveConcurrency: 1 });
+      authorize(ledger, { summary: "three", jobs });
+      const { opened, openCoder } = remoteCoders();
+      const { scheduler } = makeScheduler(ledger, openCoder);
+      scheduler.start();
+      await settle(scheduler);
+      expect(opened).toHaveLength(1);
+      await scheduler.stop(true);
+    }
+    // Two free Fleet slots: all three.
+    fs.rmSync(playDir, { recursive: true, force: true });
+    fs.mkdirSync(playDir, { recursive: true });
+    key = pairOperator(playDir, false)!;
+    const ledger = openLedger({ globalConcurrency: 1, perObjectiveConcurrency: 1 });
+    authorize(ledger, { summary: "three", jobs });
+    const { opened, openCoder } = remoteCoders();
+    const scheduler = new PlayScheduler({
+      ledger,
+      worktreesRoot: path.join(tmp, "worktrees2"),
+      broker: createMemoryApprovalBroker(),
+      openCoder,
+      tickMs: 60_000,
+      fleetSlots: async () => 2,
+    });
+    scheduler.start();
+    await until(() => opened.length === 3);
+    expect(ledger.limits.globalConcurrency).toBeGreaterThanOrEqual(3);
+    await scheduler.stop(true);
+  });
+});
+
+describe("PlayScheduler Fleet capacity", () => {
+  it("stops claiming for Fleet slots while a job claimed for one runs here instead", async () => {
+    const jobs = ["a1", "a2", "a3", "a4"].map((k) => job(k, repoA, [], [], true));
+    const ledger = openLedger({ globalConcurrency: 1, perObjectiveConcurrency: 1 });
+    authorize(ledger, { summary: "four", jobs });
+    const opened: OpenCoderInput[] = [];
+    const openCoder = async (input: OpenCoderInput): Promise<PlayCoderHandle> => {
+      opened.push(input);
+      input.onPlaced(null); // every job ends up on this computer
+      let end!: (r: { ok: boolean; error?: string }) => void;
+      return {
+        sessionId: `s-${opened.length}`,
+        sessionPath: null,
+        done: new Promise((r) => (end = r)),
+        abort: (reason) => end({ ok: false, error: reason }),
+      };
+    };
+    const scheduler = new PlayScheduler({
+      ledger,
+      worktreesRoot,
+      broker: createMemoryApprovalBroker(),
+      openCoder,
+      tickMs: 60_000,
+      // The probe keeps claiming 16 free slots the jobs never use.
+      fleetSlots: async () => 16,
+      fleetRefreshMs: 0,
+    });
+    scheduler.start();
+    await settle(scheduler);
+    // One local job plus at most one claimed for a Fleet slot, never 1 + 16.
+    expect(opened.length).toBeLessThanOrEqual(2);
+    await scheduler.stop(true);
+  });
+});
+
+describe("Play's commit of remote work without a git identity", () => {
+  it("commits as EZ Coder Play when this computer has none", async () => {
+    const empty = path.join(tmp, "empty-home");
+    fs.mkdirSync(empty, { recursive: true });
+    const saved = { ...process.env };
+    // No global/system git config and no identity from the environment.
+    Object.assign(process.env, {
+      HOME: empty,
+      XDG_CONFIG_HOME: empty,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: path.join(empty, "none"),
+    });
+    for (const k of [
+      "GIT_AUTHOR_NAME",
+      "GIT_AUTHOR_EMAIL",
+      "GIT_COMMITTER_NAME",
+      "GIT_COMMITTER_EMAIL",
+      "EMAIL",
+    ])
+      delete process.env[k];
+    try {
+      const ledger = openLedger();
+      const id = authorize(ledger, { summary: "one", jobs: [job("a1", repoA, [], ["ac1"])] });
+      git(repoA, "config", "user.useConfigOnly", "true");
+      const opened: OpenCoderInput[] = [];
+      const openCoder = async (input: OpenCoderInput): Promise<PlayCoderHandle> => {
+        opened.push(input);
+        input.onPlaced("groot2");
+        fs.writeFileSync(path.join(input.worktree.path, "a1.txt"), "from the node\n");
+        return {
+          sessionId: "s",
+          sessionPath: null,
+          done: Promise.resolve({ ok: true, answer: "Done.", machine: "groot2" }),
+          abort: () => {},
+        };
+      };
+      const { scheduler } = makeScheduler(ledger, openCoder);
+      scheduler.start();
+      await until(() => ledger.jobsOf(id)[0]?.state === "completed");
+      await scheduler.idle();
+      const j = ledger.jobsOf(id)[0]!;
+      expect(j.evidence?.commits).toHaveLength(1);
+      expect(
+        execFileSync("git", ["log", "-1", "--format=%an"], {
+          cwd: j.worktree!,
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("EZ Coder Play");
+      await scheduler.stop();
+    } finally {
+      process.env = saved;
+    }
+  });
+});
