@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.145.1",
+    date: "2026-12-08",
+    items: [
+      "Your machines list now tells you when a machine is set to `Docker only`, which means it skips Play, Goals and Code helpers, and I stopped sending work there just to have it bounced. One command, `ezcoder node config --docker-only off`, opens it back up for everything.",
+    ],
+  },
+  {
     version: "0.145.0",
     date: "2026-12-08",
     items: [
