@@ -158,6 +158,9 @@ export function missingProviderProblem(
 export function agentNodeProblem(probed: ProbedNode, provider?: string): string | undefined {
   const { info } = probed;
   if (!info) return "unreachable";
+  if (info.dockerOnly) {
+    return `Docker-only: it refuses remote agents (run \`ezcoder node config --docker-only off\` there)`;
+  }
   if (!info.modelAuth) return "no model credentials (run `ezcoder login` there, or share-auth)";
   const missing = missingProviderProblem(probed, provider);
   if (missing) return missing;
@@ -173,6 +176,7 @@ export function agentNodeProblem(probed: ProbedNode, provider?: string): string 
 export function agentNodeOnlyFull(probed: ProbedNode, provider?: string): boolean {
   return (
     !!probed.info &&
+    !probed.info.dockerOnly &&
     probed.info.modelAuth &&
     !missingProviderProblem(probed, provider) &&
     freeAgentSlots(probed) <= 0

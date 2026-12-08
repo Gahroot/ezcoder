@@ -115,6 +115,15 @@ describe("provider check before an agent starts", () => {
     expect(problem).toMatch(/ezcoder login.*groot-pc/);
   });
 
+  it("refuses a Docker-only node (it refuses agents), naming the switch, and doesn't wait for it", () => {
+    const dockerOnly = { ...info(["anthropic"]), dockerOnly: true } as NodeInfo;
+    expect(agentNodeProblem({ node, info: dockerOnly }, "anthropic")).toMatch(
+      /Docker-only.*ezcoder node config --docker-only off/,
+    );
+    const full = { ...dockerOnly, slotsUsed: 4 } as NodeInfo;
+    expect(agentNodeOnlyFull({ node, info: full }, "anthropic")).toBe(false);
+  });
+
   it("allows the node when it has the provider, or when it doesn't report logins (older node)", () => {
     expect(agentNodeProblem({ node, info: info(["anthropic"]) }, "anthropic")).toBeUndefined();
     expect(agentNodeProblem({ node, info: info(undefined) }, "anthropic")).toBeUndefined();

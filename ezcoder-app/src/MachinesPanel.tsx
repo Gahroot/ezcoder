@@ -33,6 +33,7 @@ export function slotsText(c: Pick<MachineCapacity, "slots" | "slotsUsed">): stri
 }
 
 /** The command that changes a machine's slots, run on that machine. */
+const DOCKER_ONLY_OFF_COMMAND = "ezcoder node config --docker-only off";
 export const SLOTS_COMMAND = "ezcoder node config --slots N";
 
 export function loadText(load: number | undefined): string | null {
@@ -149,6 +150,12 @@ function MachineRow({
           {n.text}
         </p>
       ))}
+      {m.dockerOnly && (
+        <p className="machine-notice" data-kind="docker-only">
+          Docker only: it runs jobs that have a Docker image, but no agents (Code, Goals or Play
+          workers). To allow them, run <code>{DOCKER_ONLY_OFF_COMMAND}</code> on {m.name}.
+        </p>
+      )}
       <p className="machine-setup-needs">
         To change how much work it takes at once, run <code>{SLOTS_COMMAND}</code> on {m.name}.
       </p>

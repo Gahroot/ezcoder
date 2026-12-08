@@ -69,6 +69,21 @@ describe("ezcoder node commands", () => {
     );
   });
 
+  it("config --docker-only turns it on and off again", async () => {
+    const dir = nodeDir();
+    expect(await run("--data-dir", dir, "config", "--docker-only", "on")).toMatch(
+      /docker-only +on/,
+    );
+    expect(readNodeConfig(dir)?.dockerOnly).toBe(true);
+    const off = await run("--data-dir", dir, "config", "--docker-only", "off");
+    expect(off).toMatch(/docker-only +off/);
+    expect(off).toContain("serve --docker-only");
+    expect(readNodeConfig(dir)?.dockerOnly).toBeUndefined();
+    await expect(runNode(["--data-dir", dir, "config", "--docker-only", "maybe"])).rejects.toThrow(
+      /--docker-only must be on or off/,
+    );
+  });
+
   it("pair prints the string; pair --code prints a live code and a QR", async () => {
     const dir = nodeDir();
     expect((await run("--data-dir", dir, "pair")).trim()).toBe(

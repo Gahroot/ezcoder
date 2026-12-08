@@ -133,6 +133,19 @@ describe("MachinesPanel", () => {
     expect(r).toContain("ezcoder node config --slots N");
   });
 
+  it("says a Docker-only machine takes no agents and how to allow them", () => {
+    render(<Harness value={state({ machines: [machine({ dockerOnly: true })] })} />);
+    const r = row().textContent ?? "";
+    expect(r).toContain("Docker only");
+    expect(r).toContain("no agents");
+    expect(r).toContain("ezcoder node config --docker-only off");
+  });
+
+  it("says nothing about Docker-only for a machine that takes agents", () => {
+    render(<Harness value={state({ machines: [machine()] })} />);
+    expect(row().textContent ?? "").not.toContain("Docker only");
+  });
+
   it("removes a machine after a plain-words confirmation", async () => {
     const value = state();
     removeMock.mockResolvedValue({ removed: true });

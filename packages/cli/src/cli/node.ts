@@ -74,6 +74,7 @@ const HELP = `ezcoder node — run this machine as an EZCODER fleet node
   config [--slots N] [--gc-days N] [--cache-cap-gb N]     show or change settings (a running node picks them up)
          [--auto-slots on|off] [--reserve-memory-gb N]     self-tuning: take no new work under memory/CPU pressure
          [--max-load N]                                    (default on; keeps 8% memory, load limit 1.5/core)
+         [--docker-only on|off]                            off: allow host-shell jobs and remote agents again
   secret set NAME | list | rm NAME                         deploy secrets (value read from stdin)
   install                                                 run 'node serve' at login (systemd --user / launchd)
   uninstall [--purge]                                     remove the login service (--purge: and the data folder)
@@ -504,13 +505,23 @@ function cmdConfig(args: string[], dataDir: string): void {
   if (reserve !== undefined) cfg.reserveMemoryGb = reserve;
   const maxLoad = numFlag(args, "--max-load");
   if (maxLoad !== undefined) cfg.maxLoad = maxLoad;
+  const dockerRaw = flag(args, "--docker-only");
+  let dockerOnly: boolean | undefined;
+  if (dockerRaw !== undefined) {
+    if (!/^(on|off|true|false)$/i.test(dockerRaw))
+      throw new Error("--docker-only must be on or off");
+    dockerOnly = /^(on|true)$/i.test(dockerRaw);
+    if (dockerOnly) cfg.dockerOnly = true;
+    else delete cfg.dockerOnly;
+  }
   const changed =
     slots !== undefined ||
     gcDays !== undefined ||
     cacheCapGb !== undefined ||
     autoSlots !== undefined ||
     reserve !== undefined ||
-    maxLoad !== undefined;
+    maxLoad !== undefined ||
+    dockerOnly !== undefined;
   if (changed) writeNodeConfig(cfg);
   const total = os.totalmem() / 1024 ** 3;
   out(`slots         ${cfg.slots}`);
@@ -521,8 +532,13 @@ function cmdConfig(args: string[], dataDir: string): void {
   out(`max-load      ${cfg.maxLoad ?? DEFAULT_MAX_LOAD}`);
   out(`gc-days       ${cfg.gcDays ?? DEFAULT_GC_DAYS}`);
   out(`cache-cap-gb  ${cfg.cacheCapGb ?? DEFAULT_CACHE_CAP_GB}`);
+  out(
+    `docker-only   ${cfg.dockerOnly ? "on (host-shell jobs and remote agents are refused)" : "off"}`,
+  );
   if (changed)
     out(`saved to ${path.join(dataDir, "node.json")}; a running node uses it without a restart`);
+  if (dockerOnly === false)
+    out("  (a node started with `serve --docker-only` keeps it until restarted without that flag)");
 }
 
 async function cmdUninstall(args: string[], dataDir: string): Promise<void> {
