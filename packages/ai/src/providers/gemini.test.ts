@@ -917,6 +917,71 @@ describe("streamGemini", () => {
       expect(err.statusCode).toBe(429);
     });
 
+    it("retries a shared-capacity throttle, then reports it as the throttle it is, not your quota", async () => {
+      vi.useFakeTimers();
+      try {
+        const body = JSON.stringify({
+          error: {
+            code: 429,
+            status: "RESOURCE_EXHAUSTED",
+            message: "Resource has been exhausted",
+          },
+        });
+        const fetchMock = vi
+          .fn()
+          .mockImplementation(async () => new Response(body, { status: 429 }));
+        globalThis.fetch = fetchMock;
+        const outcome = streamGemini(agOptions("google-claude-opus-5-5")).response.catch(
+          (e: unknown) => e as Error & Record<string, unknown>,
+        );
+        await vi.advanceTimersByTimeAsync(20_000);
+        const err = (await outcome) as Error & Record<string, unknown>;
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        expect(isUsageLimitError(err)).toBe(false);
+        expect(err.message).toMatch(/throttling this model.*isn't your quota/);
+        expect(err.statusCode).toBe(429);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("recovers when a capacity throttle clears on retry", async () => {
+      vi.useFakeTimers();
+      try {
+        const throttle = JSON.stringify({
+          error: {
+            code: 500,
+            status: "INTERNAL",
+            message: "throttled at level: HARD_THROTTLE hotspot",
+          },
+        });
+        const fetchMock = vi
+          .fn()
+          .mockImplementationOnce(async () => new Response(throttle, { status: 500 }))
+          .mockImplementation(async () => okSse());
+        globalThis.fetch = fetchMock;
+        const outcome = streamGemini(agOptions("google-claude-opus-5-5")).response;
+        await vi.advanceTimersByTimeAsync(3_000);
+        await expect(outcome).resolves.toMatchObject({ stopReason: "end_turn" });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("reads two JSON lines joined in one stream event", async () => {
+      const line = (text: string): string =>
+        `data: ${JSON.stringify({ response: { candidates: [{ content: { parts: [{ text }] } }] } })}`;
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response(`${line("Hel")}\n${line("lo")}\n\n`, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      );
+      const result = await streamGemini(agOptions("google-claude-opus-5-5")).response;
+      expect(result.message.content).toEqual([{ type: "text", text: "Hello" }]);
+    });
+
     it("keeps a 429 with retryDelay transient", async () => {
       const err = await rejection(
         429,

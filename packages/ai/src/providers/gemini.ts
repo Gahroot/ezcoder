@@ -625,6 +625,12 @@ function buildApiKeyRequestPlan(options: StreamOptions, method: string): GeminiR
   };
 }
 
+const ANTIGRAVITY_THROTTLE_MESSAGE =
+  "Google is throttling this model right now: its shared capacity is busy. This isn't your quota; try again in a moment.";
+const THROTTLE_PATTERN = /throttl|hotspot|resource_exhausted|capacity/i;
+// Waits before each retry of a capacity throttle; they usually clear within seconds.
+const ANTIGRAVITY_THROTTLE_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
+
 const ANTIGRAVITY_SETUP_MESSAGE =
   "Couldn't finish Google account setup. Sign in again under Gemini.";
 const ANTIGRAVITY_FORBIDDEN_MESSAGE =
@@ -722,7 +728,10 @@ async function* streamSse(response: Response): AsyncGenerator<GeminiGenerateResp
   if (!response.body) return;
   for await (const event of readSseStream(response.body)) {
     if (event.data === "[DONE]") continue;
-    yield JSON.parse(event.data) as GeminiGenerateResponse;
+    // Antigravity sometimes joins two `data:` lines into one event; each line is its own JSON.
+    for (const line of event.data.split("\n")) {
+      if (line.trim() && line !== "[DONE]") yield JSON.parse(line) as GeminiGenerateResponse;
+    }
   }
 }
 
@@ -855,15 +864,21 @@ function antigravityError(status: number, body: string, options: StreamOptions):
     });
   }
   const quota = parseGeminiQuota(status, body);
-  if (quota?.exhausted) {
-    const resetsAt = parseQuotaResetSeconds(body);
-    const when = resetsAt !== undefined ? new Date(resetsAt * 1000).toLocaleString() : "later";
-    // "usage limit reached" is the phrase isUsageLimitError matches.
+  const resetsAt = parseQuotaResetSeconds(body);
+  // Only Google naming a reset time is a spent quota; "usage limit reached" is the phrase
+  // isUsageLimitError matches.
+  if (quota?.exhausted && resetsAt !== undefined) {
+    const when = new Date(resetsAt * 1000).toLocaleString();
     return new ProviderError(
       "gemini",
       `Gemini usage limit reached. Your Google plan's Gemini quota is used up. It resets ${when}; or add a Google AI Studio API key.`,
-      { statusCode: 429, ...(resetsAt !== undefined ? { resetsAt } : {}) },
+      { statusCode: 429, resetsAt },
     );
+  }
+  // Shared-capacity throttles ("HARD_THROTTLE ... hotspot", 429 or 500) say nothing about the
+  // account's quota and clear within seconds.
+  if (quota?.exhausted || (status >= 500 && THROTTLE_PATTERN.test(body))) {
+    return new ProviderError("gemini", ANTIGRAVITY_THROTTLE_MESSAGE, { statusCode: 429 });
   }
   return new ProviderError("gemini", formatErrorMessage(status, body, options.model), {
     statusCode: status,
@@ -931,15 +946,39 @@ export function streamGemini(options: StreamOptions): StreamResult {
   return new StreamResult(runStream(options), options.signal);
 }
 
+async function fetchAntigravityRetryingThrottle(
+  plan: GeminiRequestPlan,
+  options: StreamOptions,
+): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchCodeAssist(plan, options);
+    } catch (err) {
+      const delay = ANTIGRAVITY_THROTTLE_RETRY_DELAYS_MS[attempt];
+      if (
+        delay === undefined ||
+        !(err instanceof ProviderError) ||
+        err.message !== ANTIGRAVITY_THROTTLE_MESSAGE
+      ) {
+        throw err;
+      }
+      await sleep(delay, options.signal);
+    }
+  }
+}
+
 async function* runStream(options: StreamOptions): AsyncGenerator<StreamEvent, StreamResponse> {
   const useStreaming = options.streaming !== false;
   const method = useStreaming ? "streamGenerateContent" : "generateContent";
   const plan = buildRequestPlan(options, method);
   if (useStreaming) plan.url.searchParams.set("alt", "sse");
 
-  const response = useStreaming
-    ? await fetchCodeAssist(plan, options)
-    : await fetchCodeAssistWithRetry(plan, options);
+  const response =
+    plan.route === "antigravity"
+      ? await fetchAntigravityRetryingThrottle(plan, options)
+      : useStreaming
+        ? await fetchCodeAssist(plan, options)
+        : await fetchCodeAssistWithRetry(plan, options);
 
   const contentParts: ContentPart[] = [];
   const pendingToolCalls: ToolCall[] = [];
