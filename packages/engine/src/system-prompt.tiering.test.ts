@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { buildSubAgentSystemPrompt, buildSystemPrompt } from "./system-prompt.js";
 import { createTools } from "./tools/index.js";
-import { buildToolSteering } from "./tools/prompt-hints.js";
+import { buildToolSteering, TOOL_PROMPT_HINTS } from "./tools/prompt-hints.js";
 import {
   AUTO_LOADED_TOOL_NAMES,
   CORE_TOOL_NAMES,
@@ -370,5 +370,16 @@ describe("plan mode research tools", () => {
     const bare = renderPlanModeSection(["read", "bash"]);
     expect(bare).toContain("Use read/search tools and read-only bash;");
     expect(bare).not.toContain("steroids");
+  });
+});
+
+describe("Workbench lifecycle steering", () => {
+  it("prefers direct actions for behaviour, keeps UI proof in the browser, and adopts", () => {
+    const steering = buildToolSteering(["bash", "workbench", "browser"]);
+    expect(steering).toContain("verify behaviour with `workbench` call/state/workflow");
+    expect(steering).toContain("UI or visual changes still need a browser journey");
+    expect(steering).toContain("run `workbench` adopt and map its actions");
+    expect(TOOL_PROMPT_HINTS.workbench).toContain("never UI proof");
+    expect(buildToolSteering(["bash", "browser"])).not.toContain("Workbench");
   });
 });

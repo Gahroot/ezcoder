@@ -99,6 +99,7 @@ export function cloudIneligibility(
   if (d) {
     if (!CLOUD_HAS_DOCKER) return "cloud sandboxes have no running Docker daemon";
     if (d.compose) return "docker compose runs only on your own machines";
+    if (d.nestedDocker) return "nested Docker runs only on your own machines";
     if (d.gpu) return "it needs a GPU";
     if (d.args?.length || d.entrypoint)
       return "custom docker options run only on your own machines";

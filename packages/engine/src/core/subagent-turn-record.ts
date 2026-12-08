@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { readWorkbenchEvidence, type WorkbenchEvidence } from "../workbench/evidence.js";
+import { readWorkbenchDirectEvidence, type WorkbenchDirectEvidence } from "./workbench-proof.js";
 import { log } from "@prestyj/core";
 
 /**
@@ -25,6 +26,9 @@ export interface SubagentTurnRecord {
   /** Engine-built receipt of the turn's tool calls (see subagent-receipt.ts). */
   receipt?: string;
   workbench_evidence?: WorkbenchEvidence[];
+  /** Workbench `direct` proofs (functional, never UI proof). Separate so older
+   *  readers of `workbench_evidence` never meet the new proof kind. */
+  workbench_direct_evidence?: WorkbenchDirectEvidence[];
   error?: string;
   model?: string;
   turn_count: number;
@@ -91,7 +95,11 @@ export async function readTurnRecord(
     const stat = await fs.stat(filePath);
     if (stat.size === 0 || stat.size > MAX_RECORD_BYTES) return undefined;
     const parsed: unknown = JSON.parse(await fs.readFile(filePath, "utf-8"));
-    return isTurnRecord(parsed) ? parsed : undefined;
+    if (!isTurnRecord(parsed)) return undefined;
+    // Optional extra: a malformed direct-proof list is dropped, never the record.
+    const direct = readWorkbenchDirectEvidence(parsed.workbench_direct_evidence);
+    const { workbench_direct_evidence: _direct, ...record } = parsed;
+    return direct.length ? { ...record, workbench_direct_evidence: direct } : record;
   } catch {
     return undefined;
   }

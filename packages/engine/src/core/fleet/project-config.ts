@@ -338,6 +338,22 @@ function parseDocker(v: unknown, what: string): DockerSpec {
     d.gpu = v.gpu;
   }
   if (v.args !== undefined) d.args = strArray(v.args, `${what}.args`);
+  if (v.nestedDocker !== undefined) {
+    if (typeof v.nestedDocker !== "boolean") {
+      throw new Error(`${what}.nestedDocker must be true or false`);
+    }
+    if (v.nestedDocker) {
+      if (d.compose) {
+        throw new Error(
+          `${what}.nestedDocker can't be combined with "compose": use an image and run \`docker compose\` inside the job`,
+        );
+      }
+      if (d.args?.some((a) => /^--net(work)?(=|$)/.test(a))) {
+        throw new Error(`${what}.nestedDocker sets the network itself: drop --network from args`);
+      }
+      d.nestedDocker = true;
+    }
+  }
   if (!d.image && !d.dockerfile && !d.compose) {
     throw new Error(`${what} needs "image", "dockerfile" or "compose"`);
   }
@@ -455,6 +471,7 @@ function parseService(
   }
   const docker = v.docker !== undefined ? parseDocker(v.docker, `${what}.docker`) : base?.docker;
   if (!docker) throw new Error(`${what}.docker is required`);
+  if (docker.nestedDocker) throw new Error(`${what}.docker.nestedDocker is for jobs only`);
   const svc: FleetServiceSpec = {
     name,
     kind,

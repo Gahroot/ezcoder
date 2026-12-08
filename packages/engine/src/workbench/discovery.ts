@@ -51,6 +51,7 @@ export async function inspectWorkbenchProject(cwd: string) {
       actions: Object.keys(catalog?.actions ?? {}),
       fixtures: Object.keys(catalog?.fixtures ?? {}),
       domain: Object.keys(catalog?.domain ?? {}),
+      ...(catalog?.appActions && { appActions: Object.keys(catalog.appActions) }),
       independentVerification: {
         browser: "browser",
         eyes: eyes ? "ezcoder-eyes list" : "ezcoder-eyes detect",

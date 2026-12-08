@@ -4,6 +4,10 @@ import { fileURLToPath } from "node:url";
 
 let cachedVersion: string | undefined;
 
+// The desktop app's bundled sidecar ships no @prestyj/cli package.json; its bundler
+// bakes the version in here instead (ezcoder-app/scripts/bundle-sidecar.mjs).
+declare const __EZ_CLI_VERSION__: string | undefined;
+
 /**
  * Version of the installed @prestyj/cli. The engine is its own package now, so
  * walking up from here may not pass through the CLI's folder: at each level
@@ -13,6 +17,9 @@ let cachedVersion: string | undefined;
  */
 export function installedCliVersion(): string {
   if (cachedVersion) return cachedVersion;
+  if (typeof __EZ_CLI_VERSION__ === "string" && __EZ_CLI_VERSION__) {
+    return (cachedVersion = __EZ_CLI_VERSION__);
+  }
   let dir = path.dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 10; i++) {
     for (const file of [

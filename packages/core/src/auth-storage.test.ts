@@ -8,6 +8,7 @@ import {
   GEMINI_API_KEY,
   GEMINI_API_KEY_BASE_URL,
   GeminiModelNeedsApiKeyError,
+  LeaseExpiredError,
   MOONSHOT_OAUTH_KEY,
   NotLoggedInError,
   XAI_OAUTH_KEY,
@@ -1110,5 +1111,74 @@ describe("AuthStorage — Gemini Antigravity sign-in vs. AI Studio key", () => {
     await expect(
       storage.resolveCredentials("gemini", { storageKeys: SIGNIN_KEYS }),
     ).resolves.toMatchObject({ accessToken: "aistudio-key" });
+  });
+});
+
+describe("AuthStorage — fleet leases (controller is the only refresher)", () => {
+  const lease = (accessToken: string, expiresAt: number) => ({
+    accessToken,
+    refreshToken: "",
+    expiresAt,
+    leased: true,
+    leasedFrom: "studio",
+  });
+
+  it("serves a live lease without refreshing", async () => {
+    const storage = await makeStorage();
+    await storage.setCredentials("openai", lease("leased-token", Date.now() + 60_000));
+    expect((await storage.resolveCredentials("openai")).accessToken).toBe("leased-token");
+    expect(await storage.listLeasedProviders()).toEqual(["openai"]);
+    expect(refreshOpenAIToken).not.toHaveBeenCalled();
+  });
+
+  it("never refreshes or deletes an expired lease; the error names it", async () => {
+    const storage = await makeStorage();
+    await storage.setCredentials("openai", lease("old-token", Date.now() - 1_000));
+    const err = await storage.resolveCredentials("openai").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LeaseExpiredError);
+    expect(err).toBeInstanceOf(NotLoggedInError);
+    expect((err as Error).message).toMatch(/leased from studio has expired/);
+    expect((err as Error).message).toMatch(/ezcoder login/);
+    // A rejected (401) live lease: same, no refresh, no delete.
+    await storage.setCredentials("openai", lease("live-token", Date.now() + 60_000));
+    await expect(
+      storage.resolveCredentials("openai", { forceRefresh: true, rejectedToken: "live-token" }),
+    ).rejects.toBeInstanceOf(LeaseExpiredError);
+    expect(refreshOpenAIToken).not.toHaveBeenCalled();
+    const onDisk = JSON.parse(await fs.readFile(storage.path, "utf8"));
+    expect(onDisk.openai.accessToken).toBe("live-token");
+    expect(await storage.clearRejectedApiKey("openai")).toBe(false);
+    expect(JSON.parse(await fs.readFile(storage.path, "utf8")).openai.leased).toBe(true);
+  });
+
+  it("adopts a renewed lease the controller wrote meanwhile", async () => {
+    const storage = await makeStorage();
+    await storage.setCredentials("openai", lease("old-token", Date.now() + 60_000));
+    await storage.resolveCredentials("openai");
+    const other = new AuthStorage(storage.path);
+    await other.setCredentials("openai", lease("renewed", Date.now() + 60_000));
+    const creds = await storage.resolveCredentials("openai", {
+      forceRefresh: true,
+      rejectedToken: "old-token",
+    });
+    expect(creds.accessToken).toBe("renewed");
+    expect(refreshOpenAIToken).not.toHaveBeenCalled();
+  });
+
+  it("a non-leased credential still refreshes and is deleted on invalid_grant", async () => {
+    const storage = await makeStorage();
+    await storage.setCredentials("openai", {
+      accessToken: "own",
+      refreshToken: "own-refresh",
+      expiresAt: Date.now() - 1_000,
+    });
+    refreshOpenAIToken.mockRejectedValueOnce(
+      new Error("Token refresh failed (400): invalid_grant"),
+    );
+    const err = await storage.resolveCredentials("openai").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NotLoggedInError);
+    expect(err).not.toBeInstanceOf(LeaseExpiredError);
+    expect(refreshOpenAIToken).toHaveBeenCalledWith("own-refresh");
+    expect(JSON.parse(await fs.readFile(storage.path, "utf8")).openai).toBeUndefined();
   });
 });

@@ -2,6 +2,7 @@
 // machine can send jobs, services and agents to (over Tailscale).
 import fs from "node:fs";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { AuthStorage } from "@prestyj/core";
 import qrcode from "qrcode-terminal";
@@ -21,6 +22,10 @@ import {
   writeNodeConfig,
 } from "@prestyj/engine/internal/core/fleet/node/config.js";
 import type { NodeConfig } from "@prestyj/engine/internal/core/fleet/node/context.js";
+import {
+  DEFAULT_DIND_IMAGE,
+  isValidImage,
+} from "@prestyj/engine/internal/core/fleet/node/docker.js";
 import { formatDoctorReport, runDoctor } from "@prestyj/engine/internal/core/fleet/node/doctor.js";
 import {
   DEFAULT_CACHE_CAP_GB,
@@ -75,6 +80,7 @@ const HELP = `ezcoder node — run this machine as an EZCODER fleet node
          [--auto-slots on|off] [--reserve-memory-gb N]     self-tuning: take no new work under memory/CPU pressure
          [--max-load N]                                    (default on; keeps 8% memory, load limit 1.5/core)
          [--docker-only on|off]                            off: allow host-shell jobs and remote agents again
+         [--nested-docker on|off|auto] [--dind-image I]    jobs' own Docker daemon (auto: rootless Docker only)
   secret set NAME | list | rm NAME                         deploy secrets (value read from stdin)
   install                                                 run 'node serve' at login (systemd --user / launchd)
   uninstall [--purge]                                     remove the login service (--purge: and the data folder)
@@ -334,9 +340,21 @@ export async function resolveServeConfig(
   return cfg;
 }
 
+/**
+ * The CLI script this node starts agents and hosted goals with: dist/cli.js beside
+ * dist/cli/node.js (the engine package has none of its own since the split).
+ */
+export function nodeCliEntry(): string {
+  for (const rel of ["../cli.js", "../cli.ts"]) {
+    const entry = fileURLToPath(new URL(rel, import.meta.url));
+    if (fs.existsSync(entry)) return entry;
+  }
+  return process.argv[1] ?? "";
+}
+
 async function cmdServe(args: string[], dataDir: string): Promise<void> {
   const cfg = await resolveServeConfig(args, requireConfig(dataDir));
-  const server = await startNodeServer({ config: cfg });
+  const server = await startNodeServer({ config: cfg, cliEntry: nodeCliEntry() });
   out(`EZCODER node "${cfg.name}" serving on ${server.url} (data ${dataDir})`);
   // R5: clean up finished work while running; never anything still going.
   const gc = startGcSweeper({
@@ -514,7 +532,25 @@ function cmdConfig(args: string[], dataDir: string): void {
     if (dockerOnly) cfg.dockerOnly = true;
     else delete cfg.dockerOnly;
   }
+  const nestedRaw = flag(args, "--nested-docker");
+  let nested: "on" | "off" | "auto" | undefined;
+  if (nestedRaw !== undefined) {
+    const v = nestedRaw.toLowerCase();
+    if (!/^(on|off|auto|true|false)$/.test(v))
+      throw new Error("--nested-docker must be on, off or auto");
+    nested = v === "true" ? "on" : v === "false" ? "off" : (v as "on" | "off" | "auto");
+    if (nested === "auto") delete cfg.nestedDocker;
+    else cfg.nestedDocker = nested === "on";
+  }
+  const dindImage = flag(args, "--dind-image");
+  if (dindImage !== undefined) {
+    if (!isValidImage(dindImage)) throw new Error(`--dind-image: invalid image ${dindImage}`);
+    if (dindImage === DEFAULT_DIND_IMAGE) delete cfg.dindImage;
+    else cfg.dindImage = dindImage;
+  }
   const changed =
+    nested !== undefined ||
+    dindImage !== undefined ||
     slots !== undefined ||
     gcDays !== undefined ||
     cacheCapGb !== undefined ||
@@ -535,6 +571,10 @@ function cmdConfig(args: string[], dataDir: string): void {
   out(
     `docker-only   ${cfg.dockerOnly ? "on (host-shell jobs and remote agents are refused)" : "off"}`,
   );
+  out(
+    `nested-docker ${cfg.nestedDocker === true ? "on (jobs may run their own Docker daemon, privileged, even on rootful Docker)" : cfg.nestedDocker === false ? "off" : "auto (only when this machine's Docker is rootless)"}`,
+  );
+  out(`dind-image    ${cfg.dindImage ?? DEFAULT_DIND_IMAGE}`);
   if (changed)
     out(`saved to ${path.join(dataDir, "node.json")}; a running node uses it without a restart`);
   if (dockerOnly === false)

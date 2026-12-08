@@ -16,6 +16,11 @@ export interface FleetNodeEntry {
   labels?: string[];
   /** Pinned SHA-256 of an https node's TLS certificate (X10). */
   fingerprint?: string;
+  /**
+   * Logins this controller shared here (share-auth), whose leases it renews.
+   * `true` (written before per-provider sharing) means every shareable login.
+   */
+  sharedAuth?: boolean | string[];
 }
 
 export function fleetNodesFile(): string {

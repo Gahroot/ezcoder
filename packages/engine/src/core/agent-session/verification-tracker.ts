@@ -12,6 +12,11 @@ import {
 import { classifyVerificationCommand, extractStandaloneCheck } from "../verification-evidence.js";
 import { captureVerificationSnapshot } from "../verification-snapshot.js";
 import { resolveShell } from "../shell.js";
+import {
+  WORKBENCH_DIRECT_ACTIONS,
+  workbenchCheckKey,
+  workbenchFunctionalOutcome,
+} from "../workbench-proof.js";
 
 /** A tool call observed between its start and end events. */
 export interface TrackedToolCall {
@@ -136,6 +141,10 @@ export class VerificationTracker {
       revision: this.gate.revision,
     };
     this.toolCalls.set(event.toolCallId, tracked);
+    if (event.name === "workbench" && WORKBENCH_DIRECT_ACTIONS.has(String(event.args?.action))) {
+      this.gate.recordVerificationAttempt();
+      return false;
+    }
     const startClassification =
       event.name === "bash" && typeof event.args?.command === "string"
         ? this.classify(event.args.command)
@@ -276,6 +285,22 @@ export class VerificationTracker {
       } else if (!event.isError && args.persist !== true && args.run_in_background !== true) {
         const check = extractStandaloneCheck(command);
         if (check) this.refusedCheck = { command: check, revision: this.gate.revision };
+      }
+    }
+    if (args && call && name === "workbench") {
+      // A direct Workbench call/state/workflow runs the app's own service code:
+      // functional evidence like a passing check, never UI-journey proof. A
+      // failed call or expectation is a failing check until the same run passes.
+      const outcome = workbenchFunctionalOutcome(args.action, event.details, event.isError);
+      const key = workbenchCheckKey(args);
+      if (outcome === "passed") {
+        this.gate.recordVerification(call.revision, key);
+        verificationChanged = true;
+      } else if (outcome === "failed") {
+        this.gate.recordFailedVerification(key, call.revision);
+        verificationChanged = true;
+      } else if (event.isError && WORKBENCH_DIRECT_ACTIONS.has(String(args.action))) {
+        this.gate.recordRejectedCheck(key, "the Workbench run errored before producing proof");
       }
     }
     if (!event.isError && args && name === "task_output" && typeof args.id === "string") {

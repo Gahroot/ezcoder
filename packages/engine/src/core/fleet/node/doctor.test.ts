@@ -40,10 +40,33 @@ describe("node doctor", () => {
   it("is ok on a healthy machine and has no fixes", async () => {
     const r = await runDoctor(base({ repo: "https://github.com/you/repo" }));
     expect(r.ok).toBe(true);
-    expect(r.checks.every((c) => !c.fix)).toBe(true);
+    // Nested Docker is off on rootful Docker by default: an opt-in hint, not a problem.
+    expect(r.checks.filter((c) => c.id !== "nested_docker").every((c) => !c.fix)).toBe(true);
     expect(byId(r, "git").status).toBe("ok");
     expect(byId(r, "gpu").status).toBe("skip");
     expect(formatDoctorReport(r)).toContain("ready for work");
+  });
+
+  it("reports nested Docker: rootless, opted in, off with a fix", async () => {
+    const rootless = await runDoctor(
+      base({
+        exec: fakeExec({
+          "docker info": ok('["name=seccomp,profile=builtin","name=rootless"]'),
+          git: ok(),
+        }),
+      }),
+    );
+    expect(byId(rootless, "nested_docker")).toMatchObject({ status: "ok" });
+    expect(byId(rootless, "nested_docker").detail).toMatch(/rootless/);
+    const off = await runDoctor(base());
+    expect(byId(off, "nested_docker")).toMatchObject({ status: "skip" });
+    expect(byId(off, "nested_docker").fix).toMatch(/ezcoder node config --nested-docker on/);
+    expect(off.ok).toBe(true);
+    const on = await runDoctor(base({ config: testConfig(tempDir(), { nestedDocker: true }) }));
+    expect(byId(on, "nested_docker")).toMatchObject({ status: "ok" });
+    expect(byId(on, "nested_docker").detail).toMatch(/privileged/);
+    const noDocker = await runDoctor(base({ exec: fakeExec({ git: ok() }) }));
+    expect(byId(noDocker, "nested_docker").status).toBe("skip");
   });
 
   it("gives one fix per failed check", async () => {

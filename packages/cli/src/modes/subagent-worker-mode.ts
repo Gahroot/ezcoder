@@ -9,14 +9,16 @@ import {
   boundSubAgentOutput,
   promptSubAgent,
   SUB_AGENT_MAX_TURN_EXTENSIONS,
+  SUB_AGENT_IDLE_TIMEOUT_MS,
   SUB_AGENT_TIMEOUT_MS,
   SUB_AGENT_TIMEOUT_RECOVERY_MS,
   subAgentThinkingLevel,
 } from "@prestyj/engine/internal/tools/subagent-shared.js";
+import { type WorkbenchEvidence } from "@prestyj/engine/internal/workbench/evidence.js";
 import {
-  readWorkbenchEvidence,
-  type WorkbenchEvidence,
-} from "@prestyj/engine/internal/workbench/evidence.js";
+  splitWorkbenchEvidence,
+  type WorkbenchDirectEvidence,
+} from "@prestyj/engine/internal/core/workbench-proof.js";
 import { writeTurnRecord } from "@prestyj/engine/internal/core/subagent-turn-record.js";
 import { ReceiptRecorder } from "@prestyj/engine/internal/core/subagent-receipt.js";
 import {
@@ -74,9 +76,18 @@ export function resolveTurnTimeLimit(requested: unknown): number {
     : SUB_AGENT_TIMEOUT_MS;
 }
 
+/** The stall limit for a turn: the idle limit, never longer than the turn's own cap. */
+export function resolveIdleLimit(timeLimitMs: number): number {
+  return Math.min(SUB_AGENT_IDLE_TIMEOUT_MS, timeLimitMs);
+}
+
 function timeoutError(timeLimitMs: number): string {
   const unit =
-    timeLimitMs % 60_000 === 0 ? { ms: 60_000, name: "minute" } : { ms: 1000, name: "second" };
+    timeLimitMs % 3_600_000 === 0
+      ? { ms: 3_600_000, name: "hour" }
+      : timeLimitMs % 60_000 === 0
+        ? { ms: 60_000, name: "minute" }
+        : { ms: 1000, name: "second" };
   const count = Math.max(1, Math.round(timeLimitMs / unit.ms));
   return `Timed out after ${count} ${unit.name}${count === 1 ? "" : "s"}; recovery summary failed`;
 }
@@ -100,8 +111,17 @@ export function classifyResolvedTurn(turn: {
   loopError: string | undefined;
   /** The limit the turn ran under, for the timeout message. Defaults to SUB_AGENT_TIMEOUT_MS. */
   timeLimitMs?: number;
+  /** Stopped as stuck: this long with no progress (not the turn's overall cap). */
+  stalledMs?: number;
 }): TurnOutcome {
   if (turn.recoveredAfterTimeout) return { status: "completed", recovered_after_timeout: true };
+  if (turn.abortReason === "timeout" && turn.stalledMs !== undefined) {
+    const minutes = Math.max(1, Math.round(turn.stalledMs / 60_000));
+    return {
+      status: "failed",
+      error: `Stopped after ${minutes} minute${minutes === 1 ? "" : "s"} with no progress (the model stopped responding); recovery summary failed`,
+    };
+  }
   if (turn.abortReason === "timeout") {
     return { status: "failed", error: timeoutError(turn.timeLimitMs ?? SUB_AGENT_TIMEOUT_MS) };
   }
@@ -229,6 +249,11 @@ export async function runSubagentWorkerMode(): Promise<void> {
   let controller = new AbortController();
   let activeTurn: Promise<void> | undefined;
   let turnTimer: ReturnType<typeof setTimeout> | undefined;
+  // Stall watch: last sign of life, and tool calls still running (never idle).
+  let lastActivity = Date.now();
+  const runningTools = new Set<unknown>();
+  let idleTimer: ReturnType<typeof setInterval> | undefined;
+  let stalledMs: number | undefined;
   let abortReason: AbortReason | undefined;
   let output = "";
   let recoveryOutput = "";
@@ -237,6 +262,8 @@ export async function runSubagentWorkerMode(): Promise<void> {
   // Engine-side record of this turn's tool calls → the turn's receipt.
   const receipt = new ReceiptRecorder();
   let workbenchEvidence: WorkbenchEvidence[] = [];
+  // Direct-call proof rides apart from browser proof (functional, never UI proof).
+  let workbenchDirectEvidence: WorkbenchDirectEvidence[] = [];
   const workbenchCalls = new Set<unknown>();
   // The parent's acceptance checks for the current turn, decided at its end.
   let turnChecks: AcceptanceCheck[] = [];
@@ -265,6 +292,7 @@ export async function runSubagentWorkerMode(): Promise<void> {
       "server_tool_result",
     ] as const;
     activeSession.eventBus.on("text_delta", (payload) => {
+      lastActivity = Date.now();
       if (recoveringAfterTimeout) {
         if (recoveryOutput.length < 200_000) recoveryOutput += payload.text;
       } else if (output.length < 200_000) {
@@ -274,6 +302,10 @@ export async function runSubagentWorkerMode(): Promise<void> {
     });
     for (const event of forwarded) {
       activeSession.eventBus.on(event, (payload) => {
+        lastActivity = Date.now();
+        const toolCallId = (payload as { toolCallId?: unknown }).toolCallId;
+        if (event === "tool_call_start") runningTools.add(toolCallId);
+        else if (event === "tool_call_end") runningTools.delete(toolCallId);
         if (event === "tool_call_start") {
           producedToolCall = true;
           const start = payload as { toolCallId?: unknown; name?: unknown; args?: unknown };
@@ -284,8 +316,10 @@ export async function runSubagentWorkerMode(): Promise<void> {
           receipt.end(end.toolCallId, end.result, end.isError);
           if (workbenchCalls.delete(end.toolCallId)) {
             const details = (payload as { details?: { workbenchEvidence?: unknown } }).details;
-            const proof = readWorkbenchEvidence(details?.workbenchEvidence);
-            if (proof.length) workbenchEvidence = [...workbenchEvidence, ...proof].slice(-8);
+            const { browser, direct } = splitWorkbenchEvidence(details?.workbenchEvidence);
+            if (browser.length) workbenchEvidence = [...workbenchEvidence, ...browser].slice(-8);
+            if (direct.length)
+              workbenchDirectEvidence = [...workbenchDirectEvidence, ...direct].slice(-8);
           }
         }
         if (event === "turn_end") {
@@ -341,6 +375,7 @@ export async function runSubagentWorkerMode(): Promise<void> {
     producedToolCall = false;
     receipt.reset();
     workbenchEvidence = [];
+    workbenchDirectEvidence = [];
     workbenchCalls.clear();
     turnChecks = checks;
     abortReason = undefined;
@@ -352,6 +387,22 @@ export async function runSubagentWorkerMode(): Promise<void> {
       abortReason = "timeout";
       controller.abort();
     }, timeLimitMs);
+    lastActivity = Date.now();
+    stalledMs = undefined;
+    runningTools.clear();
+    clearInterval(idleTimer);
+    const idleLimitMs = resolveIdleLimit(timeLimitMs);
+    idleTimer = setInterval(
+      () => {
+        if (abortReason || runningTools.size > 0) return;
+        if (Date.now() - lastActivity < idleLimitMs) return;
+        stalledMs = idleLimitMs;
+        abortReason = "timeout";
+        controller.abort();
+      },
+      Math.min(60_000, Math.max(1_000, Math.floor(idleLimitMs / 4))),
+    );
+    idleTimer.unref?.();
     activeTurn = (async () => {
       let loopError: Error | undefined;
       try {
@@ -388,6 +439,7 @@ export async function runSubagentWorkerMode(): Promise<void> {
         }
       }
       clearTimeout(turnTimer);
+      clearInterval(idleTimer);
 
       let recoveredAfterTimeout = false;
       if (abortReason === "timeout") {
@@ -414,6 +466,7 @@ export async function runSubagentWorkerMode(): Promise<void> {
         recoveredAfterTimeout,
         loopError: loopError?.message,
         timeLimitMs,
+        ...(stalledMs !== undefined && { stalledMs }),
       });
       setState(outcome.status === "interrupted" ? "interrupted" : "idle");
       await completeTurn({
@@ -424,6 +477,7 @@ export async function runSubagentWorkerMode(): Promise<void> {
     })()
       .catch(async (error: unknown) => {
         clearTimeout(turnTimer);
+        clearInterval(idleTimer);
         const interrupted = controller.signal.aborted;
         const timedOut = abortReason === "timeout";
         setState(interrupted && !timedOut ? "interrupted" : "idle");
@@ -455,6 +509,7 @@ export async function runSubagentWorkerMode(): Promise<void> {
     const frame: Record<string, unknown> = {
       ...turn,
       ...(workbenchEvidence.length && { workbench_evidence: workbenchEvidence }),
+      ...(workbenchDirectEvidence.length && { workbench_direct_evidence: workbenchDirectEvidence }),
       receipt: checksBlock ? `${receiptText}\n${checksBlock}` : receiptText,
       ...(checkResults.length > 0 && { acceptance: summarizeCheckResults(checkResults) }),
     };
@@ -463,6 +518,7 @@ export async function runSubagentWorkerMode(): Promise<void> {
       output: typeof frame.output === "string" ? frame.output : undefined,
       receipt: frame.receipt as string,
       ...(workbenchEvidence.length && { workbench_evidence: workbenchEvidence }),
+      ...(workbenchDirectEvidence.length && { workbench_direct_evidence: workbenchDirectEvidence }),
       error: typeof frame.error === "string" ? frame.error : undefined,
       model: typeof frame.model === "string" ? frame.model : undefined,
       turn_count: turnCount,

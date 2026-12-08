@@ -389,3 +389,30 @@ describe("collectVerificationEvidence", () => {
     ]);
   });
 });
+
+describe("Workbench direct checks", () => {
+  it("accepts direct call/state/workflow runs as bounded functional checks", () => {
+    for (const command of [
+      "ezcoder-workbench call todos.create --url http://127.0.0.1:3000 --input '{\"title\":\"a\"}' --expect '/ok == true'",
+      "ezcoder-workbench state todos.list --url http://127.0.0.1:3000",
+      "npx ezcoder-workbench workflow run checkout --url http://127.0.0.1:3000",
+      "ezcoder workbench call todos.create --url http://127.0.0.1:3000",
+    ]) {
+      const verdict = classifyVerificationCommand(command);
+      expect(verdict.accepted, command).toBe(true);
+      expect(verdict.reason).toContain("not UI proof");
+    }
+  });
+
+  it("does not treat setup, sessions or redirected output as a check", () => {
+    for (const command of [
+      "ezcoder-workbench adopt --framework next",
+      "ezcoder-workbench session start me --url http://127.0.0.1:3000 --login auth.login",
+      "ezcoder-workbench catalog sync --url http://127.0.0.1:3000",
+      "ezcoder-workbench call",
+      "ezcoder-workbench workflow run checkout --url http://127.0.0.1:3000 > out/workbench.json",
+    ]) {
+      expect(classifyVerificationCommand(command).accepted, command).toBe(false);
+    }
+  });
+});

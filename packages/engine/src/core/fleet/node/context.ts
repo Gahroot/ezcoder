@@ -21,6 +21,13 @@ export interface NodeConfig {
   dataDir: string;
   /** X5: refuse host-shell jobs and remote agents (`serve --docker-only`). */
   dockerOnly?: boolean;
+  /**
+   * Nested Docker for jobs (`ezcoder node config --nested-docker`): true = allowed
+   * even on rootful Docker, false = never, absent = only when Docker is rootless.
+   */
+  nestedDocker?: boolean;
+  /** Image of the per-job Docker daemon sidecar (default DEFAULT_DIND_IMAGE). */
+  dindImage?: string;
   /** X10: serve https with this PEM cert + key. */
   tlsCert?: string;
   tlsKey?: string;

@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { NodeContext, NodeRouteModule } from "../node/context.js";
 import { createAgentRouteModule, type AgentRoutesOptions } from "../node/agents.js";
-import type { NodeInfo } from "../protocol.js";
+import { AUTH_LEASE_FEATURE, type NodeInfo } from "../protocol.js";
 
 export const FAKE_WORKER = fileURLToPath(new URL("./fake-remote-worker.mjs", import.meta.url));
 export const TEST_TOKEN = "test-token";
@@ -49,6 +49,10 @@ export interface TestNode {
   dataDir: string;
   slotsUsed(): number;
   info: Partial<NodeInfo>;
+  /** "METHOD /path" of every authed HTTP request, in order. */
+  calls: string[];
+  /** POST /v1/auth bodies (lease pushes). */
+  authPosts: unknown[];
   close(): Promise<void>;
 }
 
@@ -65,7 +69,12 @@ export async function startTestNode(
   const module = createAgentRouteModule({ cliEntry: FAKE_WORKER, ...options });
   const slots = new Set<string>();
   const maxSlots = options.slots ?? 2;
-  const info: Partial<NodeInfo> = { modelAuth: true, load: 0.1, slots: maxSlots };
+  const info: Partial<NodeInfo> = {
+    modelAuth: true,
+    load: 0.1,
+    slots: maxSlots,
+    features: [AUTH_LEASE_FEATURE],
+  };
   const ctx: NodeContext = {
     config: {
       name: "my-pc",
@@ -113,10 +122,23 @@ export async function startTestNode(
     log() {},
   };
   const authorized = (header: string | undefined) => header === `Bearer ${TEST_TOKEN}`;
+  const calls: string[] = [];
+  const authPosts: unknown[] = [];
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (!authorized(req.headers.authorization))
       return ctx.json(res, 401, { error: "unauthorized" });
+    calls.push(`${req.method} ${url.pathname}`);
+    if (url.pathname === "/v1/auth" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c: Buffer) => (body += c.toString()));
+      req.on("end", () => {
+        const parsed = JSON.parse(body) as { credentials: Record<string, unknown> };
+        authPosts.push(parsed);
+        ctx.json(res, 200, { ok: true, providers: Object.keys(parsed.credentials) });
+      });
+      return;
+    }
     if (url.pathname === "/v1/info") {
       return ctx.json(res, 200, { ...info, slotsUsed: slots.size, agents: module.agents?.() });
     }
@@ -138,6 +160,8 @@ export async function startTestNode(
     dataDir,
     slotsUsed: () => slots.size,
     info,
+    calls,
+    authPosts,
     async close() {
       await module.close?.();
       server.closeAllConnections();

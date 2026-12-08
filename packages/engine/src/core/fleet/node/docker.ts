@@ -1,14 +1,35 @@
 // Docker argument building and validation shared by jobs and services.
 // Everything we create is named `ezf-<id>` and labelled `ezcoder.fleet=<id>`;
 // cleanup only ever touches those labels.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { IMAGE_CACHE_ENV } from "../../validation/config.js";
-import type { DockerSpec, Resources } from "../protocol.js";
+import type { DockerSpec, NestedDockerMode, Resources } from "../protocol.js";
 
 export const FLEET_LABEL = "ezcoder.fleet";
 export const SERVICE_LABEL = "ezcoder.fleet.service";
 export const VOLUME_LABEL = "ezcoder.fleet.volume";
+/** On a nested-Docker job's sidecar, network and volumes: the job id. */
+export const DIND_LABEL = "ezcoder.fleet.dind";
+/**
+ * On the same resources: which node made them (nestedDockerOwner). Cleanup
+ * only ever touches resources carrying this node's value, so another node
+ * sharing the Docker host is never affected.
+ */
+export const DIND_OWNER_LABEL = "ezcoder.fleet.dind.owner";
+
+/** Stable per-node owner id for nested-Docker resources: node name + data folder. */
+export function nestedDockerOwner(name: string, dataDir: string): string {
+  return createHash("sha256")
+    .update(`${name}\n${path.resolve(dataDir)}`)
+    .digest("hex")
+    .slice(0, 16);
+}
+/** Default per-job Docker daemon image (pinned; `node.json` dindImage overrides). */
+export const DEFAULT_DIND_IMAGE = "docker:27-dind";
+/** Where the job reaches its own daemon (the sidecar's network alias; in the dind TLS cert). */
+export const NESTED_DOCKER_HOST = "tcp://docker:2376";
 
 export function containerName(id: string): string {
   return `ezf-${id}`.toLowerCase();
@@ -236,6 +257,106 @@ function checkMountSource(source: string, allowedRoot: MountScope | undefined): 
   return `docker host mount not allowed: ${source} (use a named volume)`;
 }
 
+// ── nested Docker (a per-job docker:dind sidecar) ──────────────────────────
+
+/** Names of everything the node creates for a nested-Docker job. */
+export function nestedDockerNames(id: string): {
+  sidecar: string;
+  network: string;
+  data: string;
+  certs: string;
+} {
+  const base = containerName(id);
+  return {
+    sidecar: `${base}-dind`,
+    network: `${base}-net`,
+    data: `${base}-dind-data`,
+    certs: `${base}-dind-certs`,
+  };
+}
+
+/**
+ * Whether this node runs nested-Docker jobs. Rootless Docker confines the
+ * privileged sidecar to the user namespace, so it is allowed unless the
+ * owner turned it off; rootful Docker needs the owner's explicit opt-in.
+ */
+export function nestedDockerMode(
+  rootless: boolean,
+  configured: boolean | undefined,
+): NestedDockerMode {
+  if (configured === false) return "off";
+  if (rootless) return "rootless";
+  return configured === true ? "enabled" : "off";
+}
+
+/** Why this node refuses a nested-Docker job right now (undefined = allowed). */
+export function nestedDockerRefusal(
+  mode: NestedDockerMode,
+  configured?: boolean,
+): string | undefined {
+  if (mode !== "off") return undefined;
+  return configured === false
+    ? "nested Docker is turned off on this node (its owner can allow it: ezcoder node config --nested-docker on)"
+    : "this node's Docker is rootful, so nested Docker is off by default: its owner can allow it with `ezcoder node config --nested-docker on` (or use rootless Docker)";
+}
+
+/** `docker network/volume create` + `docker run` argv (without "docker") for the sidecar. */
+export function sidecarCommands(
+  id: string,
+  opts: { image: string; workspace: string; owner: string; resources?: Resources },
+): string[][] {
+  const n = nestedDockerNames(id);
+  const labels = ["--label", `${DIND_LABEL}=${id}`, "--label", `${DIND_OWNER_LABEL}=${opts.owner}`];
+  return [
+    ["network", "create", ...labels, n.network],
+    ["volume", "create", ...labels, n.data],
+    ["volume", "create", ...labels, n.certs],
+    [
+      "run",
+      "-d",
+      "--name",
+      n.sidecar,
+      ...labels,
+      // Only this trusted, node-started container is privileged; the job never is.
+      "--privileged",
+      "--network",
+      n.network,
+      "--network-alias",
+      "docker",
+      "--hostname",
+      n.sidecar,
+      "-e",
+      "DOCKER_TLS_CERTDIR=/certs",
+      "-v",
+      `${n.certs}:/certs`,
+      "-v",
+      `${n.data}:/var/lib/docker`,
+      // Same path as in the job, so bind mounts of /w/... (compose files) work.
+      "-v",
+      `${opts.workspace}:/w`,
+      ...resourceArgs(opts.resources),
+      opts.image,
+    ],
+  ];
+}
+
+/** Extra `docker run` flags for the job container: the sidecar's network, client certs, env. */
+export function nestedJobArgs(id: string): string[] {
+  const n = nestedDockerNames(id);
+  return [
+    "--network",
+    n.network,
+    "-v",
+    `${n.certs}:/certs:ro`,
+    "-e",
+    `DOCKER_HOST=${NESTED_DOCKER_HOST}`,
+    "-e",
+    "DOCKER_TLS_VERIFY=1",
+    "-e",
+    "DOCKER_CERT_PATH=/certs/client",
+  ];
+}
+
 /** Check a DockerSpec before anything runs. */
 export function validateDockerSpec(d: DockerSpec, allowedRoot?: MountScope): string | undefined {
   if (d.image !== undefined && !isValidImage(d.image)) return `invalid docker image: ${d.image}`;
@@ -256,6 +377,15 @@ export function validateDockerSpec(d: DockerSpec, allowedRoot?: MountScope): str
     }
   }
   if (d.compose && !d.service) return "docker.compose needs docker.service";
+  if (d.nestedDocker !== undefined) {
+    if (typeof d.nestedDocker !== "boolean") return "docker.nestedDocker must be true or false";
+    if (d.nestedDocker && d.compose) {
+      return "docker.nestedDocker can't be combined with docker.compose: use an image and run `docker compose` inside the job";
+    }
+    if (d.nestedDocker && d.args?.some((a) => /^--net(work)?(=|$)/.test(a))) {
+      return "docker.nestedDocker sets the job's network itself: drop --network from docker.args";
+    }
+  }
   if (!d.image && !d.dockerfile && !d.compose) return "docker needs image, dockerfile or compose";
   return validateDockerArgs(d.args, allowedRoot);
 }

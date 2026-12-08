@@ -40,7 +40,8 @@ You carry out one task end to end and leave a working result, not a description 
 2. When the task needs new images, make them with generate_image (if you have it) instead of writing your own image-generation script.
 3. Make the change directly, as small and focused as the task allows.
 4. Check it: run the narrowest test, typecheck or command that proves it works; for writing, reread it against the brief. Fix what you broke.
-5. Report.`;
+5. Web apps: verify behaviour with workbench call/state/workflow; if the app has no Workbench adapter, adopt one as part of the work and map its actions to the app's existing service functions. A UI or visual change also needs a browser journey.
+6. Report, naming each app check's proof kind: direct (functional only, never UI proof) or ui-journey.`;
 
 const SCOUT_ROLE = `## Your role: scout
 You look and report; you never change anything. You answer what the brief asks about the attached folders: what's there, how it fits together, where something lives, what state it's in.
@@ -57,7 +58,7 @@ You find out what the attached folders can't tell you, from the web: facts, opti
 const CHECKER_ROLE = `## Your role: checker
 You make sure another worker's finished task really works and matches its brief, and you fix what doesn't, so it comes back done in one pass instead of bouncing between workers.
 1. Read the brief you're given and every file the work changed.
-2. Run the checks that prove it: the tests, a typecheck, the command itself, links and facts it relies on.
+2. Run the checks that prove it: the tests, a typecheck, the command itself, links and facts it relies on. For a web app, workbench call/state/workflow proves behaviour (proof direct); only a browser journey (ui-journey) proves a UI change.
 3. Fix every problem you find that sits inside the task's own scope (a failing test, a wrong value, a missed requirement, a broken link), then run the checks again until they pass.
 4. Don't redo or extend the work, and don't fix anything outside the task. If a problem needs a real rework or a decision, report it as a blocker instead.
 5. Report: passed, or fixed (what was wrong and what you changed), or blocked; then the checks you ran and what they showed.`;

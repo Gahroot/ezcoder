@@ -147,6 +147,16 @@ describe("GL1: Goal workers on fleet nodes", () => {
     expect(result.summary).toContain("Confirmation was not visible");
     expect(result.summary).toContain("node-only screenshot paths: /fixture/screenshot.png");
   });
+  it("reports Workbench direct proof apart from the UI verdict", async () => {
+    await nodes([1]);
+    await seed(["t1"]);
+    const worker = await start("t1", "workbench=ui-journey workbench-direct", "pc-0");
+    const result = await worker.done;
+    expect(result.summary).toContain("Workbench verdict: ui-journey at http://127.0.0.1:5173");
+    expect(result.summary).toContain(
+      "Workbench direct (functional, not UI proof): passed todos.create at http://127.0.0.1:5173 on pc-0",
+    );
+  });
   it("runs 6 workers at once on one 6-slot node, and a 7th waits for a free slot", async () => {
     const [node] = await nodes([6]);
     await seed(ids(7));

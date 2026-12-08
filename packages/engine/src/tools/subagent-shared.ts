@@ -21,7 +21,17 @@ export const SUB_AGENT_MAX_OUTPUT_CHARS = 100_000;
 export const SUB_AGENT_BLOCKING_OUTPUT_CHARS = 30_000;
 export const SUB_AGENT_MAX_OUTPUT_LINES = 500;
 export const SUB_AGENT_MAX_STDERR_CHARS = 10_000;
-export const SUB_AGENT_TIMEOUT_MS = 10 * 60 * 1000;
+/**
+ * A sub-agent turn's hard cap. Long builds, test suites and multi-file work are
+ * normal, so it is generous; a stalled worker is caught by the idle limit instead.
+ */
+export const SUB_AGENT_TIMEOUT_MS = 6 * 60 * 60 * 1000;
+/**
+ * A worker that has produced nothing for this long while no tool of its own is
+ * running (the model stream stalled) is stopped as stuck. Running tools have their
+ * own limits, so a long test run never counts as idle.
+ */
+export const SUB_AGENT_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
 /**
  * The single tool-free turn a timed-out worker gets to answer from what it has
  * gathered. Anyone waiting on a time-limited child must allow for it.

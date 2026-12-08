@@ -7,11 +7,12 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { fileURLToPath } from "node:url";
-import { AuthStorage, type OAuthCredentials } from "@prestyj/core";
+import { AuthStorage, isLeasedCredential, type OAuthCredentials } from "@prestyj/core";
 import {
+  AUTH_LEASE_FEATURE,
   FLEET_MIN_PROTOCOL,
   FLEET_PROTOCOL,
+  NESTED_DOCKER_FEATURE,
   PROTOCOL_HEADER,
   type ErrorResponse,
   type RotateTokenResponse,
@@ -19,6 +20,7 @@ import {
   type GpuInfo,
   type HelloResponse,
   type JobRequest,
+  type NestedDockerMode,
   type NodeInfo,
   type ServiceRequest,
   type ShareAuthRequest,
@@ -30,7 +32,9 @@ import {
   readNodeConfig,
   writeNodeConfig,
 } from "./config.js";
+import { createAgentRouteModule } from "./agents.js";
 import type { NodeConfig, NodeContext, NodeRouteModule } from "./context.js";
+import { nestedDockerMode } from "./docker.js";
 import { defaultExec, type NodeExec } from "./exec.js";
 import {
   cliVersion,
@@ -38,6 +42,7 @@ import {
   detectPlatform,
   diskFreeGb,
   dockerAvailable,
+  dockerRootless,
   machineSnapshot,
   Probe,
 } from "./info.js";
@@ -60,7 +65,7 @@ export interface NodeServerOptions {
   /** Memory/load reading for self-tuning slots (tests inject one). */
   pressureReading?: () => PressureReading;
   exec?: NodeExec;
-  /** Route modules; when omitted, ./agents.js is loaded if it exists. */
+  /** Route modules; when omitted, remote agents (agents.ts) and goal hosting. */
   modules?: NodeRouteModule[];
   log?: (msg: string) => void;
   /** auth.json the node uses for model credentials (default ~/.ezcoder/auth.json). */
@@ -69,6 +74,8 @@ export interface NodeServerOptions {
   cliEntry?: string;
   /** Override probes (tests). */
   dockerAvailable?: () => Promise<boolean>;
+  /** Whether the node's Docker is rootless (tests). */
+  dockerRootless?: () => Promise<boolean>;
   gpus?: () => Promise<GpuInfo[]>;
   /** Job tuning (tests). */
   jobPollMs?: number;
@@ -217,42 +224,16 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(data);
 }
 
-function defaultCliEntry(): string {
-  // dist/core/fleet/node/server.js -> dist/cli.js
-  return fileURLToPath(new URL("../../../cli.js", import.meta.url));
-}
-
-/** Load ./agents.js (written separately) if present; tolerate absence. */
-async function loadDefaultModules(log: (m: string) => void): Promise<NodeRouteModule[]> {
-  const spec = "./agents.js";
-  let mod: Record<string, unknown>;
-  try {
-    mod = (await import(/* @vite-ignore */ spec)) as Record<string, unknown>;
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (
-      code !== "ERR_MODULE_NOT_FOUND" &&
-      !/Cannot find|Failed to load|not found/i.test(String(e))
-    ) {
-      log(`agents module failed to load: ${(e as Error).message}`);
-    }
-    return [];
-  }
-  const isModule = (v: unknown): v is NodeRouteModule =>
-    Boolean(v) && typeof (v as NodeRouteModule).handle === "function";
-  const candidates = [mod.default, ...Object.values(mod)];
-  for (const c of candidates) if (isModule(c)) return [c];
-  for (const [name, c] of Object.entries(mod)) {
-    if (typeof c === "function" && /^create/i.test(name)) {
-      try {
-        const made = await (c as () => unknown)();
-        if (isModule(made)) return [made];
-      } catch (e) {
-        log(`agents module factory ${name} failed: ${(e as Error).message}`);
-      }
-    }
-  }
-  return [];
+/**
+ * The script a node runs for `--subagent-worker` and `goals run`: the CLI that started
+ * it (`ezcoder node serve`). The engine ships no cli.js of its own since the engine/CLI
+ * split, so argv[1] is the only candidate.
+ */
+export function defaultCliEntry(argv1: string | undefined = process.argv[1]): string {
+  if (argv1 && fs.existsSync(argv1)) return argv1;
+  throw new Error(
+    "Can't find the EZ Coder CLI to start agents with; start the node with `ezcoder node serve`.",
+  );
 }
 
 export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServer> {
@@ -272,6 +253,17 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
   );
   const state = new StateStore(config.dataDir);
   const dockerProbe = new Probe(opts.dockerAvailable ?? (() => dockerAvailable(exec)), 30_000);
+  const rootlessProbe = new Probe(
+    opts.dockerRootless ??
+      (async () => (await dockerProbe.get().catch(() => false)) && dockerRootless(exec)),
+    60_000,
+  );
+  /** Nested Docker policy, read live (node.json changes apply at once). */
+  const nestedMode = async (): Promise<NestedDockerMode> => {
+    if (config.nestedDocker === false) return "off";
+    if (!(await dockerProbe.get().catch(() => false))) return "off";
+    return nestedDockerMode(await rootlessProbe.get().catch(() => false), config.nestedDocker);
+  };
   const platform = detectPlatform();
   const gpuProbe = new Probe(
     opts.gpus ?? (() => detectGpus(exec, platform)),
@@ -307,6 +299,7 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
     slots,
     log,
     dockerAvailable: () => dockerProbe.get(),
+    nestedDocker: nestedMode,
     secrets,
     pollMs: opts.jobPollMs,
     secondsPerMinute: opts.jobSecondsPerMinute,
@@ -323,7 +316,7 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
   await jobs.init();
   await services.init();
   const modules: NodeRouteModule[] = [
-    ...(opts.modules ?? [...(await loadDefaultModules(log)), createGoalHostRouteModule()]),
+    ...(opts.modules ?? [createAgentRouteModule(), createGoalHostRouteModule()]),
   ];
   modules.push(
     createOpsRouteModule({
@@ -385,6 +378,17 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
     // `serve --docker-only` stays on for this run whatever node.json says.
     const dockerOnly = startedDockerOnly || fresh.dockerOnly === true;
     if (dockerOnly !== !!config.dockerOnly) config.dockerOnly = dockerOnly;
+    if (fresh.nestedDocker !== config.nestedDocker) {
+      if (fresh.nestedDocker === undefined) delete config.nestedDocker;
+      else config.nestedDocker = fresh.nestedDocker;
+      log(
+        `nested Docker ${config.nestedDocker === true ? "on" : config.nestedDocker === false ? "off" : "on only with rootless Docker"}`,
+      );
+    }
+    if (fresh.dindImage !== config.dindImage) {
+      if (fresh.dindImage) config.dindImage = fresh.dindImage;
+      else delete config.dindImage;
+    }
     if (fresh.token !== config.token) {
       config.token = fresh.token;
       log("token rotated (node.json changed): the old token no longer works");
@@ -422,6 +426,8 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
       "log-query",
       "rotate-token",
       "busy-retry",
+      NESTED_DOCKER_FEATURE,
+      AUTH_LEASE_FEATURE,
       ...(modules.some(isGoalHostModule) ? [GOAL_HOST_FEATURE] : []),
       ...(listener.fingerprint ? ["tls"] : []),
     ],
@@ -429,11 +435,13 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
   });
 
   const info = async (): Promise<NodeInfo> => {
-    const [gpus, docker, disk, providers] = await Promise.all([
+    const [gpus, docker, disk, providers, leased, nestedDocker] = await Promise.all([
       gpuProbe.get().catch(() => [] as GpuInfo[]),
       dockerProbe.get().catch(() => false),
       diskFreeGb(config.dataDir),
       auth.listProviders().catch(() => [] as string[]),
+      auth.listLeasedProviders().catch(() => [] as string[]),
+      nestedMode().catch((): NestedDockerMode => "off"),
     ]);
     const labels = [...config.labels];
     if (gpus.length && !labels.includes("gpu")) labels.push("gpu");
@@ -443,12 +451,14 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
       diskFreeGb: disk,
       gpus,
       docker,
+      nestedDocker,
       labels,
       slots: config.slots,
       slotsUsed: slots.used,
       ...(slots.used < config.slots && gauge.reason() && { pressure: gauge.reason() }),
       modelAuth: providers.length > 0,
       modelProviders: providers,
+      ...(leased.length > 0 && { leasedProviders: leased }),
       jobs: jobs.list(),
       services: services.snapshot(),
       agents: modules.flatMap((m) => m.agents?.() ?? []),
@@ -468,21 +478,36 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
         typeof value === "object" &&
         !Array.isArray(value),
     );
-    // R8: never silently replace the node's own login.
+    const isLease = (value: unknown) => (value as { leased?: unknown }).leased === true;
+    // R8: never silently replace the node's own login. A lease may replace an
+    // earlier lease: that one came from a controller, not from this node's user.
+    let toStore = valid;
     if (body.force !== true) {
       const have = new Set(await auth.listProviders().catch(() => [] as string[]));
-      const clash = valid.map(([p]) => p).filter((p) => have.has(p));
-      if (clash.length) {
+      const own = new Set<string>();
+      for (const [provider, value] of valid) {
+        const existing = await auth.getCredentials(provider).catch(() => undefined);
+        if (!existing && !have.has(provider)) continue;
+        if (isLease(value) && isLeasedCredential(existing)) continue;
+        own.add(provider);
+      }
+      if (own.size && body.keepOwn === true) {
+        toStore = valid.filter(([p]) => !own.has(p));
+      } else if (own.size) {
         throw new HttpError(
           409,
-          `this node already has its own credentials for ${clash.join(", ")}; pass --force to replace them`,
+          `this node already has its own credentials for ${[...own].join(", ")}; pass --force to replace them`,
           "exists",
         );
       }
     }
     const stored: string[] = [];
-    for (const [provider, value] of valid) {
-      await auth.setCredentials(provider, value as OAuthCredentials);
+    for (const [provider, value] of toStore) {
+      // A lease never carries a refresh token: this node must never refresh it.
+      const creds = isLease(value)
+        ? { ...(value as OAuthCredentials), refreshToken: "", leased: true }
+        : (value as OAuthCredentials);
+      await auth.setCredentials(provider, creds);
       stored.push(provider);
     }
     // Names only — never values.

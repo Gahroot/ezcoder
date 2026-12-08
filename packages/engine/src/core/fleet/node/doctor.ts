@@ -15,7 +15,7 @@ import {
 import { detectTailscale, type TailscaleInfo } from "./config.js";
 import type { NodeConfig } from "./context.js";
 import { defaultExec, type NodeExec } from "./exec.js";
-import { cliVersion, detectGpus, detectPlatform, diskFreeGb } from "./info.js";
+import { cliVersion, detectGpus, detectPlatform, diskFreeGb, dockerRootless } from "./info.js";
 import { defaultSecretStore, NodeSecrets, type SecretStore } from "./secrets.js";
 
 /** Below this much free disk the node can't clone and build: fail. */
@@ -102,6 +102,46 @@ async function dockerCheck(
     ),
     runtimes: "",
   };
+}
+
+/** Whether jobs may ask for their own Docker daemon (`docker.nestedDocker`). */
+async function nestedDockerCheck(
+  o: DoctorOptions,
+  docker: DoctorCheck,
+  exec: NodeExec,
+): Promise<DoctorCheck> {
+  if (docker.status !== "ok") {
+    return check("nested_docker", "skip", "Docker is not usable, so jobs can't get their own");
+  }
+  if (o.config.nestedDocker === false) {
+    return check(
+      "nested_docker",
+      "skip",
+      "turned off: jobs can't run their own Docker daemon (docker build, compose) here",
+      "to allow it: `ezcoder node config --nested-docker on` (or `auto` for rootless Docker only)",
+    );
+  }
+  const rootless = await dockerRootless(exec).catch(() => false);
+  if (rootless) {
+    return check(
+      "nested_docker",
+      "ok",
+      "rootless Docker: jobs can run their own Docker daemon (docker build, compose)",
+    );
+  }
+  if (o.config.nestedDocker === true) {
+    return check(
+      "nested_docker",
+      "ok",
+      "on: jobs can run their own Docker daemon; it runs privileged on this machine's rootful Docker",
+    );
+  }
+  return check(
+    "nested_docker",
+    "skip",
+    "off: Docker is rootful, so jobs can't run their own Docker daemon (docker build, compose) unless you allow it",
+    "to allow it: `ezcoder node config --nested-docker on` (its daemon runs privileged), or switch to rootless Docker",
+  );
 }
 
 function gpuCheck(
@@ -267,9 +307,11 @@ export async function runDoctor(o: DoctorOptions): Promise<DoctorReport> {
     keychainCheck(o, platform),
   ]);
   const version = o.version ?? cliVersion();
+  const nested = await nestedDockerCheck(o, docker.check, exec);
   const checks: DoctorCheck[] = [
     ts,
     docker.check,
+    nested,
     gpuCheck(gpus, docker.check, docker.runtimes, o),
     git,
     model,

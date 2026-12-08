@@ -93,3 +93,73 @@ wall time, failed/retried steps, and visual evidence. Use several paired repeats
 order, including at least one deliberate visible regression. Do not reuse production credentials
 or count fixture or API results as journey success. No real stack, model-token comparison, or
 fleet run is included in the numbers above.
+
+## Workbench v2 on real apps (2026-12-08)
+
+`node packages/cli/bench/workbench-v2-real.mjs [--app-dir DIR] [--port 4101] [--runs 5] [--out FILE] [--no-bugs]`
+reproduces this from a prepared app folder. The header of the script lists the preparation steps. It
+starts the app on loopback with a fresh ephemeral key, runs each task N times in alternating order,
+injects one service-layer bug at a time, restarts the app, times the run to a failing signal, then
+reverts and stops the app. Results:
+`~/.ezcoder/goals/ezfleet/workbench-v2-benchmark-2026-12-08.json`.
+
+App: [passport/todos-express-password](https://github.com/passport/todos-express-password)
+@ `0505c28e` (Unlicense; Express 4, Passport local, express-session, csurf, SQLite, EJS). Adoption:
+`adopt` 1.2 s; about 2 min of mapping for 6 actions after a behavior-preserving extraction of
+the routes' inline SQL into `services/todos.js` and `services/users.js` (both UI routes and actions
+call them). Apple M1 Pro, Node 24.19, cached Playwright Chromium. N=5:
+
+| Task                        | Path         | Median ms | Bytes (≈tokens) | Invocations | Pass |
+| --------------------------- | ------------ | --------: | --------------: | ----------: | ---- |
+| Create todo, it is listed   | Browser only |     4,101 |        127 (32) |           1 | 5/5  |
+|                             | Direct       |       365 |     1,223 (306) |           2 | 5/5  |
+| Blank title rejected        | Browser only |       675 |        128 (32) |           1 | 5/5  |
+|                             | Direct       |       356 |       461 (115) |           2 | 5/5  |
+| Other user can't see/delete | Browser only |       958 |        195 (49) |           1 | 5/5  |
+|                             | Direct       |       857 |     1,303 (326) |           5 | 5/5  |
+
+Iteration after a deliberate bug (time from rerun to a failing signal, server restart excluded):
+
+| Bug in `services/todos.js`               | Browser only                      | Direct                                  |
+| ---------------------------------------- | --------------------------------- | --------------------------------------- |
+| Blank title accepted                     | 6,094 ms (visible assert timeout) | 457 ms (`validation` expected, got 200) |
+| Delete ignores owner (cross-user delete) | **not detected** (884 ms, passed) | 917 ms (owner's list emptied)           |
+
+Proof rules held: no direct run reported `ui-journey`, and `workflow run --require-journey` on a
+calls-only workflow exited 1. Workflows report `proofs: ["direct"]` and `journey: false`.
+
+What the numbers say:
+
+- Direct was 1.1–11x faster per task. Iteration on a broken rule was 13x faster, because a
+  failing rule returns a structured error at once instead of waiting for an assertion timeout.
+- Direct used _more_ stdout bytes and more invocations. Compact UI batches print almost nothing on
+  success, while direct calls return the app's data. The gain is in time and in signal quality, not
+  in raw output size.
+- The authorization bug was invisible to the browser-only path: the UI has no control to delete
+  someone else's todo. Only the direct path exercised the rule.
+- Browser create-and-list varied widely (921–8,228 ms). It ran first in each pass, so this is probably
+  browser/OS warm-up; it was not investigated.
+
+Caveats: tokens are estimated as stdout bytes/4, not live LLM tokens. Invocations count CLI
+processes, not model turns. There is one real app; the second, [vercel/next-learn](https://github.com/vercel/next-learn)
+`dashboard/final-example` @ `bb255844` (MIT), was adopted and `doctor` passed with 7 actions
+mapped to its server actions and `auth()`. It was not measured: it needs SSL Postgres, and the local
+PGlite stand-in deadlocked on the app's own `/seed`. Tasks about rendering, layout, navigation
+and "a user can reach this" still need the browser part; direct calls prove only the logic.
+
+### Compact output (`--compact`, the agent tool's default)
+
+When every `--expect` passes, the expectations are the proof and the action's output is left out;
+failures keep everything. Same app, `--runs 5 --compact` (results:
+`workbench-v2-benchmark-compact-2026-12-08.json`):
+
+| Task                                     | Direct bytes (full) | Direct bytes (compact) | Change |
+| ---------------------------------------- | ------------------: | ---------------------: | -----: |
+| Create a todo, it is listed              |               1,223 |                    661 |   −46% |
+| Blank title is rejected                  |                 461 |                    401 |   −13% |
+| Another user can't see or delete my todo |               1,303 |                    900 |   −31% |
+
+All 5/5 runs passed both ways. Wall times in this second run were higher for both paths (the
+machine was busier: browser-only create-and-list 4,359 ms vs direct 1,452 ms), so compare speed
+within a run, not across runs. A passing compact browser batch is still smaller (≈130 bytes):
+direct checks win on speed and on rule bugs the UI can't reach, not on success-path size.

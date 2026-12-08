@@ -2922,6 +2922,8 @@ export interface Machine {
   labels: string[];
   modelLogin?: boolean;
   dockerOnly?: boolean;
+  /** Nested Docker for jobs (absent on older machines). */
+  nestedDocker?: "rootless" | "enabled" | "off";
   notices: MachineNotice[];
   addedAt: string;
 }

@@ -201,6 +201,62 @@ describe("remote sub-agents through SubAgentManager", () => {
     expect(s.node.slotsUsed()).toBe(0);
   });
 
+  it("pushes a fresh login lease before starting on a shared node, and none to an unshared one", async () => {
+    for (const shared of [true, false]) {
+      const s = await setup();
+      const authFile = path.join(s.root, "auth.json");
+      fs.writeFileSync(
+        authFile,
+        JSON.stringify({
+          openai: {
+            accessToken: "live",
+            refreshToken: "secret-refresh",
+            expiresAt: Date.now() + 3_600_000,
+          },
+          deepseek: { accessToken: "sk-key", refreshToken: "", expiresAt: 9e15 },
+        }),
+      );
+      fs.writeFileSync(
+        s.nodesFile,
+        JSON.stringify({
+          nodes: [{ name: "my-pc", url: s.node.url, token: TEST_TOKEN, sharedAuth: shared }],
+        }),
+      );
+      const worker = new RemoteWorkerProcess({
+        machine: "my-pc",
+        cwd: s.local,
+        localAgentId: `lease-${shared}`,
+        stateRoot: path.join(s.root, "remote-state"),
+        nodesFile: s.nodesFile,
+        authFile,
+      });
+      cleanups.push(() => void worker.kill());
+      await worker.attached;
+      const posts = s.node.calls.filter((c) => c.startsWith("POST"));
+      if (shared) {
+        expect(posts.slice(0, 2)).toEqual(["POST /v1/auth", "POST /v1/agents"]);
+        expect(s.node.authPosts).toEqual([
+          {
+            credentials: {
+              openai: expect.objectContaining({
+                accessToken: "live",
+                refreshToken: "",
+                leased: true,
+              }) as unknown,
+            },
+            keepOwn: true,
+          },
+        ]);
+        expect(JSON.stringify(s.node.authPosts)).not.toContain("secret-refresh");
+      } else {
+        expect(posts).toEqual(["POST /v1/agents"]);
+        expect(s.node.authPosts).toEqual([]);
+      }
+      worker.kill();
+      await new Promise((resolve) => worker.once("exit", resolve));
+    }
+  });
+
   it("keeps a conflicting patch and leaves the local tree untouched", async () => {
     const s = await setup();
     const manager = s.manager();

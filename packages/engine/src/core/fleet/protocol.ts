@@ -59,6 +59,8 @@ export interface NodeInfo extends HelloResponse {
   diskFreeGb: number;
   gpus: GpuInfo[];
   docker: boolean;
+  /** Nested Docker for jobs (absent on nodes without NESTED_DOCKER_FEATURE). */
+  nestedDocker?: NestedDockerMode;
   /** User-assigned labels, e.g. "deploy", "render". "gpu" is added automatically when gpus exist. */
   labels: string[];
   /** Max concurrent jobs + agents (services don't take slots). */
@@ -73,6 +75,12 @@ export interface NodeInfo extends HelloResponse {
   modelAuth: boolean;
   /** Providers the node is signed in to (added in 5.40; absent on older nodes). */
   modelProviders?: string[];
+  /**
+   * Of those, the ones that are a controller's lease (an access token without
+   * its refresh token, renewed by the controller before it sends work).
+   * Absent on older nodes.
+   */
+  leasedProviders?: string[];
   jobs: JobStatus[];
   services: ServiceStatus[];
   agents: AgentWorkspaceStatus[];
@@ -118,7 +126,32 @@ export interface DockerSpec {
   gpu?: boolean;
   /** Extra docker run args (validated: no --privileged, no host network). */
   args?: string[];
+  /**
+   * Jobs only: give the job its own Docker daemon (a `docker:dind` sidecar the
+   * node starts on a private network), so `docker build`, `docker compose up`
+   * and Testcontainers work inside the job. The job container stays
+   * unprivileged and never sees the node's own Docker. Needs a node with the
+   * NESTED_DOCKER_FEATURE feature and `nestedDocker` other than "off".
+   */
+  nestedDocker?: boolean;
 }
+
+/**
+ * Node feature: understands leased model logins (`leased`, `keepOwn` on
+ * POST /v1/auth) and never refreshes or deletes them. Older nodes would try to
+ * refresh a lease (it has no refresh token) and drop it.
+ */
+export const AUTH_LEASE_FEATURE = "auth-lease";
+
+/** Node feature: understands `docker.nestedDocker` (older nodes would silently ignore it). */
+export const NESTED_DOCKER_FEATURE = "nested-docker";
+
+/**
+ * Whether a node runs nested-Docker jobs: "rootless" (its Docker is rootless,
+ * allowed by default), "enabled" (rootful Docker, the owner opted in with
+ * `ezcoder node config --nested-docker on`) or "off".
+ */
+export type NestedDockerMode = "rootless" | "enabled" | "off";
 
 export type JobKind = "validate" | "build" | "test" | "browser" | "render" | "deploy" | "custom";
 
@@ -294,10 +327,21 @@ export interface AgentDiff {
 
 /** POST /v1/auth (opt-in `ezcoder fleet share-auth`): provider credentials for the node's own ~/.ezcoder/auth.json. */
 export interface ShareAuthRequest {
-  /** Raw auth.json entries keyed by provider id. */
+  /**
+   * Raw auth.json entries keyed by provider id. OAuth logins travel as leases:
+   * `leased: true`, `leasedFrom`, and no refresh token (the node never refreshes them).
+   */
   credentials: Record<string, unknown>;
-  /** Overwrite providers the node already has credentials for (R8). Without it: 409 code "exists". */
+  /**
+   * Overwrite providers the node already has its own credentials for (R8).
+   * Without it: 409 code "exists". A lease always replaces an earlier lease.
+   */
   force?: boolean;
+  /**
+   * Lease renewal: skip providers the node has its own login for instead of
+   * answering 409 (older nodes ignore this and answer 409).
+   */
+  keepOwn?: boolean;
 }
 
 export type FleetErrorCodeWire =
@@ -338,7 +382,8 @@ export type DoctorCheckId =
   | "disk"
   | "version"
   | "slots"
-  | "keychain";
+  | "keychain"
+  | "nested_docker";
 export interface DoctorCheck {
   id: DoctorCheckId;
   status: "ok" | "warn" | "fail" | "skip";

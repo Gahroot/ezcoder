@@ -16,6 +16,11 @@ export interface OAuthCredentials {
    *  usage/quota stop; while in the future, resolution may skip this credential
    *  in favor of a configured fallback (e.g. Kimi OAuth → Moonshot API key). */
   usageExhaustedUntil?: number;
+  /** Fleet lease: an access token another machine (the controller) shared without its
+   *  refresh token. Never refreshed or deleted here; the controller renews it. */
+  leased?: boolean;
+  /** The machine that leased this credential (for plain-words errors). */
+  leasedFrom?: string;
 }
 
 export interface OAuthLoginCallbacks {

@@ -950,7 +950,7 @@ export class FleetService {
       const first = apps.length === 1 ? apps[0] : undefined;
       if (first?.start)
         messages.push(
-          `Detected app in ${path.relative(cwd!, first.path) || "."}; suggested start: ${first.start}. Run Workbench where the app is listening.`,
+          `Detected app in ${path.relative(cwd!, first.path) || "."}; suggested start: ${first.start}. Run Workbench (batch, call/state/workflow) on the node where the app is listening; Workbench sessions stay local to that node.`,
         );
       else
         messages.push(
@@ -1272,6 +1272,7 @@ export class FleetService {
         ...(j.resources ? { resources: j.resources } : {}),
         ...(j.secrets?.length ? { secrets: j.secrets } : {}),
         docker: !!j.docker,
+        ...(j.docker?.nestedDocker ? { nestedDocker: true } : {}),
         ...(j.pinned && j.node ? { node: j.node } : {}),
         ...(j.avoid ? { avoid: j.avoid } : {}),
         ...(last?.node ? { affinity: last.node } : {}),
@@ -2246,7 +2247,7 @@ export function describeNode(n: NodeSummary): string {
   return (
     `${n.node.name} (${i.platform}, ${i.arch}, v${i.version}): online; slots ${i.slotsUsed}/${i.slots}, ` +
     `${i.cpus} cpu, ${i.memoryFreeGb}/${i.memoryGb} GB free, load ${i.load.toFixed(2)}${gpus}` +
-    `${i.docker ? "" : "; no docker"}${labels.length ? `; labels ${labels.join(",")}` : ""}` +
+    `${i.docker ? "" : "; no docker"}${i.nestedDocker ? `; nested docker ${i.nestedDocker === "enabled" ? "on" : i.nestedDocker}` : ""}${labels.length ? `; labels ${labels.join(",")}` : ""}` +
     `${i.modelAuth ? (i.modelProviders?.length ? `; model login: ${i.modelProviders.join(", ")}` : "; model login ok") : "; no model login"}${n.active ? `; ${n.active} of our jobs` : ""}` +
     `${i.pressure ? `\n  taking no new work right now: ${i.pressure}` : ""}` +
     `${n.updateNotice ? `\n  notice: ${n.updateNotice}` : ""}`

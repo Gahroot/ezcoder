@@ -37,6 +37,11 @@ const runTask = (task) => {
           },
         ],
       }),
+      ...(/workbench-direct/.test(task) && {
+        workbench_direct_evidence: [
+          { proof: "direct", origin: "http://127.0.0.1:5173", action: "todos.create" },
+        ],
+      }),
     });
   };
   if (!gate) return void setTimeout(finish, 10);

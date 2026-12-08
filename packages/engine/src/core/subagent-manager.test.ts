@@ -457,6 +457,16 @@ describe("SubAgentManager", () => {
     expect(drained[0]!.text.length).toBeLessThanOrEqual(512);
   });
 
+  it("leaves no timer behind once the child finishes (a finished caller exits at once)", async () => {
+    const instance = manager();
+    const child = await instance.spawn("quick", "fast", "fake");
+    const before = process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
+    const waited = await instance.wait([child.agent_id], "all", 9 * 60_000);
+    expect(waited.agents[0]!.state).toBe("completed");
+    const after = process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
+    expect(after).toBeLessThanOrEqual(before);
+  });
+
   it("drops the queued completion notice once wait() collects the output", async () => {
     const notifications = new AgentNotificationQueue();
     const instance = manager({ notifications });

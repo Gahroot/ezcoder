@@ -102,6 +102,7 @@ describe("skill routing prompts", () => {
         "ez-guide",
         "task-list",
         "ui-design",
+        "workbench",
       ]);
       expect(
         skills

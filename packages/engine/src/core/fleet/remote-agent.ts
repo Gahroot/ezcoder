@@ -35,6 +35,7 @@ import {
   type FleetNodeEntry,
 } from "./remote-agent-nodes.js";
 import { AGENT_RESUMED_HEADER } from "./node/agents.js";
+import { nextRenewalMs, renewNodeLease } from "./auth-lease.js";
 
 /** SourceSpec.patch limit (protocol: max 50 MB). */
 const MAX_PATCH_BYTES = 50 * 1024 * 1024;
@@ -60,6 +61,8 @@ export interface RemoteWorkerSpawn {
   /** Re-attach to an existing remote agent instead of creating one. */
   resume?: RemoteAgentInfo;
   nodesFile?: string;
+  /** This controller's auth.json, for renewing a shared node's login lease (tests). */
+  authFile?: string;
   reconnectWindowMs?: number;
   onRemote?: (info: RemoteAgentInfo) => void;
   /** Every sync-back attempt's outcome (Goal workers turn a conflict into a task failure, GL3). */
@@ -503,6 +506,7 @@ export class RemoteWorkerProcess extends EventEmitter {
   private state?: RemoteState;
   private stateDir?: string;
   private killTimer?: NodeJS.Timeout;
+  private leaseTimer?: NodeJS.Timeout;
   private closing?: Promise<void>;
   /** The node holds edits we could not fetch: don't remove its workspace. */
   private unsynced = false;
@@ -567,6 +571,7 @@ export class RemoteWorkerProcess extends EventEmitter {
       const node = nodes.find((candidate) => candidate.name === resume.node);
       if (!node) throw new Error(`Machine "${resume.node}" is no longer paired`);
       this.node = node;
+      await this.renewLease();
       this.remoteAgentId = resume.remoteAgentId;
       this.stateDir = path.join(stateRoot, resume.remoteAgentId);
       this.state = JSON.parse(
@@ -603,6 +608,7 @@ export class RemoteWorkerProcess extends EventEmitter {
     this.spawnOptions.onRemote?.({ node: node.name, remoteAgentId: this.remoteAgentId });
     if (this.killed) throw new Error("Killed before the remote agent started");
     const attached = await this.connect();
+    this.scheduleLeaseRenewal(this.leaseExpiry);
     log("INFO", "subagent", "Remote agent attached", {
       node: node.name,
       remote_agent_id: this.remoteAgentId,
@@ -637,6 +643,7 @@ export class RemoteWorkerProcess extends EventEmitter {
       try {
         this.node = node;
         await spawnOptions.vetNode?.(node);
+        await this.renewLease();
         await this.http("POST", "/v1/agents", request);
         this.created = true;
         return node;
@@ -652,6 +659,31 @@ export class RemoteWorkerProcess extends EventEmitter {
         release();
       }
     }
+  }
+
+  private leaseExpiry?: number;
+
+  /**
+   * Best effort: a node this controller shared its login with gets a fresh
+   * lease before work starts there (it never refreshes one itself). Never fails the work.
+   */
+  private async renewLease(): Promise<void> {
+    const node = this.node;
+    if (!node?.sharedAuth) return;
+    const { earliestExpiry } = await renewNodeLease(node, {
+      ...(this.spawnOptions.authFile && { authFile: this.spawnOptions.authFile }),
+    });
+    this.leaseExpiry = earliestExpiry;
+  }
+
+  /** Keep the lease fresh while the remote agent runs (~every 30 min). */
+  private scheduleLeaseRenewal(earliestExpiry: number | undefined): void {
+    if (!this.node?.sharedAuth || this.finished) return;
+    clearTimeout(this.leaseTimer);
+    this.leaseTimer = setTimeout(() => {
+      void this.renewLease().then(() => this.scheduleLeaseRenewal(this.leaseExpiry));
+    }, nextRenewalMs(earliestExpiry));
+    this.leaseTimer.unref?.();
   }
 
   private async http<T>(method: string, route: string, body?: unknown): Promise<T> {
@@ -978,6 +1010,7 @@ export class RemoteWorkerProcess extends EventEmitter {
     if (this.finished) return;
     this.finished = true;
     clearTimeout(this.killTimer);
+    clearTimeout(this.leaseTimer);
     const ws = this.ws;
     this.ws = undefined;
     ws?.close(1000);

@@ -19,6 +19,7 @@ import { createSubAgentTool, subAgentDescription } from "./subagent.js";
 import {
   MAX_BLOCKING_SUBAGENT_DEPTH,
   SUB_AGENT_DEPTH_ENV,
+  SUB_AGENT_IDLE_TIMEOUT_MS,
   SUB_AGENT_TIMEOUT_MS,
 } from "./subagent-shared.js";
 
@@ -284,6 +285,42 @@ describe("createSubAgentTool model and thinking routing", () => {
     expect(result.content).toContain("SIGTERM");
     // Whatever the child did finish is still handed back for diagnosis.
     expect(result.content).toContain("CLEAR");
+  });
+
+  it("stops a child that makes no progress, but never while its own tool runs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
+    try {
+      // A tool that runs for an hour is not a stall.
+      const busy = new MockChildProcess();
+      spawnMock.mockImplementationOnce(() => busy);
+      const pendingBusy = runOwl();
+      await vi.advanceTimersByTimeAsync(0);
+      busy.stdout.write(
+        `${JSON.stringify({ type: "tool_call_start", toolCallId: "t1", name: "bash", args: {} })}\n`,
+      );
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(busy.kill).not.toHaveBeenCalled();
+      busy.stdout.write(`${JSON.stringify({ type: "tool_call_end", toolCallId: "t1" })}\n`);
+      busy.stdout.write(`${JSON.stringify({ type: "text_delta", text: "done" })}\n`);
+      busy.stdout.end();
+      busy.stderr.end();
+      busy.emit("close", 0, null);
+      await pendingBusy;
+
+      // Silence with nothing running is.
+      const stuck = new MockChildProcess();
+      spawnMock.mockImplementationOnce(() => stuck);
+      const pendingStuck = runOwl();
+      await vi.advanceTimersByTimeAsync(SUB_AGENT_IDLE_TIMEOUT_MS + 60_000);
+      expect(stuck.kill).toHaveBeenCalledWith("SIGTERM");
+      stuck.stdout.end();
+      stuck.stderr.end();
+      stuck.emit("close", null, "SIGTERM");
+      const result = (await pendingStuck) as { content: string };
+      expect(result.content).toContain("made no progress for 20 minutes");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("names parent cancellation when the caller's signal aborts the child", async () => {

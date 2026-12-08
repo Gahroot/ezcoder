@@ -123,6 +123,7 @@ A Code-mode window is one session on one project folder. You type in the compose
 
 - Ask EZ to test your web app in the browser (for example "check the signup flow works"). It opens pages in its own browser, clicks, fills in forms and takes screenshots, and reports console errors and failed or slow requests.
 - It runs on this computer, so it can only reach pages this computer can reach, such as your local dev server.
+- Workbench lets EZ test a web app without a browser when the screen doesn't matter. When EZ builds or changes a web app it adds a small dev-only Workbench adapter that runs the app's own features (the same code, logins and checks the pages use), lists them in `.ezcoder/workbench.json`, and calls them directly to check behaviour, which is faster and cheaper than clicking through pages. The adapter refuses to run in production or without its sandbox key. A direct check only proves the feature works, not that the page looks or behaves right, so changes you can see still get a real browser test, and EZ says which kind of proof it has. Goal workers and Fleet machines use it the same way, on the machine where the app is running.
 
 ## Slash commands
 

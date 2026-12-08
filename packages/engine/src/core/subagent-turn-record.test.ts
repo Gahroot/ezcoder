@@ -56,6 +56,30 @@ describe("subagent turn record", () => {
     expect(await readTurnRecord(sessionPath)).toEqual(record);
   });
 
+  it("carries Workbench direct proof apart from UI proof, dropping only a malformed list", async () => {
+    const sessionPath = path.join(await tempDir(), "child.jsonl");
+    const journey = {
+      proof: "ui-journey" as const,
+      origin: "http://127.0.0.1:5173",
+      screenshots: [],
+    };
+    const direct = { proof: "direct" as const, origin: "http://127.0.0.1:5173", action: "a.b" };
+    const record = {
+      ...completed,
+      workbench_evidence: [journey],
+      workbench_direct_evidence: [direct],
+    };
+    await writeTurnRecord(sessionPath, record);
+    expect(await readTurnRecord(sessionPath)).toEqual(record);
+
+    await fs.writeFile(
+      `${sessionPath}.turn.json`,
+      JSON.stringify({ ...completed, workbench_direct_evidence: "garbage" }),
+      "utf-8",
+    );
+    expect(await readTurnRecord(sessionPath)).toEqual(completed);
+  });
+
   it("stores the record as a sibling of the session file", async () => {
     const root = await tempDir();
     const sessionPath = path.join(root, "child.jsonl");

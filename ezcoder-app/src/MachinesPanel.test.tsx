@@ -141,6 +141,13 @@ describe("MachinesPanel", () => {
     expect(r).toContain("ezcoder node config --docker-only off");
   });
 
+  it("shows whether jobs there may run their own Docker", () => {
+    render(<Harness value={state({ machines: [machine({ nestedDocker: "off" })] })} />);
+    const r = row().textContent ?? "";
+    expect(r).toContain("Docker in jobs");
+    expect(r).toContain("ezcoder node config --nested-docker on");
+  });
+
   it("says nothing about Docker-only for a machine that takes agents", () => {
     render(<Harness value={state({ machines: [machine()] })} />);
     expect(row().textContent ?? "").not.toContain("Docker only");
@@ -181,7 +188,8 @@ describe("MachinesPanel", () => {
     render(<Harness value={value} />);
     fireEvent.click(within(row()).getByRole("button", { name: "Share model login" }));
     const first = screen.getByRole("dialog", { name: "Share your model login with gpu-box?" });
-    expect(first.textContent).toContain("may sign this computer out");
+    expect(first.textContent).toContain("short-lived login from this computer");
+    expect(first.textContent).not.toContain("sign this computer out");
     fireEvent.click(within(first).getByRole("button", { name: "Share login" }));
     const again = await screen.findByRole("dialog", { name: "Replace gpu-box's own login?" });
     expect(shareMock).toHaveBeenLastCalledWith("gpu-box", false);

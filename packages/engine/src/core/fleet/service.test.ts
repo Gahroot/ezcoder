@@ -330,6 +330,54 @@ describe("FleetService jobs", () => {
   });
 });
 
+describe("FleetService nested Docker", () => {
+  function nestedJob() {
+    write(
+      ".ezcoder/fleet.json",
+      JSON.stringify({
+        jobs: {
+          images: {
+            kind: "build",
+            command: "docker build -t t . && docker run --rm t",
+            docker: { image: "docker:27-cli", nestedDocker: true },
+          },
+        },
+      }),
+    );
+    git(repo, "commit", "-qam", "nested");
+    git(repo, "push", "-q", "origin", "main");
+  }
+
+  it("never dispatches a nestedDocker job to a node without the feature", async () => {
+    nestedJob();
+    const old = await addNode("old-box", { docker: true });
+    const svc = service();
+    const { job } = await svc.run(repo, "images");
+    await svc.tick();
+    expect(old.requests).toEqual([]);
+    const st = (await svc.get(job.id))!;
+    expect(st.state).toBe("error");
+    expect(st.summary).toMatch(/old-box runs an EZ Coder version without nested Docker: update it/);
+  });
+
+  it("dispatches it, with nestedDocker, to a node that allows it", async () => {
+    nestedJob();
+    await addNode("rootful", { docker: true, features: ["nested-docker"], nestedDocker: "off" });
+    const ok = await addNode("rootless", {
+      docker: true,
+      features: ["nested-docker"],
+      nestedDocker: "rootless",
+    });
+    const svc = service();
+    const { job } = await svc.run(repo, "images");
+    await svc.tick();
+    expect(ok.requests[0]).toMatchObject({
+      id: job.id,
+      docker: { image: "docker:27-cli", nestedDocker: true },
+    });
+  });
+});
+
 describe("FleetService services", () => {
   it("registers an inference endpoint and removes it on down", async () => {
     await addNode("my-pc");

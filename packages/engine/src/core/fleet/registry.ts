@@ -15,6 +15,11 @@ export interface FleetNode {
   addedAt: string;
   /** Pinned SHA-256 of the node's TLS certificate (64 lowercase hex) for https nodes (X10). */
   fingerprint?: string;
+  /**
+   * Logins this controller shared here (share-auth), whose leases it renews.
+   * `true` (written before per-provider sharing) means every shareable login.
+   */
+  sharedAuth?: boolean | string[];
 }
 
 export interface Pairing {
@@ -121,6 +126,20 @@ export class NodeRegistry {
       const n = nodes.find((x) => x.name === name);
       if (!n) return false;
       n.token = token;
+      return true;
+    });
+  }
+
+  /**
+   * Remember which logins this controller shared with the node (their leases
+   * are renewed); replaces the earlier list. `false` forgets it.
+   */
+  async setSharedAuth(name: string, providers: string[] | false): Promise<boolean> {
+    return this.store.update((nodes) => {
+      const n = nodes.find((x) => x.name === name);
+      if (!n) return false;
+      if (providers && providers.length) n.sharedAuth = [...providers];
+      else delete n.sharedAuth;
       return true;
     });
   }

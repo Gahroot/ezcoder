@@ -154,7 +154,17 @@ export function startRemoteGoalWorker(options: {
           ({ proof, origin, error, screenshots }) =>
             `Workbench verdict: ${proof} at ${origin} on ${node ?? options.machine}${error ? ` — ${error}` : ""}${screenshots.length ? `; node-only screenshot paths: ${screenshots.join(", ")}` : ""}`,
         ) ?? [];
-      const output = [...proofLines, (snapshot.output ?? snapshot.error ?? "").trim()]
+      // Direct proof is functional only: reported apart, never as a UI verdict.
+      const directLines =
+        snapshot.workbench_direct_evidence?.map(
+          ({ origin, action, actions, error }) =>
+            `Workbench direct (functional, not UI proof): ${error ? "failed" : "passed"}${(action ?? actions?.join(", ")) ? ` ${action ?? actions?.join(", ")}` : ""} at ${origin} on ${node ?? options.machine}${error ? ` — ${error}` : ""}`,
+        ) ?? [];
+      const output = [
+        ...proofLines,
+        ...directLines,
+        (snapshot.output ?? snapshot.error ?? "").trim(),
+      ]
         .filter(Boolean)
         .join("\n");
       if (conflict?.result) {

@@ -40,6 +40,7 @@ import type { RemoteWorkerSpawn } from "./fleet/remote-agent.js";
 import type { FleetNodeEntry } from "./fleet/remote-agent-nodes.js";
 import { PLAY_JOB_GATE_ENV } from "./play-gate.js";
 import { readWorkbenchEvidence, type WorkbenchEvidence } from "../workbench/evidence.js";
+import { readWorkbenchDirectEvidence, type WorkbenchDirectEvidence } from "./workbench-proof.js";
 import { createAgentWorker } from "./cloud/cloud-agent.js";
 
 export type SubAgentState =
@@ -66,6 +67,8 @@ export interface SubAgentSnapshot {
   receipt?: string;
   /** Workbench verdicts from the last turn. Remote screenshot paths are node-only. */
   workbench_evidence?: WorkbenchEvidence[] | undefined;
+  /** Workbench direct-call proofs from the last turn: functional evidence, never UI proof. */
+  workbench_direct_evidence?: WorkbenchDirectEvidence[] | undefined;
   /**
    * One-line verdict of the parent's acceptance checks for the last turn
    * (`2/3 passed, 1 unverified`); the per-check lines ride in `receipt`.
@@ -246,12 +249,13 @@ const SNAPSHOT_LIMIT = 20;
 const WAIT_OUTPUT_LIMIT = 60_000;
 const WAIT_OUTPUT_PER_AGENT_LIMIT = 30_000;
 /**
- * Wait budgets, aligned with the child's own `SUB_AGENT_TIMEOUT_MS` (10 min).
+ * Wait budgets. One wait call blocks the parent for at most 10 minutes; a longer
+ * child (up to `SUB_AGENT_TIMEOUT_MS`) is simply waited on again.
  * The previous 30s default and 5-min ceiling meant a parent waiting on a
  * legitimately long child gave up ~20x early and finalized on a half-answer.
  */
 export const DEFAULT_WAIT_MS = 120_000;
-export const MAX_WAIT_MS = SUB_AGENT_TIMEOUT_MS;
+export const MAX_WAIT_MS = 10 * 60 * 1000;
 const DEFAULT_IDLE_MS = 10 * 60_000;
 
 function activity(name: string, args: Record<string, unknown>): string {
@@ -446,6 +450,7 @@ export class SubAgentManager {
       output: record.output,
       receipt: record.receipt,
       workbench_evidence: record.workbench_evidence,
+      workbench_direct_evidence: record.workbench_direct_evidence,
       error:
         record.status === "completed"
           ? undefined
@@ -671,6 +676,7 @@ export class SubAgentManager {
     worker.output = undefined;
     worker.receipt = undefined;
     worker.workbench_evidence = undefined;
+    worker.workbench_direct_evidence = undefined;
     worker.acceptance = undefined;
     worker.error = undefined;
     worker.collected = false;
@@ -736,10 +742,15 @@ export class SubAgentManager {
         break;
       }
       const pendingIds = ids.filter((id) => !this.isTerminal(this.snapshots.get(id)?.state));
+      // The timer is cleared as soon as something changes: a forgotten one kept a
+      // finished caller's process alive for up to MAX_WAIT_MS.
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const changed = await Promise.race([
         Promise.race(pendingIds.map((id) => this.waitForChange(id))).then(() => true),
-        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), remaining)),
-      ]);
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), remaining);
+        }),
+      ]).finally(() => clearTimeout(timer));
       if (!changed && !ready()) timedOut = true;
       if (!changed) break;
     }
@@ -1056,6 +1067,7 @@ export class SubAgentManager {
       output: undefined,
       receipt: undefined,
       workbench_evidence: undefined,
+      workbench_direct_evidence: undefined,
       error: undefined,
       collected: false,
       recovered: false,
@@ -1202,6 +1214,8 @@ export class SubAgentManager {
       worker.receipt = typeof frame.receipt === "string" ? frame.receipt : undefined;
       const proof = readWorkbenchEvidence(frame.workbench_evidence);
       worker.workbench_evidence = proof.length ? proof : undefined;
+      const direct = readWorkbenchDirectEvidence(frame.workbench_direct_evidence);
+      worker.workbench_direct_evidence = direct.length ? direct : undefined;
       worker.acceptance = typeof frame.acceptance === "string" ? frame.acceptance : undefined;
       worker.error = frame.error ? String(frame.error) : undefined;
       if (typeof frame.model === "string") worker.model = frame.model;
@@ -1285,6 +1299,9 @@ export class SubAgentManager {
       output: worker.output,
       receipt: worker.receipt,
       ...(worker.workbench_evidence?.length && { workbench_evidence: worker.workbench_evidence }),
+      ...(worker.workbench_direct_evidence?.length && {
+        workbench_direct_evidence: worker.workbench_direct_evidence,
+      }),
       ...(worker.acceptance !== undefined && { acceptance: worker.acceptance }),
       ...(worker.pull_requests !== undefined && { pull_requests: [...worker.pull_requests] }),
       error: worker.error,

@@ -54,6 +54,8 @@ export interface MachineView {
   labels: string[];
   modelLogin?: boolean;
   dockerOnly?: boolean;
+  /** Nested Docker for jobs: "rootless" / "enabled" / "off" (absent on older machines). */
+  nestedDocker?: "rootless" | "enabled" | "off";
   notices: MachineNotice[];
   addedAt: string;
 }
@@ -317,6 +319,7 @@ function toView(m: Machines.MachineView, ours: string, addedAt: string | undefin
     ...(m.online ? { slots: m.slots, slotsUsed: m.slotsUsed } : {}),
     ...(m.modelAuth !== undefined ? { modelLogin: m.modelAuth } : {}),
     ...(m.dockerOnly ? { dockerOnly: true } : {}),
+    ...(m.nestedDocker ? { nestedDocker: m.nestedDocker } : {}),
     gpus: m.gpus.map((g) => ({ name: g.name, memoryGb: g.memoryGb })),
     running: {
       jobs: m.jobs.filter((j) => j.state === "running" || j.state === "preparing").length,

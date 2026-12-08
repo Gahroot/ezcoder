@@ -18,7 +18,8 @@ import {
 } from "./goal-store.js";
 
 const DEFAULT_GOAL_WORKER_MAX_TURNS = 12;
-export const DEFAULT_GOAL_WORKER_TIMEOUT_MS = 30 * 60 * 1000;
+/** Long goal work is normal; a stalled worker is caught by its own idle checks. */
+export const DEFAULT_GOAL_WORKER_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 const MAX_SUMMARY_CHARS = 4000;
 
 export interface GoalWorkerRecord {

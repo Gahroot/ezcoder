@@ -24,7 +24,7 @@ export const TOOL_PROMPT_HINTS: Record<string, string> = {
   task_stop: "Stop a process.",
   // Names the cues a request gives ("test", "click", "screenshot") so tool_search finds it.
   workbench:
-    "Discover and batch named or structured interactions with a running dev app. Assert visible UI outcomes; state shortcuts are not UI proof.",
+    "Test a running dev web app: call/state/workflow its own actions with no browser (direct proof, never UI proof), or batch click/fill/assert/screenshot UI steps; adopt adds the adapter.",
   browser:
     "Real browser: test a web app by script (open, click, fill, check, screenshot) with console and network errors reported.",
   debug: "Node debugger.",
@@ -93,6 +93,12 @@ export const TOOL_STEERING_CLAUSES: ReadonlyArray<{
     // packed reads into bash loops instead (agent-race, 2026-11-03).
     needs: ["bash"],
     text: "Calls in one reply run in parallel, except shell commands and edits (run in listed order); batch independent work.",
+  },
+  {
+    // Workbench v2: direct actions skip the browser for non-visual checks, but
+    // only a browser journey proves UI; adopting is part of building the app.
+    needs: ["workbench"],
+    text: "Web app with a Workbench adapter (`.ezcoder/workbench.json` `appActions`): verify behaviour with `workbench` call/state/workflow, not a browser; UI or visual changes still need a browser journey. Building a web app, or changing one without an adapter: run `workbench` adopt and map its actions to the app's existing service functions.",
   },
   {
     // Planning costs a review round-trip, so it is for work that needs it.

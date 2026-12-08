@@ -22,7 +22,7 @@ export function renderFleetHint(h: FleetHintInput): string | undefined {
       `Capacity: ${c.total} slots (${c.local} here, ${c.nodesTotal} on nodes, ${c.nodesUsed} in use)` +
       `${gpus.length ? `; GPUs: ${gpus.join(", ")}` : ""}.`,
     "Prefer the `fleet` tool for long builds, e2e/browser tests, renders, GPU work, and many test runs at once (`run` with `count`); it returns at once and you are notified, so keep working.",
-    "For Workbench, start the isolated app and run Workbench inside the same assigned Fleet worker or existing Fleet browser/test job. Loopback belongs to that execution environment. Use the server’s reported origin; check the UI-journey proof, not just worker completion.",
+    "For Workbench, start the isolated app and run Workbench (batch, or call/state/workflow) inside the same assigned Fleet worker or existing Fleet browser/test job. Loopback belongs to that execution environment and Workbench sessions stay on the machine that made them, never forwarded. A job can run `ezcoder-workbench workflow run <name> --url <origin> > out/workbench.json` and return it as an artifact. Use the server’s reported origin; check the proof (direct is functional only; UI needs ui-journey), not just worker completion.",
     "Keep quick edits, short commands and anything that needs local secrets or local files that are not committed (unless sent with uncommitted: true) on this machine.",
   ];
   const d = Object.entries(h.defaults ?? {});

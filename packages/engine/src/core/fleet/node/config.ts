@@ -79,6 +79,8 @@ export function readNodeConfig(dataDir = defaultNodeDataDir()): NodeConfig | und
     slots: raw.slots && raw.slots > 0 ? raw.slots : defaultSlots(),
     dataDir,
     ...(raw.dockerOnly === true && { dockerOnly: true }),
+    ...(typeof raw.nestedDocker === "boolean" && { nestedDocker: raw.nestedDocker }),
+    ...(typeof raw.dindImage === "string" && raw.dindImage && { dindImage: raw.dindImage }),
     ...(typeof raw.tlsCert === "string" && raw.tlsCert && { tlsCert: raw.tlsCert }),
     ...(typeof raw.tlsKey === "string" && raw.tlsKey && { tlsKey: raw.tlsKey }),
     ...(typeof raw.gcDays === "number" && raw.gcDays > 0 && { gcDays: raw.gcDays }),
@@ -218,6 +220,8 @@ export async function initNodeConfig(opts: InitOptions = {}): Promise<NodeConfig
   if (tlsCert && tlsKey) Object.assign(config, { tlsCert, tlsKey });
   if (existing?.gcDays) config.gcDays = existing.gcDays;
   if (existing?.cacheCapGb) config.cacheCapGb = existing.cacheCapGb;
+  if (existing?.nestedDocker !== undefined) config.nestedDocker = existing.nestedDocker;
+  if (existing?.dindImage) config.dindImage = existing.dindImage;
   if (existing?.autoSlots === false) config.autoSlots = false;
   if (existing?.reserveMemoryGb !== undefined) config.reserveMemoryGb = existing.reserveMemoryGb;
   if (existing?.maxLoad !== undefined) config.maxLoad = existing.maxLoad;

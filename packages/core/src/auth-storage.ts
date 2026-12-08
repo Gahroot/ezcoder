@@ -324,6 +324,12 @@ export class AuthStorage {
     return this.filePath;
   }
 
+  /** Storage keys holding a fleet lease (an access token another machine shared and renews). */
+  async listLeasedProviders(): Promise<string[]> {
+    await this.ensureFresh();
+    return Object.keys(this.data).filter((key) => isLeasedCredential(this.data[key]));
+  }
+
   /** List provider keys with stored credentials. */
   async listProviders(): Promise<string[]> {
     await this.ensureFresh();
@@ -632,6 +638,9 @@ export class AuthStorage {
   // Keeps local-endpoint keys: they're the user's own config, and a 401 there is often a busy gateway.
   async clearRejectedApiKey(storageKey: string): Promise<boolean> {
     if (storageKey.startsWith(LOCAL_AUTH_KEY_PREFIX)) return false;
+    // A fleet lease belongs to the controller, which renews it: never delete it on a 401.
+    await this.ensureFresh();
+    if (isLeasedCredential(this.data[storageKey])) return false;
     // The Google sign-in is OAuth, not a key: a 401 there refreshes instead.
     if (storageKey === GEMINI_ANTIGRAVITY_KEY) return false;
     await this.clearCredentials(storageKey);
@@ -841,6 +850,10 @@ export class AuthStorage {
     if (!creds) {
       throw new NotLoggedInError(provider);
     }
+
+    // A fleet lease is never refreshed here (that would rotate the controller's
+    // grant and sign one side out) and never deleted: the controller renews it.
+    if (isLeasedCredential(creds)) return await this.resolveLease(provider, creds, opts);
 
     // Static API-key providers have no refresh mechanism. The dual-auth OAuth
     // keys (`moonshot-oauth`, `xai-oauth`) are intentionally excluded from that
@@ -1105,6 +1118,35 @@ export class AuthStorage {
   }
 
   /**
+   * Serve a leased credential until it expires (or is rejected), picking up a
+   * renewal the controller wrote to disk meanwhile; otherwise a plain-words
+   * LeaseExpiredError. Never refreshes and never deletes.
+   */
+  private async resolveLease(
+    provider: string,
+    creds: OAuthCredentials,
+    opts?: { forceRefresh?: boolean; rejectedToken?: string },
+  ): Promise<OAuthCredentials> {
+    const rejected = opts?.rejectedToken ?? (opts?.forceRefresh ? creds.accessToken : undefined);
+    const usable = (c: OAuthCredentials) => Date.now() < c.expiresAt && c.accessToken !== rejected;
+    if (usable(creds)) return creds;
+    const latest = await readAuthData(this.filePath);
+    const current = latest[provider];
+    if (current && !isLeasedCredential(current)) {
+      // Someone signed in on this machine itself: that login takes over as usual.
+      this.data = latest;
+      await this.rememberSnapshot();
+      return await this.resolveCredentials(provider, opts);
+    }
+    if (current && usable(current)) {
+      this.data = latest;
+      await this.rememberSnapshot();
+      return current;
+    }
+    throw new LeaseExpiredError(provider, current?.leasedFrom ?? creds.leasedFrom);
+  }
+
+  /**
    * Returns a valid access token, auto-refreshing if expired.
    * Throws if not logged in.
    */
@@ -1146,6 +1188,26 @@ export class NotLoggedInError extends Error {
     super(message ?? `Not logged in to ${provider}. Run "ezcoder login" to authenticate.`);
     this.name = "NotLoggedInError";
     this.provider = provider;
+  }
+}
+
+/** True for a fleet lease (see OAuthCredentials.leased). */
+export function isLeasedCredential(creds: OAuthCredentials | undefined): boolean {
+  return creds?.leased === true;
+}
+
+/** A fleet lease ran out (or was rejected); it is kept on file for the controller to renew. */
+export class LeaseExpiredError extends NotLoggedInError {
+  leasedFrom: string | undefined;
+  constructor(provider: string, leasedFrom?: string) {
+    const from = leasedFrom || "the controller";
+    super(
+      provider,
+      `The ${provider} login leased from ${from} has expired. ${from} renews it when it next ` +
+        `starts work on this machine (or run "ezcoder login" on this machine to give it its own login).`,
+    );
+    this.name = "LeaseExpiredError";
+    this.leasedFrom = leasedFrom;
   }
 }
 

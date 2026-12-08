@@ -5,6 +5,7 @@ import {
   classifyResolvedTurn,
   parseRootList,
   recoverTimedOutTurn,
+  resolveIdleLimit,
   resolveTurnTimeLimit,
 } from "./subagent-worker-mode.js";
 
@@ -69,7 +70,7 @@ describe("classifyResolvedTurn", () => {
     [
       "a timeout whose recovery summary failed",
       { ...quiet, aborted: true, abortReason: "timeout", loopError: LOOP_ERROR },
-      { status: "failed", error: "Timed out after 10 minutes; recovery summary failed" },
+      { status: "failed", error: "Timed out after 6 hours; recovery summary failed" },
     ],
     [
       "a timeout under a shorter per-spawn limit, naming that limit",
@@ -86,17 +87,41 @@ describe("classifyResolvedTurn", () => {
   });
 });
 
+const SIX_HOURS = 6 * 60 * 60_000;
+
 describe("resolveTurnTimeLimit", () => {
   it.each([
-    ["no request", undefined, 600_000],
+    ["no request", undefined, SIX_HOURS],
     ["a shorter limit", 120_000, 120_000],
-    ["a longer limit, capped at the default", 3_600_000, 600_000],
-    ["zero", 0, 600_000],
-    ["a negative number", -5, 600_000],
-    ["NaN", Number.NaN, 600_000],
-    ["a numeric string", "120000", 600_000],
+    ["a longer limit, capped at the default", 12 * 60 * 60_000, SIX_HOURS],
+    ["zero", 0, SIX_HOURS],
+    ["a negative number", -5, SIX_HOURS],
+    ["NaN", Number.NaN, SIX_HOURS],
+    ["a numeric string", "120000", SIX_HOURS],
   ] as const)("resolves %s", (_label, requested, expected) => {
     expect(resolveTurnTimeLimit(requested)).toBe(expected);
+  });
+});
+
+describe("stall limit", () => {
+  it("is 20 minutes, never longer than the turn's own cap", () => {
+    expect(resolveIdleLimit(SIX_HOURS)).toBe(20 * 60_000);
+    expect(resolveIdleLimit(120_000)).toBe(120_000);
+  });
+
+  it("names a stall as no progress, not as the six-hour cap", () => {
+    const outcome = classifyResolvedTurn({
+      aborted: true,
+      abortReason: "timeout",
+      recoveredAfterTimeout: false,
+      loopError: undefined,
+      timeLimitMs: SIX_HOURS,
+      stalledMs: 20 * 60_000,
+    });
+    expect(outcome).toEqual({
+      status: "failed",
+      error: expect.stringMatching(/Stopped after 20 minutes with no progress/),
+    });
   });
 });
 

@@ -70,3 +70,14 @@ describe("fleet prompt hint (A5)", () => {
     expect(without).not.toContain(fleetHint);
   });
 });
+
+describe("fleet hint Workbench guidance", () => {
+  it("keeps direct calls and sessions node-local and names the job artifact", () => {
+    const machines = [machine()];
+    const hint = renderFleetHint({ machines, capacity: fleetCapacity(machines, 1) })!;
+    expect(hint).toContain("call/state/workflow");
+    expect(hint).toContain("sessions stay on the machine that made them, never forwarded");
+    expect(hint).toContain("> out/workbench.json");
+    expect(hint).toContain("direct is functional only");
+  });
+});

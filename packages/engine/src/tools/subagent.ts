@@ -37,6 +37,7 @@ import {
   SUB_AGENT_MAX_OUTPUT_CHARS,
   SUB_AGENT_MAX_STDERR_CHARS,
   SUB_AGENT_MAX_TURNS,
+  SUB_AGENT_IDLE_TIMEOUT_MS,
   SUB_AGENT_TIMEOUT_MS,
 } from "./subagent-shared.js";
 import { createWorktree, removeWorktree } from "../core/worktree.js";
@@ -289,6 +290,8 @@ export function createSubAgentTool(
       let activeChildExited = true;
       /** Set when WE killed the child, so `exit null` can name its real cause. */
       let killReason: "timeout" | "aborted" | undefined;
+      /** Set when it was stopped for making no progress (not the overall cap). */
+      let stalled = false;
 
       const killActiveChild = (reason: "timeout" | "aborted") => {
         const child = activeChild;
@@ -351,8 +354,22 @@ export function createSubAgentTool(
           // the maximum runtime of one sub-agent call.
           const remainingMs = Math.max(1, SUB_AGENT_TIMEOUT_MS - (Date.now() - startTime));
           const timeout = setTimeout(() => killActiveChild("timeout"), remainingMs);
+          // Stall watch: no output and no tool of its own running for the idle limit.
+          let lastActivity = Date.now();
+          const runningTools = new Set<unknown>();
+          const idleLimitMs = Math.min(SUB_AGENT_IDLE_TIMEOUT_MS, remainingMs);
+          const stallWatch = setInterval(
+            () => {
+              if (runningTools.size > 0 || Date.now() - lastActivity < idleLimitMs) return;
+              stalled = true;
+              killActiveChild("timeout");
+            },
+            Math.min(60_000, Math.max(1_000, Math.floor(idleLimitMs / 4))),
+          );
+          stallWatch.unref?.();
           const rl = createInterface({ input: child.stdout! });
           rl.on("line", (line) => {
+            lastActivity = Date.now();
             try {
               const event = JSON.parse(line);
               const type = event.type as string;
@@ -365,6 +382,7 @@ export function createSubAgentTool(
                   }
                   break;
                 case "tool_call_start":
+                  runningTools.add(event.toolCallId);
                   receipt.start(event.toolCallId, event.name, event.args);
                   pullRequests.start(event.toolCallId, event.name, event.args);
                   toolUseCount++;
@@ -379,6 +397,7 @@ export function createSubAgentTool(
                   });
                   break;
                 case "tool_call_end":
+                  runningTools.delete(event.toolCallId);
                   receipt.end(event.toolCallId, event.result, event.isError);
                   pullRequests.end(event.toolCallId, event.result, event.isError);
                   break;
@@ -431,6 +450,7 @@ export function createSubAgentTool(
           child.on("close", (code, signal) => {
             if (activeChild === child) activeChildExited = true;
             clearTimeout(timeout);
+            clearInterval(stallWatch);
             rl.close();
 
             const canFallback =
@@ -500,7 +520,9 @@ export function createSubAgentTool(
               const error =
                 stderr.trim() ||
                 (killReason === "timeout"
-                  ? `sub-agent exceeded its ${Math.round(SUB_AGENT_TIMEOUT_MS / 60000)}-minute time limit and was stopped`
+                  ? stalled
+                    ? `sub-agent made no progress for ${Math.round(SUB_AGENT_IDLE_TIMEOUT_MS / 60000)} minutes and was stopped`
+                    : `sub-agent exceeded its ${Math.round(SUB_AGENT_TIMEOUT_MS / 3_600_000)}-hour time limit and was stopped`
                   : killReason === "aborted"
                     ? "sub-agent was cancelled by the parent (turn aborted or per-tool timeout)"
                     : signal
@@ -532,6 +554,7 @@ export function createSubAgentTool(
           child.on("error", (err) => {
             if (activeChild === child) activeChildExited = true;
             clearTimeout(timeout);
+            clearInterval(stallWatch);
             rl.close();
             finish({ content: `Failed to spawn sub-agent: ${err.message}` });
           });

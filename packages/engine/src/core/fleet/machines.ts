@@ -1,8 +1,8 @@
 // Controller facade for "machines" (paired fleet nodes): what the desktop
 // app's Machines panel and `ezcoder fleet add|remove|rotate-token|share-auth`
 // call. Plain-words errors throughout; nothing here prints.
-import fs from "node:fs";
-import { getAppPaths } from "@prestyj/core";
+import { getAppPaths, type AuthStorage } from "@prestyj/core";
+import { buildShareCredentials, shareableCredentials, supportsAuthLease } from "./auth-lease.js";
 import {
   clearNodeInfoCache,
   FleetClient,
@@ -18,6 +18,7 @@ import {
   type GpuInfo,
   type HelloResponse,
   type JobStatus,
+  type NestedDockerMode,
   type NodePlatform,
   type ServiceStatus,
 } from "./protocol.js";
@@ -49,6 +50,8 @@ export interface MachineView {
   labels: string[];
   docker?: boolean;
   dockerOnly?: boolean;
+  /** Nested Docker for jobs (absent on older nodes). */
+  nestedDocker?: NestedDockerMode;
   modelAuth?: boolean;
   /** TLS pinned (ezfleets://). */
   tls: boolean;
@@ -102,6 +105,7 @@ export async function listMachines(opts: MachineOptions = {}): Promise<MachineVi
             docker: i.docker,
             modelAuth: i.modelAuth,
             ...(i.dockerOnly ? { dockerOnly: true } : {}),
+            ...(i.nestedDocker ? { nestedDocker: i.nestedDocker } : {}),
           }
         : {}),
       ...(n.updateNotice ? { updateNotice: n.updateNotice } : {}),
@@ -293,23 +297,28 @@ export async function rotateMachineToken(
   return { pairing: r.pairing };
 }
 
-/** Model credentials safe to share: provider entries, never local endpoint keys. */
-export function shareableCredentials(authFile: string): Record<string, unknown> {
-  const raw = JSON.parse(fs.readFileSync(authFile, "utf8")) as Record<string, unknown>;
-  return Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith("local:")));
-}
+export { shareableCredentials };
 
 export interface ShareAuthOptions extends MachineOptions {
   /** Replace credentials the machine already has (R8). */
   force?: boolean;
   /** auth.json to share (default ~/.ezcoder/auth.json). */
   authFile?: string;
+  /** Name the node shows for the lease (default: this machine's hostname). */
+  leasedFrom?: string;
+  /** Tests: the AuthStorage that refreshes OAuth logins before leasing. */
+  authStorage?: AuthStorage;
+  /** Share only these providers (e.g. ["anthropic"]); default: every login. */
+  only?: readonly string[];
 }
 
 /**
- * Copy this machine's model credentials to a machine (opt-in). Without `force`
- * a machine that already has credentials is left alone: FleetClientError
- * "exists" with a plain message.
+ * Share this machine's model logins with a machine (opt-in). API keys are
+ * copied; OAuth logins are refreshed here first and sent as a short-lived
+ * lease without their refresh token, so only this machine ever refreshes them
+ * (it renews the lease whenever it sends work there). Without `force` a machine
+ * that already has its own login is left alone: FleetClientError "exists" with
+ * a plain message. Running it again renews the leases.
  */
 export async function shareAuth(
   name: string,
@@ -317,20 +326,34 @@ export async function shareAuth(
 ): Promise<{ providers: string[] }> {
   const svc = service(opts);
   const node = await paired(svc, name);
-  let creds: Record<string, unknown>;
-  try {
-    creds = shareableCredentials(opts.authFile ?? getAppPaths().authFile);
-  } catch {
-    creds = {};
-  }
-  const providers = Object.keys(creds);
+  const client = svc.client(node);
+  const {
+    credentials: creds,
+    providers,
+    leased,
+  } = await buildShareCredentials({
+    authFile: opts.authFile ?? getAppPaths().authFile,
+    ...(opts.leasedFrom && { leasedFrom: opts.leasedFrom }),
+    ...(opts.authStorage && { authStorage: opts.authStorage }),
+    ...(opts.only && { only: opts.only }),
+  });
   if (!providers.length) {
-    throw new Error("no model credentials on this machine (run `ezcoder login` first)");
+    throw new Error(
+      opts.only
+        ? `no shareable login for ${opts.only.join(", ")} on this machine (run \`ezcoder login\` first)`
+        : "no model credentials on this machine (run `ezcoder login` first)",
+    );
+  }
+  // An older node would try to refresh a lease (no refresh token) and drop it.
+  if (leased.length && !supportsAuthLease(await client.hello())) {
+    throw new Error(
+      `${name} runs an older EZ Coder that can't use a shared subscription login (${leased.join(", ")}) safely. ` +
+        `Update it first (\`ezcoder fleet update ${name}\`), then share again` +
+        (leased.length < providers.length ? "; API keys alone can be shared with --only" : ""),
+    );
   }
   try {
-    await svc
-      .client(node)
-      .shareAuth({ credentials: creds, ...(opts.force ? { force: true } : {}) });
+    await client.shareAuth({ credentials: creds, ...(opts.force ? { force: true } : {}) });
   } catch (e) {
     if (e instanceof FleetClientError && e.code === "exists") {
       throw new FleetClientError(
@@ -341,5 +364,6 @@ export async function shareAuth(
     }
     throw e;
   }
+  await svc.registry.setSharedAuth(name, providers);
   return { providers };
 }

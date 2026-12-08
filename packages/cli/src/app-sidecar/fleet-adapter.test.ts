@@ -157,6 +157,21 @@ describe("machines", () => {
     expect(JSON.stringify(m)).not.toContain(TOKEN);
   });
 
+  it("passes on whether jobs there may run their own Docker", async () => {
+    routes.set("GET gpu-box.tail.ts.net:7377/v1/info", () =>
+      ok({ ...info(), features: ["nested-docker"], nestedDocker: "rootless" }),
+    );
+    const { service, adapter } = setup();
+    await service.registry.add({
+      name: "gpu-box",
+      url: "http://gpu-box.tail.ts.net:7377",
+      token: TOKEN,
+      labels: [],
+    });
+    const [m] = await adapter.listMachines();
+    expect(m?.nestedDocker).toBe("rootless");
+  });
+
   it("shows an unreachable machine as offline", async () => {
     const { service, adapter } = setup();
     await service.registry.add({

@@ -53,6 +53,10 @@ function waitView(s: SubAgentSnapshot) {
         screenshot_location: s.machine ? `node-only on ${s.machine}` : "local to this workspace",
       })),
     }),
+    ...(s.workbench_direct_evidence?.length && {
+      // Functional proof from the app's own actions; never counts as a UI journey.
+      workbench_direct_evidence: s.workbench_direct_evidence,
+    }),
     ...(s.child_session_path && { transcript: s.child_session_path }),
     ...(s.cwd && { cwd: s.cwd }),
     ...(s.machine && { machine: s.machine }),

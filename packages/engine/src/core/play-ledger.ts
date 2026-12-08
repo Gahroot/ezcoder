@@ -59,7 +59,7 @@ export const DEFAULT_PLAY_LIMITS: PlayLedgerLimits = {
   perObjectiveConcurrency: 3,
   maxJobsPerObjective: 12,
   maxAttemptsPerJob: 2,
-  maxJobWallMs: 60 * 60_000,
+  maxJobWallMs: 6 * 60 * 60_000,
   approvalTtlMs: 24 * 60 * 60_000,
   eventsRetained: 10_000,
   compactEvery: 200,

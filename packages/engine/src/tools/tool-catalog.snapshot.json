@@ -457,7 +457,7 @@
             ]
           },
           "timeout_minutes": {
-            "description": "run with command: timeout (default 30)",
+            "description": "run with command: timeout in minutes (default 360, max 1440)",
             "type": "integer",
             "minimum": 1,
             "maximum": 1440
@@ -534,7 +534,7 @@
           "action"
         ]
       },
-      "hash": "63578c3e0f9d43cf9f21767c540597159a77aa1c3e9eb55a044c70d064848264"
+      "hash": "5c79c705bf3a3dc5b5c0433fe3a4670cd298cc900b0fcc5f3beed90f3f8cd2c7"
     },
     {
       "name": "goals",
@@ -1239,7 +1239,7 @@
     },
     {
       "name": "workbench",
-      "description": "Work on a running local dev web app. Discover framework, dev origin hints and named UI actions. Batch real UI open/click/fill/press/select/assert/inspect/snapshot/screenshot/diagnostics steps in a fresh browser. No fixture or API bypass. Assert visible outcomes, then use browser or EZ EYES for independent verification when needed.",
+      "description": "Work on a running local dev web app. discover: framework, dev origin hints and named actions. batch: real UI open/click/fill/press/select/assert/inspect/snapshot/screenshot/diagnostics steps in a fresh browser (proves ui-journey when a visible assert follows the last change). App actions (no browser, needs the adopted Protocol v2 runtime and EZ_WORKBENCH_SANDBOX_KEY): actions lists them; call/state run one (state = read-only queries) with expect assertions; session start|list|end keeps a login cookie; workflow runs saved/inline call/assert/browser steps; catalog sync|check; doctor; adopt vendors the runtime. Calls prove `direct` (functional), never ui-journey. Use browser or EZ EYES for independent verification when needed.",
       "schema": {
         "type": "object",
         "properties": {
@@ -1247,7 +1247,15 @@
             "type": "string",
             "enum": [
               "discover",
-              "batch"
+              "batch",
+              "actions",
+              "call",
+              "state",
+              "workflow",
+              "session",
+              "catalog",
+              "doctor",
+              "adopt"
             ]
           },
           "url": {
@@ -1258,13 +1266,71 @@
             "description": "JSON example — replace labels with your app’s: {\"steps\":[{\"op\":\"open\",\"path\":\"/\"},{\"op\":\"click\",\"target\":{\"role\":\"button\",\"name\":\"Save\"}},{\"op\":\"assert\",\"target\":{\"text\":\"Saved\",\"exact\":true}}]}",
             "type": "string",
             "maxLength": 262144
+          },
+          "name": {
+            "description": "call/state: app action name; workflow: saved workflow name or file; session: session name",
+            "type": "string",
+            "maxLength": 200
+          },
+          "input": {
+            "description": "call/state/session start: input JSON",
+            "type": "string",
+            "maxLength": 262144
+          },
+          "session": {
+            "description": "Saved Workbench session for call/state/workflow",
+            "type": "string",
+            "maxLength": 64
+          },
+          "expect": {
+            "description": "call/state: '<json-pointer> <op> <json>', ops == != exists contains > < length==",
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            }
+          },
+          "workflow": {
+            "description": "workflow: inline JSON {\"steps\":[{\"call\":...},{\"assert\":...},{\"browser\":[...]}]}",
+            "type": "string",
+            "maxLength": 262144
+          },
+          "op": {
+            "description": "session: start|list|end; catalog: sync|check",
+            "type": "string",
+            "enum": [
+              "start",
+              "list",
+              "end",
+              "sync",
+              "check"
+            ]
+          },
+          "login": {
+            "description": "session start: login action name",
+            "type": "string",
+            "maxLength": 100
+          },
+          "framework": {
+            "type": "string",
+            "enum": [
+              "next",
+              "express",
+              "fastify",
+              "hono",
+              "node"
+            ]
+          },
+          "dryRun": {
+            "type": "boolean"
           }
         },
         "required": [
           "action"
         ]
       },
-      "hash": "89993e16e1ee79371f8e334e8fad690ba931a695f37a6d9d7faca2e453bb5068"
+      "hash": "fc708ae872eb54c0e6f543ca75b46a80ce283fbbb8e848a545c2b90c139d4375"
     },
     {
       "name": "write",

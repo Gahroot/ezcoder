@@ -84,6 +84,31 @@ describe("ezcoder node commands", () => {
     );
   });
 
+  it("config --nested-docker on|off|auto and --dind-image", async () => {
+    const dir = nodeDir();
+    expect(await run("--data-dir", dir, "config")).toMatch(/nested-docker +auto \(only when/);
+    expect(await run("--data-dir", dir, "config", "--nested-docker", "on")).toMatch(
+      /nested-docker +on/,
+    );
+    expect(readNodeConfig(dir)?.nestedDocker).toBe(true);
+    expect(await run("--data-dir", dir, "config", "--nested-docker", "off")).toMatch(
+      /nested-docker +off/,
+    );
+    expect(readNodeConfig(dir)?.nestedDocker).toBe(false);
+    await run("--data-dir", dir, "config", "--nested-docker", "auto");
+    expect(readNodeConfig(dir)?.nestedDocker).toBeUndefined();
+    expect(await run("--data-dir", dir, "config", "--dind-image", "docker:28-dind")).toMatch(
+      /dind-image +docker:28-dind/,
+    );
+    expect(readNodeConfig(dir)?.dindImage).toBe("docker:28-dind");
+    await expect(
+      runNode(["--data-dir", dir, "config", "--nested-docker", "maybe"]),
+    ).rejects.toThrow(/--nested-docker must be on, off or auto/);
+    await expect(runNode(["--data-dir", dir, "config", "--dind-image", "-x"])).rejects.toThrow(
+      /invalid image/,
+    );
+  });
+
   it("pair prints the string; pair --code prints a live code and a QR", async () => {
     const dir = nodeDir();
     expect((await run("--data-dir", dir, "pair")).trim()).toBe(
@@ -174,5 +199,16 @@ describe("ezcoder node commands", () => {
     ).toBe("192.168.1.20");
     expect((await resolveServeConfig(["--bind", "127.0.0.1"], cfg())).bind).toBe("127.0.0.1");
     expect((await resolveServeConfig(["--bind", "100.64.0.7"], cfg())).bind).toBe("100.64.0.7");
+  });
+});
+
+describe("nodeCliEntry", () => {
+  it("names the CLI script itself, which runs --subagent-worker and goals", async () => {
+    const fsMod = await import("node:fs");
+    const { nodeCliEntry } = await import("./node.js");
+    const entry = nodeCliEntry();
+    expect(fsMod.existsSync(entry)).toBe(true);
+    expect(entry).toMatch(/[/\\\\]cli\.(js|ts)$/);
+    expect(entry).not.toMatch(/[/\\\\]engine[/\\\\]/);
   });
 });

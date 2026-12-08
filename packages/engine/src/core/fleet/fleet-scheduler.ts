@@ -4,7 +4,7 @@
 // decides whether it can run it NOW. Among nodes with room: avoid nodes the
 // job was lost on, prefer the node that last ran this project (warm caches),
 // then the emptiest, then the least loaded.
-import type { NodeInfo, Resources } from "./protocol.js";
+import { NESTED_DOCKER_FEATURE, type NodeInfo, type Resources } from "./protocol.js";
 
 export interface NodeView {
   name: string;
@@ -26,6 +26,8 @@ export interface PlacementRequest {
   secrets?: string[];
   /** Runs in docker (needs docker on the node). */
   docker?: boolean;
+  /** Needs its own Docker daemon (docker.nestedDocker): only nodes that allow it. */
+  nestedDocker?: boolean;
   /** Pinned node name. */
   node?: string;
   /** Nodes to avoid if anything else fits. */
@@ -66,7 +68,9 @@ export function staticMismatch(req: PlacementRequest, v: NodeView): string | und
   if (req.secrets?.length && !labels.includes("deploy")) {
     return 'uses secrets, which only nodes labelled "deploy" accept';
   }
-  if (req.docker && !info.docker) return "has no docker";
+  if ((req.docker || req.nestedDocker) && !info.docker) return "has no docker";
+  const nested = req.nestedDocker ? nestedDockerMismatch(info) : undefined;
+  if (nested) return nested;
   if (need.gpus) {
     const gpus = info.gpus.filter((g) => !need.gpuMemoryGb || g.memoryGb >= need.gpuMemoryGb);
     if (gpus.length < need.gpus) {
@@ -80,6 +84,15 @@ export function staticMismatch(req: PlacementRequest, v: NodeView): string | und
     return `has ${info.memoryGb} GB memory, needs ${need.memoryGb}`;
   }
   return undefined;
+}
+
+/** Why a node can't run nested-Docker jobs (undefined = it can). */
+export function nestedDockerMismatch(info: NodeInfo): string | undefined {
+  if (!info.features?.includes(NESTED_DOCKER_FEATURE)) {
+    return "runs an EZ Coder version without nested Docker: update it (`ezcoder fleet update <node>`)";
+  }
+  if (info.nestedDocker === "rootless" || info.nestedDocker === "enabled") return undefined;
+  return "does not allow nested Docker (its Docker is rootful): on that machine run `ezcoder node config --nested-docker on`, or use rootless Docker";
 }
 
 export function slotsUsed(v: NodeView, inFlight: readonly InFlightWork[]): number {

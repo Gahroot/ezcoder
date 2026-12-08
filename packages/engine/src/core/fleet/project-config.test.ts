@@ -105,6 +105,57 @@ describe("fleet project config", () => {
   });
 });
 
+describe("fleet.json nestedDocker", () => {
+  it("parses docker.nestedDocker on jobs and refuses bad combinations", () => {
+    write(
+      ".ezcoder/fleet.json",
+      JSON.stringify({
+        jobs: {
+          images: {
+            command: "docker build .",
+            docker: { image: "docker:27-cli", nestedDocker: true },
+          },
+        },
+      }),
+    );
+    const cfg = loadFleetConfig(tmp);
+    expect("error" in cfg ? cfg.error : cfg.jobs.images?.docker).toEqual({
+      image: "docker:27-cli",
+      nestedDocker: true,
+    });
+    for (const [bad, msg] of [
+      [
+        { jobs: { x: { command: "a", docker: { image: "i", nestedDocker: "yes" } } } },
+        /true or false/,
+      ],
+      [
+        {
+          jobs: {
+            x: { command: "a", docker: { compose: "c.yml", service: "s", nestedDocker: true } },
+          },
+        },
+        /compose/,
+      ],
+      [
+        {
+          jobs: {
+            x: {
+              command: "a",
+              docker: { image: "i", nestedDocker: true, args: ["--network=bridge"] },
+            },
+          },
+        },
+        /network/,
+      ],
+      [{ services: { s: { docker: { image: "i", nestedDocker: true } } } }, /jobs only/],
+    ] as const) {
+      write(".ezcoder/fleet.json", JSON.stringify(bad));
+      const r = loadFleetConfig(tmp);
+      expect("error" in r && r.error).toMatch(msg);
+    }
+  });
+});
+
 describe("fleet.json defaults (A8)", () => {
   it("parses defaults and rejects bad values", () => {
     write(".ezcoder/fleet.json", JSON.stringify({ defaults: { e2e: "fleet", build: "local" } }));

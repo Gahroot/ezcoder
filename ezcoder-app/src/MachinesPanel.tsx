@@ -34,6 +34,11 @@ export function slotsText(c: Pick<MachineCapacity, "slots" | "slotsUsed">): stri
 
 /** The command that changes a machine's slots, run on that machine. */
 const DOCKER_ONLY_OFF_COMMAND = "ezcoder node config --docker-only off";
+const NESTED_DOCKER_TEXT: Record<"rootless" | "enabled" | "off", string> = {
+  rootless: "Yes (rootless Docker)",
+  enabled: "Yes (turned on by its owner)",
+  off: "Off (ezcoder node config --nested-docker on)",
+};
 export const SLOTS_COMMAND = "ezcoder node config --slots N";
 
 export function loadText(load: number | undefined): string | null {
@@ -69,7 +74,7 @@ const CONFIRM = {
   }),
   share: (n: string) => ({
     title: `Share your model login with ${n}?`,
-    message: `This copies the AI provider logins on this computer to ${n}, so helper agents can run there. Anyone who can use that machine's account can then use them. A subscription login that ${n} refreshes first may sign this computer out. Signing in on ${n} itself (\`ezcoder login\`) is safer.`,
+    message: `This lets helper agents on ${n} use the AI provider logins on this computer. API keys are copied; subscription logins become a short-lived login from this computer that renews whenever work is sent to ${n}. Anyone who can use that machine's account can use them meanwhile. Signing in on ${n} itself (\`ezcoder login\`) gives it its own login.`,
     confirmLabel: "Share login",
   }),
   "replace-login": (n: string) => ({
@@ -142,6 +147,12 @@ function MachineRow({
           <div>
             <dt>EZ Coder</dt>
             <dd>{m.version}</dd>
+          </div>
+        )}
+        {m.nestedDocker && (
+          <div>
+            <dt>Docker in jobs</dt>
+            <dd>{NESTED_DOCKER_TEXT[m.nestedDocker]}</dd>
           </div>
         )}
       </dl>

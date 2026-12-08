@@ -20,6 +20,7 @@ import {
   type FakeNode,
 } from "@prestyj/engine/internal/core/fleet/__fixtures__/fake-node.js";
 import type { NodeInfo } from "@prestyj/engine/internal/core/fleet/protocol.js";
+import type { AuthStorage } from "@prestyj/core";
 import type { FleetJob } from "@prestyj/engine/internal/core/fleet/types.js";
 import type { Exec } from "@prestyj/engine/internal/core/validation/types.js";
 import {
@@ -172,6 +173,18 @@ describe("fleet nodes (S7, capacity)", () => {
     expect(output()).toContain("Capacity: 8 slots: this machine 2, nodes 1/6 used");
   });
 
+  it("shows whether a node lets jobs run their own Docker", async () => {
+    const a = await fake("a", {
+      docker: true,
+      features: ["nested-docker"],
+      nestedDocker: "enabled",
+    });
+    const s = svc();
+    await addMachine(a.pairing(), { svc: s, client: { timeoutMs: 1500 } });
+    await fleet(["nodes"], s);
+    expect(output()).toContain("; nested docker on");
+  });
+
   it("fleet update calls POST /v1/update on the node", async () => {
     const n = await fake("pc");
     const s = svc();
@@ -211,6 +224,120 @@ describe("rotate-token and share-auth (S4, R8)", () => {
       providers: ["anthropic"],
     });
     expect(n.sharedAuth).toEqual([{ credentials: { anthropic: { key: "k" } }, force: true }]);
+  });
+});
+
+describe("share-auth leases (controller is the only refresher)", () => {
+  it("--only lends just the named logins and leaves the node's others alone", async () => {
+    const n = await fake("pc", { features: ["auth-lease"] });
+    const s = svc();
+    await addMachine(n.pairing(), { svc: s, client: { timeoutMs: 1500 } });
+    const authFile = path.join(tmp, "auth.json");
+    fs.writeFileSync(
+      authFile,
+      JSON.stringify({
+        anthropic: { accessToken: "old", refreshToken: "r", expiresAt: 1 },
+        glm: { accessToken: "sk-glm", refreshToken: "", expiresAt: 9e15 },
+      }),
+    );
+    const expiresAt = Date.now() + 3_600_000;
+    const authStorage = {
+      resolveCredentials: vi.fn(async () => ({
+        accessToken: "fresh",
+        refreshToken: "x",
+        expiresAt,
+      })),
+    } as unknown as AuthStorage;
+    expect(
+      await shareAuth("pc", {
+        svc: s,
+        authFile,
+        authStorage,
+        leasedFrom: "studio",
+        only: ["anthropic"],
+      }),
+    ).toEqual({ providers: ["anthropic"] });
+    expect(Object.keys((n.sharedAuth[0] as { credentials: object }).credentials)).toEqual([
+      "anthropic",
+    ]);
+    // Renewal later leases only what was shared.
+    expect((await s.registry.get("pc"))!.sharedAuth).toEqual(["anthropic"]);
+    await expect(
+      shareAuth("pc", { svc: s, authFile, authStorage, only: ["openai"] }),
+    ).rejects.toThrow(/no shareable login for openai/);
+  });
+
+  it("refreshes OAuth logins here, sends leases without refresh tokens, keys as-is, and records the node", async () => {
+    const n = await fake("pc", { features: ["auth-lease"] });
+    const s = svc();
+    await addMachine(n.pairing(), { svc: s, client: { timeoutMs: 1500 } });
+    const authFile = path.join(tmp, "auth.json");
+    fs.writeFileSync(
+      authFile,
+      JSON.stringify({
+        anthropic: { accessToken: "old", refreshToken: "secret-refresh", expiresAt: 1 },
+        deepseek: { accessToken: "sk-key", refreshToken: "", expiresAt: 9e15 },
+        "local:x": { accessToken: "l", refreshToken: "", expiresAt: 9e15 },
+      }),
+    );
+    const expiresAt = Date.now() + 3_600_000;
+    const resolveCredentials = vi.fn(async () => ({
+      accessToken: "fresh",
+      refreshToken: "rotated-secret",
+      expiresAt,
+    }));
+    const authStorage = { resolveCredentials } as unknown as AuthStorage;
+    expect(await shareAuth("pc", { svc: s, authFile, authStorage, leasedFrom: "studio" })).toEqual({
+      providers: ["anthropic", "deepseek"],
+    });
+    expect(resolveCredentials).toHaveBeenCalledWith("anthropic");
+    expect(resolveCredentials).toHaveBeenCalledTimes(1);
+    expect(n.sharedAuth).toEqual([
+      {
+        credentials: {
+          anthropic: {
+            accessToken: "fresh",
+            refreshToken: "",
+            expiresAt,
+            leased: true,
+            leasedFrom: "studio",
+          },
+          deepseek: { accessToken: "sk-key", refreshToken: "", expiresAt: 9e15 },
+        },
+      },
+    ]);
+    expect(JSON.stringify(n.sharedAuth)).not.toContain("secret");
+    expect((await s.registry.get("pc"))!.sharedAuth).toEqual(["anthropic", "deepseek"]);
+  });
+
+  it("refuses to lease a subscription login to a node that predates leases; API keys still go", async () => {
+    const n = await fake("pc"); // no "auth-lease" feature
+    const s = svc();
+    await addMachine(n.pairing(), { svc: s, client: { timeoutMs: 1500 } });
+    const authFile = path.join(tmp, "auth.json");
+    fs.writeFileSync(
+      authFile,
+      JSON.stringify({
+        anthropic: { accessToken: "old", refreshToken: "r", expiresAt: 1 },
+        glm: { accessToken: "sk-glm", refreshToken: "", expiresAt: 9e15 },
+      }),
+    );
+    const authStorage = {
+      resolveCredentials: vi.fn(async () => ({
+        accessToken: "fresh",
+        refreshToken: "x",
+        expiresAt: Date.now() + 3_600_000,
+      })),
+    } as unknown as AuthStorage;
+    await expect(shareAuth("pc", { svc: s, authFile, authStorage })).rejects.toThrow(
+      /older EZ Coder .*Update it first \(`ezcoder fleet update pc`\)/,
+    );
+    expect(n.sharedAuth).toEqual([]);
+    expect((await s.registry.get("pc"))!.sharedAuth).toBeUndefined();
+    expect(await shareAuth("pc", { svc: s, authFile, authStorage, only: ["glm"] })).toEqual({
+      providers: ["glm"],
+    });
+    expect(Object.keys((n.sharedAuth[0] as { credentials: object }).credentials)).toEqual(["glm"]);
   });
 });
 

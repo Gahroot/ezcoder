@@ -54,7 +54,8 @@ const HELP = `ezcoder fleet — send jobs and services to your other machines (n
   artifacts <id> [--out DIR]              download a job's artifacts
   service up <name> [--node N] | down <name|id> | list | log <name|id>
   dev up [--node N] [--committed] | exec <command…> | down
-  share-auth <node> --yes [--force]       copy this machine's model credentials to the node
+  share-auth <node> --yes [--force] [--only a,b]
+                                          lend this machine's model logins to the node (--only: just these)
                                           (--force replaces credentials it already has)
   daemon                                  keep jobs moving until none are left (started for you)`;
 
@@ -411,25 +412,35 @@ export async function runFleet(
       const yes = bool(args, "--yes");
       const name = args[0];
       const force = bool(args, "--force");
-      if (!name) throw new Error("usage: ezcoder fleet share-auth <node> --yes [--force]");
+      if (!name)
+        throw new Error("usage: ezcoder fleet share-auth <node> --yes [--force] [--only a,b]");
       const node = await svc.registry.get(name);
       if (!node) throw new Error(`no paired node "${name}"`);
+      const onlyRaw = flag(args, "--only");
+      const only = onlyRaw
+        ?.split(",")
+        .map((p) => p.trim())
+        .filter(Boolean);
       const creds = shareableCredentials(getAppPaths().authFile);
-      const providers = Object.keys(creds);
+      const providers = Object.keys(creds).filter((p) => !only || only.includes(p));
       if (!providers.length)
         throw new Error("no model credentials on this machine (ezcoder login first)");
       if (!yes) {
         out(
-          `This copies your model credentials (${providers.join(", ")}) to ${name} (${node.url}) over the tailnet.\n` +
-            "Anyone with access to that machine's account can then use them.\n" +
-            "Subscription logins (OAuth) refresh themselves: if the node refreshes first, this machine may be signed out.\n" +
-            "Safer: run `ezcoder login` on the node itself. Re-run with --yes to share anyway.",
+          `This shares your model logins (${providers.join(", ")}) with ${name} (${node.url}) over the tailnet.\n` +
+            "API keys are copied. Subscription logins are not: the machine gets a short-lived login from this computer that renews whenever work is sent there.\n" +
+            "Anyone with access to that machine's account can use them meanwhile.\n" +
+            "Or run `ezcoder login` on the node to give it its own login. Re-run with --yes to share.",
         );
         process.exitCode = 1;
         return;
       }
       try {
-        await shareAuth(name, { svc, ...(force ? { force: true } : {}) });
+        await shareAuth(name, {
+          svc,
+          ...(force ? { force: true } : {}),
+          ...(only?.length ? { only } : {}),
+        });
       } catch (e) {
         if (e instanceof FleetClientError && e.code === "exists") {
           out(
@@ -441,7 +452,9 @@ export async function runFleet(
         }
         throw e;
       }
-      out(`Shared ${providers.length} credential(s) with ${name}.`);
+      out(
+        `Shared ${providers.length} login(s) with ${name}. Subscription logins there are short-lived and renew whenever this computer sends work there.`,
+      );
       return;
     }
     case "daemon": {

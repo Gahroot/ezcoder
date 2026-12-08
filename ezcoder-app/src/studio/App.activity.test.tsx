@@ -200,6 +200,8 @@ describe("EZ's activity in the chat", () => {
     expect(
       await screen.findByText(
         "Earlier checks in this session failed, and this turn didn't change that.",
+        undefined,
+        { timeout: APP_BOOT_MS },
       ),
     ).toBeTruthy();
   });

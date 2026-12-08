@@ -65,7 +65,7 @@ const FleetParams = z.object({
     .min(1)
     .max(24 * 60)
     .optional()
-    .describe("run with command: timeout (default 30)"),
+    .describe("run with command: timeout in minutes (default 360, max 1440)"),
   count: z
     .number()
     .int()
@@ -228,7 +228,7 @@ export function createFleetTool(
                   kind: (args.kind ?? "custom") as JobKind,
                   command: args.command,
                   ...(args.image ? { docker: { image: args.image } } : {}),
-                  timeoutMinutes: args.timeout_minutes ?? 30,
+                  timeoutMinutes: args.timeout_minutes ?? 360,
                 }
               : undefined;
             const count = args.count ?? 1;

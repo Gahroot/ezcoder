@@ -153,6 +153,7 @@ import {
 import path from "node:path";
 import chalk from "chalk";
 import { checkAndAutoUpdate } from "@prestyj/engine/internal/core/auto-update.js";
+import { autoUpdateAllowed } from "./cli/auto-update-policy.js";
 
 import { routeCliCommandInput, type CliSubcommandName } from "./cli/command-routing.js";
 import { runValidate } from "./cli/validate.js";
@@ -341,7 +342,7 @@ export function main(): void | Promise<void> {
   }
 
   // Silent auto-update check (throttled, non-blocking on failure)
-  const updateMessage = checkAndAutoUpdate(CLI_VERSION);
+  const updateMessage = autoUpdateAllowed(process.argv) ? checkAndAutoUpdate(CLI_VERSION) : null;
   if (updateMessage) {
     console.error(chalk.bold.hex("#4ade80")(`✨ ${updateMessage}`));
   }

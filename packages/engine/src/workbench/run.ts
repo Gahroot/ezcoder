@@ -64,8 +64,18 @@ const uiRecipe = z.discriminatedUnion("op", [
   assertVisible,
   inspect,
 ]);
+/** Live app actions saved by `catalog sync` (catalog version 2). */
+export const appActionSchema = z.strictObject({
+  kind: z.enum(["query", "command"]),
+  description: z.string().max(2000),
+  input: z.record(z.string(), z.json()),
+  output: z.record(z.string(), z.json()).optional(),
+  auth: z.enum(["session", "none"]),
+  tags: z.array(short).max(32).optional(),
+});
 const catalogSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
+  appActions: z.partialRecord(short, appActionSchema).optional(),
   actions: z.partialRecord(short, uiRecipe).optional(),
   fixtures: z.partialRecord(short, z.partialRecord(short, value)).optional(),
   domain: z

@@ -5,6 +5,8 @@ import path from "node:path";
 import { FleetClient, FleetClientError, getNodeInfo, nodeClient } from "./client.js";
 import { discoverNodes, parseTailscaleStatus } from "./discovery.js";
 import { NodeRegistry, parsePairing } from "./registry.js";
+import { sharedAuthScope } from "./auth-lease.js";
+import { readFleetNodes } from "./remote-agent-nodes.js";
 import { startFakeNode, type FakeNode } from "./__fixtures__/fake-node.js";
 import type { Exec } from "../validation/types.js";
 
@@ -52,6 +54,29 @@ describe("NodeRegistry", () => {
     if (process.platform !== "win32") expect(fs.statSync(reg.file).mode & 0o777).toBe(0o600);
     expect(await reg.remove("my-pc")).toBe(true);
     expect(await reg.list()).toEqual([]);
+  });
+
+  it("records the shared logins per node; old `true` entries read as all", async () => {
+    const reg = new NodeRegistry(tmp);
+    await reg.add({ name: "my-pc", url: "http://h:1", token: TOKEN, labels: [] });
+    await reg.setSharedAuth("my-pc", ["anthropic"]);
+    await reg.setSharedAuth("my-pc", ["openai", "glm"]); // re-sharing replaces the list
+    expect((await reg.get("my-pc"))!.sharedAuth).toEqual(["openai", "glm"]);
+    expect(sharedAuthScope((await readFleetNodes(reg.file))[0]!.sharedAuth)).toEqual([
+      "openai",
+      "glm",
+    ]);
+    // Written before per-provider sharing.
+    const file = JSON.parse(fs.readFileSync(reg.file, "utf8")) as {
+      nodes: { sharedAuth: unknown }[];
+    };
+    file.nodes[0]!.sharedAuth = true;
+    fs.writeFileSync(reg.file, JSON.stringify(file));
+    expect(sharedAuthScope((await readFleetNodes(reg.file))[0]!.sharedAuth)).toBe("all");
+    expect(sharedAuthScope(undefined)).toBeUndefined();
+    expect(sharedAuthScope([])).toBeUndefined();
+    await reg.setSharedAuth("my-pc", false);
+    expect((await reg.get("my-pc"))!.sharedAuth).toBeUndefined();
   });
 });
 

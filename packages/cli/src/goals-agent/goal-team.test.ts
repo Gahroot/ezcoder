@@ -99,3 +99,16 @@ describe("goal team images", () => {
     }
   });
 });
+
+describe("goal team Workbench", () => {
+  it("has builders adopt and verify with Workbench and report the proof kind", () => {
+    const builder = GOAL_TEAM.find((a) => a.name === "builder")!.systemPrompt;
+    expect(builder).toMatch(/workbench call\/state\/workflow/);
+    expect(builder).toMatch(/adopt one as part of the work/);
+    expect(builder).toMatch(/direct \(functional only, never UI proof\) or ui-journey/);
+    const checker = GOAL_TEAM.find((a) => a.name === "checker")!.systemPrompt;
+    expect(checker).toMatch(/only a browser journey \(ui-journey\) proves a UI change/);
+    // Scouts stay read-only: the tool is not split by action, so it is not theirs.
+    expect(GOAL_TEAM.find((a) => a.name === "scout")!.tools).not.toContain("workbench");
+  });
+});

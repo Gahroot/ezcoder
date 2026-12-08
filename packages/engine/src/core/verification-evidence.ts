@@ -143,6 +143,18 @@ function classifyTestRunner(
   return accepted("bounded one-shot test check");
 }
 
+/** `ezcoder-workbench call|state|workflow run`: a direct run of the app's own
+ * actions, exiting 1 on a failed call or expectation. Functional evidence like
+ * a test; it never proves a UI journey (the gate tracks no UI proof). */
+function classifyWorkbench(tokens: readonly string[]): VerificationCommandClassification {
+  const sub = tokens[1]?.toLowerCase();
+  if (sub === "call" || sub === "state" || (sub === "workflow" && tokens[2] === "run")) {
+    if (tokens.length < (sub === "workflow" ? 4 : 3)) return rejected(true, "names no action");
+    return accepted("bounded Workbench direct check (functional, not UI proof)");
+  }
+  return rejected(false, "not a Workbench direct check");
+}
+
 function classifyDirect(tokens: readonly string[]): VerificationCommandClassification {
   const executable = tokens[0]?.replace(/^.*[\\/]/, "").toLowerCase();
   if (!executable) return rejected(false, "empty command");
@@ -166,6 +178,10 @@ function classifyDirect(tokens: readonly string[]): VerificationCommandClassific
   if (executable === "vitest" || executable === "jest" || executable === "pytest") {
     return classifyTestRunner(executable, tokens);
   }
+  if (executable === "ezcoder" && tokens[1]?.toLowerCase() === "workbench") {
+    return classifyWorkbench(tokens.slice(1));
+  }
+  if (executable === "ezcoder-workbench") return classifyWorkbench(tokens);
 
   const flags = lowerFlags(tokens);
   if (["eslint", "prettier", "ruff"].includes(executable)) {

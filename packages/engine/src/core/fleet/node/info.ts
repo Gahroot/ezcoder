@@ -140,6 +140,22 @@ export async function dockerAvailable(exec: NodeExec = defaultExec): Promise<boo
   return r.code === 0 && r.stdout.trim().length > 0;
 }
 
+/**
+ * True when the node's Docker daemon runs rootless (`docker info` lists
+ * `name=rootless` in SecurityOptions). False when it is rootful or unreachable.
+ */
+export async function dockerRootless(exec: NodeExec = defaultExec): Promise<boolean> {
+  const r = await exec("docker", ["info", "--format", "{{json .SecurityOptions}}"], {
+    timeoutMs: 10_000,
+  });
+  return r.code === 0 && isRootlessSecurityOptions(r.stdout);
+}
+
+/** `docker info` SecurityOptions (JSON array or plain text) name rootless mode. */
+export function isRootlessSecurityOptions(out: string): boolean {
+  return /(^|[\s",[])name=rootless(\b|$)/m.test(out);
+}
+
 /** Caches slow probes (system_profiler, docker info) for `ttlMs`. */
 export class Probe<T> {
   private value?: T;

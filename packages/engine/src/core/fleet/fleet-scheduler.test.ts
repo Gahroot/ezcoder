@@ -14,6 +14,49 @@ const job = (over: Partial<PlacementRequest> = {}): PlacementRequest => ({
 });
 const picked = (p: ReturnType<typeof chooseNode>) => ("node" in p ? p.node.name : p);
 
+describe("chooseNode: nested Docker", () => {
+  const nested = { features: ["nested-docker"], docker: true } as const;
+  it("places nestedDocker jobs only on nodes that allow it", () => {
+    const old = view("old-box"); // no nested-docker feature
+    const rootful = view("rootful", {
+      ...nested,
+      features: [...nested.features],
+      nestedDocker: "off",
+    });
+    const rootless = view("rootless", {
+      ...nested,
+      features: [...nested.features],
+      nestedDocker: "rootless",
+    });
+    const optedIn = view("opted", {
+      ...nested,
+      features: [...nested.features],
+      nestedDocker: "enabled",
+    });
+    expect(
+      picked(chooseNode(job({ docker: true, nestedDocker: true }), [old, rootful, rootless])),
+    ).toBe("rootless");
+    expect(picked(chooseNode(job({ docker: true, nestedDocker: true }), [optedIn]))).toBe("opted");
+    // Plain docker jobs still go anywhere.
+    expect(picked(chooseNode(job({ docker: true }), [old]))).toBe("old-box");
+  });
+
+  it("refuses old nodes and rootful nodes with a plain reason", () => {
+    const p = chooseNode(job({ docker: true, nestedDocker: true }), [
+      view("old-box"),
+      view("rootful", { features: ["nested-docker"], nestedDocker: "off" }),
+    ]);
+    expect(p).toHaveProperty("error");
+    const err = "error" in p ? p.error : "";
+    expect(err).toMatch(/old-box runs an EZ Coder version without nested Docker: update it/);
+    expect(err).toMatch(/rootful does not allow nested Docker.*--nested-docker on/);
+    // Pinned to an old node: refused, never dispatched.
+    expect(
+      chooseNode(job({ nestedDocker: true, node: "old-box" }), [view("old-box")]),
+    ).toHaveProperty("error");
+  });
+});
+
 describe("chooseNode", () => {
   const gpu = view("gpu-box", {
     gpus: [{ name: "RTX", memoryGb: 24, memoryUsedGb: 2, vendor: "nvidia" }],

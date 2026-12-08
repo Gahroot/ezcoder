@@ -336,6 +336,7 @@ export class ServiceManager {
     if (req.command !== undefined && typeof req.command !== "string")
       return "command must be a string";
     const d = req.docker;
+    if (d?.nestedDocker) return "docker.nestedDocker is for jobs only, not services";
     if (req.kind === "devenv" && !d.image && !d.dockerfile) {
       // image resolved from the workspace; still validate args
       return validateDockerSpec({ ...d, image: "placeholder" }, this.cfg.dataDir);

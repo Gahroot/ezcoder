@@ -12,6 +12,7 @@ import type {
   JobKind,
   JobRequest,
   JobStatus,
+  NestedDockerMode,
   NodeJobState,
   SourceSpec,
 } from "../protocol.js";
@@ -22,14 +23,24 @@ import { NodeSecrets } from "./secrets.js";
 import {
   containerCacheEnv,
   containerName,
+  DEFAULT_DIND_IMAGE,
+  DIND_LABEL,
+  DIND_OWNER_LABEL,
   envFlags,
   FLEET_LABEL,
   hostCacheEnv,
   isValidEnvName,
+  nestedDockerMode,
+  nestedDockerNames,
+  nestedDockerOwner,
+  nestedDockerRefusal,
+  nestedJobArgs,
   resourceArgs,
+  sidecarCommands,
   validateDockerArgs,
   validateDockerSpec,
 } from "./docker.js";
+import { dockerRootless } from "./info.js";
 import { isSafeId, pidAlive, shQuote, type NodeExec } from "./exec.js";
 import type { JobRecord, StateStore } from "./state.js";
 import {
@@ -164,6 +175,12 @@ export interface JobManagerOptions {
   killGraceSeconds?: number;
   /** Timeout unit in seconds (tests shrink it). Default 60. */
   secondsPerMinute?: number;
+  /** Whether nested-Docker jobs may run (default: probe `docker info` + config). */
+  nestedDocker?: () => Promise<NestedDockerMode>;
+  /** How long a job's own Docker daemon may take to answer (default 120 s). */
+  nestedReadyTimeoutMs?: number;
+  /** Between readiness checks (default 1 s). */
+  nestedPollMs?: number;
 }
 
 export interface ApiResult {
@@ -255,6 +272,11 @@ export class JobManager {
         "lost",
         undefined,
         "the node restarted and the job could not be re-adopted",
+      );
+    }
+    if (!this.opts.dockerAvailable || (await this.opts.dockerAvailable().catch(() => false))) {
+      await this.sweepNestedLeftovers().catch((e: unknown) =>
+        this.log(`nested Docker cleanup failed: ${(e as Error).message}`),
       );
     }
     this.state.data.jobs = this.records().filter(
@@ -381,6 +403,10 @@ export class JobManager {
     if (req.docker && this.opts.dockerAvailable && !(await this.opts.dockerAvailable())) {
       return err(409, "docker is not available on this node");
     }
+    if (req.docker?.nestedDocker) {
+      const refused = nestedDockerRefusal(await this.nestedMode(), this.cfg.nestedDocker);
+      if (refused) return err(403, refused);
+    }
     if (!this.slots.acquire(req.id)) {
       return err(429, this.slots.whyFull?.() ?? "all slots are busy", "busy");
     }
@@ -464,12 +490,94 @@ export class JobManager {
             throw new Error(`docker paths must stay inside the workspace: ${p}`);
         }
       }
+      if (req.docker?.nestedDocker) {
+        await this.startSidecar(rec, req, ws.root);
+        if (this.find(id) !== rec) {
+          // Purged while the daemon started: nothing else will ever clean it up.
+          await this.removeSidecar(id);
+          return;
+        }
+        if (rec.cancelRequested) {
+          await this.finalize(rec, "cancelled", undefined, "cancelled before start");
+          return;
+        }
+      }
       this.launch(rec, req, secrets);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      if (req.docker?.nestedDocker && this.find(id) !== rec) {
+        // Purged meanwhile: finalize is a no-op for it, so tear the daemon down here.
+        await this.removeSidecar(id).catch(() => {});
+        return;
+      }
       this.appendLog(id, `[ezcoder node] ${msg}`);
       await this.finalize(rec, "error", undefined, msg.split("\n")[0]!.slice(0, 300));
     }
+  }
+
+  /** This node's owner id on nested-Docker resources. */
+  private get nestedOwner(): string {
+    return nestedDockerOwner(this.cfg.name, this.cfg.dataDir);
+  }
+
+  /** Nested Docker policy right now: rootless / owner opt-in / off. */
+  async nestedMode(): Promise<NestedDockerMode> {
+    if (this.opts.nestedDocker) return this.opts.nestedDocker();
+    if (this.cfg.nestedDocker === false) return "off";
+    return nestedDockerMode(await dockerRootless(this.exec), this.cfg.nestedDocker);
+  }
+
+  /**
+   * Start the job's own Docker daemon: a privileged docker:dind sidecar (the
+   * node's trusted code starts it, never the job) on a private network with
+   * its own data volume and TLS client certs, then wait until it answers.
+   */
+  private async startSidecar(rec: JobRecord, req: JobRequest, root: string): Promise<void> {
+    const id = req.id;
+    const n = nestedDockerNames(id);
+    const image = this.cfg.dindImage || DEFAULT_DIND_IMAGE;
+    rec.status.waitingReason = "starting the job's own Docker daemon";
+    this.appendLog(id, `[ezcoder node] starting the job's own Docker daemon (${image})`);
+    for (const args of sidecarCommands(id, {
+      image,
+      workspace: root,
+      owner: this.nestedOwner,
+      resources: req.resources,
+    })) {
+      const r = await this.exec("docker", args, { timeoutMs: 600_000 });
+      if (r.code !== 0) {
+        throw new Error(
+          `could not start the job's Docker daemon (docker ${args[0]} ${args[1]}): ${(r.stderr || r.stdout).trim().split("\n").pop() ?? ""}`,
+        );
+      }
+    }
+    const timeoutMs = this.opts.nestedReadyTimeoutMs ?? 120_000;
+    const pollMs = this.opts.nestedPollMs ?? 1000;
+    const deadline = Date.now() + timeoutMs;
+    let last: string;
+    for (;;) {
+      const r = await this.exec(
+        "docker",
+        ["exec", n.sidecar, "docker", "info", "--format", "{{.ServerVersion}}"],
+        { timeoutMs: 15_000 },
+      );
+      if (r.code === 0 && r.stdout.trim()) {
+        this.appendLog(id, `[ezcoder node] the job's Docker daemon is ready (${r.stdout.trim()})`);
+        return;
+      }
+      last = (r.stderr || r.stdout).trim().split("\n").pop() ?? "";
+      if (rec.cancelRequested || this.find(id) !== rec) return;
+      if (Date.now() >= deadline) break;
+      await new Promise((res) => setTimeout(res, pollMs));
+    }
+    const logs = await this.exec("docker", ["logs", "--tail", "20", n.sidecar], {
+      timeoutMs: 15_000,
+    });
+    const tail = `${logs.stdout}${logs.stderr}`.trim();
+    if (tail) this.appendLog(id, `[ezcoder node] Docker daemon log:\n${tail}`);
+    throw new Error(
+      `the job's Docker daemon did not become ready within ${Math.round(timeoutMs / 1000)} s${last ? ` (${last})` : ""}`,
+    );
   }
 
   /** X9: a job may mount only its own workspace and its own cache folder. */
@@ -545,6 +653,7 @@ export class JobManager {
       "-v",
       `${cache}:/cache`,
       ...flags,
+      ...(d.nestedDocker ? nestedJobArgs(id) : []),
       ...(d.gpu ? ["--gpus", "all"] : []),
       ...resourceArgs(req.resources),
       ...(d.args ?? []),
@@ -778,6 +887,61 @@ export class JobManager {
     }
     if (!rec.docker?.image && rec.docker?.dockerfile) {
       await this.exec("docker", ["rmi", "-f", containerName(id)], { timeoutMs: 60_000 });
+    }
+    if (rec.docker?.nestedDocker) await this.removeSidecar(id);
+  }
+
+  /** Remove a nested-Docker job's sidecar, network and volumes (idempotent). */
+  private async removeSidecar(id: string): Promise<void> {
+    // Only resources carrying both this job's id and this node's owner label.
+    const filters = [
+      "--filter",
+      `label=${DIND_LABEL}=${id}`,
+      "--filter",
+      `label=${DIND_OWNER_LABEL}=${this.nestedOwner}`,
+    ];
+    const list = async (args: string[]) => {
+      const r = await this.exec("docker", [...args, ...filters], { timeoutMs: 15_000 });
+      return r.code === 0 ? r.stdout.split(/\s+/).filter(Boolean) : [];
+    };
+    const containers = await list(["ps", "-aq"]);
+    if (containers.length)
+      await this.exec("docker", ["rm", "-f", "-v", ...containers], { timeoutMs: 120_000 });
+    const networks = await list(["network", "ls", "-q"]);
+    if (networks.length)
+      await this.exec("docker", ["network", "rm", ...networks], { timeoutMs: 30_000 });
+    const volumes = await list(["volume", "ls", "-q"]);
+    if (volumes.length)
+      await this.exec("docker", ["volume", "rm", "-f", ...volumes], { timeoutMs: 120_000 });
+  }
+
+  /**
+   * After a restart: nested-Docker leftovers (sidecar, network, volumes) that
+   * carry THIS node's owner label are removed unless their job is still
+   * running here: finished jobs, and jobs with no record at all (purged). Other
+   * nodes sharing the Docker host use another owner value and are never touched.
+   */
+  private async sweepNestedLeftovers(): Promise<void> {
+    const live = new Set(
+      this.records()
+        .filter((r) => !isTerminalJob(r.status.state))
+        .map((r) => r.status.id),
+    );
+    const owner = `label=${DIND_OWNER_LABEL}=${this.nestedOwner}`;
+    const fmt = `{{.Label "${DIND_LABEL}"}}`;
+    const found = new Set<string>();
+    for (const args of [
+      ["ps", "-a", "--filter", owner, "--format", fmt],
+      ["network", "ls", "--filter", owner, "--format", fmt],
+      ["volume", "ls", "--filter", owner, "--format", fmt],
+    ]) {
+      const r = await this.exec("docker", args, { timeoutMs: 15_000 });
+      if (r.code !== 0) continue;
+      for (const id of r.stdout.split(/\s+/)) if (isSafeId(id) && !live.has(id)) found.add(id);
+    }
+    for (const id of found) {
+      this.log(`job ${id}: removing its leftover Docker daemon`);
+      await this.removeSidecar(id);
     }
   }
 

@@ -57,6 +57,33 @@ describe.skipIf(isWindows)("node server", () => {
     expect((await api(s)("GET", "/v1/nope")).status).toBe(404);
   });
 
+  it("advertises nested Docker and picks up `node config --nested-docker` live", async () => {
+    const dir = tempDir();
+    const s = await start(
+      dir,
+      {},
+      { dockerAvailable: async () => true, dockerRootless: async () => false },
+    );
+    const call = api(s);
+    const hello = (await (await fetch(s.url + "/v1/hello")).json()) as HelloResponse;
+    expect(hello.features).toContain("nested-docker");
+    expect(hello.features).toContain("auth-lease");
+    let info = (await (await call("GET", "/v1/info")).json()) as NodeInfo;
+    expect(info.features).toContain("auth-lease");
+    expect(info.nestedDocker).toBe("off"); // rootful Docker, no opt-in
+    const refused = await call(
+      "POST",
+      "/v1/jobs",
+      job("nd1", "docker build .", { docker: { image: "docker:27-cli", nestedDocker: true } }),
+    );
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/--nested-docker on/);
+    const { writeNodeConfig } = await import("./config.js");
+    writeNodeConfig({ ...s.context.config, nestedDocker: true });
+    info = (await (await call("GET", "/v1/info")).json()) as NodeInfo;
+    expect(info.nestedDocker).toBe("enabled");
+  });
+
   it("reports live resources on /v1/info", async () => {
     const s = await start(tempDir(), { labels: ["render"] });
     const info = (await (await api(s)("GET", "/v1/info")).json()) as NodeInfo;
@@ -90,6 +117,50 @@ describe.skipIf(isWindows)("node server", () => {
     expect(((await proto.json()) as { providers: string[] }).providers).toEqual([]);
     const info = (await (await call("GET", "/v1/info")).json()) as NodeInfo;
     expect(info.modelAuth).toBe(true);
+  });
+
+  it("lets a lease replace an earlier lease, never the node's own login, and drops refresh tokens", async () => {
+    const dir = tempDir();
+    const s = await start(dir);
+    const call = api(s);
+    const read = () => JSON.parse(fs.readFileSync(path.join(dir, "auth.json"), "utf8"));
+    const lease = (accessToken: string) => ({
+      accessToken,
+      refreshToken: "must-not-be-stored",
+      expiresAt: Date.now() + 60_000,
+      leased: true,
+      leasedFrom: "studio",
+    });
+    expect(
+      (await call("POST", "/v1/auth", { credentials: { anthropic: lease("a1") } })).status,
+    ).toBe(200);
+    expect(read().anthropic).toMatchObject({ accessToken: "a1", refreshToken: "", leased: true });
+    // A newer lease replaces ours without force.
+    expect(
+      (await call("POST", "/v1/auth", { credentials: { anthropic: lease("a2") } })).status,
+    ).toBe(200);
+    expect(read().anthropic.accessToken).toBe("a2");
+    expect(JSON.stringify(read())).not.toContain("must-not-be-stored");
+    let info = (await (await call("GET", "/v1/info")).json()) as NodeInfo;
+    expect(info.modelProviders).toContain("anthropic");
+    expect(info.leasedProviders).toEqual(["anthropic"]);
+
+    // The node's own (non-leased) login is still protected (R8).
+    const own = { accessToken: "own", refreshToken: "own-refresh", expiresAt: Date.now() + 60_000 };
+    expect((await call("POST", "/v1/auth", { credentials: { openai: own } })).status).toBe(200);
+    const clash = await call("POST", "/v1/auth", { credentials: { openai: lease("o1") } });
+    expect(clash.status).toBe(409);
+    expect(read().openai.accessToken).toBe("own");
+    // Renewal with keepOwn skips the node's own login and renews the lease.
+    const renew = await call("POST", "/v1/auth", {
+      credentials: { openai: lease("o1"), anthropic: lease("a3") },
+      keepOwn: true,
+    });
+    expect(((await renew.json()) as { providers: string[] }).providers).toEqual(["anthropic"]);
+    expect(read().openai.accessToken).toBe("own");
+    expect(read().anthropic.accessToken).toBe("a3");
+    info = (await (await call("GET", "/v1/info")).json()) as NodeInfo;
+    expect(info.leasedProviders).toEqual(["anthropic"]);
   });
 
   it("rejects bodies over the limit", async () => {
@@ -283,5 +354,17 @@ describe.skipIf(isWindows)("node server", () => {
     const st = await finished(call, "long");
     expect(st.state).toBe("passed");
     expect(await (await call("GET", "/v1/jobs/long/log")).text()).toContain("done");
+  });
+});
+
+describe("defaultCliEntry (the CLI a node starts agents with)", () => {
+  it("never names a file that doesn't exist: the engine has no cli.js since the split", async () => {
+    const fsMod = await import("node:fs");
+    const { defaultCliEntry } = await import("./server.js");
+    const self = new URL(import.meta.url).pathname;
+    // Started by `ezcoder node serve`: argv[1] is the CLI.
+    const entry = defaultCliEntry(self);
+    expect(fsMod.existsSync(entry)).toBe(true);
+    expect(() => defaultCliEntry("/nope/cli.js")).toThrow(/ezcoder node serve/);
   });
 });
