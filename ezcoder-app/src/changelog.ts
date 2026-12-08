@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.145.0",
+    date: "2026-12-08",
+    items: [
+      "`Play` now puts your whole `Fleet` to work. When another of your machines is free, I hand it the job, bring the changes back to the job's branch on this computer with the report and screenshots, and show you where each one ran. Free machines also mean more jobs run at once, and anything risky over there still waits for you as a decision.",
+    ],
+  },
+  {
     version: "0.144.1",
     date: "2026-12-08",
     items: [
