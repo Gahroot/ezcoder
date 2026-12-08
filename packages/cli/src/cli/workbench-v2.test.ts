@@ -35,7 +35,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   process.exitCode = undefined;
-  await fs.rm(cwd, { recursive: true, force: true });
+  await fs.rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 async function run(...args: string[]) {

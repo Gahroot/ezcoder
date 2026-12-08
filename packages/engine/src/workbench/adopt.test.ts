@@ -18,7 +18,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
-  await fs.rm(cwd, { recursive: true, force: true });
+  await fs.rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const rel = (file: string) => path.relative(cwd, file).split(path.sep).join("/");
@@ -165,7 +165,14 @@ async function startPlainNode(script: string, esm: boolean) {
     });
     child.on("exit", (code) => reject(new Error(`node exited ${code}: ${stderr}`)));
   });
-  return { origin, stop: () => child.kill() };
+  // Wait for the process to be gone: on Windows its open handles keep the temp folder busy.
+  const stop = () =>
+    new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
+      child.once("close", () => resolve());
+      child.kill();
+    });
+  return { origin, stop };
 }
 
 describe("adopt (plain JavaScript projects)", () => {
@@ -194,7 +201,7 @@ describe("adopt (plain JavaScript projects)", () => {
       const catalog = await fetchAppCatalog(server.origin);
       expect(catalog.actions.map((a) => a.name)).toContain("session.whoami");
     } finally {
-      server.stop();
+      await server.stop();
     }
   });
 
@@ -220,7 +227,7 @@ describe("adopt (plain JavaScript projects)", () => {
       expect(catalog.app).toBe(path.basename(cwd));
       expect(catalog.actions.map((a) => a.name)).toContain("example.create");
     } finally {
-      server.stop();
+      await server.stop();
     }
   });
 });
