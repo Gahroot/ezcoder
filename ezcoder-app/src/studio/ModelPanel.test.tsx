@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ModelPanel, type SecondAgent } from "./ModelPanel";
+import { GEMINI_LABEL } from "../gemini-label";
 import { authStatus, openUrl, type AgentState, type AuthProvider, type ModelOption } from "./agent";
 
 vi.mock("./agent", () => ({
@@ -32,7 +33,7 @@ const MODELS: ModelOption[] = [
 
 const STATE = { provider: "anthropic", model: "claude-opus-5-5" } as AgentState;
 
-function renderPanel(second: SecondAgent | null = null) {
+function renderPanel(second: SecondAgent | null = null, onOpenGemini?: () => void) {
   const onSelectModel = vi.fn();
   const onClose = vi.fn();
   render(
@@ -42,6 +43,7 @@ function renderPanel(second: SecondAgent | null = null) {
       modelsFailed={false}
       running={false}
       onSelectModel={onSelectModel}
+      onOpenGemini={onOpenGemini}
       second={second}
       onClose={onClose}
     />,
@@ -186,5 +188,15 @@ describe("ModelPanel — models the user's plan or keys can't run", () => {
     expect(sol.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(sol);
     expect(onSelectModel).not.toHaveBeenCalled();
+  });
+});
+
+describe("ModelPanel — Gemini entry", () => {
+  it("opens the separate Gemini session, with no outdated 'Continue with Gemini' handoff", () => {
+    const openGemini = vi.fn();
+    renderPanel(null, openGemini);
+    expect(screen.queryByRole("button", { name: "Continue with Gemini" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: GEMINI_LABEL }));
+    expect(openGemini).toHaveBeenCalledOnce();
   });
 });

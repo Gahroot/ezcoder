@@ -12,6 +12,8 @@ import {
   authLogout,
   authSetBaseUrl,
   openRouterCatalog,
+  antigravityStatus,
+  type AntigravityStatus,
   subscribe,
   type AuthProvider,
   type AuthMethod,
@@ -80,11 +82,36 @@ export function ProviderLoginModal({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [riskAccepted, setRiskAccepted] = useState(false);
   const oauth = useRef<{ id: string; started: Promise<void>; dismissing: boolean } | null>(null);
   const [baseUrl, setBaseUrl] = useState(provider.currentBaseUrl ?? "");
   // Only OpenRouter syncs a catalog today; `null` = not checked yet.
   const syncsCatalog = provider.allowCustomBaseUrl === true && provider.value === "openrouter";
+
+  // Antigravity runs through agy, which only the sidecar can see on PATH.
+  const isAgy = provider.value === "antigravity";
+  const [agy, setAgy] = useState<AntigravityStatus | null>(null);
+  useEffect(() => {
+    if (!isAgy) return;
+    let cancelled = false;
+    void antigravityStatus()
+      .then((s) => {
+        if (!cancelled) setAgy(s);
+      })
+      .catch(() => {
+        // Connect still reports a missing agy itself.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAgy, provider.connected]);
+  const agyBlocked = isAgy && (agy?.installed === false || Boolean(agy?.suspended));
+  const agyProblem = !isAgy
+    ? null
+    : agy?.suspended
+      ? agy.suspended
+      : agy?.installed === false
+        ? "agy isn't installed. Install the Antigravity CLI, make sure `agy` is on your PATH, then reopen this dialog."
+        : null;
   const [catalog, setCatalog] = useState<{ synced: boolean; count: number } | null>(null);
   const [syncing, setSyncing] = useState(false);
 
@@ -209,7 +236,7 @@ export function ProviderLoginModal({
   }
 
   async function startOAuth(): Promise<void> {
-    if (busy || oauth.current || (signInRisk && !riskAccepted)) return;
+    if (busy || oauth.current) return;
     setBusy(true);
     setError(null);
     setCode("");
@@ -289,8 +316,6 @@ export function ProviderLoginModal({
   const connectedMethods = provider.connectedMethods ?? [];
   const guidance = provider.methodGuidance ?? [];
   const keyGuidance = single ? guidance.find((g) => g.method === "apikey") : undefined;
-  const signInRisk =
-    provider.value === "gemini" ? guidance.find((g) => g.method === "oauth")?.requires : undefined;
 
   return (
     <Modal title={`Connect ${provider.label}`} onClose={() => void dismiss()}>
@@ -460,20 +485,15 @@ export function ProviderLoginModal({
         <>
           {!busy && !status && (
             <div className="login-modal-desc">
-              You'll be sent to {provider.label} in your browser to authorize access.
+              {isAgy
+                ? "EZ Coder connects to agy, Google's own CLI. If agy isn't signed in, it opens Google sign-in in your browser."
+                : `You'll be sent to ${provider.label} in your browser to authorize access.`}
             </div>
           )}
-          {/* Gemini's sign-in borrows Antigravity's client; the user must accept the account risk first. */}
-          {signInRisk && !needCode && (
-            <label className="modal-radio" style={{ color: theme.text }}>
-              <input
-                type="checkbox"
-                checked={riskAccepted}
-                disabled={busy}
-                onChange={(e) => setRiskAccepted(e.target.checked)}
-              />
-              <span>{signInRisk}</span>
-            </label>
+          {agyProblem && (
+            <div className="login-status" style={{ color: theme.warning }}>
+              {agyProblem}
+            </div>
           )}
           {needCode && (
             <>
@@ -573,7 +593,7 @@ export function ProviderLoginModal({
         {method === "oauth" && !needCode && (
           <button
             className="modal-btn primary"
-            disabled={busy || (!!signInRisk && !riskAccepted)}
+            disabled={busy || agyBlocked}
             onClick={() => void startOAuth()}
           >
             {busy ? "Waiting…" : "Continue"}

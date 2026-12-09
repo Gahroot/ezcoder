@@ -25,6 +25,7 @@ import {
 } from "./fleet/protocol.js";
 import {
   agentNodeProblem,
+  missingProviderProblem,
   nodeFetch,
   nodeHeaders,
   nodeUrl,
@@ -516,6 +517,11 @@ export async function hostGoalOnNode(options: {
   }
   const prepared = await prepareRemoteSource(options.cwd);
   const { node, info } = await resolveGoalNode(options.machine, "worker", options.deps);
+  // agy runs on the node under its own login there; fail before cloning anything.
+  const agyProblem =
+    options.provider === "antigravity" ? missingProviderProblem({ node, info }, "antigravity") : "";
+  if (agyProblem)
+    throw new GoalFleetError(`Goal "${run.title}" can't run on ${node.name}: ${agyProblem}`);
   const check = await checkGoalPrerequisitesOnNode({
     node,
     info,

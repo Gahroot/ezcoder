@@ -23,7 +23,6 @@ import {
   type ToolCall,
   type ToolResult,
   preconnectProvider,
-  ANTIGRAVITY_BASE_URL,
 } from "@prestyj/ai";
 import { EventBus } from "./event-bus.js";
 import { flagUntrustedToolResult } from "./injection-detect.js";
@@ -215,6 +214,10 @@ import {
   parseClaudeCodeSessionState,
   type ClaudeCodeSessionState,
 } from "./claude-code/session-sync.js";
+import { AGY_SESSION_KIND, AgyLiveSession } from "./antigravity/agy-loop.js";
+import { decideAgyPermission } from "./antigravity/permissions.js";
+import { setAgyMaxSessions } from "./antigravity/limits.js";
+import type { AgyPermissionRequest } from "./antigravity/acp-client.js";
 import {
   claudeCodeComplete,
   resolveClaudeCodeProcess,
@@ -1926,6 +1929,7 @@ export class AgentSession {
     process: ClaudeCodeProcess,
     options: PromptRunOptions,
   ): Promise<void> {
+    this.closeAgyLive("route changed");
     let loopMessages = await this.prepareDynamicContext();
     let resume = claudeCodeResumeId(this.claudeCodeSession, loopMessages);
     // Claude Code fails a resume whose transcript is gone (retention pass, or
@@ -2111,6 +2115,117 @@ export class AgentSession {
       timestamp: new Date().toISOString(),
       data: claudeCodeSessionEntryData(state),
     });
+  }
+
+  /** One run on the Antigravity route: the unmodified agy harness drives the loop over ACP. */
+  private async runAgyLoop(options: PromptRunOptions): Promise<void> {
+    this.closeClaudeCodeLive("route changed");
+    const loopMessages = await this.prepareDynamicContext();
+    const resume = claudeCodeResumeId(this.agySession, loopMessages);
+    setAgyMaxSessions(this.settingsManager.get("antigravity")?.maxSessions);
+    const live = this.agyLiveFor(resume);
+    let sessionId = resume;
+    const generator = live.run(loopMessages, {
+      model: this.model,
+      tools: options.disableTools ? [] : this.tools,
+      ...(options.disableTools
+        ? {}
+        : { resolveTool: (name: string) => this.promoteDeferredBuiltin(name) }),
+      signal: this.opts.signal,
+      maxTurns: this.opts.maxTurns,
+      maxToolResultChars: resolveSessionToolResultCharLimit(this.model, this.provider, undefined),
+      transformToolResult: flagUntrustedToolResult,
+      system: systemPrompt(loopMessages, undefined),
+      ...(resume ? { resume } : {}),
+      getSteeringMessages: () => this.getHookSteeringMessages(),
+      getFollowUpMessages: () => this.getHookFollowUpMessages(),
+      decidePermission: (request, permission, signal) =>
+        this.decideAgyPermission(request, permission.details, signal),
+      onSessionId: (id) => {
+        sessionId = id;
+      },
+    });
+    this.activeLoopMessages = loopMessages;
+    try {
+      for await (const event of generator) {
+        await this.trackHookEvent(event);
+        this.eventBus.forwardAgentEvent(event);
+      }
+    } finally {
+      if (live !== this.agyLive) live.close("one-shot");
+      this.activeLoopMessages = null;
+      await this.finishRun(loopMessages);
+      // Recorded even after a crash: the next run reopens it with session/load.
+      if (sessionId) await this.recordAgySession(sessionId);
+    }
+  }
+
+  /** The chat's live agy process when it holds exactly our history, else a fresh one. */
+  private agyLiveFor(resume: string | undefined): AgyLiveSession {
+    const current = this.agyLive;
+    if (
+      current &&
+      current.alive &&
+      !current.busy &&
+      resume !== undefined &&
+      resume === current.sessionId
+    ) {
+      return current;
+    }
+    this.closeAgyLive(current?.closed ? "process ended" : "history changed");
+    const session = new AgyLiveSession({ cwd: this.cwd });
+    // A turn-capped run (subagent) gets a process of its own, closed when it ends.
+    if (!this.opts.maxTurns) this.agyLive = session;
+    return session;
+  }
+
+  private closeAgyLive(reason: string): void {
+    this.agyLive?.close(reason);
+    this.agyLive = null;
+  }
+
+  private async decideAgyPermission(
+    request: AgyPermissionRequest,
+    details: string | undefined,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const decision = await decideAgyPermission(request, details, {
+      cwd: this.cwd,
+      signal,
+      planMode: this.planModeRef.current,
+      additionalRoots: this.additionalRoots,
+      allowOutsideWorkspaceWrites: this.settingsManager.get("allowOutsideWorkspaceWrites"),
+      ...(this.opts.askUser ? { ask: this.opts.askUser } : {}),
+    });
+    log("INFO", "antigravity", "permission", {
+      kind: request.kind ?? "other",
+      allowed: String(decision.allow),
+      ...(decision.allow ? { by: decision.by } : { reason: decision.reason.slice(0, 200) }),
+    });
+    return decision.allow;
+  }
+
+  private async recordAgySession(sessionId: string): Promise<void> {
+    const history = this.messages.filter((m) => m.role !== "system");
+    const state = { sessionId, messageCount: history.length, anchor: history.at(-1) };
+    this.agySession = state;
+    if (!this.sessionPath) return;
+    await this.sessionManager.appendEntry(this.sessionPath, {
+      type: "custom",
+      kind: AGY_SESSION_KIND,
+      id: crypto.randomUUID(),
+      parentId: null,
+      timestamp: new Date().toISOString(),
+      data: claudeCodeSessionEntryData(state),
+    });
+  }
+
+  /** Antigravity is an agent, never a model: side calls that would use it as one are refused. */
+  private refuseOnAgy(what: string): void {
+    if (this.provider === "antigravity")
+      throw new Error(
+        `${what} isn't available with Antigravity: agy runs only as an agent. Switch to another model for this.`,
+      );
   }
 
   /** Claude Code settings when this session runs on a Claude subscription, else null. */
@@ -2776,6 +2891,7 @@ export class AgentSession {
     const provider = this.provider;
     const thinking = this.thinkingLevel;
     const configuredBaseUrl = this.baseUrl;
+    this.refuseOnAgy("The completion reviewer");
     if (getModel(model)?.supportsImages !== true)
       throw new Error("Active model has no confirmed image support");
     signal.throwIfAborted();
@@ -2845,6 +2961,7 @@ export class AgentSession {
    *  cheaper routing: judging a model's own failure patterns with a weaker
    *  model swaps false negatives for false positives. */
   private async callSemanticLoopJudge(prompt: string): Promise<string> {
+    this.refuseOnAgy("The loop judge");
     const claudeCode = await this.claudeCodeProcess();
     if (claudeCode) {
       const response = await withJudgeTimeout(
@@ -3237,6 +3354,12 @@ export class AgentSession {
       .find((m) => m.role === "user" && m.provenance?.kind !== "notification");
     this.resetHookState(requestTextForRegrounding(lastUser));
 
+    // agy runs its own loop and manages its own context: no EZ Coder compaction.
+    if (this.provider === "antigravity") {
+      await this.runAgyLoop(options);
+      return;
+    }
+
     // A Claude subscription only connects through Claude Code; compaction stays ours.
     const claudeCode = await this.claudeCodeProcess();
     let creds: { accessToken: string; accountId?: string; baseUrl?: string } | undefined;
@@ -3265,6 +3388,7 @@ export class AgentSession {
   ): Promise<{ accessToken: string; accountId?: string; baseUrl?: string } | null> {
     // Left the Claude subscription route (provider switch, sign-out).
     this.closeClaudeCodeLive("route changed");
+    this.closeAgyLive("route changed");
 
     // Resolve OAuth credentials and run agent loop.
     // On 401, force-refresh the token and retry once — the provider may have
@@ -3576,8 +3700,7 @@ export class AgentSession {
 
     const clearInvalidStaticApiKey = async (error: unknown): Promise<boolean> => {
       if (!(error instanceof ProviderError) || error.statusCode !== 401) return false;
-      if (!(await this.authStorage.isStaticApiKey(this.provider, this.currentAuthStorageKeys())))
-        return false;
+      if (!(await this.authStorage.isStaticApiKey(this.provider))) return false;
 
       // Clear whichever key actually resolved (the request may have used a
       // fallback key, not the model's first preference).
@@ -3621,14 +3744,9 @@ export class AgentSession {
       const dualAuth = dualAuthProvider(this.provider);
       const onSubscriptionEndpoint =
         (this.provider === "moonshot" && isKimiCodingEndpoint(creds.baseUrl)) ||
-        (this.provider === "xai" && isGrokCliEndpoint(creds.baseUrl)) ||
-        (this.provider === "gemini" && creds.baseUrl === ANTIGRAVITY_BASE_URL);
-      // Gemini's Antigravity route answers 403 when Google won't serve this
-      // sign-in (blocked client, no plan) — the same "can't serve" as xAI's tier.
+        (this.provider === "xai" && isGrokCliEndpoint(creds.baseUrl));
       const tierRefusal =
-        (this.provider === "xai" || this.provider === "gemini") &&
-        err instanceof ProviderError &&
-        err.statusCode === 403;
+        this.provider === "xai" && err instanceof ProviderError && err.statusCode === 403;
       const oauthIsOut =
         isUsageLimitError(err) ||
         (err instanceof ProviderError && err.statusCode === 402) ||
@@ -4195,6 +4313,11 @@ export class AgentSession {
     abortSignal?: AbortSignal,
   ): Promise<void> {
     this.lastCompactionCompacted = false;
+    if (this.provider === "antigravity") {
+      // agy manages its own context; summarizing would mean calling it as a model.
+      if (mode === "manual") this.refuseOnAgy("Compaction");
+      return;
+    }
     const compactionSignal =
       abortSignal && this.opts.signal
         ? AbortSignal.any([this.opts.signal, abortSignal])
@@ -4386,6 +4509,7 @@ export class AgentSession {
     // whole planning conversation and lose the approved-plan prompt).
     await this.settlePostTurnCompaction();
     this.closeClaudeCodeLive("new session");
+    this.closeAgyLive("new session");
     this.cacheDiagnostics.reset();
     // Approved-plan execution is a clean checkpoint of the same conversation;
     // explicit new sessions reset the conversation identity.
@@ -4435,6 +4559,7 @@ export class AgentSession {
 
   async loadSession(sessionPath: string): Promise<void> {
     this.closeClaudeCodeLive("session loaded");
+    this.closeAgyLive("session loaded");
     await this.loadExistingSession(sessionPath);
     this.cacheDiagnostics.reset();
     if (this.sessionId) await this.subAgentManager?.hydrate(this.sessionId);
@@ -5035,6 +5160,7 @@ export class AgentSession {
     this.processManager?.shutdownAll();
     // Synchronous, so app quit stops Claude Code even when later teardown hangs.
     this.closeClaudeCodeLive("shutdown");
+    this.closeAgyLive("shutdown");
   }
 
   /** Replace a host-owned system prompt in place without resetting conversation history. */
@@ -5721,6 +5847,7 @@ export class AgentSession {
    */
   async enhancePrompt(text: string): Promise<EnhanceResult> {
     if (!text.trim()) return { enhanced: text, segments: [{ kind: "text", text }] };
+    this.refuseOnAgy("Prompt enhancement");
     // Keep credentials and settings on the model selected at click time, even
     // if the user switches models while credential resolution is pending.
     const { provider, model, thinkingLevel, baseUrl } = this;
@@ -5778,6 +5905,7 @@ export class AgentSession {
 
   /** A commit message for `diff`, on the active model (the Git panel's ship button). */
   async writeCommitMessage(diff: string): Promise<CommitMessage> {
+    this.refuseOnAgy("Writing a commit message");
     const { provider, model, thinkingLevel, baseUrl } = this;
     const threshold = this.settingsManager.get("compactThreshold");
     const claudeCode = await this.claudeCodeProcess();
@@ -5892,6 +6020,10 @@ export class AgentSession {
   /** This chat's running Claude Code process, reused while `key` (its start settings) matches. */
   private claudeCodeLive: { session: ClaudeCodeLiveSession; key: Record<string, string> } | null =
     null;
+  /** agy session that has seen this history (Antigravity route); same rules as Claude Code's. */
+  private agySession: ClaudeCodeSessionState | null = null;
+  /** This chat's running agy process, reused while it holds exactly our history. */
+  private agyLive: AgyLiveSession | null = null;
 
   /**
    * Context size between runs: the last provider usage plus messages appended
@@ -6014,6 +6146,8 @@ export class AgentSession {
    * first real reply is a cache read instead of a cold write.
    */
   async prewarm(signal?: AbortSignal): Promise<{ ok: boolean; reason: string; usage?: Usage }> {
+    // agy keeps its own context and connection: nothing of ours to warm or open.
+    if (this.provider === "antigravity") return { ok: false, reason: "antigravity" };
     // Claude Code keeps its own cache; there is no request prefix of ours to warm.
     if (await this.claudeCodeProcess().catch(() => null))
       return { ok: false, reason: "claude_code" };
@@ -6266,11 +6400,14 @@ export class AgentSession {
     let savedCompletionReview: (typeof loaded.entries)[number] | undefined;
     let savedVerification: (typeof loaded.entries)[number] | undefined;
     let savedClaudeCode: (typeof loaded.entries)[number] | undefined;
+    let savedAgy: (typeof loaded.entries)[number] | undefined;
     for (let i = loaded.entries.length - 1; i >= 0; i--) {
-      if (savedCompletionReview && savedVerification && savedClaudeCode) break;
+      if (savedCompletionReview && savedVerification && savedClaudeCode && savedAgy) break;
       const entry = loaded.entries[i];
       if (entry?.type !== "custom") continue;
-      if (!savedClaudeCode && entry.kind === CLAUDE_CODE_SESSION_KIND) {
+      if (!savedAgy && entry.kind === AGY_SESSION_KIND) {
+        savedAgy = entry;
+      } else if (!savedClaudeCode && entry.kind === CLAUDE_CODE_SESSION_KIND) {
         savedClaudeCode = entry;
       } else if (!savedCompletionReview && entry.kind === COMPLETION_REVIEW_STATE_KIND) {
         savedCompletionReview = entry;
@@ -6337,6 +6474,10 @@ export class AgentSession {
       loadedMessages,
     );
     this.holdClaudeCodeTranscript();
+    this.agySession = parseClaudeCodeSessionState(
+      savedAgy?.type === "custom" ? savedAgy.data : null,
+      loadedMessages,
+    );
     // Reads recorded for the previous conversation don't carry over.
     this.clearReadTracker?.();
     const normalizedImageCount = await normalizeMessageImages(this.messages);

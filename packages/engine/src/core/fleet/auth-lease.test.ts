@@ -72,3 +72,24 @@ describe("renewNodeLease", () => {
     expect(authStorage.resolveCredentials).not.toHaveBeenCalled();
   });
 });
+
+describe("shareableCredentials", () => {
+  it("never shares the Antigravity login, the old Google sign-ins or local endpoint keys", async () => {
+    const { shareableCredentials, buildShareCredentials } = await import("./auth-lease.js");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ez-share-"));
+    const file = path.join(dir, "auth.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        antigravity: { via: "agy" },
+        "gemini-antigravity": { accessToken: "g", refreshToken: "r", expiresAt: 9e15 },
+        gemini: { accessToken: "c", refreshToken: "r", expiresAt: 9e15 },
+        "local:ollama": { accessToken: "x" },
+        openai: { accessToken: "k", refreshToken: "", expiresAt: 1 },
+      }),
+    );
+    expect(Object.keys(shareableCredentials(file))).toEqual(["openai"]);
+    expect((await buildShareCredentials({ authFile: file })).providers).toEqual(["openai"]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

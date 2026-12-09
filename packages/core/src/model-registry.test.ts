@@ -1,10 +1,11 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ANTIGRAVITY_WIRE_MODELS, FAST_MODE_SUFFIX, resolveFastModeModel } from "@prestyj/ai";
-import { GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY, XIAOMI_CREDITS_KEY } from "./auth-storage.js";
-import { configureAppDataDir } from "./paths.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { FAST_MODE_SUFFIX, resolveFastModeModel } from "@prestyj/ai";
+import { GEMINI_API_KEY, XIAOMI_CREDITS_KEY } from "./auth-storage.js";
+import {
+  ANTIGRAVITY_DEFAULT_MODEL_ID,
+  antigravityModelValue,
+  parseAntigravityModels,
+} from "./antigravity-catalog.js";
 import {
   MODELS,
   type ModelInfo,
@@ -18,10 +19,9 @@ import {
   getDefaultModel,
   getDefaultThinkingLevel,
   getModelsForProvider,
+  setProviderCatalog,
   getSummaryModel,
   getToolResultCharLimit,
-  getListedModels,
-  isModelOffered,
   isPaidModel,
   usesOpenAICodexTransport,
   withoutPaidTier,
@@ -42,6 +42,7 @@ const PROVIDERS = [
   "opencode-go",
   "sakana",
   "xai",
+  "antigravity",
 ] as const;
 const THINKING_LEVELS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 const COST_TIERS = ["low", "medium", "high"] as const;
@@ -634,60 +635,12 @@ describe("model registry context windows", () => {
     expect(getAuthStorageKey("xiaomi", "mimo-v2.6-pro-ultraspeed")).toBe("xiaomi");
   });
 
-  it("offers the Google sign-in only for Gemini models with an Antigravity wire id", () => {
-    expect(ANTIGRAVITY_WIRE_MODELS["gemini-4-hydrogen"]).toBe("gemini-4-hydrogen-sonar");
-    expect(getAuthStorageKeys("gemini", "gemini-4-hydrogen")).toEqual([
-      GEMINI_ANTIGRAVITY_KEY,
-      GEMINI_API_KEY,
-    ]);
-    for (const id of ["gemini-4-neon", "gemini-4-carbon"]) {
-      expect(ANTIGRAVITY_WIRE_MODELS[id]).toBeUndefined();
-      expect(getAuthStorageKeys("gemini", id)).toEqual([GEMINI_API_KEY]);
+  it("runs every Gemini model on the AI Studio key alone", () => {
+    for (const model of getModelsForProvider("gemini")) {
+      expect(getAuthStorageKeys("gemini", model.id)).toEqual([GEMINI_API_KEY]);
     }
-  });
-
-  it("serves Claude through Google from the sign-in only, apart from the Anthropic models", () => {
-    expect(ANTIGRAVITY_WIRE_MODELS["google-claude-opus-5-5"]).toBe("claude-opus-5-5");
-    expect(ANTIGRAVITY_WIRE_MODELS["google-claude-sonnet-5-5"]).toBe("claude-sonnet-5-5");
-    for (const [id, name] of [
-      ["google-claude-opus-5-5", "Claude Opus 5.5 (Google)"],
-      ["google-claude-sonnet-5-5", "Claude Sonnet 5.5 (Google)"],
-    ] as const) {
-      expect(getModel(id)).toMatchObject({
-        name,
-        provider: "gemini",
-        contextWindow: 1_000_000,
-        maxOutputTokens: 128_000,
-        supportsImages: true,
-        supportsVideo: false,
-        maxThinkingLevel: "high",
-      });
-      expect(getAuthStorageKeys("gemini", id)).toEqual([GEMINI_ANTIGRAVITY_KEY]);
-    }
-    // The Anthropic entries are untouched and keep their own login.
-    expect(getModel("claude-opus-5-5")?.provider).toBe("anthropic");
-    expect(getModel("claude-sonnet-5-5")?.provider).toBe("anthropic");
-  });
-
-  it("hides Claude through Google where the Google sign-in can't be set up", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ez-registry-"));
-    configureAppDataDir(dir);
-    try {
-      vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "");
-      vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "");
-      expect(isModelOffered(getModel("google-claude-opus-5-5")!)).toBe(false);
-      expect(isModelOffered(getModel("gemini-4-hydrogen")!)).toBe(true);
-      expect(isModelOffered(getModel("claude-opus-5-5")!)).toBe(true);
-      expect(getListedModels().map((m) => m.id)).not.toContain("google-claude-sonnet-5-5");
-      vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "test-client-id");
-      vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "test-client-secret");
-      expect(isModelOffered(getModel("google-claude-opus-5-5")!)).toBe(true);
-      expect(getListedModels().map((m) => m.id)).toContain("google-claude-sonnet-5-5");
-    } finally {
-      vi.unstubAllEnvs();
-      configureAppDataDir(undefined);
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    expect(getModel("google-claude-opus-5-5")).toBeUndefined();
+    expect(getModel("google-claude-sonnet-5-5")).toBeUndefined();
   });
 
   it("lists only the Gemini 4 models on the public API", () => {
@@ -700,8 +653,6 @@ describe("model registry context windows", () => {
       "gemini-4-hydrogen",
       "gemini-4-neon",
       "gemini-4-carbon",
-      "google-claude-opus-5-5",
-      "google-claude-sonnet-5-5",
     ]);
     for (const id of ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]) {
       expect(getModel(id)).toMatchObject({
@@ -888,5 +839,40 @@ describe("GPT-6.1 Terra", () => {
     expect(getModel("gpt-6.1-terra-fast")?.billing).toBeDefined();
     // Sol stays the OpenAI default.
     expect(getDefaultModel("openai").id).toBe("gpt-6.2-sol");
+  });
+});
+
+describe("antigravity catalog", () => {
+  afterEach(() => setProviderCatalog("antigravity", undefined));
+
+  it("namespaces agy's model choices and keeps the default row", () => {
+    const rows = parseAntigravityModels([
+      { id: "mode", name: "Mode", category: "mode", currentValue: "a", options: [] },
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: "gemini-x",
+        options: [
+          { value: "gemini-x", name: "Gemini X" },
+          { value: "gemini-x", name: "dup" },
+          { value: "bad id", name: "Spaces" },
+          { value: "claude-y", name: "" },
+        ],
+      },
+    ]);
+    expect(rows.map((m) => m.id)).toEqual([
+      ANTIGRAVITY_DEFAULT_MODEL_ID,
+      "antigravity/gemini-x",
+      "antigravity/claude-y",
+    ]);
+    expect(rows.every((m) => m.provider === "antigravity")).toBe(true);
+    expect(antigravityModelValue("antigravity/gemini-x")).toBe("gemini-x");
+    expect(antigravityModelValue(ANTIGRAVITY_DEFAULT_MODEL_ID)).toBeUndefined();
+    expect(antigravityModelValue("gemini-x")).toBeUndefined();
+
+    setProviderCatalog("antigravity", rows);
+    expect(getModelsForProvider("antigravity").map((m) => m.id)).toHaveLength(3);
+    expect(getDefaultModel("antigravity").id).toBe(ANTIGRAVITY_DEFAULT_MODEL_ID);
   });
 });

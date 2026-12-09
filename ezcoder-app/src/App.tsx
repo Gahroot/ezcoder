@@ -279,7 +279,7 @@ const MemoryModal = lazy(() =>
 );
 
 function App(): React.ReactElement {
-  const [geminiDialog, setGeminiDialog] = useState<"blank" | "linked">();
+  const [geminiOpen, setGeminiOpen] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   // Text of the reply streaming right now, grown outside `items` so each chunk
   // re-renders only that row (live-text.ts). One store for the window's life.
@@ -3078,7 +3078,7 @@ function App(): React.ReactElement {
                                   state?.cwd &&
                                   it.scope !== "nolan_error" &&
                                   it.scope !== "autopilot_error"
-                                    ? () => setGeminiDialog("blank")
+                                    ? () => setGeminiOpen(true)
                                     : undefined
                                 }
                                 title={
@@ -3242,10 +3242,7 @@ function App(): React.ReactElement {
         />
 
         <AppFooter
-          onOpenGemini={state?.cwd && hydrated ? () => setGeminiDialog("blank") : undefined}
-          onContinueGemini={
-            state?.sessionPath && hydrated ? () => setGeminiDialog("linked") : undefined
-          }
+          onOpenGemini={state?.cwd && hydrated ? () => setGeminiOpen(true) : undefined}
           hydrated={hydrated}
           workspaceMode={workspaceMode}
           state={state}
@@ -3267,12 +3264,9 @@ function App(): React.ReactElement {
         <UpdateBanner appUpdate={appUpdate} />
       </Activity>
 
-      {geminiDialog && (
+      {geminiOpen && (
         <Suspense fallback={null}>
-          <GeminiHandoffDialog
-            linked={geminiDialog === "linked"}
-            onClose={() => setGeminiDialog(undefined)}
-          />
+          <GeminiHandoffDialog linked={false} onClose={() => setGeminiOpen(false)} />
         </Suspense>
       )}
       {workspaceMode === "code" && showInitGit && (

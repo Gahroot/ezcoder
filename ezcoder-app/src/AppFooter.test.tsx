@@ -83,3 +83,10 @@ describe("AppFooter in a Goal window", () => {
     expect(screen.queryByText("Critters")).toBeNull();
   });
 });
+
+describe("AppFooter Gemini entry", () => {
+  it("offers no outdated 'Continue with Gemini' handoff", () => {
+    renderFooter({ sessionPath: "/tmp/session.jsonl", cwd: "/tmp/project" });
+    expect(screen.queryByRole("button", { name: "Continue with Gemini" })).toBeNull();
+  });
+});

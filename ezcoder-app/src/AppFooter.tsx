@@ -60,7 +60,6 @@ export function AppFooter({
   modelsFailed,
   onSelectModel,
   onOpenGemini,
-  onContinueGemini,
   onSelectNolanModel,
   onSelectCritterModel,
 }: {
@@ -79,7 +78,6 @@ export function AppFooter({
   modelsFailed: boolean;
   onSelectModel: (modelId: string) => void;
   onOpenGemini?: () => void;
-  onContinueGemini?: () => void;
   onSelectNolanModel: (modelId: string | null) => void;
   /** A Goal window: pin the workers' model, or null to follow EZ Goals. */
   onSelectCritterModel?: (modelId: string | null) => void;
@@ -184,14 +182,6 @@ export function AppFooter({
                 title={`Switch ${workspaceMode === "chat" ? "EZ Chat" : workspaceProductName(workspaceMode, Boolean(state?.goal))}'s model`}
               />
             </span>
-            {onContinueGemini && (
-              <>
-                <FooterSep />
-                <button type="button" className="model-button" onClick={onContinueGemini}>
-                  Continue with Gemini
-                </button>
-              </>
-            )}
             {goal && onSelectCritterModel ? (
               <>
                 <FooterSep />

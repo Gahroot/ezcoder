@@ -55,7 +55,10 @@ export interface ToolBridgeOptions {
 }
 
 export interface ToolBridge {
+  /** The in-process server config for the Claude Agent SDK. */
   config: McpSdkServerConfigWithInstance;
+  /** Serve the same MCP server over any JSON-RPC transport (agy's loopback http). */
+  connect(transport: McpTransport): Promise<void>;
   /** The result exactly as the model received it, for our transcript. */
   takeResult(toolCallId: string): ToolResult | undefined;
   /** Re-point the run-scoped options (a long-lived Claude Code process serves many runs). */
@@ -69,7 +72,7 @@ export interface ToolBridge {
 /** Run-scoped options a tool call reads when it starts. */
 type RunScoped = Omit<ToolBridgeOptions, "relistWaitMs">;
 
-interface JsonRpcMessage {
+export interface JsonRpcMessage {
   jsonrpc: "2.0";
   id?: string | number | null;
   method?: string;
@@ -78,7 +81,8 @@ interface JsonRpcMessage {
   error?: { code: number; message: string };
 }
 
-interface McpTransport {
+/** The MCP SDK's transport shape, which the bridge speaks JSON-RPC over. */
+export interface McpTransport {
   start?(): Promise<void>;
   send(message: JsonRpcMessage): Promise<void>;
   close?(): Promise<void>;
@@ -414,6 +418,7 @@ export function createToolBridge(initial: ToolBridgeOptions): ToolBridge {
       instance: instance as unknown as McpSdkServerConfigWithInstance["instance"],
       timeout: longestTimeout + SERVER_TIMEOUT_MARGIN_MS,
     } as McpSdkServerConfigWithInstance,
+    connect: (transport) => instance.connect(transport),
     takeResult(toolCallId) {
       const result = results.get(toolCallId);
       results.delete(toolCallId);

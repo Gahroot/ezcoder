@@ -77,6 +77,7 @@ const VALID_PROVIDERS = new Set<Provider>([
   "opencode-go",
   "sakana",
   "xai",
+  "antigravity",
 ]);
 
 function isValidProvider(value: unknown): value is Provider {

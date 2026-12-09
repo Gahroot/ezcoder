@@ -565,7 +565,7 @@ function itemsFromHistory(
 }
 
 function App(): React.ReactElement {
-  const [geminiDialog, setGeminiDialog] = useState<"blank" | "linked">();
+  const [geminiOpen, setGeminiOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const liveRegionRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -5120,7 +5120,7 @@ function App(): React.ReactElement {
                                           state?.cwd &&
                                           it.scope !== "nolan_error" &&
                                           it.scope !== "autopilot_error"
-                                            ? () => setGeminiDialog("blank")
+                                            ? () => setGeminiOpen(true)
                                             : undefined
                                         }
                                         title={
@@ -5216,10 +5216,7 @@ function App(): React.ReactElement {
               <div ref={liveRegionRef} className="liveregion"></div>
               {keepDeck(
                 <Deck
-                  onOpenGemini={state?.cwd && hydrated ? () => setGeminiDialog("blank") : undefined}
-                  onContinueGemini={
-                    state?.sessionPath && hydrated ? () => setGeminiDialog("linked") : undefined
-                  }
+                  onOpenGemini={state?.cwd && hydrated ? () => setGeminiOpen(true) : undefined}
                   state={state}
                   hydrated={hydrated}
                   top={
@@ -5587,12 +5584,9 @@ function App(): React.ReactElement {
                 }
               />
             )}
-            {geminiDialog && (
+            {geminiOpen && (
               <Suspense fallback={null}>
-                <GeminiHandoffDialog
-                  linked={geminiDialog === "linked"}
-                  onClose={() => setGeminiDialog(undefined)}
-                />
+                <GeminiHandoffDialog linked={false} onClose={() => setGeminiOpen(false)} />
               </Suspense>
             )}
             {/* Covers the chat panel only: the sidebar and preview stay in reach. */}

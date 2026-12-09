@@ -4,7 +4,7 @@
 // agents don't depend on the registry's internals.
 import fs from "node:fs/promises";
 import path from "node:path";
-import { getAppPaths } from "@prestyj/core";
+import { ANTIGRAVITY_AUTH_KEY, getAppPaths } from "@prestyj/core";
 import { compareVersions, controllerVersion, pinnedFetch, PinnedTlsAgent } from "./client.js";
 import { FLEET_PROTOCOL, PROTOCOL_HEADER, VERSION_HEADER, type NodeInfo } from "./protocol.js";
 
@@ -151,6 +151,13 @@ export function missingProviderProblem(
   provider: string | undefined,
 ): string | undefined {
   const have = probed.info?.modelProviders;
+  if (provider === ANTIGRAVITY_AUTH_KEY && !have?.includes(provider)) {
+    return (
+      `agy isn't installed and signed in on ${probed.node.name} (Fleet never shares an agy login): ` +
+      `install agy there${have ? "" : " and update EZ Coder (`ezcoder node update`)"}, ` +
+      `then run \`ezcoder login\` on ${probed.node.name} and choose Antigravity`
+    );
+  }
   if (!provider || !have || have.includes(provider)) return undefined;
   return (
     `not signed in to ${provider} there (it has ${have.join(", ") || "no logins"}): ` +

@@ -125,6 +125,35 @@ describe.skipIf(isWindows)("node server", () => {
     expect(info.modelAuth).toBe(true);
   });
 
+  it("never takes an agy login from a controller and offers Antigravity only with agy installed", async () => {
+    const dir = tempDir();
+    const s = await start(dir);
+    const call = api(s);
+    const saved = process.env.PATH;
+    const bin = tempDir();
+    try {
+      process.env.PATH = bin;
+      const shared = await call("POST", "/v1/auth", {
+        credentials: { antigravity: { via: "agy" } },
+      });
+      expect(((await shared.json()) as { providers: string[] }).providers).toEqual([]);
+      expect(fs.existsSync(path.join(dir, "auth.json"))).toBe(false);
+
+      // Signed in on the node itself, but agy isn't on PATH: not offered.
+      fs.writeFileSync(
+        path.join(dir, "auth.json"),
+        JSON.stringify({ antigravity: { via: "agy" } }),
+      );
+      let info = (await (await call("GET", "/v1/info")).json()) as NodeInfo;
+      expect(info.modelProviders).toEqual([]);
+      fs.symlinkSync(process.execPath, path.join(bin, "agy"));
+      info = (await (await call("GET", "/v1/info")).json()) as NodeInfo;
+      expect(info.modelProviders).toEqual(["antigravity"]);
+    } finally {
+      process.env.PATH = saved;
+    }
+  });
+
   it("lets a lease replace an earlier lease, never the node's own login, and drops refresh tokens", async () => {
     const dir = tempDir();
     const s = await start(dir);

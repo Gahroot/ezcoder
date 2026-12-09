@@ -1,26 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { isCodeAssistLicenseRequired, streamGemini } from "./gemini.js";
-import { formatError, isUsageLimitError } from "../errors.js";
+import { streamGemini } from "./gemini.js";
+import { formatError } from "../errors.js";
 
 const originalFetch = globalThis.fetch;
-const originalCodeAssistEndpoint = process.env.CODE_ASSIST_ENDPOINT;
-const originalCodeAssistApiVersion = process.env.CODE_ASSIST_API_VERSION;
+const KEY_URL = "https://generativelanguage.googleapis.com/v1beta";
 
 describe("streamGemini", () => {
   afterEach(() => {
     vi.useRealTimers();
     globalThis.fetch = originalFetch;
-    if (originalCodeAssistEndpoint === undefined) {
-      delete process.env.CODE_ASSIST_ENDPOINT;
-    } else {
-      process.env.CODE_ASSIST_ENDPOINT = originalCodeAssistEndpoint;
-    }
-    if (originalCodeAssistApiVersion === undefined) {
-      delete process.env.CODE_ASSIST_API_VERSION;
-    } else {
-      process.env.CODE_ASSIST_API_VERSION = originalCodeAssistApiVersion;
-    }
     vi.restoreAllMocks();
   });
 
@@ -43,8 +32,8 @@ describe("streamGemini", () => {
       const result = streamGemini({
         provider: "gemini",
         model,
-        projectId: "test-project",
         apiKey: "access-token",
+        baseUrl: KEY_URL,
         streaming: false,
         maxTokens: 65_536,
         messages: [
@@ -75,58 +64,53 @@ describe("streamGemini", () => {
 
       expect(fetchMock).toHaveBeenCalledOnce();
       const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-      expect(url.toString()).toBe("https://cloudcode-pa.googleapis.com/v1internal:generateContent");
-      expect(init.headers).toMatchObject({
-        Authorization: "Bearer access-token",
+      expect(url.toString()).toBe(`${KEY_URL}/models/${model}:generateContent`);
+      expect(init.headers).toEqual({
         "Content-Type": "application/json",
-        "User-Agent": "google-gemini-cli",
-        "X-Goog-Api-Client": "gemini-cli/0.0.0",
+        "x-goog-api-key": "access-token",
       });
-      expect(JSON.parse(init.body as string)).toMatchObject({
-        model,
-        project: "test-project",
-        request: {
-          systemInstruction: { parts: [{ text: "system" }] },
-          contents: [
-            {
-              role: "model",
-              parts: [
-                {
-                  functionCall: { id: "call_1", name: "bash", args: { command: "pwd" } },
-                  thoughtSignature: "skip_thought_signature_validator",
-                },
-              ],
-            },
-            {
-              role: "user",
-              parts: [
-                {
-                  functionResponse: {
-                    id: "call_1",
-                    name: "bash",
-                    response: { content: "done" },
-                  },
-                },
-              ],
-            },
-            { role: "user", parts: [{ text: "hi" }] },
-          ],
-          tools: [
-            {
-              functionDeclarations: [
-                {
-                  name: "bash",
-                  description: "Run a command",
-                },
-              ],
-            },
-          ],
-          toolConfig: { functionCallingConfig: { mode: "AUTO" } },
-          generationConfig: {
-            maxOutputTokens: 65_536,
-            thinkingConfig: { includeThoughts: true, thinkingLevel: "HIGH" },
+      const sent = JSON.parse(init.body as string) as Record<string, unknown>;
+      expect(sent.session_id).toBeUndefined();
+      expect(sent).toMatchObject({
+        systemInstruction: { parts: [{ text: "system" }] },
+        contents: [
+          {
+            role: "model",
+            parts: [
+              {
+                functionCall: { id: "call_1", name: "bash", args: { command: "pwd" } },
+                thoughtSignature: "skip_thought_signature_validator",
+              },
+            ],
           },
-          session_id: "ezcoder:test-session",
+          {
+            role: "user",
+            parts: [
+              {
+                functionResponse: {
+                  id: "call_1",
+                  name: "bash",
+                  response: { content: "done" },
+                },
+              },
+            ],
+          },
+          { role: "user", parts: [{ text: "hi" }] },
+        ],
+        tools: [
+          {
+            functionDeclarations: [
+              {
+                name: "bash",
+                description: "Run a command",
+              },
+            ],
+          },
+        ],
+        toolConfig: { functionCallingConfig: { mode: "AUTO" } },
+        generationConfig: {
+          maxOutputTokens: 65_536,
+          thinkingConfig: { includeThoughts: true, thinkingLevel: "HIGH" },
         },
       });
     },
@@ -153,8 +137,7 @@ describe("streamGemini", () => {
       provider: "gemini",
       model,
       apiKey: "access-token",
-      // The AI Studio key route: Code Assist sign-in only serves its own model list.
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      baseUrl: KEY_URL,
       streaming: false,
       messages: [{ role: "user", content: "hi" }],
       thinking,
@@ -180,8 +163,8 @@ describe("streamGemini", () => {
     const result = streamGemini({
       provider: "gemini",
       model: "gemini-3-flash-preview",
-      projectId: "test-project",
       apiKey: "access-token",
+      baseUrl: KEY_URL,
       streaming: false,
       messages: [{ role: "user", content: "hi" }],
       providerOptions: {
@@ -192,11 +175,11 @@ describe("streamGemini", () => {
     await result.response;
 
     const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    const body = JSON.parse(init.body as string) as { request: Record<string, unknown> };
-    expect(body.request.safetySettings).toEqual([
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body.safetySettings).toEqual([
       { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
     ]);
-    expect(body.request.contents).toEqual([{ role: "user", parts: [{ text: "hi" }] }]);
+    expect(body.contents).toEqual([{ role: "user", parts: [{ text: "hi" }] }]);
   });
 
   it("rewrites exclusive bounds Gemini rejects into inclusive ones", async () => {
@@ -215,8 +198,8 @@ describe("streamGemini", () => {
     const result = streamGemini({
       provider: "gemini",
       model: "gemini-3.8-flash",
-      projectId: "test-project",
       apiKey: "access-token",
+      baseUrl: KEY_URL,
       streaming: false,
       messages: [{ role: "user", content: "hi" }],
       tools: [
@@ -240,13 +223,9 @@ describe("streamGemini", () => {
     expect(body).not.toContain("exclusiveMaximum");
     const props = (
       JSON.parse(body) as {
-        request: {
-          tools: [
-            { functionDeclarations: [{ parameters: { properties: Record<string, object> } }] },
-          ];
-        };
+        tools: [{ functionDeclarations: [{ parameters: { properties: Record<string, object> } }] }];
       }
-    ).request.tools[0].functionDeclarations[0].parameters.properties;
+    ).tools[0].functionDeclarations[0].parameters.properties;
     expect(props.follow).toMatchObject({ type: "integer", minimum: 1 });
     expect(props.ratio).toMatchObject({ type: "number", maximum: 1 });
   });
@@ -268,8 +247,8 @@ describe("streamGemini", () => {
     const result = streamGemini({
       provider: "gemini",
       model: "gemini-3-flash-preview",
-      projectId: "test-project",
       apiKey: "access-token",
+      baseUrl: KEY_URL,
       streaming: false,
       messages: [
         {
@@ -298,85 +277,16 @@ describe("streamGemini", () => {
 
     const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
     const body = JSON.parse(init.body as string) as {
-      request: { contents: Array<{ role: string; parts: unknown[] }> };
+      contents: Array<{ role: string; parts: unknown[] }>;
     };
-    const toolTurn = body.request.contents.find((c) => c.role === "user");
+    const toolTurn = body.contents.find((c) => c.role === "user");
     // functionResponse carries the text marker; the video rides as inlineData.
     expect(toolTurn?.parts).toContainEqual({
       inlineData: { mimeType: "video/mp4", data: "QUJD" },
     });
   });
 
-  it("still sends Code Assist requests for Code Assist-only preview models", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          response: {
-            candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }],
-            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12 },
-          },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
-    );
-    globalThis.fetch = fetchMock;
-
-    const result = streamGemini({
-      provider: "gemini",
-      model: "gemini-3-flash-preview",
-      projectId: "test-project",
-      apiKey: "access-token",
-      streaming: false,
-      messages: [{ role: "user", content: "hi" }],
-    });
-
-    await result.response;
-
-    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    expect(url.toString()).toBe("https://cloudcode-pa.googleapis.com/v1internal:generateContent");
-    expect(init.headers).toMatchObject({
-      Authorization: "Bearer access-token",
-      "User-Agent": "google-gemini-cli",
-      "X-Goog-Api-Client": "gemini-cli/0.0.0",
-    });
-    expect(JSON.parse(init.body as string)).toMatchObject({
-      model: "gemini-3-flash-preview",
-      project: "test-project",
-      request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] },
-    });
-  });
-
-  it("honors Gemini CLI Code Assist endpoint overrides", async () => {
-    process.env.CODE_ASSIST_ENDPOINT = "https://code-assist.example.test";
-    process.env.CODE_ASSIST_API_VERSION = "v2test";
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          response: {
-            candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }],
-          },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
-    );
-    globalThis.fetch = fetchMock;
-
-    const result = streamGemini({
-      provider: "gemini",
-      model: "gemini-3-flash-preview",
-      projectId: "test-project",
-      apiKey: "access-token",
-      streaming: false,
-      messages: [{ role: "user", content: "hi" }],
-    });
-
-    await result.response;
-
-    const [url] = fetchMock.mock.calls[0] as [URL, RequestInit];
-    expect(url.toString()).toBe("https://code-assist.example.test/v2test:generateContent");
-  });
-
-  it("retries non-streaming Code Assist requests on upstream retryable statuses", async () => {
+  it("retries non-streaming requests on upstream retryable statuses", async () => {
     vi.useFakeTimers();
     const fetchMock = vi
       .fn()
@@ -396,8 +306,8 @@ describe("streamGemini", () => {
     const result = streamGemini({
       provider: "gemini",
       model: "gemini-3-flash-preview",
-      projectId: "test-project",
       apiKey: "access-token",
+      baseUrl: KEY_URL,
       streaming: false,
       messages: [{ role: "user", content: "hi" }],
     });
@@ -422,8 +332,8 @@ describe("streamGemini", () => {
     const result = streamGemini({
       provider: "gemini",
       model: "gemini-3-flash-preview",
-      projectId: "test-project",
       apiKey: "access-token",
+      baseUrl: KEY_URL,
       messages: [{ role: "user", content: "hi" }],
     });
 
@@ -441,8 +351,8 @@ describe("streamGemini", () => {
     const result = streamGemini({
       provider: "gemini",
       model: "gemini-3-flash-preview",
-      projectId: "test-project",
       apiKey: "access-token",
+      baseUrl: KEY_URL,
       messages: [{ role: "user", content: "hi" }],
     });
 
@@ -461,63 +371,10 @@ describe("streamGemini", () => {
     );
   });
 
-  it("explains unsupported Gemini OAuth models without calling paid endpoints", async () => {
-    const fetchMock = vi.fn();
-    globalThis.fetch = fetchMock;
-
-    const result = streamGemini({
-      provider: "gemini",
-      model: "gemini-1.5-flash",
-      projectId: "test-project",
-      apiKey: "access-token",
-      messages: [{ role: "user", content: "hi" }],
-    });
-
-    await expect(result.response).rejects.toThrow(
-      'Gemini OAuth is configured to use the Gemini Code Assist subscription endpoint only. That endpoint does not currently expose model "gemini-1.5-flash".',
-    );
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("surfaces an account-gated 404 as an entitlement error with actionable guidance", async () => {
-    const body = JSON.stringify({
-      error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND" },
-    });
-
-    for (const model of ["gemini-3-flash", "gemini-3.1-pro-preview"]) {
-      globalThis.fetch = vi.fn().mockResolvedValue(new Response(body, { status: 404 }));
-      const result = streamGemini({
-        provider: "gemini",
-        model,
-        projectId: "test-project",
-        apiKey: "access-token",
-        messages: [{ role: "user", content: "hi" }],
-      });
-
-      const err = await result.response.then(
-        () => {
-          throw new Error("expected rejection");
-        },
-        (e: unknown) => e,
-      );
-
-      // The clean message names the model and frames it as an entitlement gap,
-      // never the raw "Requested entity was not found" body.
-      const formatted = formatError(err);
-      expect(formatted.message).toMatch(/isn't entitled to/i);
-      expect(formatted.message).toContain(model);
-      expect(formatted.message).not.toMatch(/Requested entity was not found/i);
-      // The guidance line carries the fix.
-      expect(formatted.guidance).toMatch(/Gemini 3\.1 Flash Lite/i);
-      expect(formatted.guidance).toMatch(/Code Assist Standard\/Enterprise/i);
-    }
-  });
-
-  it("sends an AI Studio API key to the public Gemini API, not Code Assist", async () => {
+  it("sends an AI Studio API key to the public Gemini API", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
-          // The public API answers unwrapped (no Code Assist `response` envelope).
           candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }],
           usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12 },
         }),
@@ -528,10 +385,10 @@ describe("streamGemini", () => {
 
     const result = streamGemini({
       provider: "gemini",
-      // Code Assist's wire name for 3.5 Flash; the public API calls it gemini-3.5-flash.
+      // An old session's alias; the public API calls it gemini-3.5-flash.
       model: "gemini-3-flash",
       apiKey: "aistudio-key",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      baseUrl: KEY_URL,
       promptCacheKey: "ezcoder:session-1",
       streaming: false,
       messages: [{ role: "user", content: "hi" }],
@@ -547,7 +404,7 @@ describe("streamGemini", () => {
     expect(headers["x-goog-api-key"]).toBe("aistudio-key");
     expect(headers.Authorization).toBeUndefined();
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-    // Bare request: no Code Assist envelope, and no Code Assist-only session_id.
+    // Bare request: no envelope and no session_id.
     expect(body.contents).toBeDefined();
     expect(body.request).toBeUndefined();
     expect(body.project).toBeUndefined();
@@ -571,7 +428,7 @@ describe("streamGemini", () => {
       provider: "gemini",
       model: "gemini-3.8-flash",
       apiKey: "bad-key",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      baseUrl: KEY_URL,
       messages: [{ role: "user", content: "hi" }],
     });
     const err = await result.response.then(
@@ -585,110 +442,6 @@ describe("streamGemini", () => {
     expect(formatted.guidance).toMatch(/aistudio\.google\.com\/apikey/);
     expect(formatted.message).not.toContain("INVALID_ARGUMENT");
   });
-
-  it("does not call a public-API 403 a missing Code Assist licence", async () => {
-    const body = JSON.stringify({
-      error: {
-        code: 403,
-        message: "API key not valid. Please pass a valid API key.",
-        status: "PERMISSION_DENIED",
-        details: [{ reason: "SUBSCRIPTION_REQUIRED" }],
-      },
-    });
-    globalThis.fetch = vi.fn().mockResolvedValue(new Response(body, { status: 403 }));
-    const result = streamGemini({
-      provider: "gemini",
-      model: "gemini-3.8-flash",
-      apiKey: "bad-key",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-      messages: [{ role: "user", content: "hi" }],
-    });
-    const err = await result.response.then(
-      () => {
-        throw new Error("expected rejection");
-      },
-      (e: unknown) => e,
-    );
-    expect(formatError(err).message).not.toMatch(/Code Assist licence/);
-  });
-
-  it("explains a personal account with no Code Assist licence instead of suggesting a model switch", async () => {
-    // Real response on a Google AI Pro account (2026-10-16), every model: Google
-    // stopped serving Code Assist to personal accounts on 2026-06-18.
-    const body = JSON.stringify({
-      error: {
-        code: 403,
-        message: "The caller does not have permission",
-        status: "PERMISSION_DENIED",
-        details: [
-          {
-            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-            reason: "SUBSCRIPTION_REQUIRED",
-            domain: "cloudcode-pa.googleapis.com",
-          },
-        ],
-      },
-    });
-    expect(isCodeAssistLicenseRequired(403, body)).toBe(true);
-    expect(isCodeAssistLicenseRequired(403, '{"error":{"code":403}}')).toBe(false);
-    expect(isCodeAssistLicenseRequired(404, body)).toBe(false);
-
-    for (const model of ["gemini-3.1-flash-lite", "gemini-3.8-flash"]) {
-      globalThis.fetch = vi.fn().mockResolvedValue(new Response(body, { status: 403 }));
-      const result = streamGemini({
-        provider: "gemini",
-        model,
-        projectId: "test-project",
-        apiKey: "access-token",
-        messages: [{ role: "user", content: "hi" }],
-      });
-      const err = await result.response.then(
-        () => {
-          throw new Error("expected rejection");
-        },
-        (e: unknown) => e,
-      );
-      const formatted = formatError(err);
-      expect(formatted.message).toMatch(/no Gemini Code Assist licence/);
-      expect(formatted.message).toMatch(/every Gemini model/);
-      expect(formatted.guidance).toMatch(/Standard or Enterprise licence/);
-      // Never the old advice to switch to a Gemini model "that works".
-      expect(formatted.guidance).not.toMatch(/it works on this account/);
-    }
-  });
-
-  it.each(["gemini-3.8-flash", "gemini-3.5-flash-lite"])(
-    "explains unavailable OAuth access for %s without promising paid access",
-    async (model) => {
-      globalThis.fetch = vi
-        .fn()
-        .mockResolvedValue(
-          new Response(
-            JSON.stringify({ error: { code: 404, message: "Requested entity was not found." } }),
-            { status: 404 },
-          ),
-        );
-      const result = streamGemini({
-        provider: "gemini",
-        model,
-        projectId: "test-project",
-        apiKey: "offline-test-key",
-        messages: [{ role: "user", content: "hi" }],
-      });
-      const error = await result.response.then(
-        () => {
-          throw new Error("expected rejection");
-        },
-        (err: unknown) => err,
-      );
-      const formatted = formatError(error);
-      expect(formatted.message).toContain(model);
-      expect(formatted.message).toContain("does not guarantee Code Assist OAuth access");
-      expect(formatted.guidance).toContain("Gemini 3.1 Flash Lite");
-      expect(formatted.guidance).not.toContain("Enterprise");
-      expect(globalThis.fetch).toHaveBeenCalledOnce();
-    },
-  );
 
   it("emits thoughts, text, and tool calls from SSE chunks", async () => {
     const body = [
@@ -731,8 +484,8 @@ describe("streamGemini", () => {
     const result = streamGemini({
       provider: "gemini",
       model: "gemini-3-flash-preview",
-      projectId: "test-project",
       apiKey: "access-token",
+      baseUrl: KEY_URL,
       messages: [{ role: "user", content: "hi" }],
     });
 
@@ -790,242 +543,50 @@ describe("streamGemini", () => {
     const result = streamGemini({
       provider: "gemini",
       model: "gemini-3-flash-preview",
-      projectId: "test-project",
       apiKey: "test-token",
+      baseUrl: KEY_URL,
       streaming: false,
       messages: [{ role: "user", content: "hi" }],
     });
 
     await expect(result.response).resolves.toMatchObject({ usage: expectedUsage });
   });
-  describe("Antigravity sign-in route", () => {
-    const AG_URL = "https://daily-cloudcode-pa.googleapis.com";
-    const okSse = () =>
-      new Response(
-        `data: ${JSON.stringify({
-          response: {
-            candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }],
-          },
-        })}\n\n`,
-        { status: 200, headers: { "content-type": "text/event-stream" } },
-      );
-    const agOptions = (model = "gemini-4-hydrogen") => ({
-      provider: "gemini" as const,
-      model,
-      baseUrl: AG_URL,
-      projectId: "proj-1",
-      apiKey: "ag-token",
-      messages: [{ role: "user" as const, content: "hi" }],
-      promptCacheKey: "ezcoder:s",
-    });
-    const rejection = async (
-      status: number,
-      body: string,
-    ): Promise<Error & Record<string, unknown>> => {
-      globalThis.fetch = vi.fn().mockResolvedValue(new Response(body, { status }));
-      return (await streamGemini(agOptions()).response.catch((e: unknown) => e)) as Error &
-        Record<string, unknown>;
-    };
-
-    it.each([["gemini-4-hydrogen", "gemini-4-hydrogen-sonar"]])(
-      "sends %s as %s in Antigravity's envelope",
-      async (model, wire) => {
-        const fetchMock = vi.fn().mockResolvedValue(okSse());
-        globalThis.fetch = fetchMock;
-        const result = streamGemini(agOptions(model));
-        await result.response;
-        const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
-        expect(url.toString()).toBe(`${AG_URL}/v1internal:streamGenerateContent?alt=sse`);
-        expect(init.headers).toMatchObject({
-          Authorization: "Bearer ag-token",
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-          "User-Agent": expect.stringMatching(/^antigravity\/\S+ \w+\/\w+$/),
-        });
-        const body = JSON.parse(init.body as string);
-        expect(body).toMatchObject({
-          model: wire,
-          userAgent: "antigravity",
-          requestType: "agent",
-          project: "proj-1",
-          requestId: expect.stringMatching(/^agent-/),
-          request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] },
-        });
-        expect(body.request.session_id).toBeUndefined();
-      },
+  it("reads two JSON lines joined in one stream event", async () => {
+    const line = (text: string): string =>
+      `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}`;
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(`${line("Hel")}\n${line("lo")}\n\n`, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      }),
     );
-
-    it.each([
-      [undefined, "claude-opus-5-5-low"],
-      ["low", "claude-opus-5-5-low"],
-      ["medium", "claude-opus-5-5-medium"],
-      ["high", "claude-opus-5-5-high"],
-      ["max", "claude-opus-5-5-high"],
-    ] as const)(
-      "sends Claude through Google at thinking %s as %s, without a thinkingConfig",
-      async (thinking, wire) => {
-        const fetchMock = vi.fn().mockResolvedValue(okSse());
-        globalThis.fetch = fetchMock;
-        await streamGemini({
-          ...agOptions("google-claude-opus-5-5"),
-          maxTokens: 1024,
-          ...(thinking ? { thinking } : {}),
-        }).response;
-        const body = JSON.parse((fetchMock.mock.calls[0] as [URL, RequestInit])[1].body as string);
-        expect(body.model).toBe(wire);
-        expect(body.request.generationConfig).toEqual({ maxOutputTokens: 1024 });
-      },
-    );
-
-    it("keeps Gemini's thinkingConfig on the sign-in", async () => {
-      const fetchMock = vi.fn().mockResolvedValue(okSse());
-      globalThis.fetch = fetchMock;
-      await streamGemini({ ...agOptions(), thinking: "medium" }).response;
-      const body = JSON.parse((fetchMock.mock.calls[0] as [URL, RequestInit])[1].body as string);
-      expect(body.model).toBe("gemini-4-hydrogen-sonar");
-      expect(body.request.generationConfig.thinkingConfig).toEqual({
-        includeThoughts: true,
-        thinkingLevel: "MEDIUM",
-      });
-    });
-
-    it("refuses an unmapped model without calling fetch", async () => {
-      const fetchMock = vi.fn();
-      globalThis.fetch = fetchMock;
-      await expect(streamGemini(agOptions("gemini-4-neon")).response).rejects.toThrow(
-        "gemini-4-neon has no Antigravity model id",
-      );
-      expect(fetchMock).not.toHaveBeenCalled();
-    });
-
-    it("surfaces a spent quota as a usage-limit error with its reset time", async () => {
-      const err = await rejection(
-        429,
-        JSON.stringify({
-          error: {
-            code: 429,
-            status: "RESOURCE_EXHAUSTED",
-            message: "You have exhausted your capacity on this model.",
-            details: [{ metadata: { quotaResetTimeStamp: "2030-01-01T00:00:00Z" } }],
-          },
-        }),
-      );
-      expect(isUsageLimitError(err)).toBe(true);
-      expect(err.message).toMatch(/Google plan's Gemini quota is used up/);
-      expect(err.message).toMatch(/add a Google AI Studio API key/);
-      expect(err.resetsAt).toBe(Date.parse("2030-01-01T00:00:00Z") / 1000);
-      expect(err.statusCode).toBe(429);
-    });
-
-    it("retries a shared-capacity throttle, then reports it as the throttle it is, not your quota", async () => {
-      vi.useFakeTimers();
-      try {
-        const body = JSON.stringify({
-          error: {
-            code: 429,
-            status: "RESOURCE_EXHAUSTED",
-            message: "Resource has been exhausted",
-          },
-        });
-        const fetchMock = vi
-          .fn()
-          .mockImplementation(async () => new Response(body, { status: 429 }));
-        globalThis.fetch = fetchMock;
-        const outcome = streamGemini(agOptions("google-claude-opus-5-5")).response.catch(
-          (e: unknown) => e as Error & Record<string, unknown>,
-        );
-        await vi.advanceTimersByTimeAsync(20_000);
-        const err = (await outcome) as Error & Record<string, unknown>;
-        expect(fetchMock).toHaveBeenCalledTimes(4);
-        expect(isUsageLimitError(err)).toBe(false);
-        expect(err.message).toMatch(/throttling this model.*isn't your quota/);
-        expect(err.statusCode).toBe(429);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("recovers when a capacity throttle clears on retry", async () => {
-      vi.useFakeTimers();
-      try {
-        const throttle = JSON.stringify({
-          error: {
-            code: 500,
-            status: "INTERNAL",
-            message: "throttled at level: HARD_THROTTLE hotspot",
-          },
-        });
-        const fetchMock = vi
-          .fn()
-          .mockImplementationOnce(async () => new Response(throttle, { status: 500 }))
-          .mockImplementation(async () => okSse());
-        globalThis.fetch = fetchMock;
-        const outcome = streamGemini(agOptions("google-claude-opus-5-5")).response;
-        await vi.advanceTimersByTimeAsync(3_000);
-        await expect(outcome).resolves.toMatchObject({ stopReason: "end_turn" });
-        expect(fetchMock).toHaveBeenCalledTimes(2);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("reads two JSON lines joined in one stream event", async () => {
-      const line = (text: string): string =>
-        `data: ${JSON.stringify({ response: { candidates: [{ content: { parts: [{ text }] } }] } })}`;
-      globalThis.fetch = vi.fn().mockResolvedValue(
-        new Response(`${line("Hel")}\n${line("lo")}\n\n`, {
-          status: 200,
-          headers: { "content-type": "text/event-stream" },
-        }),
-      );
-      const result = await streamGemini(agOptions("google-claude-opus-5-5")).response;
-      expect(result.message.content).toEqual([{ type: "text", text: "Hello" }]);
-    });
-
-    it("keeps a 429 with retryDelay transient", async () => {
-      const err = await rejection(
-        429,
-        JSON.stringify({
-          error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Slow down." },
-          details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "5s" }],
-        }),
-      );
-      expect(isUsageLimitError(err)).toBe(false);
-      expect(err.resetsAt).toEqual(expect.any(Number));
-    });
-
-    it("explains a 403 as a refused sign-in", async () => {
-      const err = await rejection(
-        403,
-        JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED", message: "nope" } }),
-      );
-      expect(err.message).toBe(
-        "Google refused the Antigravity sign-in for this request (HTTP 403).",
-      );
-      expect(err.hint).toBe("Sign in again under Gemini, or add a Google AI Studio API key.");
-      expect(err.source).toBe("auth");
-      expect(err.statusCode).toBe(403);
-    });
-
-    it("surfaces a 401 as status 401 so the session refreshes", async () => {
-      const err = await rejection(
-        401,
-        JSON.stringify({ error: { code: 401, message: "expired" } }),
-      );
-      expect(err.statusCode).toBe(401);
-    });
-
-    it("never sends a request without a project", async () => {
-      const fetchMock = vi.fn();
-      globalThis.fetch = fetchMock;
-      const err = (await streamGemini({ ...agOptions(), projectId: undefined }).response.catch(
-        (e: unknown) => e,
-      )) as Error & { source?: string };
-      expect(err.message).toBe("Couldn't finish Google account setup. Sign in again under Gemini.");
-      expect(err.source).toBe("auth");
-      expect(fetchMock).not.toHaveBeenCalled();
-    });
+    const result = await streamGemini({
+      provider: "gemini",
+      model: "gemini-4-hydrogen",
+      apiKey: "k",
+      baseUrl: KEY_URL,
+      messages: [{ role: "user", content: "hi" }],
+    }).response;
+    expect(result.message.content).toEqual([{ type: "text", text: "Hello" }]);
   });
+
+  it.each([undefined, "https://gemini.example.test"])(
+    "refuses a credential that isn't an AI Studio key (baseUrl %s) without calling fetch",
+    async (baseUrl) => {
+      const fetchMock = vi.fn();
+      globalThis.fetch = fetchMock;
+      const err = (await streamGemini({
+        provider: "gemini",
+        model: "gemini-4-hydrogen",
+        apiKey: "oauth-token",
+        ...(baseUrl ? { baseUrl } : {}),
+        messages: [{ role: "user", content: "hi" }],
+      }).response.catch((e: unknown) => e)) as Error & { source?: string };
+      expect(err.message).toMatch(/needs a Google AI Studio API key/);
+      expect(err.source).toBe("auth");
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("streamGemini thought signatures", () => {
@@ -1060,7 +621,7 @@ describe("streamGemini thought signatures", () => {
       provider: "gemini",
       model: "gemini-4-hydrogen",
       apiKey: "k",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      baseUrl: KEY_URL,
       messages: [{ role: "user", content: "hi" }],
     }).response;
     const call = (first.message.content as { type: string }[]).find((p) => p.type === "tool_call");
@@ -1077,7 +638,7 @@ describe("streamGemini thought signatures", () => {
       provider: "gemini",
       model: "gemini-4-hydrogen",
       apiKey: "k",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      baseUrl: KEY_URL,
       streaming: false,
       messages: [
         { role: "user", content: "hi" },

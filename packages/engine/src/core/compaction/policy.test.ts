@@ -160,6 +160,8 @@ describe("resolveCompactionPolicy", () => {
     // means adding a sourced rule to policy.ts, or listing it here on purpose.
     const unverified = new Set(["sakana", "huggingface", "opencode-go", "opencode"]);
     for (const model of MODELS) {
+      // agy manages its own context; EZ Coder compaction is off on that route.
+      if (model.provider === "antigravity") continue;
       const contextWindow = getContextWindow(model.id, { provider: model.provider });
       const { targetTokens } = resolveCompactionPolicy({
         provider: model.provider,

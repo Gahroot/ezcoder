@@ -3,10 +3,6 @@
  * (`POST {baseUrl}/models/{model}:batchEmbedContents`, API-key auth via
  * `x-goog-api-key`). Docs: https://ai.google.dev/api/embeddings and
  * https://ai.google.dev/gemini-api/docs/embeddings.
- *
- * This is the Gemini API (AI Studio key), not the Code Assist endpoint that
- * @prestyj/ai's Gemini chat transport uses with Google OAuth — Code Assist has no
- * embeddings API, so an OAuth access token won't work here.
  */
 import { EZCoderAIError, ProviderError } from "../errors.js";
 import type {
@@ -41,7 +37,7 @@ export async function embedGemini(request: ProviderEmbedRequest): Promise<Provid
   if (!request.apiKey) {
     throw new EZCoderAIError("Gemini embeddings need a Gemini API key (apiKey).", {
       source: "auth",
-      hint: "Create a key in Google AI Studio. Gemini Code Assist sign-in can't be used for embeddings.",
+      hint: "Create a key in Google AI Studio.",
     });
   }
   const model = request.model.replace(/^models\//, "");

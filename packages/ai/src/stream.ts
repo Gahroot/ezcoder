@@ -112,9 +112,19 @@ providerRegistry.register("openai", {
 
 providerRegistry.register("gemini", {
   stream: (options) => streamGemini(options),
-  // Native Gemini API with an AI Studio key — not the Code Assist OAuth endpoint above.
+  // Native Gemini API with an AI Studio key, like chat.
   embed: (request) => embedGemini(request),
   embedBatchSize: GEMINI_EMBED_BATCH_SIZE,
+});
+
+providerRegistry.register("antigravity", {
+  // Google's terms allow the Antigravity plan only through the unmodified agy
+  // harness, which the session drives over ACP. Never call it as a model.
+  stream: () => {
+    throw new Error(
+      "Antigravity runs only as an agent through agy; it can't be called as a model.",
+    );
+  },
 });
 
 providerRegistry.register("glm", {

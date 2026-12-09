@@ -7,7 +7,14 @@
 // it pushes a fresh lease. Logs carry provider and node names only, never values.
 import fs from "node:fs";
 import os from "node:os";
-import { AuthStorage, getAppPaths, log, type OAuthCredentials } from "@prestyj/core";
+import {
+  ANTIGRAVITY_AUTH_KEY,
+  AuthStorage,
+  GEMINI_ANTIGRAVITY_KEY,
+  getAppPaths,
+  log,
+  type OAuthCredentials,
+} from "@prestyj/core";
 import { AUTH_LEASE_FEATURE, type HelloResponse, type ShareAuthRequest } from "./protocol.js";
 import {
   nodeFetch,
@@ -22,10 +29,18 @@ export const LEASE_RENEW_INTERVAL_MS = 30 * 60_000;
 /** A lease shorter than this is refreshed before it is sent. */
 const MIN_LEASE_MS = 10 * 60_000;
 
-/** Model credentials safe to share: provider entries, never local endpoint keys. */
+/**
+ * Model credentials safe to share: provider entries, never local endpoint keys,
+ * and never Antigravity (agy holds its own login on each machine).
+ */
+// agy keeps its own login; the old Google sign-ins are dead and never read.
+const NEVER_SHARED = new Set([ANTIGRAVITY_AUTH_KEY, GEMINI_ANTIGRAVITY_KEY, "gemini"]);
+
 export function shareableCredentials(authFile: string): Record<string, unknown> {
   const raw = JSON.parse(fs.readFileSync(authFile, "utf8")) as Record<string, unknown>;
-  return Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith("local:")));
+  return Object.fromEntries(
+    Object.entries(raw).filter(([k]) => !k.startsWith("local:") && !NEVER_SHARED.has(k)),
+  );
 }
 
 /** This machine's name as a node shows it in a lease ("studio", not "studio.local"). */

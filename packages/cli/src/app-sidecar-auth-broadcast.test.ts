@@ -1126,7 +1126,7 @@ it("no longer exposes standalone Antigravity routes", async () => {
 describe("Gemini AI Studio", () => {
   const neon = "gemini-4-neon";
 
-  it("ignores legacy OAuth, preserves it on connect and logout, and leaves the current model alone", async () => {
+  it("ignores legacy sign-ins, clears the retired Google sign-in on logout, and leaves the current model alone", async () => {
     const existing = {
       gemini: {
         accessToken: "legacy-gemini-token",
@@ -1135,8 +1135,17 @@ describe("Gemini AI Studio", () => {
       },
       xai: { accessToken: "other-key", refreshToken: "", expiresAt: Date.now() + 1_000_000 },
     };
+    const retiredSignIn = {
+      accessToken: "retired-google-token",
+      refreshToken: "retired-refresh",
+      expiresAt: Date.now() - 1,
+      projectId: "proj-1",
+    };
     const authPath = path.join(tmpHome, ".ezcoder", "auth.json");
-    await fs.writeFile(authPath, JSON.stringify(existing));
+    await fs.writeFile(
+      authPath,
+      JSON.stringify({ ...existing, "gemini-antigravity": retiredSignIn }),
+    );
     const session = await createSession();
     const state = await request("GET", "/state", { session });
     expect(state.json.provider).toBe("xai");
@@ -1147,16 +1156,9 @@ describe("Gemini AI Studio", () => {
         .filter((m) => m.provider === "gemini")
         .map((m) => m.id);
     };
-    // Without a local Antigravity client the Google sign-in isn't offered at all.
-    expect(await providerStatus(session, "gemini")).toMatchObject({ methods: ["apikey"] });
-    const clientPath = path.join(tmpHome, ".ezcoder", "antigravity.json");
-    await fs.writeFile(
-      clientPath,
-      JSON.stringify({ clientId: "test-client-id", clientSecret: "test-client-secret" }),
-    );
-    // The legacy `gemini` entry never counts as the Antigravity sign-in.
+    // Gemini offers only an AI Studio key; neither legacy entry counts as connected.
     expect(await providerStatus(session, "gemini")).toMatchObject({
-      methods: ["oauth", "apikey"],
+      methods: ["apikey"],
       connected: false,
       connectedMethods: [],
     });
@@ -1171,7 +1173,7 @@ describe("Gemini AI Studio", () => {
     expect(connected.status).toBe(200);
     await waitFor(() => stream.types.includes("models_change"));
     expect(await providerStatus(otherWindow, "gemini")).toMatchObject({
-      methods: ["oauth", "apikey"],
+      methods: ["apikey"],
       connected: true,
       connectedMethods: ["apikey"],
       activeMethod: "apikey",
@@ -1190,6 +1192,8 @@ describe("Gemini AI Studio", () => {
     const stored = JSON.parse(await fs.readFile(authPath, "utf8"));
     expect(stored).toMatchObject({
       ...existing,
+      // Never read or refreshed, so it stays exactly as it was.
+      "gemini-antigravity": retiredSignIn,
       "gemini-api": {
         accessToken: "test-ai-studio-key",
         refreshToken: "",
@@ -1197,16 +1201,6 @@ describe("Gemini AI Studio", () => {
       },
     });
 
-    expect(
-      (
-        await request("POST", "/auth/logout", {
-          session,
-          body: { provider: "gemini", method: "oauth" },
-        })
-      ).status,
-    ).toBe(200);
-    // Signing out of the Google sign-in keeps the key and the legacy entry.
-    expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toEqual(stored);
     stream.types.length = 0;
     expect(
       (await request("POST", "/auth/logout", { session, body: { provider: "gemini" } })).status,
@@ -1217,8 +1211,8 @@ describe("Gemini AI Studio", () => {
       connectedMethods: [],
     });
     expect(await geminiModels()).toEqual([]);
+    // Logout clears the key and the retired Google sign-in; the older `gemini` entry stays.
     expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toEqual(existing);
-    await fs.rm(clientPath);
   }, 90_000);
 
   it("runs Gemini in Code, Goals, Chat and Motion through the normal picker and tool loop", async () => {

@@ -73,8 +73,10 @@ function compactionResult(
   };
 }
 
+// agy runs its own loop and context, so EZ Coder never compacts on the antigravity route.
 const providerModels = MODELS.filter(
   (model, index, models) =>
+    model.provider !== "antigravity" &&
     models.findIndex((candidate) => candidate.provider === model.provider) === index,
 ).map((model) => ({ provider: model.provider, model: model.id }));
 

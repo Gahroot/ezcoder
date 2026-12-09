@@ -17,7 +17,7 @@ function defaultBaseUrl(provider: Provider, accountId: string | undefined): stri
       // ChatGPT plan (Codex) tokens carry an accountId and route to chatgpt.com.
       return accountId ? "https://chatgpt.com/backend-api" : "https://api.openai.com/v1";
     case "gemini":
-      return "https://cloudcode-pa.googleapis.com";
+      return "https://generativelanguage.googleapis.com";
     case "glm":
       return "https://api.z.ai/api/coding/paas/v4";
     case "moonshot":
@@ -42,6 +42,7 @@ function defaultBaseUrl(provider: Provider, accountId: string | undefined): stri
       return "https://api.sakana.ai/v1";
     case "local":
     case "palsu":
+    case "antigravity":
       return undefined;
   }
 }

@@ -1,13 +1,8 @@
-import { ANTIGRAVITY_WIRE_MODELS, type Provider, type ThinkingLevel } from "@prestyj/ai";
+import type { Provider, ThinkingLevel } from "@prestyj/ai";
 import { isKimiCodingEndpoint } from "./oauth/kimi.js";
-import {
-  GEMINI_ANTIGRAVITY_KEY,
-  GEMINI_API_KEY,
-  MOONSHOT_OAUTH_KEY,
-  XIAOMI_CREDITS_KEY,
-} from "./auth-storage.js";
+import { GEMINI_API_KEY, MOONSHOT_OAUTH_KEY, XIAOMI_CREDITS_KEY } from "./auth-storage.js";
 import { isHiddenProvider } from "./hidden-providers.js";
-import { isAntigravityConfigured } from "./oauth/antigravity.js";
+import { ANTIGRAVITY_DEFAULT_MODEL, ANTIGRAVITY_DEFAULT_MODEL_ID } from "./antigravity-catalog.js";
 
 export { HIDDEN_PROVIDERS, isHiddenProvider } from "./hidden-providers.js";
 
@@ -81,11 +76,7 @@ export interface ModelInfo {
    *     every MiMo model, so a Credits-only user still reaches these).
    *   - `mimo-v2.6-pro-ultraspeed`: same order — Token Plan Pro/Max serve it
    *     (limited-time, since 2026-11-19), and API Credits serve it on any plan.
-   *   - Gemini models with an Antigravity wire id: `[GEMINI_ANTIGRAVITY_KEY,
-   *     GEMINI_API_KEY]` — Google sign-in first, AI Studio key as fallback.
-   *   - other Gemini models: `[GEMINI_API_KEY]` — Google AI Studio only.
-   *   - Claude through Google (`google-claude-*`): `[GEMINI_ANTIGRAVITY_KEY]` —
-   *     the sign-in only; an AI Studio key can't serve Claude.
+   *   - Gemini models: `[GEMINI_API_KEY]` — Google AI Studio only.
    * Falls back to `[provider]` — the normal single-credential case — when
    * unset. Read via `getAuthStorageKeys()` / `getAuthStorageKey()`.
    */
@@ -153,12 +144,6 @@ const CODEX_FAST_BILLING: ModelBilling = {
 // Provider display order — mirrors `PROVIDERS` in ui/login.tsx so the
 // /model selector and login selector sort models identically.
 const GEMINI_AUTH_KEYS = [GEMINI_API_KEY];
-// Only models with a confirmed Antigravity wire id (ANTIGRAVITY_WIRE_MODELS) can use the sign-in.
-const GEMINI_SIGNIN_AUTH_KEYS = [GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY];
-// Claude through Google: only the sign-in serves it, an AI Studio key can't.
-const GEMINI_SIGNIN_ONLY_AUTH_KEYS = [GEMINI_ANTIGRAVITY_KEY];
-
-export { ANTIGRAVITY_WIRE_MODELS };
 
 export const MODELS: ModelInfo[] = [
   // ── Anthropic ──────────────────────────────────────────
@@ -530,8 +515,7 @@ export const MODELS: ModelInfo[] = [
   // window and 64K synchronous output. The Gemini 3.x models are retired here; a saved session
   // on one falls back to the provider default. Neon and Carbon need an AI Studio key.
   {
-    // The fast everyday model, on the free tier too ($1.50 / $7.50 per 1M paid). The default,
-    // and the only Gemini the Google (Antigravity) sign-in serves.
+    // The fast everyday model, on the free tier too ($1.50 / $7.50 per 1M paid). The default.
     id: "gemini-4-hydrogen",
     name: "Gemini 4 Hydrogen",
     provider: "gemini",
@@ -543,7 +527,7 @@ export const MODELS: ModelInfo[] = [
     maxVideoBytes: 20 * 1024 * 1024,
     costTier: "medium",
     maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_SIGNIN_AUTH_KEYS,
+    authStorageKeys: GEMINI_AUTH_KEYS,
   },
   {
     // Between Hydrogen and Carbon (released 2026-11-18); paid tier only ($3 / $15 per 1M).
@@ -575,35 +559,6 @@ export const MODELS: ModelInfo[] = [
     costTier: "high",
     maxThinkingLevel: "high",
     authStorageKeys: GEMINI_AUTH_KEYS,
-  },
-  // Anthropic's Claude served by Google over the Antigravity sign-in (verified live 2026-12-07:
-  // 1M in / 128K out, tools, images, streaming). Kept apart from the Anthropic entries: it bills
-  // the Google account, never an Anthropic login, and thinking rides the wire id (low/medium/high).
-  {
-    id: "google-claude-opus-5-5",
-    name: "Claude Opus 5.5 (Google)",
-    provider: "gemini",
-    contextWindow: 1_000_000,
-    maxOutputTokens: 128_000,
-    supportsThinking: true,
-    supportsImages: true,
-    supportsVideo: false,
-    costTier: "high",
-    maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_SIGNIN_ONLY_AUTH_KEYS,
-  },
-  {
-    id: "google-claude-sonnet-5-5",
-    name: "Claude Sonnet 5.5 (Google)",
-    provider: "gemini",
-    contextWindow: 1_000_000,
-    maxOutputTokens: 128_000,
-    supportsThinking: true,
-    supportsImages: true,
-    supportsVideo: false,
-    costTier: "medium",
-    maxThinkingLevel: "high",
-    authStorageKeys: GEMINI_SIGNIN_ONLY_AUTH_KEYS,
   },
   // ── Moonshot (Kimi) ────────────────────────────────────
   // K3 is Kimi's 2.8T-parameter flagship for long-horizon coding, knowledge
@@ -1053,6 +1008,9 @@ export const MODELS: ModelInfo[] = [
     costTier: "low",
     maxThinkingLevel: "high",
   },
+  // Antigravity (Google's plan) runs only through the agy harness. agy's own
+  // model list replaces this row once a session reports it (agy-models.json).
+  ANTIGRAVITY_DEFAULT_MODEL,
 ];
 
 /**
@@ -1151,19 +1109,7 @@ export function getModelsForProvider(provider: Provider): ModelInfo[] {
  * agent's model list): everything except hidden providers' models.
  */
 export function getListedModels(): ModelInfo[] {
-  return getAllModels().filter((m) => !isHiddenProvider(m.provider) && isModelOffered(m));
-}
-
-/**
- * False for a model this machine can never authenticate: Claude through Google
- * needs the Google sign-in, which only exists where the Antigravity client is set up.
- */
-export function isModelOffered(model: ModelInfo): boolean {
-  const signInOnly =
-    model.provider === "gemini" &&
-    model.authStorageKeys?.length === 1 &&
-    model.authStorageKeys[0] === GEMINI_ANTIGRAVITY_KEY;
-  return !signInOnly || isAntigravityConfigured();
+  return getAllModels().filter((m) => !isHiddenProvider(m.provider));
 }
 
 /** True when running `modelId` spends real money (Claude fast mode, MiMo UltraSpeed). */
@@ -1242,6 +1188,7 @@ const DEFAULT_MODEL_IDS: Partial<Record<Provider, string>> = {
   openrouter: "qwen/qwen3.8-max-0902",
   sakana: "fugu",
   xai: "grok-4.7",
+  antigravity: ANTIGRAVITY_DEFAULT_MODEL_ID,
 };
 const FALLBACK_DEFAULT_MODEL_ID = "claude-sonnet-5-5";
 

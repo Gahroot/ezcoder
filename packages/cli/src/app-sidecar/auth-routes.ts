@@ -9,7 +9,6 @@ import {
   loginOpenAI,
   loginKimi,
   loginXai,
-  loginAntigravity,
   AUTH_PROVIDERS,
   type AuthMethod,
   log,
@@ -19,6 +18,11 @@ import type { ElicitResult } from "@modelcontextprotocol/client";
 import type { AskUserResult } from "@prestyj/engine/internal/core/ask-user.js";
 import { readBody, json } from "./http.js";
 import { desktopGuidance } from "./desktop-guidance.js";
+import { GeminiAcpError } from "@prestyj/engine/internal/core/antigravity/acp-client.js";
+import {
+  antigravityStatus,
+  connectAntigravityAsked,
+} from "@prestyj/engine/internal/core/antigravity/connect.js";
 import {
   CatalogSyncError,
   openRouterCatalogStatus,
@@ -62,6 +66,11 @@ export function handleAuthRoutes(
   // ── Provider auth (login) ───────────────────────────────
   if (method === "GET" && url === "/auth/status") {
     void ctx.authStatusPayload().then((payload) => json(res, 200, payload));
+    return true;
+  }
+
+  if (method === "GET" && url === "/providers/antigravity/status") {
+    void antigravityStatus(ctx.auth).then((status) => json(res, 200, status));
     return true;
   }
 
@@ -208,21 +217,42 @@ export function handleAuthRoutes(
       };
       void (async () => {
         try {
+          if (provider === "antigravity") {
+            // agy holds the Google login; EZ Coder records the connection only
+            // if this attempt is still the current one when agy answers.
+            let ready = false;
+            await connectAntigravityAsked(
+              {
+                setAntigravityLogin: async () => {
+                  ready = true;
+                },
+              },
+              {
+                cwd: ctx.cwd,
+                onSignIn: () =>
+                  publish("auth_status", {
+                    message: "agy is opening Google sign-in in your browser…",
+                  }),
+              },
+            );
+            if (!isCurrent() || !ready) return;
+            attempt.committing = true;
+            await ctx.auth.setAntigravityLogin();
+            ctx.broadcastAll("auth_done", { provider, attemptId });
+            ctx.broadcastAll("auth_change", { provider });
+            ctx.broadcastAll("models_change", {});
+            return;
+          }
           let creds: OAuthCredentials;
           let storageKey = provider;
           if (provider === "anthropic") creds = await loginAnthropic(cb);
           else if (provider === "openai") creds = await loginOpenAI(cb);
-          else if (provider === "moonshot" || provider === "xai" || provider === "gemini") {
-            // Subscription OAuth (Kimi plan / SuperGrok-X Premium / Google AI plan) stores under
+          else if (provider === "moonshot" || provider === "xai") {
+            // Subscription OAuth (Kimi plan / SuperGrok-X Premium) stores under
             // a distinct key so it can coexist with the provider's API key.
             const dual = dualAuthProvider(provider);
             if (!dual) throw new Error(`No subscription storage key for ${provider}`);
-            creds =
-              provider === "moonshot"
-                ? await loginKimi(cb)
-                : provider === "gemini"
-                  ? await loginAntigravity(cb)
-                  : await loginXai(cb);
+            creds = provider === "moonshot" ? await loginKimi(cb) : await loginXai(cb);
             storageKey = dual.oauthKey;
           } else {
             throw new Error(`OAuth not implemented for ${provider}`);
@@ -253,7 +283,9 @@ export function handleAuthRoutes(
             message:
               err instanceof NotLoggedInError
                 ? `${meta.label} sign-in didn't finish. Try again.`
-                : desktopGuidance(message),
+                : err instanceof GeminiAcpError
+                  ? message
+                  : desktopGuidance(message),
           });
         } finally {
           releaseOAuthAttempt(ctx, attempt);
@@ -398,9 +430,10 @@ export function handleAuthRoutes(
         return;
       }
       if (provider === "gemini") {
-        // The retired legacy `gemini` entry is never touched.
-        if (logoutMethod !== "apikey") await ctx.auth.clearCredentials(GEMINI_ANTIGRAVITY_KEY);
-        if (logoutMethod !== "oauth") await ctx.auth.clearCredentials(GEMINI_API_KEY);
+        // Gemini is key-only; the retired Google sign-in is cleared with it, never read.
+        // The older legacy `gemini` entry is never touched.
+        await ctx.auth.clearCredentials(GEMINI_ANTIGRAVITY_KEY);
+        await ctx.auth.clearCredentials(GEMINI_API_KEY);
         ctx.broadcastAll("auth_change", { provider });
         ctx.broadcastAll("models_change", {});
         json(res, 200, { ok: true });

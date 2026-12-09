@@ -137,6 +137,7 @@ export function displayName(provider: Provider): string {
   if (provider === "opencode-go") return "OpenCode Go";
   if (provider === "sakana") return "Sakana (Fugu)";
   if (provider === "xai") return "xAI (Grok)";
+  if (provider === "antigravity") return "Antigravity (agy)";
   return "OpenAI";
 }
 

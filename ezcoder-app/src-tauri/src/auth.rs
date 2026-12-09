@@ -147,27 +147,18 @@ pub(crate) const AUTH_PROVIDERS: &[ProviderMeta] = &[
     ProviderMeta {
         value: "gemini",
         label: "Gemini",
-        description: "Gemini 4 Hydrogen, 4 Neon, 4 Carbon, 3.8 Flash, 3.6 Flash, 3.5 Flash Lite, 3.1 Flash Lite, 3.1 Pro (Preview)",
-        methods: &["oauth", "apikey"],
-        // Never the retired legacy `gemini` entry.
-        oauth_key: Some("gemini-antigravity"),
-        oauth_label: Some("Google sign-in"),
-        method_details: &[
-            MethodDetail {
-                method: "oauth",
-                label: "Sign in with Google (Antigravity)",
-                billing: "Your Google AI plan's quota",
-                when: "Gemini 3.8 Flash, 3.6 Flash and 3.1 Pro (Preview) only; other models need the API key.",
-                requires: Some("Uses Google Antigravity's sign-in. Google may restrict or suspend accounts that use it outside Antigravity. You accept that risk."),
-            },
-            MethodDetail {
+        description: "Gemini 4 Hydrogen, 4 Neon, 4 Carbon",
+        // API key only: Google's terms don't allow third-party tools to use a Google AI plan's sign-in.
+        methods: &["apikey"],
+        oauth_key: None,
+        oauth_label: None,
+        method_details: &[MethodDetail {
                 method: "apikey",
                 label: "Google AI Studio API key",
                 billing: "Eligible Google Developer Program credits may offset Gemini API charges; usage beyond those credits can cost extra.",
                 when: "Create a Google AI Studio API key. EZ Coder does not set up billing.",
                 requires: None,
-            },
-        ],
+        }],
         api_key_label: Some("Google AI Studio"),
         api_key_base_url: Some("https://generativelanguage.googleapis.com/v1beta"),
         api_key_variants: &[ApiKeyVariant {
@@ -175,6 +166,25 @@ pub(crate) const AUTH_PROVIDERS: &[ProviderMeta] = &[
             label: "Google AI Studio",
             base_url: Some("https://generativelanguage.googleapis.com/v1beta"),
         }],
+    },
+    ProviderMeta {
+        value: "antigravity",
+        label: "Antigravity (agy)",
+        description: "Your Google AI plan through Google's own agy CLI · agents only",
+        // agy holds the Google login; auth.json only records `{ "via": "agy" }`.
+        methods: &["oauth"],
+        oauth_key: None,
+        oauth_label: None,
+        method_details: &[MethodDetail {
+            method: "oauth",
+            label: "Connect agy",
+            billing: "Your Google AI plan, used through agy.",
+            when: "agy signs in with Google itself if it isn't signed in yet.",
+            requires: Some("The Antigravity CLI (agy) installed and on PATH"),
+        }],
+        api_key_label: None,
+        api_key_base_url: None,
+        api_key_variants: &[],
     },
     ProviderMeta {
         value: "xai",
@@ -412,41 +422,9 @@ fn read_auth_file() -> Option<serde_json::Value> {
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
 }
 
-/// Whether this machine has Antigravity's OAuth client (env vars or
-/// ~/.ezcoder/antigravity.json), the same check as @prestyj/core's
-/// `isAntigravityConfigured`. Without it Gemini offers only the API key.
-pub(crate) fn antigravity_configured() -> bool {
-    let env = |k: &str| {
-        std::env::var(k)
-            .map(|v| !v.trim().is_empty())
-            .unwrap_or(false)
-    };
-    if env("EZCODER_ANTIGRAVITY_CLIENT_ID") && env("EZCODER_ANTIGRAVITY_CLIENT_SECRET") {
-        return true;
-    }
-    let path = home_dir().join(".ezcoder").join("antigravity.json");
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .is_some_and(|v| {
-            let set = |k: &str| v[k].as_str().is_some_and(|s| !s.trim().is_empty());
-            set("clientId") && set("clientSecret")
-        })
-}
-
 /// Provider tiles from the auth file; `localConnected` is added by the command.
 pub(crate) fn auth_status_snapshot(creds: Option<&serde_json::Value>) -> serde_json::Value {
-    auth_status_snapshot_with(creds, antigravity_configured())
-}
-
-pub(crate) fn auth_status_snapshot_with(
-    creds: Option<&serde_json::Value>,
-    gemini_sign_in: bool,
-) -> serde_json::Value {
-    // Gemini's sign-in method exists only where the Antigravity client is set up.
-    let offers = |p: &ProviderMeta, method: &str| -> bool {
-        p.methods.contains(&method) && (method != "oauth" || p.value != "gemini" || gemini_sign_in)
-    };
+    let offers = |p: &ProviderMeta, method: &str| -> bool { p.methods.contains(&method) };
     let has_key = |key: &str| -> bool {
         creds
             .as_ref()
@@ -488,6 +466,12 @@ pub(crate) fn auth_status_snapshot_with(
     let has_oauth = |p: &ProviderMeta| -> bool {
         if !offers(p, "oauth") {
             return false;
+        }
+        // Mirrors @prestyj/core's isAntigravityAuthMarker: only the agy marker counts.
+        if p.value == "antigravity" {
+            return creds
+                .and_then(|v| v.get("antigravity"))
+                .is_some_and(|marker| marker["via"].as_str() == Some("agy"));
         }
         match p.oauth_key {
             Some(key) => has_key(key),
@@ -754,14 +738,11 @@ pub(crate) fn apply_logout(
 ) -> Result<String, String> {
     let mut root = parse_auth_object(existing)?;
     if provider == "gemini" {
-        // The retired legacy `gemini` entry is never touched.
+        // Key-only now; the retired Google sign-in is cleared with it and never read.
+        // The older legacy `gemini` entry is never touched.
         if let Some(map) = root.as_object_mut() {
-            if method != Some("apikey") {
-                map.remove("gemini-antigravity");
-            }
-            if method != Some("oauth") {
-                map.remove("gemini-api");
-            }
+            map.remove("gemini-antigravity");
+            map.remove("gemini-api");
         }
         return serde_json::to_string_pretty(&root).map_err(|e| e.to_string());
     }
@@ -964,6 +945,7 @@ mod tests {
                 "anthropic",
                 "openai",
                 "gemini",
+                "antigravity",
                 "xai",
                 "moonshot",
                 "glm",
@@ -977,6 +959,31 @@ mod tests {
                 "openrouter",
             ]
         );
+    }
+
+    #[test]
+    fn antigravity_connects_only_on_the_agy_marker_and_logout_clears_it() {
+        let status = |creds: serde_json::Value| {
+            auth_status_snapshot(Some(&creds))["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["value"] == "antigravity")
+                .cloned()
+                .unwrap()
+        };
+        let tile = status(serde_json::json!({ "antigravity": { "via": "agy" } }));
+        assert_eq!(tile["connected"], true);
+        assert_eq!(tile["methods"], serde_json::json!(["oauth"]));
+        assert_eq!(tile["connectedMethods"], serde_json::json!(["oauth"]));
+        let token = serde_json::json!({ "antigravity": { "accessToken": "x" } });
+        assert_eq!(status(token)["connected"], false);
+
+        let input = r#"{"antigravity":{"via":"agy"},"openai":{"accessToken":"k"}}"#;
+        let out = apply_logout(Some(input), "antigravity", None).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(parsed.get("antigravity").is_none());
+        assert!(parsed.get("openai").is_some());
     }
 
     #[test]
@@ -1315,75 +1322,17 @@ mod tests {
     }
 
     #[test]
-    fn gemini_status_and_logout_ignore_legacy_oauth() {
+    fn gemini_is_key_only_and_ignores_legacy_sign_ins() {
         let legacy = serde_json::json!({ "accessToken": "old", "refreshToken": "old-refresh" });
-        let mut creds =
-            serde_json::json!({ "gemini": legacy, "openai": { "accessToken": "other" } });
-        let gemini = |creds: &serde_json::Value| {
-            auth_status_snapshot_with(Some(creds), true)["providers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|p| p["value"] == "gemini")
-                .unwrap()
-                .clone()
-        };
-        assert_eq!(gemini(&creds)["connected"], false);
-        assert_eq!(
-            gemini(&creds)["methods"],
-            serde_json::json!(["oauth", "apikey"])
-        );
-        creds["gemini-api"] = serde_json::json!({ "accessToken": "key", "refreshToken": "" });
-        assert_eq!(gemini(&creds)["activeMethod"], "apikey");
-        let input = creds.to_string();
-        let out = apply_logout(Some(&input), "gemini", Some("oauth")).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v, creds);
-        for method in [None, Some("apikey")] {
-            let out = apply_logout(Some(&input), "gemini", method).unwrap();
-            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-            assert_eq!(v["gemini"], legacy);
-            assert_eq!(v["openai"], creds["openai"]);
-            assert!(v.get("gemini-api").is_none());
-            assert_eq!(gemini(&v)["connected"], false);
-        }
-    }
-
-    #[test]
-    fn gemini_offers_only_the_key_without_an_antigravity_client() {
-        let creds = serde_json::json!({
-            "gemini-antigravity": { "accessToken": "ag", "refreshToken": "r", "expiresAt": 1 },
-            "gemini-api": { "accessToken": "key", "refreshToken": "" },
-        });
-        let status = auth_status_snapshot_with(Some(&creds), false)["providers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["value"] == "gemini")
-            .unwrap()
-            .clone();
-        assert_eq!(status["methods"], serde_json::json!(["apikey"]));
-        assert_eq!(status["connectedMethods"], serde_json::json!(["apikey"]));
-        assert_eq!(status["activeMethod"], "apikey");
-        assert!(status.get("priorityNote").is_none());
-        let guidance = status["methodGuidance"].as_array().unwrap();
-        assert_eq!(guidance.len(), 1);
-        assert_eq!(guidance[0]["method"], "apikey");
-    }
-
-    #[test]
-    fn gemini_antigravity_sign_in_status_and_logout() {
-        let legacy = serde_json::json!({ "accessToken": "old", "refreshToken": "old-refresh" });
-        let sign_in =
+        let retired =
             serde_json::json!({ "accessToken": "ag", "refreshToken": "r", "expiresAt": 1 });
-        let key = serde_json::json!({ "accessToken": "key", "refreshToken": "" });
-        let creds = serde_json::json!({
+        let mut creds = serde_json::json!({
             "gemini": legacy,
-            "gemini-antigravity": sign_in,
-            "gemini-api": key,
+            "gemini-antigravity": retired,
+            "openai": { "accessToken": "other" },
         });
         let gemini = |creds: &serde_json::Value| {
-            auth_status_snapshot_with(Some(creds), true)["providers"]
+            auth_status_snapshot(Some(creds))["providers"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -1392,42 +1341,29 @@ mod tests {
                 .clone()
         };
         let status = gemini(&creds);
-        assert_eq!(
-            status["connectedMethods"],
-            serde_json::json!(["oauth", "apikey"])
-        );
-        assert_eq!(status["activeMethod"], "oauth");
-        assert_eq!(
-            status["priorityNote"],
-            "Uses Google sign-in first; the Google AI Studio API key takes over when it runs out, then switches back."
-        );
-        let oauth_guide = &status["methodGuidance"][0];
-        assert_eq!(oauth_guide["method"], "oauth");
-        assert!(oauth_guide["requires"]
-            .as_str()
-            .unwrap()
-            .contains("Google may restrict or suspend accounts"));
+        assert_eq!(status["connected"], false);
+        assert_eq!(status["methods"], serde_json::json!(["apikey"]));
+        assert_eq!(status["connectedMethods"], serde_json::json!([]));
 
-        let mut exhausted = creds.clone();
-        exhausted["gemini-antigravity"]["usageExhaustedUntil"] =
-            serde_json::json!(current_unix_millis() + 60_000);
-        assert_eq!(gemini(&exhausted)["activeMethod"], "apikey");
+        creds["gemini-api"] = serde_json::json!({ "accessToken": "key", "refreshToken": "" });
+        let status = gemini(&creds);
+        assert_eq!(status["connectedMethods"], serde_json::json!(["apikey"]));
+        assert_eq!(status["activeMethod"], "apikey");
+        assert!(status.get("priorityNote").is_none());
+        let guidance = status["methodGuidance"].as_array().unwrap();
+        assert_eq!(guidance.len(), 1);
+        assert_eq!(guidance[0]["method"], "apikey");
 
         let input = creds.to_string();
-        let v: serde_json::Value =
-            serde_json::from_str(&apply_logout(Some(&input), "gemini", Some("oauth")).unwrap())
-                .unwrap();
-        assert!(v.get("gemini-antigravity").is_none());
-        assert_eq!(v["gemini-api"], key);
-        assert_eq!(v["gemini"], legacy);
-        let v: serde_json::Value =
-            serde_json::from_str(&apply_logout(Some(&input), "gemini", Some("apikey")).unwrap())
-                .unwrap();
-        assert_eq!(v["gemini-antigravity"], sign_in);
-        assert!(v.get("gemini-api").is_none());
-        let v: serde_json::Value =
-            serde_json::from_str(&apply_logout(Some(&input), "gemini", None).unwrap()).unwrap();
-        assert_eq!(v, serde_json::json!({ "gemini": legacy }));
+        for method in [None, Some("apikey"), Some("oauth")] {
+            let out = apply_logout(Some(&input), "gemini", method).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(
+                v,
+                serde_json::json!({ "gemini": legacy, "openai": creds["openai"] })
+            );
+            assert_eq!(gemini(&v)["connected"], false);
+        }
     }
 
     #[test]

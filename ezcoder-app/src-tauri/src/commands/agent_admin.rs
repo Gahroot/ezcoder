@@ -80,6 +80,26 @@ pub(crate) async fn agent_openrouter_catalog(
     sidecar_json(res).await
 }
 
+/// Proxy: whether agy is installed, connected and not suspended (the sidecar's PATH sees agy).
+#[tauri::command]
+pub(crate) async fn agent_antigravity_status(
+    webview: WebviewWindow,
+    client: State<'_, reqwest::Client>,
+) -> Result<serde_json::Value, String> {
+    let port = port_for(&webview).ok_or("daemon not ready")?;
+    let ez_sid = session_for(&webview).ok_or("session not ready")?;
+    let res = client
+        .get(format!(
+            "{}/providers/antigravity/status",
+            sidecar_base(port)
+        ))
+        .header("x-ez-session", &ez_sid)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    sidecar_json(res).await
+}
+
 /// Proxy: add a custom local endpoint (URL + optional API key).
 #[tauri::command]
 pub(crate) async fn agent_local_endpoint_add(

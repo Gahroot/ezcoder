@@ -313,6 +313,7 @@ pub fn run() {
             commands::agent_admin::agent_local,
             commands::agent_admin::agent_local_scan,
             commands::agent_admin::agent_openrouter_catalog,
+            commands::agent_admin::agent_antigravity_status,
             commands::agent_admin::agent_local_endpoint_add,
             commands::agent_admin::agent_local_endpoint_remove,
             commands::agent_admin::agent_hf_search,

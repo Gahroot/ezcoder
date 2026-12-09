@@ -1,23 +1,20 @@
-import fs from "node:fs";
 import type http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  GEMINI_ANTIGRAVITY_KEY,
-  GEMINI_API_KEY,
-  configureAppDataDir,
-  loginAnthropic,
-  loginAntigravity,
-} from "@prestyj/core";
+import { GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY, loginAnthropic } from "@prestyj/core";
+import { GeminiAcpError } from "@prestyj/engine/internal/core/antigravity/acp-client.js";
+import { connectAntigravityAsked } from "@prestyj/engine/internal/core/antigravity/connect.js";
 import { cancelAnthropicOAuth, handleAuthRoutes } from "./auth-routes.js";
 import type { SessionRouteContext } from "./route-context.js";
 
 vi.mock("@prestyj/core", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   loginAnthropic: vi.fn(),
-  loginAntigravity: vi.fn(),
+}));
+
+vi.mock("@prestyj/engine/internal/core/antigravity/connect.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  connectAntigravityAsked: vi.fn(),
 }));
 
 const login = vi.mocked(loginAnthropic);
@@ -152,13 +149,7 @@ describe("desktop Anthropic OAuth cancellation", () => {
   });
 });
 
-describe("desktop Gemini Antigravity sign-in", () => {
-  beforeEach(() => {
-    vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "test-client-id");
-    vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "test-client-secret");
-    return () => vi.unstubAllEnvs();
-  });
-
+describe("desktop Gemini auth", () => {
   function geminiWindow() {
     const broadcast = vi.fn();
     const broadcastAll = vi.fn();
@@ -190,42 +181,100 @@ describe("desktop Gemini Antigravity sign-in", () => {
     return { broadcastAll, setCredentials, clearCredentials, post };
   }
 
-  it("refuses the sign-in where no Antigravity client is set up", async () => {
-    vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_ID", "");
-    vi.stubEnv("EZCODER_ANTIGRAVITY_CLIENT_SECRET", "");
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ez-auth-routes-"));
-    configureAppDataDir(dir);
-    try {
-      const w = geminiWindow();
-      expect(await w.post("/auth/oauth/start", { provider: "gemini", attemptId: "a0" })).toBe(400);
-      expect(loginAntigravity).not.toHaveBeenCalled();
-    } finally {
-      configureAppDataDir(undefined);
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+  it("offers no Google sign-in for Gemini", async () => {
+    const w = geminiWindow();
+    expect(await w.post("/auth/oauth/start", { provider: "gemini", attemptId: "a0" })).toBe(400);
+    expect(w.setCredentials).not.toHaveBeenCalled();
   });
 
-  it("stores the Antigravity sign-in under its own key", async () => {
-    const agCreds = { ...creds, projectId: "proj-1", antigravityModels: ["gemini-pro-agent"] };
-    vi.mocked(loginAntigravity).mockResolvedValueOnce(agCreds);
-    const w = geminiWindow();
-    expect(await w.post("/auth/oauth/start", { provider: "gemini", attemptId: "a1" })).toBe(202);
+  it.each(["oauth", "apikey", undefined])(
+    "logout method %s clears the key and the retired Google sign-in",
+    async (method) => {
+      const w = geminiWindow();
+      expect(await w.post("/auth/logout", { provider: "gemini", method })).toBe(200);
+      expect(w.clearCredentials.mock.calls.map(([key]) => key)).toEqual([
+        GEMINI_ANTIGRAVITY_KEY,
+        GEMINI_API_KEY,
+      ]);
+    },
+  );
+});
+
+describe("desktop Antigravity connect", () => {
+  const connect = vi.mocked(connectAntigravityAsked);
+
+  function agyWindow() {
+    const broadcast = vi.fn();
+    const broadcastAll = vi.fn();
+    const setAntigravityLogin = vi.fn(async () => {});
+    const ctx = {
+      cwd: "/work/project",
+      oauthAttempt: null,
+      oauthInFlightProviders: new Set<string>(),
+      broadcast,
+      broadcastAll,
+      auth: { setAntigravityLogin },
+    } as unknown as SessionRouteContext;
+    const start = (): Promise<number> =>
+      new Promise((resolve) => {
+        const req = Readable.from([
+          Buffer.from(JSON.stringify({ provider: "antigravity", attemptId: "g1" })),
+        ]) as unknown as http.IncomingMessage;
+        let status: number;
+        const res = {
+          writeHead(code: number) {
+            status = code;
+          },
+          end() {
+            resolve(status);
+          },
+        } as unknown as http.ServerResponse;
+        expect(handleAuthRoutes(ctx, req, res, "/auth/oauth/start", "POST")).toBe(true);
+      });
+    return { ctx, broadcast, broadcastAll, setAntigravityLogin, start };
+  }
+
+  beforeEach(() => {
+    connect.mockReset();
+  });
+
+  it("connects through agy, saying when agy opens Google sign-in, and records the marker", async () => {
+    connect.mockImplementation(async (auth, options) => {
+      options.onSignIn?.();
+      await auth.setAntigravityLogin();
+    });
+    const w = agyWindow();
+    expect(await w.start()).toBe(202);
     await vi.waitFor(() =>
       expect(w.broadcastAll).toHaveBeenCalledWith("auth_done", {
-        provider: "gemini",
-        attemptId: "a1",
+        provider: "antigravity",
+        attemptId: "g1",
       }),
     );
-    expect(w.setCredentials).toHaveBeenCalledExactlyOnceWith(GEMINI_ANTIGRAVITY_KEY, agCreds);
+    expect(connect.mock.calls[0]?.[1].cwd).toBe("/work/project");
+    expect(w.setAntigravityLogin).toHaveBeenCalledTimes(1);
+    expect(w.broadcast).toHaveBeenCalledWith("auth_status", {
+      message: "agy is opening Google sign-in in your browser…",
+      provider: "antigravity",
+      attemptId: "g1",
+    });
+    expect(w.broadcastAll).toHaveBeenCalledWith("models_change", {});
+    expect(w.ctx.oauthAttempt).toBeNull();
   });
 
-  it.each([
-    ["oauth", [GEMINI_ANTIGRAVITY_KEY]],
-    ["apikey", [GEMINI_API_KEY]],
-    [undefined, [GEMINI_ANTIGRAVITY_KEY, GEMINI_API_KEY]],
-  ])("logout method %s clears only its Gemini credential", async (method, cleared) => {
-    const w = geminiWindow();
-    expect(await w.post("/auth/logout", { provider: "gemini", method })).toBe(200);
-    expect(w.clearCredentials.mock.calls.map(([key]) => key)).toEqual(cleared);
+  it("shows agy's own message (a suspension) and records nothing", async () => {
+    const suspended = "Google disabled this account. Appeal at https://example.test/appeal";
+    connect.mockRejectedValue(new GeminiAcpError("suspended", suspended));
+    const w = agyWindow();
+    expect(await w.start()).toBe(202);
+    await vi.waitFor(() =>
+      expect(w.broadcast).toHaveBeenCalledWith("auth_error", {
+        message: suspended,
+        provider: "antigravity",
+        attemptId: "g1",
+      }),
+    );
+    expect(w.setAntigravityLogin).not.toHaveBeenCalled();
+    expect(w.broadcastAll).not.toHaveBeenCalledWith("auth_done", expect.anything());
   });
 });

@@ -13,7 +13,7 @@ import type {
 } from "@prestyj/protocol";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGeminiHandoffs } from "./app-sidecar/gemini-subscription-handoff.js";
-import { fakeGeminiAcp } from "./test-support/fake-gemini-acp.js";
+import { fakeAgy } from "@prestyj/engine/internal/core/antigravity/__fixtures__/fake-agy.js";
 import { bundleFromSource } from "./test-support/source-bundle.js";
 
 const remove = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
@@ -124,7 +124,7 @@ beforeEach(async () => {
     path.join(home, ".ezcoder", "settings.json"),
     JSON.stringify({ autoCompact: false }),
   );
-  const node = await fakeGeminiAcp(checkout, "parallel-permissions");
+  const node = await fakeAgy(checkout, "parallel-permissions");
   // The client's real PATH lookup finds Node, which runs the local fixture named acp.
   if (process.platform === "win32") await fs.copyFile(node, path.join(bin, "agy.exe"));
   else await fs.symlink(node, path.join(bin, "agy"));

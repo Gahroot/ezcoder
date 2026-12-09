@@ -1374,6 +1374,20 @@ export interface OpenRouterCatalogStatus {
   skipped?: number;
 }
 
+export interface AntigravityStatus {
+  /** agy is on the sidecar's PATH. */
+  installed: boolean;
+  connected: boolean;
+  /** Google suspended the account; agy runs are blocked until EZ Coder restarts. */
+  suspended?: string;
+}
+
+/** Whether agy is installed and connected, and any suspension message. */
+export async function antigravityStatus(): Promise<AntigravityStatus> {
+  await waitForReady();
+  return await invoke<AntigravityStatus>("agent_antigravity_status");
+}
+
 /**
  * The OpenRouter model list: "status", "sync" (re-read the key's endpoint
  * `/models`; replaces the built-in list) or "reset" (back to the built-in list).

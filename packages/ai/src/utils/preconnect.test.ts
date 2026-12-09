@@ -71,7 +71,7 @@ describe("preconnectProvider", () => {
       throw new TypeError("fetch failed");
     });
     expect(preconnectProvider({ provider: "gemini", warmedAt: new Map(), fetch })).toBe(
-      "https://cloudcode-pa.googleapis.com",
+      "https://generativelanguage.googleapis.com",
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
   });

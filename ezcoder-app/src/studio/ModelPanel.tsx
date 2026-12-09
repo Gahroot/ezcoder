@@ -89,7 +89,6 @@ export function ModelPanel({
   running,
   onSelectModel,
   onOpenGemini,
-  onContinueGemini,
   second,
   onClose,
 }: {
@@ -99,7 +98,6 @@ export function ModelPanel({
   running: boolean;
   onSelectModel: (modelId: string, options?: { confirmPaid?: boolean }) => void;
   onOpenGemini?: () => void;
-  onContinueGemini?: () => void;
   second: SecondAgent | null;
   onClose: () => void;
 }): React.ReactElement {
@@ -357,18 +355,11 @@ export function ModelPanel({
           </a>
         </p>
       )}
-      {!forSecond && !pendingPaid && (onOpenGemini || onContinueGemini) && (
+      {!forSecond && !pendingPaid && onOpenGemini && (
         <div className="deck-prow">
-          {onOpenGemini && (
-            <button type="button" className="key key-sm" onClick={onOpenGemini}>
-              {GEMINI_LABEL}
-            </button>
-          )}
-          {onContinueGemini && (
-            <button type="button" className="key key-sm" onClick={onContinueGemini}>
-              Continue with Gemini
-            </button>
-          )}
+          <button type="button" className="key key-sm" onClick={onOpenGemini}>
+            {GEMINI_LABEL}
+          </button>
         </div>
       )}
       {currentBilling && !pendingPaid && (

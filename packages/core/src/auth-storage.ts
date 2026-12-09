@@ -7,21 +7,20 @@ import { refreshAnthropicToken } from "./oauth/anthropic.js";
 import { refreshOpenAIToken } from "./oauth/openai.js";
 import { refreshKimiToken } from "./oauth/kimi.js";
 import { refreshXaiToken } from "./oauth/xai.js";
-import { discoverAntigravityAccount, refreshAntigravityToken } from "./oauth/antigravity.js";
 import { withFileLock } from "./file-lock.js";
 import { log } from "./logger.js";
 import { isHiddenProvider } from "./hidden-providers.js";
+import {
+  ANTIGRAVITY_AUTH_KEY,
+  ANTIGRAVITY_AUTH_MARKER,
+  isAntigravityAuthMarker,
+} from "./antigravity-catalog.js";
 import {
   CLAUDE_CODE_AUTH_KEY,
   CLAUDE_CODE_AUTH_MARKER,
   isClaudeCodeAuthMarker,
 } from "./claude-code/runtime.js";
-import {
-  ANTIGRAVITY_WIRE_MODELS,
-  antigravityCatalogueHas,
-  LOCAL_NO_API_KEY,
-  ProviderError,
-} from "@prestyj/ai";
+import { LOCAL_NO_API_KEY } from "@prestyj/ai";
 import { detectMiniMaxBaseUrl } from "./minimax-region.js";
 import { XIAOMI_TOKEN_PLAN_BASE_URLS, detectXiaomiTokenPlanBaseUrl } from "./xiaomi-region.js";
 
@@ -44,7 +43,7 @@ export const XAI_OAUTH_KEY = "xai-oauth";
 
 // The legacy `gemini` OAuth entry is intentionally neither used nor migrated.
 export const GEMINI_API_KEY = "gemini-api";
-/** auth.json key for the opt-in Google Antigravity sign-in (Google AI Pro/Ultra plan). */
+/** Legacy key of the removed Google Antigravity sign-in: never read, only cleared on logout. */
 export const GEMINI_ANTIGRAVITY_KEY = "gemini-antigravity";
 
 /**
@@ -57,7 +56,7 @@ export const GEMINI_ANTIGRAVITY_KEY = "gemini-antigravity";
 export interface DualAuthProvider {
   /** Logical provider id. */
   provider: string;
-  /** Storage key holding the API key (the provider id, except Gemini's `gemini-api`). */
+  /** Storage key holding the API key. */
   apiKeyKey: string;
   /** Storage key holding the OAuth credential. */
   oauthKey: string;
@@ -99,16 +98,6 @@ const DUAL_AUTH_PROVIDERS: readonly DualAuthProvider[] = [
     apiKeyLabel: "xAI API key",
     restoreHint: 'Run "ezcoder login" and choose Grok OAuth to restore OAuth auth.',
   },
-  {
-    // Only Gemini models with an Antigravity wire id list the sign-in in their
-    // storage keys (model-registry), so the rest resolve the key alone.
-    provider: "gemini",
-    apiKeyKey: GEMINI_API_KEY,
-    oauthKey: GEMINI_ANTIGRAVITY_KEY,
-    oauthLabel: "Google sign-in",
-    apiKeyLabel: "Google AI Studio API key",
-    restoreHint: "Sign in again under Gemini to restore the Google sign-in.",
-  },
 ];
 
 /** Dual-auth policy for a logical provider, or undefined if it has just one method. */
@@ -131,13 +120,13 @@ export function oauthStorageKey(provider: string): string | undefined {
  * (OAuth first). Single-method providers yield just their own key.
  */
 export function providerStorageKeys(provider: string): string[] {
+  if (provider === "gemini") return [GEMINI_API_KEY];
   const dual = dualAuthProvider(provider);
   return dual ? [dual.oauthKey, dual.apiKeyKey] : [provider];
 }
 
-/** The usable API-key credential of a dual-auth provider (Gemini's gets its endpoint pinned). */
 function dualApiKey(data: AuthData, dual: DualAuthProvider): OAuthCredentials | undefined {
-  return dual.provider === "gemini" ? geminiApiKey(data) : data[dual.apiKeyKey];
+  return data[dual.apiKeyKey];
 }
 
 /**
@@ -195,6 +184,7 @@ const LOCAL_CREDENTIAL_LIFETIME_MS = 100 * 365 * 24 * 60 * 60 * 1000;
  * so both paths agree on the active endpoint.
  */
 function activeBaseUrlEntry(data: AuthData, provider: string): OAuthCredentials | undefined {
+  if (provider === "gemini") return geminiApiKey(data);
   const dual = dualAuthProvider(provider);
   if (dual) {
     const oauth = data[dual.oauthKey];
@@ -278,7 +268,7 @@ const STATIC_API_KEY_PROVIDERS = new Set([
   "huggingface",
   "sakana",
   "xai",
-  // AI Studio key; the Antigravity sign-in is refreshable and exempted like the other dual OAuth keys.
+  // AI Studio key, the only Gemini credential.
   "gemini",
   // Local endpoints: a fixed (usually placeholder) key, never refreshable.
   "local",
@@ -336,7 +326,7 @@ export class AuthStorage {
     const providers = Object.keys(this.data).flatMap((key) => {
       if (key === "gemini") return [];
       if (key === GEMINI_API_KEY) return geminiApiKey(this.data) ? ["gemini"] : [];
-      if (key === GEMINI_ANTIGRAVITY_KEY) return ["gemini"];
+      if (key === GEMINI_ANTIGRAVITY_KEY) return [];
       return [key];
     });
     return [...new Set(providers)];
@@ -374,12 +364,17 @@ export class AuthStorage {
     if (dual) {
       return Boolean(this.data[dual.oauthKey] || dualApiKey(this.data, dual));
     }
+    if (provider === "gemini") return Boolean(geminiApiKey(this.data));
     if (provider === "xiaomi") {
       return Boolean(this.data["xiaomi"] || this.data[XIAOMI_CREDITS_KEY]);
     }
     // The optional Claude Code route signs in with a marker, not a token.
     if (provider === "anthropic" && isClaudeCodeAuthMarker(this.data[CLAUDE_CODE_AUTH_KEY])) {
       return true;
+    }
+    // agy holds the Antigravity login; auth.json only records that the user connected it.
+    if (provider === "antigravity") {
+      return isAntigravityAuthMarker(this.data[ANTIGRAVITY_AUTH_KEY]);
     }
     // `local` has no single credential — any configured endpoint counts.
     if (provider === "local") {
@@ -403,6 +398,17 @@ export class AuthStorage {
 
   async clearClaudeCodeLogin(): Promise<void> {
     await this.clearCredentials(CLAUDE_CODE_AUTH_KEY);
+  }
+
+  /** Record that the user connected Antigravity through agy. agy keeps the Google login. */
+  async setAntigravityLogin(): Promise<void> {
+    await this.mutateLatest((latest) => {
+      latest[ANTIGRAVITY_AUTH_KEY] = { ...ANTIGRAVITY_AUTH_MARKER } as unknown as OAuthCredentials;
+    });
+  }
+
+  async clearAntigravityLogin(): Promise<void> {
+    await this.clearCredentials(ANTIGRAVITY_AUTH_KEY);
   }
 
   /** Endpoint ids that currently have a `local:<id>` credential stored. */
@@ -436,15 +442,11 @@ export class AuthStorage {
    * True if the active credential for `provider` is a static API key with no
    * refresh mechanism. For a dual-auth provider this is only true when its OAuth
    * credential is absent or sidelined (a live OAuth credential is refreshable).
-   * `storageKeys` (the model's keys) matter for Gemini only: a model without the
-   * sign-in in its keys always runs on the AI Studio key.
    */
-  async isStaticApiKey(provider: string, storageKeys?: string[]): Promise<boolean> {
+  async isStaticApiKey(provider: string): Promise<boolean> {
     await this.ensureFresh();
     const dual = dualAuthProvider(provider);
-    const oauthInScope =
-      provider !== "gemini" || !storageKeys || storageKeys.includes(GEMINI_ANTIGRAVITY_KEY);
-    const oauthCreds = dual && oauthInScope ? this.data[dual.oauthKey] : undefined;
+    const oauthCreds = dual ? this.data[dual.oauthKey] : undefined;
     if (dual && oauthCreds) {
       // A usage-exhausted OAuth credential with an API key configured means
       // the API key is what actually resolves right now — treat it as the
@@ -641,8 +643,6 @@ export class AuthStorage {
     // A fleet lease belongs to the controller, which renews it: never delete it on a 401.
     await this.ensureFresh();
     if (isLeasedCredential(this.data[storageKey])) return false;
-    // The Google sign-in is OAuth, not a key: a 401 there refreshes instead.
-    if (storageKey === GEMINI_ANTIGRAVITY_KEY) return false;
     await this.clearCredentials(storageKey);
     return true;
   }
@@ -717,13 +717,17 @@ export class AuthStorage {
        * already rotated it" and simply adopt the newer on-disk credential.
        */
       rejectedToken?: string;
-      /** Registry model id. Gemini uses it to check the sign-in's model catalogue. */
+      /** Registry model id the credential is for. */
       model?: string;
     },
   ): Promise<OAuthCredentials> {
-    // Even an old model's storage-key list cannot opt back into Code Assist.
+    // Gemini is AI Studio key only; an old session's storage-key list (or a
+    // legacy sign-in entry) can't route it anywhere else.
     if (provider === "gemini" || provider === GEMINI_API_KEY) {
-      return await this.resolveGemini(provider, opts);
+      await this.ensureFresh();
+      const key = geminiApiKey(this.data) ?? (await this.reloadGeminiApiKey());
+      if (key) return key;
+      throw new NotLoggedInError("gemini");
     }
 
     // Pick up a rotation performed by another process before serving a cached
@@ -790,6 +794,14 @@ export class AuthStorage {
       isClaudeCodeAuthMarker(this.data[CLAUDE_CODE_AUTH_KEY])
     ) {
       return { accessToken: "", refreshToken: "", expiresAt: Number.MAX_SAFE_INTEGER };
+    }
+
+    // agy holds the Antigravity login: there is no token, only the marker.
+    if (provider === "antigravity") {
+      if (isAntigravityAuthMarker(this.data[ANTIGRAVITY_AUTH_KEY])) {
+        return { accessToken: "", refreshToken: "", expiresAt: Number.MAX_SAFE_INTEGER };
+      }
+      throw new NotLoggedInError(provider);
     }
 
     // Prefer subscription OAuth over the API key for a dual-auth provider
@@ -921,9 +933,7 @@ export class AuthStorage {
             ? refreshKimiToken
             : provider === XAI_OAUTH_KEY
               ? refreshXaiToken
-              : provider === GEMINI_ANTIGRAVITY_KEY
-                ? refreshAntigravityToken
-                : refreshOpenAIToken;
+              : refreshOpenAIToken;
       let refreshed: OAuthCredentials;
       try {
         refreshed = await refreshFn(latestCreds.refreshToken);
@@ -970,9 +980,6 @@ export class AuthStorage {
       if (!refreshed.baseUrl && latestCreds.baseUrl) {
         refreshed.baseUrl = latestCreds.baseUrl;
       }
-      if (!refreshed.antigravityModels && latestCreds.antigravityModels) {
-        refreshed.antigravityModels = latestCreds.antigravityModels;
-      }
       latest[provider] = refreshed;
       this.data = latest;
       // Write atomically (we already hold the file lock).
@@ -992,129 +999,10 @@ export class AuthStorage {
     }
   }
 
-  /**
-   * Gemini: the Antigravity sign-in first (when the model's keys include it and
-   * the account's catalogue lists the model), the AI Studio key otherwise or
-   * while the sign-in is out of quota, dead, or not set up.
-   */
-  private async resolveGemini(
-    provider: string,
-    opts?: {
-      forceRefresh?: boolean;
-      storageKeys?: string[];
-      rejectedToken?: string;
-      model?: string;
-    },
-  ): Promise<OAuthCredentials> {
-    if (opts?.forceRefresh) await this.ensureLoaded();
-    else await this.ensureFresh();
-    const model = opts?.model;
-    let keys: string[] = (opts?.storageKeys ?? []).filter(
-      (key) => key === GEMINI_ANTIGRAVITY_KEY || key === GEMINI_API_KEY,
-    );
-    if (provider === GEMINI_API_KEY) keys = [GEMINI_API_KEY];
-    else if (keys.length === 0) keys = providerStorageKeys("gemini");
-    // A model with no confirmed Antigravity id never reaches the sign-in.
-    if (model && !ANTIGRAVITY_WIRE_MODELS[model]) {
-      keys = keys.filter((key) => key !== GEMINI_ANTIGRAVITY_KEY);
-    }
-    if (!keys.some((key) => Boolean(this.data[key]))) await this.reloadLatest();
-
-    const apiKey = (reason: string): OAuthCredentials | undefined => {
-      const key = keys.includes(GEMINI_API_KEY) ? geminiApiKey(this.data) : undefined;
-      if (key) log("WARN", "auth", `${reason} — using the Google AI Studio API key.`);
-      return key;
-    };
-
-    if (keys.includes(GEMINI_ANTIGRAVITY_KEY) && this.data[GEMINI_ANTIGRAVITY_KEY]) {
-      const exhaustedUntil = this.data[GEMINI_ANTIGRAVITY_KEY].usageExhaustedUntil ?? 0;
-      if (Date.now() < exhaustedUntil) {
-        const key = apiKey(
-          `Google sign-in quota is used up until ${new Date(exhaustedUntil).toISOString()} ` +
-            "(the sign-in resumes automatically)",
-        );
-        if (key) return key;
-      }
-      let creds: OAuthCredentials;
-      try {
-        creds = await this.resolveCredentials(GEMINI_ANTIGRAVITY_KEY, {
-          ...(opts?.forceRefresh ? { forceRefresh: true } : {}),
-          ...(opts?.rejectedToken !== undefined ? { rejectedToken: opts.rejectedToken } : {}),
-        });
-      } catch (err) {
-        if (!(err instanceof NotLoggedInError)) throw err;
-        const key = apiKey("Google sign-in is no longer valid; sign in again under Gemini");
-        if (key) return key;
-        throw new NotLoggedInError("gemini", "Google sign-in expired. Sign in again under Gemini.");
-      }
-      if (!creds.projectId || !creds.antigravityModels) {
-        try {
-          creds = await this.completeAntigravitySetup(creds);
-        } catch (err) {
-          log("WARN", "auth", "Google account setup failed", {
-            reason: err instanceof Error ? err.message : String(err),
-          });
-          const key = apiKey("Google account setup couldn't finish");
-          if (key) return key;
-          throw new ProviderError(
-            "gemini",
-            "Couldn't finish Google account setup. Sign in again under Gemini.",
-            { source: "auth", cause: err },
-          );
-        }
-      }
-      if (!model || antigravityCatalogueHas(creds.antigravityModels ?? [], model)) return creds;
-      const key = apiKey(`${model} isn't in this Google account's Antigravity model list`);
-      if (key) return key;
-      // Sign-in-only models (Claude through Google) can't fall back to an AI Studio key.
-      if (!keys.includes(GEMINI_API_KEY)) {
-        throw new NotLoggedInError("gemini", `${model} isn't in this Google account's model list.`);
-      }
-      throw new GeminiModelNeedsApiKeyError(model);
-    }
-
-    const key = keys.includes(GEMINI_API_KEY) ? geminiApiKey(this.data) : undefined;
-    if (key) return key;
-    if (model && this.data[GEMINI_ANTIGRAVITY_KEY]) throw new GeminiModelNeedsApiKeyError(model);
-    throw new NotLoggedInError("gemini");
-  }
-
-  private antigravitySetup?: Promise<OAuthCredentials>;
-
-  /** Find the project and model list for a sign-in saved without them, once, and save them. */
-  private completeAntigravitySetup(creds: OAuthCredentials): Promise<OAuthCredentials> {
-    this.antigravitySetup ??= this.runAntigravitySetup(creds).finally(() => {
-      this.antigravitySetup = undefined;
-    });
-    return this.antigravitySetup;
-  }
-
-  private async runAntigravitySetup(creds: OAuthCredentials): Promise<OAuthCredentials> {
-    try {
-      return await withFileLock(this.filePath, async () => {
-        const latest = await readAuthData(this.filePath);
-        const current = latest[GEMINI_ANTIGRAVITY_KEY];
-        if (current?.projectId && current.antigravityModels) {
-          this.data = latest;
-          return current;
-        }
-        const account = await discoverAntigravityAccount(creds.accessToken);
-        const updated: OAuthCredentials = {
-          ...(current ?? creds),
-          projectId: account.projectId,
-          antigravityModels: account.models,
-        };
-        if (current) {
-          latest[GEMINI_ANTIGRAVITY_KEY] = updated;
-          await atomicWriteFile(this.filePath, JSON.stringify(latest, null, 2));
-          log("INFO", "auth", "Saved the Google sign-in's project and model list");
-        }
-        this.data = latest;
-        return updated;
-      });
-    } finally {
-      await this.rememberSnapshot();
-    }
+  /** A key saved by another process after this one loaded auth.json. */
+  private async reloadGeminiApiKey(): Promise<OAuthCredentials | undefined> {
+    await this.reloadLatest();
+    return geminiApiKey(this.data);
   }
 
   /**
@@ -1209,26 +1097,4 @@ export class LeaseExpiredError extends NotLoggedInError {
     this.name = "LeaseExpiredError";
     this.leasedFrom = leasedFrom;
   }
-}
-
-/** A Gemini model the Google sign-in can't serve, with no AI Studio key stored. */
-export class GeminiModelNeedsApiKeyError extends NotLoggedInError {
-  model: string;
-  constructor(model: string) {
-    super(
-      "gemini",
-      `${geminiModelLabel(model)} isn't available through the Google sign-in. ` +
-        "Add a Google AI Studio API key to use it.",
-    );
-    this.name = "GeminiModelNeedsApiKeyError";
-    this.model = model;
-  }
-}
-
-// model-registry imports this module, so the display name is derived, not looked up.
-function geminiModelLabel(model: string): string {
-  return model
-    .split("-")
-    .map((part) => (part ? part[0]!.toUpperCase() + part.slice(1) : part))
-    .join(" ");
 }

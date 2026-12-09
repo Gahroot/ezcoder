@@ -7,10 +7,8 @@ export interface OAuthCredentials {
    *  15-min access token) must refresh well before expiry, not 60s prior. */
   expiresIn?: number;
   accountId?: string; // OpenAI chatgpt_account_id from JWT
-  projectId?: string; // Google Cloud/Code Assist project ID for Gemini OAuth
+  projectId?: string; // Provider project ID, when a credential carries one
   baseUrl?: string; // Custom API base URL (e.g. Xiaomi token plan endpoint)
-  /** Antigravity wire model ids the account's catalogue listed at sign-in/refresh. */
-  antigravityModels?: string[];
   /** ms timestamp until which this credential's usage window is exhausted.
    *  Set by AuthStorage.markUsageExhausted() when the provider rejects with a
    *  usage/quota stop; while in the future, resolution may skip this credential

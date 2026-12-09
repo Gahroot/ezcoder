@@ -2,6 +2,7 @@
 export * from "./model-registry.js";
 export * from "./openrouter-catalog.js";
 export * from "./opencode-catalog.js";
+export * from "./antigravity-catalog.js";
 export * from "./thinking-level.js";
 export * from "./local-models.js";
 export * from "./point-scale.js";
@@ -21,7 +22,5 @@ export * from "./oauth/types.js";
 export * from "./oauth/pkce.js";
 export * from "./oauth/anthropic.js";
 export * from "./oauth/openai.js";
-export * from "./oauth/gemini.js";
 export * from "./oauth/kimi.js";
 export * from "./oauth/xai.js";
-export * from "./oauth/antigravity.js";

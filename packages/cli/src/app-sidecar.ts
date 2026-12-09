@@ -110,6 +110,7 @@ import {
 } from "@prestyj/engine/internal/core/local-endpoint-store.js";
 import { loadOpenRouterCatalog } from "@prestyj/engine/internal/core/openrouter-catalog-store.js";
 import { openCodeCatalogs } from "@prestyj/engine/internal/core/opencode-catalog-store.js";
+import { loadAgyModels } from "@prestyj/engine/internal/core/antigravity/catalog.js";
 import { ensureAppDirs, loadSavedSettings } from "@prestyj/engine/internal/config.js";
 import { sweepStorageDaily } from "./app-sidecar/storage-sweep.js";
 import { projectSessionDirs, pruneUploads } from "./app-sidecar/upload-prune.js";
@@ -576,6 +577,10 @@ async function main(): Promise<void> {
 
   // OpenCode's cached model lists; `/models` reads them again when stale.
   void openCodeCatalogs.load().then((installed) => {
+    if (installed) broadcastAll("models_change", {});
+  });
+  // agy's model list from its last session (no call to agy).
+  void loadAgyModels().then((installed) => {
     if (installed) broadcastAll("models_change", {});
   });
 

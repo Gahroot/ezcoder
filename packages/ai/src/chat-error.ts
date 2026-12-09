@@ -240,6 +240,8 @@ function providerLabel(provider: string | undefined): string {
       return "xAI";
     case "local":
       return "The local server";
+    case "antigravity":
+      return "Antigravity";
     default:
       return "The provider";
   }

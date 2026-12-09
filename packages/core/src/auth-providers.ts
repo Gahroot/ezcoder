@@ -4,14 +4,12 @@
 // (plus live connection status) from the sidecar's /auth/status endpoint.
 
 import {
-  GEMINI_ANTIGRAVITY_KEY,
   GEMINI_API_KEY,
   GEMINI_API_KEY_BASE_URL,
   XIAOMI_CREDITS_KEY,
   dualAuthProvider,
 } from "./auth-storage.js";
 import { isHiddenProvider } from "./hidden-providers.js";
-import { ANTIGRAVITY_RISK_WARNING, isAntigravityConfigured } from "./oauth/antigravity.js";
 
 export type AuthMethod = "oauth" | "apikey";
 
@@ -111,19 +109,12 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
   {
     value: "gemini",
     label: "Gemini",
-    // Claude through Google exists only where the Google sign-in can be set up.
-    get description(): string {
-      return isAntigravityConfigured()
-        ? "Gemini 4 Hydrogen, 4 Neon, 4 Carbon, Claude Opus 5.5 (Google), Sonnet 5.5 (Google)"
-        : "Gemini 4 Hydrogen, 4 Neon, 4 Carbon";
-    },
-    // The Google sign-in is offered only where this machine has Antigravity's client set up.
-    get methods(): AuthMethod[] {
-      return isAntigravityConfigured() ? ["oauth", "apikey"] : ["apikey"];
-    },
+    description: "Gemini 4 Hydrogen, 4 Neon, 4 Carbon",
+    // API key only: Google's terms don't allow third-party tools to use a Google AI plan's sign-in.
+    methods: ["apikey"],
     apiKeyLabel: "Google AI Studio",
     apiKeyBaseUrl: GEMINI_API_KEY_BASE_URL,
-    // Stored under its own key so it never overwrites the `gemini` OAuth login.
+    // Stored under its own key, apart from the legacy `gemini` OAuth entry.
     apiKeyVariants: [
       {
         key: GEMINI_API_KEY,
@@ -135,19 +126,28 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
       },
     ],
     methodDetails: {
-      oauth: {
-        method: "oauth",
-        label: "Sign in with Google (Antigravity)",
-        billing: "Your Google AI plan's quota",
-        when: "Gemini 4 Hydrogen, Claude Opus 5.5 and Sonnet 5.5; Neon and Carbon need the API key.",
-        requires: ANTIGRAVITY_RISK_WARNING,
-      },
       apikey: {
         method: "apikey",
         label: "Google AI Studio API key",
         billing:
           "Eligible Google Developer Program credits may offset Gemini API charges; usage beyond those credits can cost extra.",
         when: "Create a Google AI Studio API key. EZ Coder does not set up billing.",
+      },
+    },
+  },
+  {
+    value: "antigravity",
+    label: "Antigravity (agy)",
+    description: "Your Google AI plan through Google's own agy CLI · agents only",
+    // agy holds the Google login; EZ Coder only records that the user connected it.
+    methods: ["oauth"],
+    methodDetails: {
+      oauth: {
+        method: "oauth",
+        label: "Connect agy",
+        billing: "Your Google AI plan, used through agy.",
+        when: "agy signs in with Google itself if it isn't signed in yet.",
+        requires: "The Antigravity CLI (agy) installed and on PATH",
       },
     },
   },
@@ -301,13 +301,6 @@ const ALL_AUTH_PROVIDERS: AuthProviderMeta[] = [
  * it (e.g. "Needs an API Credits key"). Undefined when any variant does.
  */
 export function requiredKeyLabel(provider: string, storageKeys: string[]): string | undefined {
-  // Gemini models without an Antigravity wire id can't use the Google sign-in.
-  if (provider === "gemini" && !storageKeys.includes(GEMINI_ANTIGRAVITY_KEY)) {
-    return "Needs a Google AI Studio key";
-  }
-  if (provider === "gemini" && !storageKeys.includes(GEMINI_API_KEY)) {
-    return "Needs the Google sign-in";
-  }
   const variants = ALL_AUTH_PROVIDERS.find((p) => p.value === provider)?.apiKeyVariants ?? [];
   const needed = variants.filter((v) => storageKeys.includes(v.key));
   if (needed.length === 0 || needed.length === variants.length) return undefined;

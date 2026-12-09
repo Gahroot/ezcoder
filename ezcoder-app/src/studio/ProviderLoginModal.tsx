@@ -20,6 +20,8 @@ import {
   authLogout,
   authSetBaseUrl,
   openRouterCatalog,
+  antigravityStatus,
+  type AntigravityStatus,
   subscribe,
   type AuthProvider,
   type AuthMethod,
@@ -98,7 +100,6 @@ export function ProviderLoginModal({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [riskAccepted, setRiskAccepted] = useState(false);
   // This window started the sign-in (auth_done reaches every window).
   const startedSignIn = useRef(false);
   // OpenAI asks apps to confirm plan use once, after the first ChatGPT sign-in.
@@ -106,6 +107,32 @@ export function ProviderLoginModal({
   const [baseUrl, setBaseUrl] = useState(provider.currentBaseUrl ?? "");
   // Only OpenRouter syncs a catalog today; `null` = not checked yet.
   const syncsCatalog = provider.allowCustomBaseUrl === true && provider.value === "openrouter";
+
+  // Antigravity runs through agy, which only the sidecar can see on PATH.
+  const isAgy = provider.value === "antigravity";
+  const [agy, setAgy] = useState<AntigravityStatus | null>(null);
+  useEffect(() => {
+    if (!isAgy) return;
+    let cancelled = false;
+    void antigravityStatus()
+      .then((s) => {
+        if (!cancelled) setAgy(s);
+      })
+      .catch(() => {
+        // Connect still reports a missing agy itself.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAgy, provider.connected]);
+  const agyBlocked = isAgy && (agy?.installed === false || Boolean(agy?.suspended));
+  const agyProblem = !isAgy
+    ? null
+    : agy?.suspended
+      ? agy.suspended
+      : agy?.installed === false
+        ? "agy isn't installed. Install the Antigravity CLI, make sure `agy` is on your PATH, then reopen this dialog."
+        : null;
   const [catalog, setCatalog] = useState<{ synced: boolean; count: number } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const apiKeyId = useId();
@@ -234,7 +261,7 @@ export function ProviderLoginModal({
   // `account: "new"` registers another ChatGPT account or workspace, and may
   // replace a sign-in that is still waiting on the browser.
   async function startOAuth(account?: "new"): Promise<void> {
-    if ((busy && account !== "new") || (signInRisk && !riskAccepted)) return;
+    if (busy && account !== "new") return;
     setBusy(true);
     setError(null);
     setNeedCode(false);
@@ -292,7 +319,6 @@ export function ProviderLoginModal({
   const variant = variants.find((v) => v.key === variantKey);
   const keyGuidance = guidance.find((g) => g.method === "apikey");
   const oauthGuidance = guidance.find((g) => g.method === "oauth");
-  const signInRisk = provider.value === "gemini" ? oauthGuidance?.requires : undefined;
   const variantHint = variants.length > 1 ? variant?.billing : undefined;
   const keyHint =
     variants.length <= 1 && single
@@ -451,23 +477,14 @@ export function ProviderLoginModal({
         <>
           {!busy && !status && (
             <SetNote>
-              {[`You'll sign in to ${provider.label} in your browser.`, oauthGuidance?.when]
-                .filter(Boolean)
-                .join(" ")}
+              {isAgy
+                ? "EZ Coder connects to agy, Google's own CLI. If agy isn't signed in, it opens Google sign-in in your browser."
+                : [`You'll sign in to ${provider.label} in your browser.`, oauthGuidance?.when]
+                    .filter(Boolean)
+                    .join(" ")}
             </SetNote>
           )}
-          {/* Gemini's sign-in borrows Antigravity's client; the user must accept the account risk first. */}
-          {signInRisk && !needCode && (
-            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={riskAccepted}
-                disabled={busy}
-                onChange={(e) => setRiskAccepted(e.target.checked)}
-              />
-              <span>{signInRisk}</span>
-            </label>
-          )}
+          {agyProblem && <SetNote tone="bad">{agyProblem}</SetNote>}
           {/* Each ChatGPT registration is bound to one account and workspace;
               picking another in OpenAI's page ends on its "only available to
               members of its workspace" error, with no way back to the app. */}
@@ -554,11 +571,7 @@ export function ProviderLoginModal({
           </Pill>
         )}
         {method === "oauth" && !needCode && (
-          <Pill
-            primary
-            disabled={busy || (!!signInRisk && !riskAccepted)}
-            onClick={() => void startOAuth()}
-          >
+          <Pill primary disabled={busy || agyBlocked} onClick={() => void startOAuth()}>
             {/* OpenAI's sign-in button must read "Continue with ChatGPT". */}
             {busy ? "Waiting…" : provider.value === "openai" ? "Continue with ChatGPT" : "Continue"}
           </Pill>

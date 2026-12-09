@@ -4,6 +4,7 @@ import chalk from "chalk";
 import { renderLoginSelector } from "../ui/login.js";
 import { ensureAppDirs } from "@prestyj/engine/internal/config.js";
 import { initLogger } from "@prestyj/engine/internal/core/logger.js";
+import { connectAntigravityAsked } from "@prestyj/engine/internal/core/antigravity/connect.js";
 import {
   log,
   closeLogger,
@@ -12,8 +13,6 @@ import {
   loginOpenAI,
   loginKimi,
   loginXai,
-  loginAntigravity,
-  ANTIGRAVITY_RISK_WARNING,
   GEMINI_ANTIGRAVITY_KEY,
   GEMINI_API_KEY,
   GEMINI_API_KEY_BASE_URL,
@@ -55,6 +54,26 @@ export async function runLogin(): Promise<void> {
       chalk.hex("#60a5fa").bold("...\n"),
   );
 
+  if (provider === "antigravity") {
+    // agy keeps the Google login itself; EZ Coder only records the connection.
+    try {
+      await connectAntigravityAsked(authStorage, {
+        cwd: process.cwd(),
+        onSignIn: () =>
+          console.log(chalk.hex("#6b7280")("agy is opening Google sign-in in your browser…")),
+      });
+    } catch (error) {
+      console.log(chalk.hex("#ef4444")(error instanceof Error ? error.message : String(error)));
+      process.exitCode = 1;
+      closeLogger();
+      return;
+    }
+    log("INFO", "auth", "Antigravity connected through agy");
+    console.log(chalk.hex("#4ade80")("\n✓ Connected Antigravity through agy."));
+    closeLogger();
+    return;
+  }
+
   // Phase 2: OAuth flow (readline needed for Anthropic code paste)
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
@@ -80,11 +99,10 @@ export async function runLogin(): Promise<void> {
       },
     };
 
-    // Dual-auth providers (Moonshot/Kimi, xAI/Grok, Gemini) accept subscription OAuth
+    // Dual-auth providers (Moonshot/Kimi, xAI/Grok) accept subscription OAuth
     // *and* a metered API key. Let the user pick; OAuth credentials are stored
     // under a distinct key so both can coexist (OAuth wins at runtime, the key
     // covers OAuth being out — see @prestyj/core's DUAL_AUTH_PROVIDERS).
-    // Gemini's sign-in is hidden where this machine has no Antigravity client.
     const dual = getAuthProvider(provider)?.methods.includes("oauth")
       ? dualAuthProvider(provider)
       : undefined;
@@ -112,14 +130,7 @@ export async function runLogin(): Promise<void> {
       useOAuth = choice === "" || choice === "1";
     }
 
-    if (provider === "gemini" && useOAuth) {
-      console.log(chalk.hex("#fbbf24")(`\n  ${ANTIGRAVITY_RISK_WARNING}\n`));
-      const accept = (await rl.question(chalk.hex("#60a5fa")("Continue? [y/N] "))).trim();
-      if (!/^y(es)?$/i.test(accept)) {
-        console.log(chalk.hex("#ef4444")("Google sign-in cancelled."));
-        return;
-      }
-    } else if (provider === "gemini") {
+    if (provider === "gemini") {
       const guidance = describeAuthMethods(provider).find((d) => d.method === "apikey");
       if (guidance) console.log(chalk.hex("#6b7280")(`  ${guidance.billing}`));
       console.log(
@@ -142,12 +153,7 @@ export async function runLogin(): Promise<void> {
     let creds;
     let storageKey: string = provider;
     if (dual && useOAuth) {
-      creds =
-        provider === "moonshot"
-          ? await loginKimi(callbacks)
-          : provider === "gemini"
-            ? await loginAntigravity(callbacks)
-            : await loginXai(callbacks);
+      creds = provider === "moonshot" ? await loginKimi(callbacks) : await loginXai(callbacks);
       storageKey = dual.oauthKey;
     } else if (getAuthProvider(provider)?.methods.includes("apikey")) {
       // Key label comes from AUTH_PROVIDERS so the CLI and the desktop app can
@@ -450,8 +456,8 @@ export async function runDoctor(): Promise<void> {
 
 export async function runLogout(): Promise<void> {
   const provider = process.argv[3];
-  if (provider !== undefined && provider !== "gemini") {
-    throw new Error("Usage: ezcoder logout [gemini]");
+  if (provider !== undefined && provider !== "gemini" && provider !== "antigravity") {
+    throw new Error("Usage: ezcoder logout [gemini|antigravity]");
   }
   const paths = await ensureAppDirs();
   initLogger(paths.logFile, { version: CLI_VERSION });
@@ -460,9 +466,12 @@ export async function runLogout(): Promise<void> {
   const authStorage = new AuthStorage();
   await authStorage.load();
   if (provider === "gemini") {
-    // Both Gemini sign-ins; the retired legacy `gemini` entry is left alone.
+    // The AI Studio key plus the retired Google sign-in, which is never read.
     await authStorage.clearCredentials(GEMINI_ANTIGRAVITY_KEY);
     await authStorage.clearCredentials(GEMINI_API_KEY);
+  } else if (provider === "antigravity") {
+    // agy's own Google login stays with agy.
+    await authStorage.clearAntigravityLogin();
   } else await authStorage.clearAll();
   log("INFO", "auth", "Logout succeeded");
   closeLogger();

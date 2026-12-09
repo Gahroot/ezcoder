@@ -42,7 +42,18 @@ export interface GeminiAcpPermission {
 }
 
 export type GeminiAcpErrorCode =
-  "unavailable" | "incompatible" | "auth_required" | "login_failed" | "failed" | "closed";
+  | "unavailable"
+  | "incompatible"
+  | "auth_required"
+  | "login_failed"
+  | "failed"
+  | "closed"
+  /** Google disabled Antigravity on this account; nothing starts agy until restart. */
+  | "suspended"
+  /** This daemon already runs its limit of agy processes. */
+  | "busy"
+  /** Google reported a rate limit or spent quota; never retried automatically. */
+  | "quota";
 
 export type GeminiAcpUpdate =
   | { type: "text" | "thought" | "user"; text: string }

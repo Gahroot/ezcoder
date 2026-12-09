@@ -22,7 +22,9 @@ export type Provider =
   /** OpenCode Go subscription gateway (opencode.ai/inference/go). */
   | "opencode-go"
   /** Locally hosted OpenAI-compatible server (Ollama, LM Studio, llama.cpp, vLLM). */
-  | "local";
+  | "local"
+  /** Google's `agy` harness over ACP. Runs whole turns itself; never a plain model. */
+  | "antigravity";
 
 // ── Thinking ───────────────────────────────────────────────
 
@@ -385,7 +387,7 @@ export interface StreamOptions {
    *  promptCacheKey: sessions with matching prefixes may share a cache key, but must
    *  retain independent session/thread identities. */
   transportSessionId?: string;
-  /** Google Cloud/Code Assist project ID used by Gemini OAuth transport. */
+  /** Provider project ID, when a credential carries one. */
   projectId?: string;
   /** Enable provider-native web search. Each provider uses its own format:
    *  - Anthropic: server tool `web_search_20250305`

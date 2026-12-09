@@ -130,6 +130,19 @@ describe("provider check before an agent starts", () => {
     expect(agentNodeProblem({ node, info: info(["glm"]) })).toBeUndefined();
   });
 
+  it("places Antigravity only on a node that reports agy installed and signed in", () => {
+    expect(agentNodeProblem({ node, info: info(["antigravity"]) }, "antigravity")).toBeUndefined();
+    expect(agentNodeProblem({ node, info: info(["anthropic"]) }, "antigravity")).toMatch(
+      /agy isn't installed and signed in on groot-pc \(Fleet never shares an agy login\)/,
+    );
+    // An older node can't say, so it isn't trusted with agy work.
+    expect(agentNodeProblem({ node, info: info(undefined) }, "antigravity")).toMatch(
+      /ezcoder node update/,
+    );
+    const full = { ...info(["anthropic"]), slotsUsed: 4 } as NodeInfo;
+    expect(agentNodeOnlyFull({ node, info: full }, "antigravity")).toBe(false);
+  });
+
   it("auto skips nodes without the provider and doesn't wait for them", () => {
     const other: FleetNodeEntry = { name: "box", url: "http://y", token: "t" };
     const probed = [

@@ -13,6 +13,117 @@ let signedIn = false;
 let model = "hydrogen";
 let thinking = "low";
 let turn;
+let mcpServers = [];
+
+// Speaks MCP Streamable HTTP to the client's `ez` server, the way agy would.
+async function mcp(method, params, id) {
+  const server = mcpServers.find((entry) => entry.name === "ez");
+  const headers = {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+  };
+  for (const { name, value } of server.headers) headers[name] = value;
+  if (mcpSession) headers["mcp-session-id"] = mcpSession;
+  const res = await fetch(server.url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ jsonrpc: "2.0", method, params, ...(id === undefined ? {} : { id }) }),
+  });
+  mcpSession = res.headers.get("mcp-session-id") ?? mcpSession;
+  if (id === undefined) return res.status;
+  return (await res.json()).result;
+}
+let mcpSession;
+
+async function agentTurn(id, prompt) {
+  // EZ Coder sends its context first on a fresh session; the instruction is the last paragraph.
+  const text = prompt.split("\n\n").at(-1);
+  if (text === "wait") {
+    turn = { id, text, agent: true };
+    update("agent_message_chunk", { content: { type: "text", text: "waiting" } });
+    return;
+  }
+  if (text === "suspend") {
+    fail(
+      id,
+      -32603,
+      "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
+    );
+    return;
+  }
+  if (text === "quota") {
+    fail(id, -32603, "429 RESOURCE_EXHAUSTED: quota exceeded");
+    return;
+  }
+  if (text.startsWith("ask ")) {
+    turn = { id, text, agent: true };
+    send({
+      id: "agent-permission",
+      method: "session/request_permission",
+      params: {
+        sessionId,
+        toolCall: {
+          toolCallId: "shell",
+          title: "Run command",
+          kind: "execute",
+          rawInput: { command: text.slice(4) },
+        },
+        options: [
+          { optionId: "yes", name: "Allow once", kind: "allow_once" },
+          { optionId: "no", name: "Reject once", kind: "reject_once" },
+        ],
+      },
+    });
+    return;
+  }
+  if (text.startsWith("use ez ")) {
+    const [, , name, ...rest] = text.split(" ");
+    await mcp(
+      "initialize",
+      {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "fake-agy", version: "0" },
+      },
+      1,
+    );
+    await mcp("notifications/initialized", {});
+    const { tools } = await mcp("tools/list", {}, 2);
+    writeFileSync("mcp-tools.json", JSON.stringify(tools.map((tool) => tool.name)));
+    update("tool_call", {
+      toolCallId: "mcp-1",
+      title: `ez/${name}`,
+      kind: "other",
+      status: "in_progress",
+    });
+    const called = await mcp(
+      "tools/call",
+      { name, arguments: JSON.parse(rest.join(" ") || "{}") },
+      3,
+    );
+    update("tool_call_update", { toolCallId: "mcp-1", status: "completed" });
+    chunk(`tool said: ${called.content.map((part) => part.text).join("")}`);
+    result(id, { stopReason: "end_turn" });
+    return;
+  }
+  if (text === "native") {
+    update("agent_thought_chunk", { content: { type: "text", text: "Reading" } });
+    update("tool_call", {
+      toolCallId: "native-1",
+      title: "Read README.md",
+      kind: "read",
+      status: "pending",
+      rawInput: { path: "README.md" },
+    });
+    update("tool_call_update", {
+      toolCallId: "native-1",
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: "# Readme" } }],
+    });
+  }
+  chunk(`agy: ${text}`);
+  result(id, { stopReason: "end_turn" });
+}
 const choose = (value, name) => ({ value, name });
 const configOptions = () => [
   {
@@ -23,7 +134,7 @@ const configOptions = () => [
     currentValue: model,
     options: [
       choose("hydrogen", "Gemini 4 Hydrogen"),
-      ...(scenario === "pro"
+      ...(scenario === "pro" || scenario === "agent"
         ? [
             {
               group: "pro",
@@ -82,9 +193,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   switch (method) {
     case "initialize":
       assert.equal(params.protocolVersion, 1);
+      // Shaped like agy 1.5.27's reply (see .ezcoder/plans/agy-probe.md).
       result(id, {
         protocolVersion: scenario === "v2" ? 2 : 1,
-        agentCapabilities: { loadSession: scenario !== "no-load" },
+        agentCapabilities: {
+          loadSession: scenario !== "no-load",
+          mcpCapabilities: { http: true },
+          promptCapabilities: { image: true, audio: true, embeddedContext: true },
+        },
         authMethods: [
           { id: "oauth-personal", name: "Personal" },
           { id: "other", name: "Other" },
@@ -102,11 +218,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/load":
     case "session/new":
       assert.equal(realpathSync(params.cwd), realpathSync(process.cwd()));
-      assert.deepEqual(params.mcpServers, []);
+      if (scenario === "agent") {
+        for (const server of params.mcpServers) {
+          assert.equal(server.type, "http");
+          assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+\//);
+        }
+        mcpServers = params.mcpServers;
+        appendFileSync("acp-sessions.jsonl", `${JSON.stringify({ method, mcpServers })}\n`);
+      } else assert.deepEqual(params.mcpServers, []);
       if (method === "session/load") assert.equal(params.sessionId, sessionId);
       if (
         signedIn ||
         scenario === "preauthorized" ||
+        scenario === "agent" ||
         scenario === "no-load" ||
         scenario === "hung"
       ) {
@@ -135,12 +259,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       assert.equal(turn, undefined);
       const text = params.prompt[0].text;
       if (scenario === "hung") break;
+      appendFileSync("acp-prompts.jsonl", `${JSON.stringify(text)}\n`);
+      if (text.split("\n\n").at(-1) === "exit") process.exit(17);
+      if (scenario === "agent") {
+        agentTurn(id, text).catch((error) => fail(id, -32603, String(error)));
+        break;
+      }
       if (text === "simple" || scenario === "preauthorized") {
         chunk(text);
         result(id, { stopReason: "end_turn" });
         break;
       }
-      if (text === "exit") process.exit(17);
       if (text === "start child") {
         const worker = spawn(
           process.execPath,
@@ -169,12 +298,23 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/cancel":
       assert.equal(id, undefined);
       assert.deepEqual(params, { sessionId });
+      if (turn?.agent) {
+        result(turn.id, { stopReason: "cancelled" });
+        turn = undefined;
+        break;
+      }
       assert.equal(turn.permissionCancelled, true);
       result(turn.id, { stopReason: "cancelled" });
       turn = undefined;
       break;
     case undefined:
-      if (id === "wrong-scope") {
+      if (id === "agent-permission") {
+        const allowed =
+          response.outcome.outcome === "selected" && response.outcome.optionId === "yes";
+        chunk(allowed ? "approved" : "rejected");
+        result(turn.id, { stopReason: "end_turn" });
+        turn = undefined;
+      } else if (id === "wrong-scope") {
         assert.deepEqual(response, { outcome: { outcome: "cancelled" } });
       } else {
         assert.ok(

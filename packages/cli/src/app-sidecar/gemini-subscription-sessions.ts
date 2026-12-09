@@ -3,7 +3,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type http from "node:http";
 import type { GeminiAcpUpdate, GeminiPreview, GeminiSource, GeminiState } from "@prestyj/protocol";
-import { connectGemini, GeminiAcpError, validSessionId } from "../subscription/acp-client.js";
+import {
+  connectGemini,
+  GeminiAcpError,
+  validSessionId,
+} from "@prestyj/engine/internal/core/antigravity/acp-client.js";
 import { createSessionBroadcast, redactSessionData } from "./session-broadcast.js";
 
 export class GeminiRequestError extends Error {

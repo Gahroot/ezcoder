@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GeminiAcpUpdate } from "@prestyj/protocol";
-import { fakeGeminiAcp } from "../test-support/fake-gemini-acp.js";
+import { fakeAgy } from "./__fixtures__/fake-agy.js";
 import { connectGemini } from "./acp-client.js";
 import { findAgy } from "./executable.js";
 
@@ -26,7 +26,7 @@ afterEach(async () => {
 const onUpdate = (update: GeminiAcpUpdate) => updates.push(update);
 
 async function connect(scenario?: string) {
-  client = connectGemini({ cwd, binary: await fakeGeminiAcp(cwd, scenario), onUpdate });
+  client = connectGemini({ cwd, binary: await fakeAgy(cwd, scenario), onUpdate });
   return client;
 }
 
@@ -165,7 +165,7 @@ describe("Antigravity ACP", () => {
     expect(updates).toContainEqual(
       expect.objectContaining({
         type: "disconnected",
-        message: expect.stringMatching(/disconnected/i),
+        message: expect.stringMatching(/exited unexpectedly \(exit code 17\)/),
       }),
     );
   });
@@ -185,7 +185,7 @@ it("loads the same ACP session only when advertised", async () => {
 it("reaps a child that ignores turn cancellation", async () => {
   client = connectGemini({
     cwd,
-    binary: await fakeGeminiAcp(cwd, "hung"),
+    binary: await fakeAgy(cwd, "hung"),
     onUpdate,
     timeouts: { cancel: 25 },
   });

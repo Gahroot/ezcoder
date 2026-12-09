@@ -8,6 +8,7 @@ import {
   authOAuthStart,
   authSetBaseUrl,
   openRouterCatalog,
+  antigravityStatus,
   openUrl,
   subscribe,
   type AuthProvider,
@@ -24,6 +25,7 @@ vi.mock("./agent", () => ({
   authLogout: vi.fn(),
   authSetBaseUrl: vi.fn(),
   openRouterCatalog: vi.fn(),
+  antigravityStatus: vi.fn(),
   subscribe: vi.fn(() => () => {}),
 }));
 
@@ -273,40 +275,43 @@ describe("ProviderLoginModal — cancel Anthropic OAuth", () => {
   });
 });
 
-describe("ProviderLoginModal — Gemini Google sign-in", () => {
-  const RISK =
-    "Uses Google Antigravity's sign-in. Google may restrict or suspend accounts that use it outside Antigravity. You accept that risk.";
-  const GEMINI: AuthProvider = {
-    value: "gemini",
-    label: "Gemini",
-    description: "Gemini",
-    methods: ["oauth", "apikey"],
-    apiKeyLabel: "Google AI Studio",
+describe("ProviderLoginModal — Antigravity through agy", () => {
+  const AGY: AuthProvider = {
+    value: "antigravity",
+    label: "Antigravity (agy)",
+    description: "Your Google AI plan through agy",
+    methods: ["oauth"],
     connected: false,
     connectedMethods: [],
-    methodGuidance: [
-      {
-        method: "oauth",
-        label: "Sign in with Google (Antigravity)",
-        billing: "Your Google AI plan's quota",
-        when: "",
-        requires: RISK,
-      },
-      { method: "apikey", label: "Google AI Studio API key", billing: "Credits.", when: "" },
-    ],
   };
 
-  it("won't start the sign-in until the account risk is accepted", async () => {
-    vi.mocked(authOAuthStart).mockResolvedValue(undefined);
-    render(<ProviderLoginModal provider={GEMINI} onClose={vi.fn()} onChanged={vi.fn()} />);
-    fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[0]);
-    const go = screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
-    expect(go.disabled).toBe(true);
-    fireEvent.click(go);
+  it("blocks Continue and says how to fix it when agy isn't installed", async () => {
+    vi.mocked(antigravityStatus).mockResolvedValue({ installed: false, connected: false });
+    render(<ProviderLoginModal provider={AGY} onClose={() => {}} onChanged={() => {}} />);
+    await screen.findByText(/agy isn't installed/);
+    expect(screen.getByRole("button", { name: "Continue" })).toHaveProperty("disabled", true);
     expect(authOAuthStart).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("checkbox", { name: RISK }));
-    expect(go.disabled).toBe(false);
-    fireEvent.click(go);
-    await waitFor(() => expect(authOAuthStart).toHaveBeenCalledWith("gemini", expect.anything()));
+  });
+
+  it("shows Google's suspension message instead of connecting", async () => {
+    vi.mocked(antigravityStatus).mockResolvedValue({
+      installed: true,
+      connected: false,
+      suspended: "Google disabled this account. Appeal at https://example.test/appeal",
+    });
+    render(<ProviderLoginModal provider={AGY} onClose={() => {}} onChanged={() => {}} />);
+    await screen.findByText(/Appeal at https:\/\/example.test\/appeal/);
+    expect(screen.getByRole("button", { name: "Continue" })).toHaveProperty("disabled", true);
+  });
+
+  it("connects through the sidecar when agy is installed", async () => {
+    vi.mocked(antigravityStatus).mockResolvedValue({ installed: true, connected: false });
+    vi.mocked(authOAuthStart).mockResolvedValue(undefined);
+    render(<ProviderLoginModal provider={AGY} onClose={() => {}} onChanged={() => {}} />);
+    await waitFor(() => expect(antigravityStatus).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() =>
+      expect(authOAuthStart).toHaveBeenCalledWith("antigravity", expect.any(String)),
+    );
   });
 });

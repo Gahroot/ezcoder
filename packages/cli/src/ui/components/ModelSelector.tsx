@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import type { Provider } from "@prestyj/ai";
-import { getModel, isModelOffered, MODELS } from "@prestyj/core";
+import { getModel, MODELS } from "@prestyj/core";
 import { useTheme } from "../theme/theme.js";
 import { SlashStyledSelectList } from "./SlashStyledSelectList.js";
 
@@ -66,7 +66,7 @@ export function ModelSelector({
 
   const items = useMemo(
     () =>
-      MODELS.filter((m) => loggedInProviders.includes(m.provider) && isModelOffered(m)).map((m) => {
+      MODELS.filter((m) => loggedInProviders.includes(m.provider)).map((m) => {
         const value = `${m.provider}:${m.id}`;
         const isCurrent = value === currentValue;
         return {

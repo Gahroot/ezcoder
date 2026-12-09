@@ -11,14 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as GgAgentModule from "@prestyj/agent";
 import type * as McpModule from "./mcp/index.js";
 import { useFakeHome } from "../test-support/fake-home.js";
-import {
-  ANTIGRAVITY_BASE_URL,
-  ProviderError,
-  stream,
-  StreamResult,
-  type StreamEvent,
-  type StreamResponse,
-} from "@prestyj/ai";
+import { stream, StreamResult, type StreamEvent, type StreamResponse } from "@prestyj/ai";
 import {
   getModel,
   AuthStorage,
@@ -418,78 +411,48 @@ describe("AgentSession model switch", () => {
     }
   }, 30_000);
 
-  it.each([
-    [
-      "quota stop",
-      new ProviderError(
-        "gemini",
-        "Gemini usage limit reached. Your Google plan's Gemini quota is used up.",
-        {
-          statusCode: 429,
-          resetsAt: 4_000_000_000,
-        },
-      ),
-    ],
-    [
-      "403 refusal",
-      new ProviderError(
-        "gemini",
-        "Google refused the Antigravity sign-in for this request (HTTP 403).",
-        {
-          statusCode: 403,
-          source: "auth",
-        },
-      ),
-    ],
-  ])(
-    "retries a Gemini sign-in %s on the AI Studio key",
-    async (_label, failure) => {
-      const authPath = path.join(tempHome, ".ezcoder", "auth.json");
-      const auth = JSON.parse(await fs.readFile(authPath, "utf-8"));
-      auth[GEMINI_ANTIGRAVITY_KEY] = {
-        accessToken: "ag-token",
-        refreshToken: "ag-refresh",
-        expiresAt: Date.now() + 3_600_000,
-        baseUrl: ANTIGRAVITY_BASE_URL,
-        projectId: "proj-1",
-        antigravityModels: ["gemini-4-hydrogen-sonar"],
-      };
-      await fs.writeFile(authPath, JSON.stringify(auth));
+  it("ignores a legacy Google sign-in in auth.json and runs Gemini on the AI Studio key", async () => {
+    const authPath = path.join(tempHome, ".ezcoder", "auth.json");
+    const auth = JSON.parse(await fs.readFile(authPath, "utf-8"));
+    const legacy = {
+      accessToken: "ag-token",
+      refreshToken: "ag-refresh",
+      expiresAt: Date.now() - 1,
+      baseUrl: "https://gemini.example.test",
+      projectId: "proj-1",
+    };
+    auth[GEMINI_ANTIGRAVITY_KEY] = legacy;
+    await fs.writeFile(authPath, JSON.stringify(auth));
 
-      const { AgentSession } = await import("./agent-session.js");
-      const session = new AgentSession({
-        provider: "gemini",
-        model: "gemini-4-hydrogen",
-        cwd: tempProject,
-        systemPrompt: "stable role prompt",
-        transient: true,
-        selfCorrectionHooks: false,
-      });
-      const calls: Array<{ apiKey: string; baseUrl?: string; projectId?: string }> = [];
-      agentLoopMock.mockImplementation(async function* (
-        messages: unknown[],
-        opts: { apiKey: string; baseUrl?: string; projectId?: string },
-      ) {
-        calls.push({ apiKey: opts.apiKey, baseUrl: opts.baseUrl, projectId: opts.projectId });
-        if (calls.length === 1) throw failure;
-        messages.push({ role: "assistant", content: "done" });
-        const usage = { inputTokens: 1, outputTokens: 1 };
-        yield { type: "agent_done", totalTurns: 1, totalUsage: usage };
-      });
-      try {
-        await session.initialize();
-        await session.prompt("hi");
-        expect(calls).toEqual([
-          { apiKey: "ag-token", baseUrl: ANTIGRAVITY_BASE_URL, projectId: "proj-1" },
-          { apiKey: "test-gemini-key", baseUrl: GEMINI_API_KEY_BASE_URL, projectId: undefined },
-        ]);
-        const stored = JSON.parse(await fs.readFile(authPath, "utf-8"));
-        expect(stored[GEMINI_ANTIGRAVITY_KEY].accessToken).toBe("ag-token");
-        expect(stored[GEMINI_ANTIGRAVITY_KEY].usageExhaustedUntil).toEqual(expect.any(Number));
-      } finally {
-        await session.dispose();
-      }
-    },
-    30_000,
-  );
+    const { AgentSession } = await import("./agent-session.js");
+    const session = new AgentSession({
+      provider: "gemini",
+      model: "gemini-4-hydrogen",
+      cwd: tempProject,
+      systemPrompt: "stable role prompt",
+      transient: true,
+      selfCorrectionHooks: false,
+    });
+    const calls: Array<{ apiKey: string; baseUrl?: string; projectId?: string }> = [];
+    agentLoopMock.mockImplementation(async function* (
+      messages: unknown[],
+      opts: { apiKey: string; baseUrl?: string; projectId?: string },
+    ) {
+      calls.push({ apiKey: opts.apiKey, baseUrl: opts.baseUrl, projectId: opts.projectId });
+      messages.push({ role: "assistant", content: "done" });
+      const usage = { inputTokens: 1, outputTokens: 1 };
+      yield { type: "agent_done", totalTurns: 1, totalUsage: usage };
+    });
+    try {
+      await session.initialize();
+      await session.prompt("hi");
+      expect(calls).toEqual([
+        { apiKey: "test-gemini-key", baseUrl: GEMINI_API_KEY_BASE_URL, projectId: undefined },
+      ]);
+      const stored = JSON.parse(await fs.readFile(authPath, "utf-8"));
+      expect(stored[GEMINI_ANTIGRAVITY_KEY]).toEqual(legacy);
+    } finally {
+      await session.dispose();
+    }
+  }, 30_000);
 });

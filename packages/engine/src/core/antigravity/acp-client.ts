@@ -4,8 +4,9 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { killProcessTree } from "@prestyj/engine/internal/utils/process.js";
+import { killProcessTree } from "../../utils/process.js";
 import { findAgy } from "./executable.js";
+import { acquireAgySlot, isQuotaMessage, markAgySuspended, suspensionMessage } from "./limits.js";
 
 import type {
   GeminiAcpConfig,
@@ -25,9 +26,42 @@ export class GeminiAcpError extends Error {
 }
 
 class RpcError extends Error {
-  constructor(readonly code: unknown) {
+  constructor(
+    readonly code: unknown,
+    readonly detail = "",
+  ) {
     super("Antigravity rejected the ACP request.");
   }
+}
+
+/** Extra tool detail, only reported to clients that ask for it (`detailed`). */
+export interface AgyToolDetail {
+  kind?: string;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  /** Text content agy attached to the call. */
+  output?: string;
+}
+
+/** What a permission request asks to do, for the safety rules (`detailed` only). */
+export interface AgyPermissionRequest {
+  kind?: string;
+  title?: string;
+  rawInput?: unknown;
+  paths: string[];
+}
+
+export type AgyUpdate =
+  | Exclude<GeminiAcpUpdate, { type: "tool" } | { type: "permission" }>
+  | (Extract<GeminiAcpUpdate, { type: "tool" }> & { detail?: AgyToolDetail })
+  | (Extract<GeminiAcpUpdate, { type: "permission" }> & { request?: AgyPermissionRequest });
+
+/** An `mcpServers` entry for `session/new` and `session/load`. */
+export interface AgyMcpServer {
+  type: "http";
+  name: string;
+  url: string;
+  headers: { name: string; value: string }[];
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -71,6 +105,15 @@ function configOptions(value: unknown): GeminiAcpConfig[] {
       },
     ];
   });
+}
+
+function toolText(value: unknown): string | undefined {
+  const parts = list(value).flatMap((part) => {
+    const entry = object(part);
+    const body = text(object(entry.content).text);
+    return entry.type === "content" && body ? [body] : [];
+  });
+  return parts.length > 0 ? parts.join("\n") : undefined;
 }
 
 function diffs(value: unknown): GeminiDiff[] {
@@ -124,6 +167,30 @@ const authRequired = () =>
   new GeminiAcpError("auth_required", "Sign in with a personal Google account to use Antigravity.");
 const closed = () =>
   new GeminiAcpError("closed", "Antigravity disconnected. Connect again to start a new session.");
+const exited = (code: number | null, signal: NodeJS.Signals | null) =>
+  new GeminiAcpError(
+    "closed",
+    `Antigravity exited unexpectedly (${signal ? `signal ${signal}` : `exit code ${code ?? "unknown"}`}). Connect again to start a new session.`,
+  );
+
+/** The error for a rejected request: suspension and quota first, else `fallback`. */
+function rpcFailure(error: unknown, fallback: () => GeminiAcpError): GeminiAcpError {
+  if (error instanceof GeminiAcpError) return error;
+  if (error instanceof RpcError) {
+    const suspended = suspensionMessage(error.detail);
+    if (suspended) {
+      markAgySuspended(suspended);
+      return new GeminiAcpError("suspended", suspended);
+    }
+    if (isQuotaMessage(error.detail))
+      return new GeminiAcpError(
+        "quota",
+        `Google reported a rate limit or spent quota for Antigravity: ${error.detail.slice(0, 300)}. EZ Coder does not retry this automatically.`,
+      );
+    if (error.code === -32000) return authRequired();
+  }
+  return fallback();
+}
 
 function recordWorker(pid: number, startedAt: number): () => void {
   // The desktop sweeper uses this ownership record if it cannot run teardown.
@@ -158,13 +225,16 @@ export function connectGemini({
   cwd,
   binary,
   trackWorker = false,
+  detailed = false,
   onUpdate,
   timeouts,
 }: {
   cwd: string;
   binary?: string;
   trackWorker?: boolean;
-  onUpdate: (update: GeminiAcpUpdate) => void;
+  /** Report tool kinds, raw input/output and permission requests in full. */
+  detailed?: boolean;
+  onUpdate: (update: AgyUpdate) => void;
   timeouts?: { request?: number; cancel?: number };
 }) {
   if (binary !== undefined && (!isAbsolute(binary) || binary.includes("\0"))) {
@@ -183,6 +253,9 @@ export function connectGemini({
       "unavailable",
       "Could not find Antigravity CLI. Install it and add agy to PATH.",
     );
+  const slot = acquireAgySlot();
+  if (!slot.ok) throw new GeminiAcpError(slot.code, slot.message);
+  const releaseSlot = slot.release;
   const startedAt = Date.now();
   const child = spawn(executable, ["acp"], {
     cwd,
@@ -267,6 +340,7 @@ export function connectGemini({
       }
     }
     forgetWorker?.();
+    releaseSlot();
     onUpdate({ type: "disconnected", message: error?.message });
   }
 
@@ -311,8 +385,10 @@ export function connectGemini({
       clearTimeout(entry.timer);
       pending.delete(id);
       if (id === promptRequest) promptRequest = undefined;
-      if (message.error) entry.reject(new RpcError(object(message.error).code));
-      else entry.resolve(object(message.result));
+      if (message.error) {
+        const { code, message: detail } = object(message.error);
+        entry.reject(new RpcError(code, text(detail) ?? ""));
+      } else entry.resolve(object(message.result));
       return;
     }
     const params = object(message.params);
@@ -338,14 +414,28 @@ export function connectGemini({
       }
       const permissionId = ++sequence;
       permissions.set(permissionId, { rpcId: id, options });
+      const toolCall = object(params.toolCall);
       onUpdate({
         type: "permission",
         permission: {
           id: permissionId,
-          title: text(object(params.toolCall).title) ?? "Antigravity tool request",
+          title: text(toolCall.title) ?? "Antigravity tool request",
           details: permissionDetails(params.toolCall),
           options,
         },
+        ...(detailed
+          ? {
+              request: {
+                kind: text(toolCall.kind),
+                title: text(toolCall.title),
+                rawInput: toolCall.rawInput,
+                paths: list(toolCall.locations).flatMap((location) => {
+                  const path = text(object(location).path);
+                  return path ? [path] : [];
+                }),
+              },
+            }
+          : {}),
       });
       return;
     }
@@ -384,6 +474,16 @@ export function connectGemini({
         title: text(update.title),
         status: text(update.status),
         diffs: Array.isArray(update.content) ? diffs(update.content) : undefined,
+        ...(detailed
+          ? {
+              detail: {
+                kind: text(update.kind),
+                rawInput: update.rawInput,
+                rawOutput: update.rawOutput,
+                output: toolText(update.content),
+              },
+            }
+          : {}),
       });
     }
   }
@@ -411,7 +511,7 @@ export function connectGemini({
       ),
     ),
   );
-  child.once("close", () => close(initialized ? closed() : incompatible()));
+  child.once("close", (code, signal) => close(initialized ? exited(code, signal) : incompatible()));
   child.stdin.on("error", () => close(initialized ? closed() : incompatible()));
   child.stdout.on("error", () => close(initialized ? closed() : incompatible()));
   const ready = request(
@@ -441,7 +541,11 @@ export function connectGemini({
   void ready.catch(() => {});
 
   return {
-    async startSession({ signIn = false, resume }: { signIn?: boolean; resume?: string } = {}) {
+    async startSession({
+      signIn = false,
+      resume,
+      mcpServers = [],
+    }: { signIn?: boolean; resume?: string; mcpServers?: AgyMcpServer[] } = {}) {
       if (starting) throw new GeminiAcpError("failed", "Antigravity is already connecting.");
       starting = true;
       try {
@@ -476,19 +580,21 @@ export function connectGemini({
               resume ? "session/load" : "session/new",
               {
                 cwd,
-                mcpServers: [],
+                mcpServers,
                 ...(resume ? { sessionId: resume } : {}),
               },
               30_000,
             );
           } catch (error) {
-            if (error instanceof RpcError && error.code === -32000) throw authRequired();
-            if (error instanceof GeminiAcpError) throw error;
-            throw new GeminiAcpError(
-              "failed",
-              resume
-                ? "Antigravity could not reopen the saved session."
-                : "Antigravity could not open a session in this project.",
+            throw rpcFailure(
+              error,
+              () =>
+                new GeminiAcpError(
+                  "failed",
+                  resume
+                    ? "Antigravity could not reopen the saved session."
+                    : "Antigravity could not open a session in this project.",
+                ),
             );
           }
           const returned = result.sessionId ?? resume;
@@ -545,9 +651,10 @@ export function connectGemini({
         );
         return { stopReason: cancelled ? "cancelled" : (text(result.stopReason) ?? "end_turn") };
       } catch (error) {
-        if (error instanceof RpcError && error.code === -32000) throw authRequired();
-        if (error instanceof GeminiAcpError) throw error;
-        throw new GeminiAcpError("failed", "Antigravity could not complete the turn.");
+        throw rpcFailure(
+          error,
+          () => new GeminiAcpError("failed", "Antigravity could not complete the turn."),
+        );
       } finally {
         clearTimeout(cancelTimer);
         clearPermissions();

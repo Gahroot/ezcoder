@@ -34,6 +34,7 @@ const SettingsSchema = z.object({
       "opencode-go",
       "sakana",
       "xai",
+      "antigravity",
       // The desktop app's local endpoints. Rejecting it reset the whole file (#133).
       "local",
     ])
@@ -131,6 +132,8 @@ const SettingsSchema = z.object({
   /** Max concurrent subagents per resolved child model. Unset = only the
    *  global limit applies. Can only REDUCE concurrency, never raise it. */
   subagentMaxPerModel: z.number().int().min(1).max(4).optional(),
+  /** Antigravity (agy): most agy processes this daemon runs at once (default 3). */
+  antigravity: z.object({ maxSessions: z.number().int().min(1).max(8).optional() }).optional(),
   /** Per-input byte budgets for prompt-injected content (skills, MCP tool
    *  descriptions/schemas, project instructions, total prompt ceiling).
    *  Unset keys fall back to the built-in defaults (core/context-limits.ts). */

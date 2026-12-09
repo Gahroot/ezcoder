@@ -7,7 +7,13 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { AuthStorage, isLeasedCredential, type OAuthCredentials } from "@prestyj/core";
+import {
+  ANTIGRAVITY_AUTH_KEY,
+  AuthStorage,
+  isLeasedCredential,
+  type OAuthCredentials,
+} from "@prestyj/core";
+import { withAgyInstalled } from "../../antigravity/executable.js";
 import {
   AUTH_LEASE_FEATURE,
   FLEET_MIN_PROTOCOL,
@@ -323,7 +329,7 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
       activeWork: () =>
         jobs.list().filter((j) => !isTerminalJob(j.state)).length +
         modules.reduce((n, m) => n + (m.activeCount?.() ?? 0), 0),
-      modelProviders: () => auth.listProviders(),
+      modelProviders: async () => withAgyInstalled(await auth.listProviders()),
       ...opts.ops,
     }),
   );
@@ -443,7 +449,10 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
       gpuProbe.get().catch(() => [] as GpuInfo[]),
       dockerProbe.get().catch(() => false),
       diskFreeGb(config.dataDir),
-      auth.listProviders().catch(() => [] as string[]),
+      auth
+        .listProviders()
+        .then((providers) => withAgyInstalled(providers))
+        .catch(() => [] as string[]),
       auth.listLeasedProviders().catch(() => [] as string[]),
       nestedMode().catch((): NestedDockerMode => "off"),
     ]);
@@ -478,6 +487,8 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
       ([provider, value]) =>
         /^[A-Za-z0-9:._-]{1,128}$/.test(provider) &&
         !["__proto__", "constructor", "prototype"].includes(provider) &&
+        // agy signs in on each machine itself; a controller's marker means nothing here.
+        provider !== ANTIGRAVITY_AUTH_KEY &&
         !!value &&
         typeof value === "object" &&
         !Array.isArray(value),

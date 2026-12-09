@@ -42,7 +42,7 @@ Tool parameters are Zod schemas. Converted to JSON Schema at the provider bounda
 | ------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `anthropic`   | Claude Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5                     | Extended thinking, prompt caching, server-side compaction                          |
 | `openai`      | GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna                 | OAuth (Codex endpoint) or API key                                                  |
-| `gemini`      | Gemini 3.1 Pro (Preview), 3.8 / 3.7 / 3.5 Flash, 3.5 / 3.1 Flash Lite | OAuth (Code Assist); native video input                                            |
+| `gemini`      | Gemini 3.1 Pro (Preview), 3.8 / 3.7 / 3.5 Flash, 3.5 / 3.1 Flash Lite | AI Studio API key; native video input                                              |
 | `xai`         | Grok 4.7                                                              | OpenAI-compatible, `https://api.x.ai/v1`                                           |
 | `moonshot`    | Kimi K3, K2.8 Preview, K2.7 Code, K2.7 Code HighSpeed                 | OpenAI-compatible; native video input                                              |
 | `glm`         | GLM-5.4, GLM-5.3, GLM-5.3-Flash                                       | Z.AI coding endpoint, OpenAI-compatible                                            |
@@ -179,7 +179,7 @@ Calling `embed()` or `rerank()` on a provider without that capability throws `EZ
 
 Notes:
 
-- **Gemini** embeddings use the Gemini API with an AI Studio key, sent as `x-goog-api-key`. The Code Assist sign-in that `stream()` uses for Gemini chat has no embeddings endpoint.
+- **Gemini** embeddings use the Gemini API with an AI Studio key, sent as `x-goog-api-key`.
 - **OpenAI** embeddings need a platform API key. ChatGPT-subscription (Codex) tokens can't call `/embeddings`.
 - Anthropic has no embeddings API (it points to Voyage AI). The other providers in the last row don't document an embeddings or rerank endpoint on the API @prestyj/ai talks to, so none is registered for them.
 - Document parsing and OCR are out of scope for now. That would be a separate API (file in, pages out), and providers disagree on it much more than on embeddings.

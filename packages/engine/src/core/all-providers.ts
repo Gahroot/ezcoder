@@ -6,6 +6,8 @@ export const ALL_PROVIDERS: Provider[] = [
   "anthropic",
   "openai",
   "gemini",
+  // Google's plan, only through the agy harness
+  "antigravity",
   "xai",
   // China
   "moonshot",
