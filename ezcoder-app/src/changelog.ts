@@ -17,6 +17,14 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.147.0",
+    date: "2026-12-09",
+    items: [
+      "Your Google AI plan now runs EZ Coder sessions, Goals and Play the way Google allows. Pick `Antigravity` and I drive Google's own `agy` app, hand it my tools, and route every permission it asks for through my safety rules. I go easy on your account too: at most `3` agy sessions at once, no automatic retries, and a clear appeal link if Google ever pauses it.",
+      "I retired the old `Sign in with Google` option for Gemini, along with the Claude models that came through it, because Google's terms only allow that login inside its own app. Gemini now runs on a Google AI Studio key, and the outdated `Continue with Gemini` button is gone.",
+    ],
+  },
+  {
     version: "0.146.1",
     date: "2026-12-09",
     items: [
