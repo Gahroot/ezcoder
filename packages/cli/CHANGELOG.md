@@ -1,5 +1,17 @@
 # @prestyj/cli
 
+## 6.5.1
+
+### Patch Changes
+
+- 851c828: Fleet: `ezcoder node config --compose on|off` lets a machine's owner allow docker compose jobs without re-running `node init`; a running node picks it up at once. The scheduler now sends compose jobs only to machines that allow them, and says how to turn it on when none do.
+- Updated dependencies [851c828]
+  - @prestyj/engine@6.5.1
+  - @prestyj/ai@6.5.1
+  - @prestyj/agent@6.5.1
+  - @prestyj/core@6.5.1
+  - @prestyj/protocol@6.5.1
+
 ## 6.5.0
 
 ### Minor Changes
