@@ -1,5 +1,12 @@
 # @prestyj/ai
 
+## 6.6.0
+
+### Minor Changes
+
+- 0ac3583: New Antigravity provider: EZ Coder can run sessions, Goals and Play workers on your Google AI plan by driving Google's own `agy` CLI over ACP. agy runs the model loop and its own file and shell tools. EZ Coder's other tools reach it through a local `ez` MCP server that only that session can use. agy's permission requests go through EZ Coder's safety rules. Models come from agy's own list and are cached in `~/.ezcoder/agy-models.json`. Connecting runs agy's own Google sign-in. At most 3 agy processes run at once (`antigravity.maxSessions`). Quota errors and crashes are never retried. A "disabled for violation of Terms of Service" reply stops agy runs and shows Google's appeal link. Fleet never shares an Antigravity login: agy work only runs on nodes where agy is installed and signed in.
+- 0ac3583: Breaking: the "Sign in with Google (Antigravity)" option for Gemini is removed, along with the `Claude Opus 5.5 (Google)` and `Claude Sonnet 5.5 (Google)` models that depended on it. Google's Antigravity terms don't allow using that sign-in outside Google's own `agy` client, so EZ Coder no longer calls Google's Code Assist or Antigravity endpoints. Gemini in EZ Coder now uses only a Google AI Studio API key. If you have a Google AI plan, use it through the `agy` (Antigravity CLI) session instead. An old Google sign-in saved in `auth.json` is ignored and cleared the next time you log out of Gemini.
+
 ## 6.5.1
 
 ## 6.5.0

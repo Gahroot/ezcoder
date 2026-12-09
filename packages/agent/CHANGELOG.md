@@ -1,5 +1,13 @@
 # @prestyj/agent
 
+## 6.6.0
+
+### Patch Changes
+
+- Updated dependencies [0ac3583]
+- Updated dependencies [0ac3583]
+  - @prestyj/ai@6.6.0
+
 ## 6.5.1
 
 ### Patch Changes
