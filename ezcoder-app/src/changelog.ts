@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.146.1",
+    date: "2026-12-09",
+    items: [
+      "Your other machines can run `docker compose` test stacks with a single switch: run `ezcoder node config --compose on` there and it takes effect right away, no restart. I also only send compose jobs to machines that allow them, and tell you the exact command when none do.",
+    ],
+  },
+  {
     version: "0.146.0",
     date: "2026-12-08",
     items: [
