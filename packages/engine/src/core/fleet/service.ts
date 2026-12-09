@@ -1273,6 +1273,7 @@ export class FleetService {
         ...(j.secrets?.length ? { secrets: j.secrets } : {}),
         docker: !!j.docker,
         ...(j.docker?.nestedDocker ? { nestedDocker: true } : {}),
+        ...(j.docker?.compose ? { compose: true } : {}),
         ...(j.pinned && j.node ? { node: j.node } : {}),
         ...(j.avoid ? { avoid: j.avoid } : {}),
         ...(last?.node ? { affinity: last.node } : {}),

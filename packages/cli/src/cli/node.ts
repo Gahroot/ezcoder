@@ -81,6 +81,7 @@ const HELP = `ezcoder node — run this machine as an EZCODER fleet node
          [--max-load N]                                    (default on; keeps 8% memory, load limit 1.5/core)
          [--docker-only on|off]                            off: allow host-shell jobs and remote agents again
          [--nested-docker on|off|auto] [--dind-image I]    jobs' own Docker daemon (auto: rootless Docker only)
+         [--compose on|off]                                docker compose jobs (a compose file can ask Docker for anything)
   secret set NAME | list | rm NAME                         deploy secrets (value read from stdin)
   install                                                 run 'node serve' at login (systemd --user / launchd)
   uninstall [--purge]                                     remove the login service (--purge: and the data folder)
@@ -542,6 +543,14 @@ function cmdConfig(args: string[], dataDir: string): void {
     if (nested === "auto") delete cfg.nestedDocker;
     else cfg.nestedDocker = nested === "on";
   }
+  const composeRaw = flag(args, "--compose");
+  let compose: boolean | undefined;
+  if (composeRaw !== undefined) {
+    if (!/^(on|off|true|false)$/i.test(composeRaw)) throw new Error("--compose must be on or off");
+    compose = /^(on|true)$/i.test(composeRaw);
+    const rest = cfg.labels.filter((l) => l !== "compose");
+    cfg.labels = compose ? [...rest, "compose"] : rest;
+  }
   const dindImage = flag(args, "--dind-image");
   if (dindImage !== undefined) {
     if (!isValidImage(dindImage)) throw new Error(`--dind-image: invalid image ${dindImage}`);
@@ -549,6 +558,7 @@ function cmdConfig(args: string[], dataDir: string): void {
     else cfg.dindImage = dindImage;
   }
   const changed =
+    compose !== undefined ||
     nested !== undefined ||
     dindImage !== undefined ||
     slots !== undefined ||
@@ -575,6 +585,10 @@ function cmdConfig(args: string[], dataDir: string): void {
     `nested-docker ${cfg.nestedDocker === true ? "on (jobs may run their own Docker daemon, privileged, even on rootful Docker)" : cfg.nestedDocker === false ? "off" : "auto (only when this machine's Docker is rootless)"}`,
   );
   out(`dind-image    ${cfg.dindImage ?? DEFAULT_DIND_IMAGE}`);
+  out(
+    `compose       ${cfg.labels.includes("compose") ? "on (docker compose jobs run here)" : "off (docker compose jobs are refused)"}`,
+  );
+  out(`labels        ${cfg.labels.join(",") || "-"}`);
   if (changed)
     out(`saved to ${path.join(dataDir, "node.json")}; a running node uses it without a restart`);
   if (dockerOnly === false)

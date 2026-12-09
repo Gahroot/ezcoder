@@ -121,3 +121,15 @@ describe("chooseNode", () => {
     expect(chooseNode(job({ node: "nope" }), [plain])).toHaveProperty("error");
   });
 });
+
+describe("chooseNode: compose", () => {
+  it("places compose jobs only on nodes labelled compose, and names the fix", () => {
+    const plain = view("plain", { docker: true });
+    const composer = view("composer", { docker: true, labels: ["compose"] });
+    expect(picked(chooseNode(job({ docker: true, compose: true }), [plain, composer]))).toBe(
+      "composer",
+    );
+    const only = chooseNode(job({ docker: true, compose: true }), [plain]);
+    expect("error" in only && only.error).toMatch(/ezcoder node config --compose on/);
+  });
+});

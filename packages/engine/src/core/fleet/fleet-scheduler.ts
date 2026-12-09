@@ -28,6 +28,8 @@ export interface PlacementRequest {
   docker?: boolean;
   /** Needs its own Docker daemon (docker.nestedDocker): only nodes that allow it. */
   nestedDocker?: boolean;
+  /** Runs a docker compose file: only nodes whose owner allowed compose (the "compose" label). */
+  compose?: boolean;
   /** Pinned node name. */
   node?: string;
   /** Nodes to avoid if anything else fits. */
@@ -68,7 +70,10 @@ export function staticMismatch(req: PlacementRequest, v: NodeView): string | und
   if (req.secrets?.length && !labels.includes("deploy")) {
     return 'uses secrets, which only nodes labelled "deploy" accept';
   }
-  if ((req.docker || req.nestedDocker) && !info.docker) return "has no docker";
+  if ((req.docker || req.nestedDocker || req.compose) && !info.docker) return "has no docker";
+  if (req.compose && !labels.includes("compose")) {
+    return "does not run compose jobs: on that machine run `ezcoder node config --compose on`";
+  }
   const nested = req.nestedDocker ? nestedDockerMismatch(info) : undefined;
   if (nested) return nested;
   if (need.gpus) {

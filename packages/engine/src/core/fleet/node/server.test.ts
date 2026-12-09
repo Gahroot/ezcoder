@@ -90,6 +90,12 @@ describe.skipIf(isWindows)("node server", () => {
     expect(info.cpus).toBeGreaterThan(0);
     expect(info.memoryGb).toBeGreaterThan(0);
     expect(info.labels).toEqual(["render"]);
+    // `ezcoder node config --compose on` while serving: picked up without a restart.
+    const { writeNodeConfig } = await import("./config.js");
+    writeNodeConfig({ ...s.context.config, labels: ["render", "compose"] });
+    await new Promise((r) => setTimeout(r, 1100));
+    const after = (await (await api(s)("GET", "/v1/info")).json()) as NodeInfo;
+    expect(after.labels).toEqual(["render", "compose"]);
     expect(info.slots).toBe(2);
     expect(info.slotsUsed).toBe(0);
     expect(info.docker).toBe(false);

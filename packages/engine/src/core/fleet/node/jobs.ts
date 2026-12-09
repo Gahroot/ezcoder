@@ -377,7 +377,7 @@ export class JobManager {
       // A compose file can grant itself anything Docker can, so the node owner opts in.
       return err(
         403,
-        "this node does not run compose jobs; add the 'compose' label to allow them (ezcoder node init --labels <labels>,compose)",
+        "this node does not run compose jobs; on this machine run `ezcoder node config --compose on` to allow them",
       );
     }
     let secrets: Record<string, string> = {};

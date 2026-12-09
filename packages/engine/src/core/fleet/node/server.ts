@@ -372,6 +372,10 @@ export async function startNodeServer(opts: NodeServerOptions): Promise<NodeServ
       config.slots = fresh.slots;
       log(`slots now ${config.slots}`);
     }
+    if (fresh.labels.join(",") !== config.labels.join(",")) {
+      config.labels = fresh.labels;
+      log(`labels now ${config.labels.join(",") || "-"}`);
+    }
     config.autoSlots = fresh.autoSlots;
     config.reserveMemoryGb = fresh.reserveMemoryGb;
     config.maxLoad = fresh.maxLoad;

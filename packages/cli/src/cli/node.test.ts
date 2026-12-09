@@ -84,6 +84,20 @@ describe("ezcoder node commands", () => {
     );
   });
 
+  it("config --compose on|off adds and removes the compose label", async () => {
+    const dir = nodeDir();
+    expect(await run("--data-dir", dir, "config")).toMatch(/compose +off/);
+    expect(await run("--data-dir", dir, "config", "--compose", "on")).toMatch(/compose +on/);
+    expect(readNodeConfig(dir)?.labels).toContain("compose");
+    await run("--data-dir", dir, "config", "--compose", "on");
+    expect(readNodeConfig(dir)?.labels.filter((l) => l === "compose")).toHaveLength(1);
+    expect(await run("--data-dir", dir, "config", "--compose", "off")).toMatch(/compose +off/);
+    expect(readNodeConfig(dir)?.labels).not.toContain("compose");
+    await expect(runNode(["--data-dir", dir, "config", "--compose", "maybe"])).rejects.toThrow(
+      /--compose must be on or off/,
+    );
+  });
+
   it("config --nested-docker on|off|auto and --dind-image", async () => {
     const dir = nodeDir();
     expect(await run("--data-dir", dir, "config")).toMatch(/nested-docker +auto \(only when/);
