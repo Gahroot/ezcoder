@@ -17,6 +17,16 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.147.1",
+    date: "2026-12-10",
+    items: [
+      "Your phone can now run the show. Pair it in `Settings` with a QR code, start new sessions from it, and watch your phone's messages appear live on the desktop. Two copies of me on one computer no longer drop each other's phones.",
+      "`Proof` is here: I capture evidence that my work really does what it should, and you can import your `MCP` servers straight from your other apps. I also fixed `MCP` tools that broke on OpenAI and a sign-in secret that went to the wrong scope.",
+      "`Play` got a memory and a personality. Your captain remembers facts and rules you tell it, each coder has its own animated critter, and a live working line shows who is doing what. Replies no longer vanish mid-turn, and you can drag channels into the order you like.",
+      "A new dot-face icon shows up across the app, installers and launch splash, and `CLAUDE.md` is now the default project context file, with `AGENTS.md` as the fallback.",
+    ],
+  },
+  {
     version: "0.147.0",
     date: "2026-12-09",
     items: [
