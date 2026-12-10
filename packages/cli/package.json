@@ -157,8 +157,8 @@
     "@prestyj/protocol": "workspace:*",
     "@modelcontextprotocol/client": "^2.4.0",
     "@noble/ciphers": "2.4.0",
-    "@noble/curves": "2.4.0",
-    "@noble/hashes": "2.4.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
     "chalk": "^6.0.1",
     "diff": "^8.0.4",
     "fast-glob": "^3.3.3",
@@ -188,7 +188,7 @@
     "tsx": "^4.22.3",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
-    "ws": "^8.18.0"
+    "ws": "^8.23.1"
   },
   "publishConfig": {
     "access": "public"
