@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Text, render, useApp, useInput, useStdout } from "ink";
 import { ThemeContext, loadTheme, useTheme } from "@prestyj/cli/ui/theme";
 import { AnimationProvider } from "@prestyj/cli/ui";

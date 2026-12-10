@@ -37,6 +37,17 @@ const ctx = {
   },
 };
 
+/** A fill that is the tint deepened into shade (each channel scaled alike), as the body's dots are. */
+const shadeOf =
+  (tint: string) =>
+  (fill: string): boolean => {
+    const t = tint.split(",").map(Number);
+    const f = /^rgb\((\d+),(\d+),(\d+)\)$/.exec(fill)?.slice(1).map(Number);
+    if (!f) return false;
+    const k = f[2]! / t[2]!;
+    return k > 0.4 && k <= 1 && f.every((v, i) => Math.abs(v - t[i]! * k) <= 1.5);
+  };
+
 const fern: PlayCritter = { body: "round", ears: "round", eyes: "close", tint: "sky" };
 
 beforeEach(() => {
@@ -55,11 +66,11 @@ describe("DotCritter", () => {
   it("paints its dots in its own tint", () => {
     const { container, rerender } = render(<DotCritter critter={fern} size={46} />);
     expect(container.querySelector(".dot-critter")?.getAttribute("data-tint")).toBe("sky");
-    expect(fills).toContain("rgb(90,169,255)");
+    expect(fills.some(shadeOf("90,169,255"))).toBe(true);
     fills.length = 0;
     rerender(<DotCritter critter={{ ...fern, tint: "butter" }} size={46} />);
-    expect(fills).toContain("rgb(255,201,64)");
-    expect(fills).not.toContain("rgb(90,169,255)");
+    expect(fills.some(shadeOf("255,201,64"))).toBe(true);
+    expect(fills.some(shadeOf("90,169,255"))).toBe(false);
   });
 
   it("animates on the shared clock, and stays still under reduced motion", () => {
@@ -96,5 +107,16 @@ describe("DotCritter fill", () => {
     expect(span.style.width).toBe("32px");
     expect(parseFloat(canvas.style.width)).toBeCloseTo(45 * 1.4);
     expect(parseFloat(canvas.style.left)).toBeCloseTo((32 - 45 * 1.4) / 2);
+  });
+});
+
+describe("DotCritter re-renders", () => {
+  it("keeps its animation running when its parent re-renders with an equal look", () => {
+    const { rerender } = render(<DotCritter critter={{ ...fern }} size={20} />);
+    expect(motion.subscribe).toHaveBeenCalledTimes(1);
+    // Typing re-renders the sidebar, which builds a fresh but identical look each time.
+    rerender(<DotCritter critter={{ ...fern }} size={20} />);
+    rerender(<DotCritter critter={{ ...fern }} size={20} />);
+    expect(motion.subscribe).toHaveBeenCalledTimes(1);
   });
 });

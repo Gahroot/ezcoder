@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { SelectList } from "@prestyj/cli/ui";
 import { RADIO_STATIONS } from "./radio.js";
 

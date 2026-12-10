@@ -118,7 +118,9 @@ import { trashFor } from "./trash.js";
 import {
   buildSubAgentSystemPrompt,
   buildSystemPrompt,
+  readKnowledgeIndex,
   type SystemPromptEnvironment,
+  type UserAwayReason,
 } from "../system-prompt.js";
 import {
   createSkillTool,
@@ -237,7 +239,11 @@ import {
   SEMANTIC_LOOP_JUDGE_TIMEOUT_MS,
   withJudgeTimeout,
 } from "./semantic-loop-check.js";
-import { buildEnvDeltaMessage, buildLanguageUpdateMessage } from "./env-delta.js";
+import {
+  buildEnvDeltaMessage,
+  buildKnowledgeUpdateMessage,
+  buildLanguageUpdateMessage,
+} from "./env-delta.js";
 import { buildUserShellContextText } from "./user-shell-context.js";
 import { buildPlanStateMessage, samePlanState, type PlanPromptState } from "./plan-delta.js";
 import { listProjectFiles, type ProjectFileList } from "./project-files.js";
@@ -817,12 +823,15 @@ export class AgentSession {
    * delta; anything that changes WITHOUT one is caught by the hook below.
    */
   private renderedEnvironment: SystemPromptEnvironment = {};
+  private userAway: UserAwayReason | undefined;
   /** Project files as of the first prompt build (undefined until then). */
   private projectFiles: ProjectFileList | null | undefined;
   /** `git ls-files` started at the top of initialize(), overlapping the rest of setup. */
   private projectFilesPending?: Promise<ProjectFileList | null>;
   /** A5: fleet prompt section, computed once per session (null: no node paired). */
   private fleetHint?: string | null;
+  /** The knowledge index the model has been told (prompt or update note); undefined until the first build. */
+  private knowledgeIndex: string | null | undefined;
   /** Wall-clock start of the current run; scopes the background-process gate. */
   private runStartedAt = 0;
   /** Gate injections spent this run, capped by MAX_PROCESS_GATE_INJECTIONS. */
@@ -1247,6 +1256,7 @@ export class AgentSession {
       onSubAgentState: (snapshot) => this.eventBus.emit("subagent_state", snapshot),
       notifications: this.notifications,
       ...(this.opts.askUser ? { askUser: this.opts.askUser } : {}),
+      getSessionPath: () => this.sessionPath || undefined,
       // Plan mode: only wired when the host supplies callbacks. The ref is
       // shared so bash/edit/write enforce read-only restrictions live.
       ...(this.opts.onEnterPlan || this.opts.onExitPlan
@@ -4523,6 +4533,8 @@ export class AgentSession {
     // A fresh session drops any in-flight plan state so its prompt is clean.
     this.planModeRef.current = false;
     this.approvedPlanPath = undefined;
+    // A fresh prompt picks up the current knowledge index.
+    this.knowledgeIndex = undefined;
     // Display-only history belongs to the OLD session. Without this, stale Nolan
     // turns / autopilot verdicts / app markers linger in memory, show up in the
     // new session's /history, and get re-persisted into the new file by the
@@ -5156,6 +5168,11 @@ export class AgentSession {
    * quit never reaches them: this is the only thing that does. Callers on a
    * shutdown deadline run it before awaiting anything that can hang.
    */
+  /** The `browser` tool's Chromium (local sessions only), for the app's live view. */
+  getBrowserManager(): BrowserManager | undefined {
+    return this.browserManager;
+  }
+
   stopBackgroundProcesses(): void {
     this.processManager?.shutdownAll();
     // Synchronous, so app quit stops Claude Code even when later teardown hangs.
@@ -5345,8 +5362,18 @@ export class AgentSession {
    */
   private recordRenderedEnvironment(): SystemPromptEnvironment {
     const environment = this.promptEnvironment();
-    this.renderedEnvironment = environment;
+    // The prompt never states whether the user is away, so a rebuild hasn't told the model.
+    this.renderedEnvironment = { ...environment, userAway: undefined };
     return environment;
+  }
+
+  /**
+   * Whether the user is watching. The sidecar sets it per run (scheduled,
+   * Telegram, phone, Play, Goal, Fix all); the model hears a change as an
+   * appended env-delta note at its next turn, never a prompt rebuild.
+   */
+  setUserAway(reason: UserAwayReason | null): void {
+    this.userAway = reason ?? undefined;
   }
 
   /** Environment facts that vary per session rather than per host. */
@@ -5360,6 +5387,8 @@ export class AgentSession {
       networkAllow,
       projectFiles: this.projectFiles,
       ...(this.fleetHint ? { fleetHint: this.fleetHint } : {}),
+      knowledgeIndex: this.knowledgeIndex ?? null,
+      ...(this.userAway ? { userAway: this.userAway } : {}),
     };
   }
 
@@ -5378,6 +5407,10 @@ export class AgentSession {
       const pending = this.projectFilesPending;
       this.projectFilesPending = undefined;
       this.projectFiles = await (pending ?? listProjectFiles(this.cwd));
+    }
+    // Read once and kept, so rebuilds stay byte-stable; changes arrive as an update note.
+    if (this.knowledgeIndex === undefined) {
+      this.knowledgeIndex = this.knowledgeApplies() ? await readKnowledgeIndex(this.cwd) : null;
     }
     const toolNames = this.tools.map((tool) => tool.name);
     // Once per session, like projectFiles, so rebuilds keep the prompt byte-stable.
@@ -5466,6 +5499,7 @@ export class AgentSession {
       this.lastPersistedIndex = this.messages.length;
       log("INFO", "session", "Appended plan state update instead of rebuilding the prompt");
     }
+    await this.announceKnowledgeChange();
     if (!this.hasReply()) return; // the next request rebuilds the prompt instead
     this.refreshActiveLanguages();
     const fresh = new Set(
@@ -5481,6 +5515,27 @@ export class AgentSession {
     log("INFO", "language", "Appended verify commands for new languages", {
       added: [...fresh].join(","),
     });
+  }
+
+  /** Append the knowledge index when it changed since the model was last told. */
+  private async announceKnowledgeChange(): Promise<void> {
+    if (this.knowledgeIndex === undefined || !this.knowledgeApplies()) return;
+    const current = await readKnowledgeIndex(this.cwd);
+    if (current === this.knowledgeIndex) return;
+    this.knowledgeIndex = current;
+    const update = buildKnowledgeUpdateMessage(current);
+    this.messages.push(update);
+    await this.persistMessage(update);
+    this.lastPersistedIndex = this.messages.length;
+    log("INFO", "session", "Appended project knowledge update instead of rebuilding the prompt", {
+      present: current !== null,
+    });
+  }
+
+  /** Project knowledge rides with project context: never in a verbatim prompt or a no-context agent. */
+  private knowledgeApplies(): boolean {
+    if (this.customSystemPrompt) return false;
+    return this.agentPrompt === undefined || (this.opts.agentContext ?? "project") === "project";
   }
 
   /**

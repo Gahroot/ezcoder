@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { useTheme } from "@prestyj/cli/ui/theme";
 import { useTasksState, tasksStore, type BossTask, type TaskStatus } from "./tasks-store.js";

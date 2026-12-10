@@ -1,3 +1,4 @@
+import type { UserAwayReason } from "@prestyj/engine/internal/system-prompt.js";
 import type http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -74,6 +75,16 @@ async function recordPromptTrophies(
   }
 }
 
+/** Why nobody watches a prompt's run: scheduled, sent from the phone, or the session's own reason. */
+export function awayReasonFor(
+  meta: { scheduled?: boolean; origin?: unknown } | undefined,
+  base: UserAwayReason | null,
+): UserAwayReason | null {
+  if (meta?.scheduled === true) return "scheduled";
+  if (meta?.origin === "phone") return "phone";
+  return base;
+}
+
 export function handlePromptRoutes(
   ctx: SessionRouteContext,
   req: http.IncomingMessage,
@@ -143,6 +154,7 @@ export function handlePromptRoutes(
               planRevision?: boolean;
               livePreview?: unknown;
               prAnswer?: unknown;
+              origin?: unknown;
             }
           | undefined;
         try {
@@ -156,6 +168,8 @@ export function handlePromptRoutes(
               planRevision?: boolean;
               livePreview?: unknown;
               prAnswer?: unknown;
+              /** "phone": sent from a paired phone, so the user is away. */
+              origin?: unknown;
             };
           };
           text = body.text ?? "";
@@ -192,16 +206,24 @@ export function handlePromptRoutes(
                 },
               ],
         );
-        const announceLivePreview = (queued: boolean): void => {
+        // Like the app's own bubble: images as thumbnails, other files as name chips.
+        const bubbleMedia = {
+          ...(images.length > 0 ? { images } : {}),
+          ...(chips.length > 0 ? { attachments: chips } : {}),
+        };
+        const announcePrompt = (queued: boolean): void => {
+          // A phone's message: the desktop window didn't send it, so its bubble arrives here.
+          if (meta?.origin === "phone" && !livePreview) {
+            ctx.broadcast("phone_prompt", { text: typed, queued, ...bubbleMedia });
+            return;
+          }
           // The app's own preview panel shows its message itself; this is for the browser chat.
           if (!livePreview || livePreview.inApp) return;
           ctx.broadcast("live_preview_prompt", {
             text: typed,
             element: livePreview.element ? livePreviewChip(livePreview.element) : null,
             queued,
-            // Like the app's own bubble: images as thumbnails, other files as name chips.
-            ...(images.length > 0 ? { images } : {}),
-            ...(chips.length > 0 ? { attachments: chips } : {}),
+            ...bubbleMedia,
           });
         };
         // Before the run checks below, so the run claim stays synchronous with them.
@@ -257,7 +279,7 @@ export function handlePromptRoutes(
             preparedForAsk ??
             (attachments.length > 0 ? await prepareAttachments(ctx.cwd, attachments) : []);
           const count = ctx.session.queueMessage(text, prepared, { answeredAsk: answersAsk });
-          announceLivePreview(true);
+          announcePrompt(true);
           ctx.broadcast("queued", { count, messages: ctx.session.listQueuedMessages() });
           json(res, 202, { queued: true, count });
           void recordPromptTrophies(ctx, {
@@ -275,6 +297,8 @@ export function handlePromptRoutes(
         claimedStart = ctx.runClaim.claim();
         // A scheduled prompt has nobody watching: short ask deadline.
         ctx.scheduledRunActive = meta?.scheduled === true;
+        // The model hears this as an env-delta note at its first turn.
+        ctx.session.setUserAway(awayReasonFor(meta, ctx.awayReason()));
         json(res, 202, { accepted: true });
         // Gate inputs captured around the run: whether this turn is a workflow
         // slash command (attachment prompts skip slash expansion entirely), and
@@ -342,7 +366,7 @@ export function handlePromptRoutes(
         ctx.clearPendingPlan();
         const assistantsBefore = countAssistantMessages(ctx.session.getMessages());
         const messagesBefore = ctx.session.getMessages().length;
-        announceLivePreview(false);
+        announcePrompt(false);
         await ctx.runAgent(
           text,
           async () => {

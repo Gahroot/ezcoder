@@ -95,13 +95,15 @@ function harness(history: HistoryEntry[] = []): { emit: (event: SidecarEvent) =>
   };
 }
 
-// The app boots (state, history, models) before the first row shows; a loaded suite is slow.
+// The app boots (state, history, models) before the first row shows; a loaded suite (or CI runner) is slow.
 const APP_BOOT_MS = 5_000;
+// A test chains up to three of those waits, so its own limit must outlast them or they never get used.
+const TEST_MS = 4 * APP_BOOT_MS;
 const ev = (type: string, data: Record<string, unknown> = {}): SidecarEvent =>
   ({ type, data }) as SidecarEvent;
 const word = () => document.querySelector(".working-word")?.textContent ?? null;
 
-describe("EZ's activity in the chat", () => {
+describe("EZ's activity in the chat", { timeout: TEST_MS }, () => {
   it("reopens a session's tool calls as a folded block that opens to its rows", async () => {
     harness([
       { role: "user", text: "fix the build", at: 1_000 },
@@ -139,7 +141,7 @@ describe("EZ's activity in the chat", () => {
     render(<App />);
     await screen.findByRole("combobox", undefined, { timeout: APP_BOOT_MS });
     act(() => emit(ev("run_start")));
-    await waitFor(() => expect(word()).not.toBeNull());
+    await waitFor(() => expect(word()).not.toBeNull(), { timeout: APP_BOOT_MS });
     const first = word();
     expect(WORKING_WORDS).toContain(first);
     act(() => emit(ev("text_delta", { text: "Running the tests." })));
@@ -153,7 +155,9 @@ describe("EZ's activity in the chat", () => {
     expect(word()).toBe(first);
     act(() => emit(ev("tool_call_end", { toolCallId: "t1", result: "ok" })));
     act(() => emit(ev("run_end", {})));
-    await waitFor(() => expect(document.querySelector(".working-line")).toBeNull());
+    await waitFor(() => expect(document.querySelector(".working-line")).toBeNull(), {
+      timeout: APP_BOOT_MS,
+    });
     const folded = await screen.findByRole("button", { name: /^Worked for \d+s · ran 1 command$/ });
     expect(folded.getAttribute("aria-expanded")).toBe("false");
   });
@@ -163,10 +167,12 @@ describe("EZ's activity in the chat", () => {
     render(<App />);
     await screen.findByRole("combobox", undefined, { timeout: APP_BOOT_MS });
     act(() => emit(ev("nolan_run_start")));
-    await waitFor(() => expect(WORKING_WORDS).toContain(word()));
+    await waitFor(() => expect(WORKING_WORDS).toContain(word()), { timeout: APP_BOOT_MS });
     expect(document.querySelector(".working-line")?.getAttribute("data-who")).toBe("ken");
     act(() => emit(ev("nolan_run_end")));
-    await waitFor(() => expect(document.querySelector(".working-line")).toBeNull());
+    await waitFor(() => expect(document.querySelector(".working-line")).toBeNull(), {
+      timeout: APP_BOOT_MS,
+    });
   });
 
   it("reports a usage or rate limit as Hit a limit, and any other error as failed", async () => {
@@ -177,11 +183,11 @@ describe("EZ's activity in the chat", () => {
     act(() => emit(ev("run_start")));
     act(() => emit(ev("error", { headline: "Usage limit reached", reason: "usage_limit" })));
     act(() => emit(ev("run_end", { failed: true })));
-    await waitFor(() => expect(lastStatus()).toBe("limited"));
+    await waitFor(() => expect(lastStatus()).toBe("limited"), { timeout: APP_BOOT_MS });
     act(() => emit(ev("run_start")));
     act(() => emit(ev("error", { headline: "Something broke" })));
     act(() => emit(ev("run_end", { failed: true })));
-    await waitFor(() => expect(lastStatus()).toBe("bad"));
+    await waitFor(() => expect(lastStatus()).toBe("bad"), { timeout: APP_BOOT_MS });
   });
 
   it(

@@ -64,6 +64,7 @@ import {
   runTask,
   runAllTasks,
   deleteTask,
+  setKnowledgeOff,
   newWindow,
   focusWindowByOffset,
   arrangeAllWindows,
@@ -113,7 +114,14 @@ import {
   parseOpenAskPrompts,
   withOpenAsks,
 } from "./ask-user";
-import { advanceAsk, backAsk, freshAskFlow, togglePick, type AskFlow } from "./ask-flow";
+import {
+  advanceAsk,
+  askFlowFor,
+  backAsk,
+  freshAskFlow,
+  togglePick,
+  type AskFlow,
+} from "./ask-flow";
 import { glowPlacement, glowStateFor, glowVars } from "./window-glow";
 import { autosizeComposer } from "./composer-autosize";
 import {
@@ -124,6 +132,8 @@ import {
 } from "./transcript-motion";
 import { TranscriptJumpControls } from "./TranscriptJumpControls";
 import { createLiveTextStore, LiveTextContext } from "./live-text";
+import { withLiveRows } from "./live-rows";
+import { mergeProofRows } from "./proof-items";
 import { LatestToolsContext, latestToolsId } from "./ToolActivity";
 import { WorkingLineSlot, type WorkingState } from "./WorkingLine";
 import { useTaskActivity } from "./useTaskActivity";
@@ -154,13 +164,13 @@ import { filterByName, hoistCommand, menuToken, type MenuToken } from "./compose
 import type { MenuCommand } from "./SlashMenu";
 import { TasksModal } from "./TasksModal";
 import { ChecklistScreen } from "./ChecklistScreen";
+import { checklistSetupRun } from "./checklist-setup";
 import { NotesModal } from "./NotesModal";
 import { FoldersPanel } from "./FoldersPanel";
 import { LivePreviewPanel } from "./LivePreviewPanel";
 import { livePreviewAvailable } from "./livePreviewAvailable";
 import { previewStart } from "./preview-start";
 import { useLivePreview } from "./useLivePreview";
-import { MemoryModal } from "./MemoryModal";
 import { GoalSettingsModal } from "./GoalSettingsModal";
 import { isHiddenScroller } from "./transcript-pin";
 import { emptyTranscriptStatus } from "./transcript-status";
@@ -168,7 +178,6 @@ import { MOTION_STARTERS } from "./motion-starters";
 import { ConfirmModal } from "./ConfirmModal";
 import type { PlanDecision } from "./PlanDecisionNotice";
 import { AsciiNotice, NolanPowerBanner } from "./NolanPowerBanner";
-import { PlanReviewModal } from "./PlanReviewModal";
 import { McpElicitModal } from "./McpElicitModal";
 import { ProjectPicker } from "./ProjectPicker";
 import { type DraftEnhancement, followDraftEdit, rebaseSegments } from "./PromptEnhancement";
@@ -184,6 +193,13 @@ const GeminiHandoffDialog = lazy(() =>
 // The New goal page loads on demand: it is only needed once someone opens Goals.
 const GoalSetup = lazy(() =>
   import("./GoalSetup").then((module) => ({ default: module.GoalSetup })),
+);
+// Brain and plan review only open on demand, so they stay out of the first load.
+const MemoryModal = lazy(() =>
+  import("./MemoryModal").then((module) => ({ default: module.MemoryModal })),
+);
+const PlanReviewModal = lazy(() =>
+  import("./PlanReviewModal").then((module) => ({ default: module.PlanReviewModal })),
 );
 import { CHAT_PHRASES, MOTION_PHRASES } from "./AsciiHero";
 import { HomeView, type HomeCard } from "./HomeView";
@@ -201,7 +217,6 @@ import { PlayProjectsKey, PlayProjectsPane } from "./PlayProjectsPane";
 import { PlayChannelNew } from "./PlayChannelNew";
 import {
   PlayChannelEmpty,
-  coderCritter,
   currentPlayThread,
   playPlaceOf,
   PlayTabTitle,
@@ -209,6 +224,9 @@ import {
   usePlayState,
 } from "./PlayView";
 import { LEAD_CRITTER, PlaySkinContext, playRunIds, type PlaySkin } from "./play-skin";
+import { coderCritter } from "./play-faces";
+import { playHiddenSteps } from "./play-steps";
+import { PlayWorkingLine } from "./PlayWorkingLine";
 import type { SessionSidebarProps } from "./SessionSidebar";
 import { StatusGlyph } from "./StatusGlyph";
 import {
@@ -293,6 +311,7 @@ import { FixesPanel } from "./FixesPanel";
 import { fixAllBadge } from "./fix-all";
 import { useFixAll } from "./useFixAll";
 import { AppPreview, type PickedOnPage } from "./AppPreview";
+import { AgentBrowserPane, PaneSwitch } from "./AgentBrowserPane";
 import { useAppPreview } from "./useAppPreview";
 import { devUrlFor, pickedLabel } from "./preview-pages";
 import { sessionKey, setProjectPinned, useSessionMarks } from "./session-marks";
@@ -312,7 +331,7 @@ import { usePromptHistory } from "./usePromptHistory";
 import { usePromptEnhance } from "./usePromptEnhance";
 import { shellCommandFromInput, shellItemFromHistory, useShellRuns } from "./useShellRuns";
 import { filterShellSuggestions, shellEnterPicks } from "./shell-menu";
-import { markAppReady } from "./boot";
+import { BOOT_DATA_WAIT_MS, markAppReady } from "./boot";
 import "./App.css";
 import { queueIdsForBubbles } from "./queued-bubble";
 import "./Deck.css";
@@ -323,6 +342,7 @@ import "./Play.css";
 
 // No Play thread on screen: no rows grouped.
 const NO_PLAY_RUNS: ReadonlySet<number> = new Set();
+const NO_PLAY_HIDDEN: ReadonlySet<number> = new Set();
 
 const PLAY_LAST_KEY = "ez.play.last";
 
@@ -439,9 +459,14 @@ function itemsFromHistory(
           id: nextId(),
           images: h.toolImages.map((img) => ({ src: img.src, path: img.path })),
         };
+      if (h.toolVideos && h.toolVideos.length > 0)
+        return { kind: "videos", id: nextId(), videos: h.toolVideos };
+      if (h.proof) return { kind: "proof", id: nextId(), proof: h.proof };
       // A run of tool calls, folded as a finished live block would be.
       if (h.tools && h.tools.calls.length > 0) {
         const last = h.tools.calls[h.tools.calls.length - 1];
+        // A call still going keeps its block open, as live, until its end event or the run's.
+        const going = h.tools.calls.some((c) => c.running);
         return {
           kind: "tools",
           id: nextId(),
@@ -449,13 +474,13 @@ function itemsFromHistory(
             toolCallId: c.id,
             name: c.name,
             args: c.args,
-            status: "done" as const,
+            status: c.running ? ("running" as const) : ("done" as const),
             isError: c.isError,
             ...(c.result !== undefined ? { result: c.result } : {}),
             ...(c.at !== undefined ? { at: c.at } : {}),
           })),
           startedAt: h.tools.calls[0]?.at,
-          endedAt: last?.at ?? 0,
+          ...(going ? {} : { endedAt: last?.at ?? 0 }),
           ...(h.tools.turnMs !== undefined ? { turnMs: h.tools.turnMs } : {}),
         };
       }
@@ -561,7 +586,7 @@ function itemsFromHistory(
     }),
   );
   // The same PR opened again in a later run keeps only its newest card.
-  return latestPrCards(rows);
+  return mergeProofRows(latestPrCards(rows));
 }
 
 function App(): React.ReactElement {
@@ -934,15 +959,9 @@ function App(): React.ReactElement {
   // (see keepDeck): its rail and status line change once, when the next lands.
   const [frozenDeck, setFrozenDeck] = useState<React.ReactElement<DeckProps> | null>(null);
   const freezeSeqRef = useRef(0);
-  // The deck-freeze fallback timer: cleared on unmount so it never sets state
-  // after the window (or a test's DOM) is gone.
-  const freezeTimerRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (freezeTimerRef.current !== null) window.clearTimeout(freezeTimerRef.current);
-    },
-    [],
-  );
+  const freezeTimerRef = useRef<number | undefined>(undefined);
+  // An unmounted window must not run the deck's release timer.
+  useEffect(() => () => window.clearTimeout(freezeTimerRef.current), []);
   // The session opening has no messages (its preview said so): its empty view
   // shows at once instead of a skeleton.
   const [openingEmpty, setOpeningEmpty] = useState(false);
@@ -1746,7 +1765,9 @@ function App(): React.ReactElement {
             // A reloaded transcript gives every worker a new row key; the goal
             // header's tally starts again from it (see tallySource).
             setTranscriptEpoch((epoch) => epoch + 1);
-            setItems(itemsFromHistory(history, pendingShellRuns));
+            setItems((prev) =>
+              withLiveRows(itemsFromHistory(history, pendingShellRuns), prev, liveText),
+            );
           }
         } else if (cachedViewRef.current) {
           setItems([]);
@@ -1813,7 +1834,7 @@ function App(): React.ReactElement {
           setFrozenDeck(null);
         });
     }
-  }, [stickToBottomRef, refreshShellTrust, setItems]);
+  }, [stickToBottomRef, refreshShellTrust, setItems, liveText]);
 
   // A switch underway (its id): the view already shows the session being
   // opened, so the old session's last events are not this view's.
@@ -1821,12 +1842,36 @@ function App(): React.ReactElement {
   const switchSeqRef = useRef(0);
   // The preview history on screen while its session opens, to compare with what loads.
   const shownHistoryRef = useRef<readonly HistoryEntry[] | null>(null);
+  // The event stream dropped and came back: what happened meanwhile (tool rows,
+  // finished tools, text) never arrived, so the transcript is read again, keeping
+  // what is still streaming.
+  const resyncTranscript = useCallback(async (): Promise<void> => {
+    const generation = hydrateGenerationRef.current;
+    const [st, history] = await Promise.all([getState().catch(() => null), listHistory()]);
+    if (hydrateGenerationRef.current !== generation || !st || history.length === 0) return;
+    const pendingShellRuns = Array.isArray(st.pendingShellRuns) ? st.pendingShellRuns : [];
+    const openAsks = parseOpenAskPrompts(st.openAskPrompts);
+    setTranscriptEpoch((epoch) => epoch + 1);
+    setItems((prev) => {
+      const loaded = withLiveRows(itemsFromHistory(history, pendingShellRuns), prev, liveText);
+      // Queued messages aren't in history until the agent takes them.
+      const queued = prev.filter((it) => it.kind === "user" && it.queued);
+      return withOpenAsks([...loaded, ...queued], openAsks, (ask) => askItemFor(ask, nextId()));
+    });
+  }, [liveText, setItems]);
+  const streamLostRef = useRef(false);
   useEffect(() => {
     const unsub = subscribe((event) => {
-      if (switchingRef.current === null) handleEvent(event);
+      if (switchingRef.current !== null) return;
+      if (event.type === "connection_lost") streamLostRef.current = true;
+      handleEvent(event);
+      if (event.type === "ready" && streamLostRef.current) {
+        streamLostRef.current = false;
+        void resyncTranscript();
+      }
     });
     return () => unsub();
-  }, [handleEvent]);
+  }, [handleEvent, resyncTranscript]);
 
   // Re-read the slash commands: each workspace root brings its own
   // `.ezcoder/commands` (a goal's attached repos, `/add-dir`). An answer from a
@@ -1886,12 +1931,6 @@ function App(): React.ReactElement {
     // connected window (needsProject stays false there).
     if (!needsProject) void hydrate();
   }, [needsProject, hydrate, hydrateNonce]);
-
-  // The launch splash lifts once the first real page is showing: Home, or the
-  // restored session (or its connect error) once hydrated.
-  useEffect(() => {
-    if (restoreChecked && (needsProject || hydrated || bootShown)) markAppReady();
-  }, [restoreChecked, needsProject, hydrated, bootShown]);
 
   // Open Tasks in the deck, refreshing the list from the sidecar first so it
   // reflects any tasks the agent just added.
@@ -2426,11 +2465,12 @@ function App(): React.ReactElement {
   const submitTextRef = useRef(submitText);
   submitTextRef.current = submitText;
 
-  // Return to chat without consuming the draft. Agent setup runs the existing
-  // /init workflow; audits require a recorded result, never an inferred pass.
+  // Return to chat without consuming the draft. Setup items run their command
+  // (/init, /knowledge); audits require a recorded result, never an inferred pass.
   function handleRunChecklistItem(item: ChecklistEntry): void {
-    const setup = item.id === "agent-setup";
-    const prompt = setup ? "/init" : item.runPrompt;
+    const setupCommand = checklistSetupRun(item.id)?.command ?? null;
+    const setup = setupCommand !== null;
+    const prompt = setupCommand ?? item.runPrompt;
     if (prompt === null || running || checklistRunRef.current || !readyRef.current) return;
     const run = { id: item.id, checkedAt: item.checkedAt, expectsRecord: !setup };
     checklistRunRef.current = run;
@@ -2443,13 +2483,13 @@ function App(): React.ReactElement {
       setChecklistNotice({
         id: item.id,
         checkedAt: item.checkedAt,
-        message: setup
-          ? "Couldn't start /init. Try again."
+        message: setupCommand
+          ? `Couldn't start ${setupCommand}. Try again.`
           : "Couldn't start this check. Try again.",
       });
     };
     if (
-      submitText(prompt, setup ? "/init" : `Checking ${item.title}`, {
+      submitText(prompt, setupCommand ?? `Checking ${item.title}`, {
         keepInput: true,
         onError: failed,
       })
@@ -2457,6 +2497,26 @@ function App(): React.ReactElement {
       setShowChecklist(false);
     } else {
       failed();
+    }
+  }
+
+  // Saved per user in ~/.ezcoder; the next turn of any session here hears the change.
+  const [knowledgeSwitching, setKnowledgeSwitching] = useState(false);
+  async function handleSetKnowledgeOff(item: ChecklistEntry, off: boolean): Promise<void> {
+    if (knowledgeSwitching) return;
+    setKnowledgeSwitching(true);
+    setChecklistNotice(null);
+    try {
+      await setKnowledgeOff(off);
+      await refreshChecklist();
+    } catch {
+      setChecklistNotice({
+        id: item.id,
+        checkedAt: item.checkedAt,
+        message: `Couldn't turn project knowledge ${off ? "off" : "on"}. Try again.`,
+      });
+    } finally {
+      setKnowledgeSwitching(false);
     }
   }
 
@@ -2602,14 +2662,12 @@ function App(): React.ReactElement {
     return it?.kind === "ask" ? it : null;
   }, [items]);
   const openAskPromptId = openAskItem?.prompt.id ?? null;
+  const openAskItemId = openAskItem?.id ?? null;
   const [askFlowState, setAskFlowState] = useState<AskFlow>(() => freshAskFlow(null));
-  const askFlow =
-    askFlowState.promptId === openAskPromptId ? askFlowState : freshAskFlow(openAskPromptId);
+  const askFlow = askFlowFor(askFlowState, openAskItemId);
   const askQuestion = openAskItem?.prompt.questions[askFlow.page] ?? null;
   const updateAskFlow = (change: (flow: AskFlow) => AskFlow): void =>
-    setAskFlowState((cur) =>
-      change(cur.promptId === openAskPromptId ? cur : freshAskFlow(openAskPromptId)),
-    );
+    setAskFlowState((cur) => change(askFlowFor(cur, openAskItemId)));
 
   function pickAskOption(value: string): void {
     const q = askQuestion;
@@ -3225,9 +3283,8 @@ function App(): React.ReactElement {
     // A slow load lets go after a second rather than show the old session for long.
     const freeze = ++freezeSeqRef.current;
     setFrozenDeck(hydrated ? lastDeck : null);
-    if (freezeTimerRef.current !== null) window.clearTimeout(freezeTimerRef.current);
+    window.clearTimeout(freezeTimerRef.current);
     freezeTimerRef.current = window.setTimeout(() => {
-      freezeTimerRef.current = null;
       if (freezeSeqRef.current === freeze) setFrozenDeck(null);
     }, DECK_FREEZE_MAX_MS);
     const left = unsentSession;
@@ -3320,6 +3377,18 @@ function App(): React.ReactElement {
     mode: workspaceMode === "chat" || workspaceMode === "motion" ? workspaceMode : "code",
   });
   const modeList = useModeList(sidebarView, sidebarData.windows, homeRefreshSignal);
+
+  // The launch splash lifts once the first real page is showing (Home, or the
+  // restored session or its connect error) and the sidebar and start cards
+  // have their data, so nothing pops in after it. Slow data waits only so long.
+  const bootPageReady = restoreChecked && (needsProject || hydrated || bootShown);
+  const bootDataReady = !sidebarData.loading && !modeList.loading && setup.checked;
+  useEffect(() => {
+    if (!bootPageReady) return;
+    if (bootDataReady) return markAppReady();
+    const timer = window.setTimeout(markAppReady, BOOT_DATA_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [bootPageReady, bootDataReady]);
   // A sidebar session clicked open here and still loading.
   const [pendingOpen, setPendingOpen] = useState<PendingOpen | null>(null);
   // Settings puts its pages' list in the window's left column, in place of
@@ -3454,6 +3523,8 @@ function App(): React.ReactElement {
   const [fixesOpen, setFixesOpen] = useState(false);
   const fixesBadge = canFeatureMap ? fixAllBadge(fixAll.state) : null;
   const previewShown = canLivePreview && appPreview.open && !settingsOpen && !showPicker;
+  // The preview slot shows the user's app, or EZ's own browser or device live.
+  const [agentView, setAgentView] = useState(false);
   const mapShown =
     canFeatureMap && featureMap.open && !previewShown && !settingsOpen && !showPicker;
   const { setAsideOpen } = shell;
@@ -3704,6 +3775,10 @@ function App(): React.ReactElement {
   const openPlay = (): void => {
     if (setup.checked && !gateSetup()) return;
     if (!needsProject && playOn && playThread !== null) return;
+    landInPlay();
+  };
+  /** Into the channel you were last in, else the newest, else no channels yet, even from a thread. */
+  const landInPlay = (): void => {
     // The screen stays as it is until Play can show its channel, its page or why it can't.
     leavingPlayRef.current = false;
     if (!playOn) setPlayOpening(true);
@@ -4127,6 +4202,7 @@ function App(): React.ReactElement {
     playShown && windowFocused && playChannel ? playChannel.id : null,
   );
   const playThreadChannel = playThread?.channel ?? null;
+  const playChannels = play.state?.channels;
   const playCoderProject = playThread?.kind === "coder" ? playThread.project : null;
   // A reply's Open work link: openPlayAt is rebuilt every render, the skin isn't.
   const openPlayWorkRef = useRef<(project: string, sessionPath: string) => void>(() => {});
@@ -4142,20 +4218,30 @@ function App(): React.ReactElement {
       // Your bubbles take the captain's tint in a channel, grey with a coder (its face is ink).
       tint: playCoderProject ? "grey" : (lead?.critter.tint ?? "grey"),
       agent: playCoderProject
-        ? { name: projectFolderName(playCoderProject), critter: coderCritter(playCoderProject) }
+        ? {
+            name: projectFolderName(playCoderProject),
+            critter: coderCritter(playChannels, playThreadChannel, playCoderProject),
+          }
         : { name: lead?.name ?? "Play", critter: lead?.critter ?? LEAD_CRITTER },
       faces: Object.fromEntries([
         ...(lead ? [[lead.name, lead.critter] as const] : []),
-        ...coders.map((f) => [projectFolderName(f), coderCritter(f)] as const),
+        ...coders.map(
+          (f) => [projectFolderName(f), coderCritter(playChannels, playThreadChannel, f)] as const,
+        ),
       ]),
       channel: playCoderProject === null && playThreadChannel !== null,
       onOpenCoder: (project, sessionPath) => openPlayWorkRef.current(project, sessionPath),
     };
-  }, [playShown, playThreadChannel, playCoderProject]);
+  }, [playShown, playThreadChannel, playCoderProject, playChannels]);
+  // In Play, a turn's tool calls stay out of the chat (the working line shows them); its words stay.
+  const playHidden = useMemo(
+    () => (playShown ? playHiddenSteps(items) : NO_PLAY_HIDDEN),
+    [playShown, items],
+  );
   // In Play, a row by the same author as the row above skips the face and name (openbot's runs).
   const playRuns = useMemo(
-    () => (playShown ? playRunIds(items) : NO_PLAY_RUNS),
-    [playShown, items],
+    () => (playShown ? playRunIds(items.filter((it) => !playHidden.has(it.id))) : NO_PLAY_RUNS),
+    [playShown, items, playHidden],
   );
   // A window that reopens on a channel's captain is in Play.
   const leadCwd = Boolean(
@@ -4170,7 +4256,7 @@ function App(): React.ReactElement {
       : null;
   const pageReady =
     pageChannel !== null && pageChannel.folders.length > 0 && pageChannel.reading.length === 0;
-  // Play's Projects pane: the open channel's projects, in the slot Code gives its Feature map.
+  // Play's Space pane: the open channel's projects, memory and approvals, in the slot Code gives its Feature map.
   const [playPaneOpen, setPlayPaneOpen] = useState(false);
   const [playPaneWidth, setPlayPaneWidth] = useState<number | null>(null);
   const paneChannel = playThreadChannel ?? pageChannel;
@@ -4264,8 +4350,9 @@ function App(): React.ReactElement {
           (playThread !== null && playThread.channel.id === id) ||
           (playPage?.kind === "channel" && playPage.id === id);
         await removePlayChannel(id);
-        play.refresh();
-        if (here) openPlay();
+        // openPlay would stay put: this render's thread is still the removed channel's.
+        if (here) landInPlay();
+        else play.refresh();
       }}
       loadError={play.error}
       onRetry={play.refresh}
@@ -4849,18 +4936,18 @@ function App(): React.ReactElement {
         {shellView(
           {
             ...(playShown
-              ? { className: "play", list: playSide, title: <PlayTabTitle thread={playThread} /> }
+              ? {
+                  className: "play",
+                  list: playSide,
+                  title: <PlayTabTitle thread={playThread} channels={playChannels} />,
+                }
               : { title: workspaceTitle }),
-            // Play's title row holds one key: its channel's Projects pane. While the pane shows,
+            // Play's title row holds one key: its channel's Space pane. While the pane shows,
             // the key heads it, and with no sidebar the pane's head lands here, as Map's does.
             trail: playShown ? (
               <>
                 {paneChannel && !playPaneShown && (
-                  <PlayProjectsKey
-                    open={false}
-                    count={paneChannel.folders.length}
-                    onToggle={() => setPlayPaneOpen(true)}
-                  />
+                  <PlayProjectsKey open={false} onToggle={() => setPlayPaneOpen(true)} />
                 )}
                 <div className="pv-tools-host" ref={setPlayToolsHost} />
               </>
@@ -4932,13 +5019,7 @@ function App(): React.ReactElement {
                         open={playPaneShown}
                         overlay={shell.asideOverlay}
                         toolsHost={shell.layout === "open" ? null : playToolsHost}
-                        paneKey={
-                          <PlayProjectsKey
-                            open
-                            count={paneChannel.folders.length}
-                            onToggle={closePlayPane}
-                          />
-                        }
+                        paneKey={<PlayProjectsKey open onToggle={closePlayPane} />}
                         onAdd={() => addPlayProjects(paneChannel.id)}
                         onRemove={async (path) => {
                           await removePlayFolder(paneChannel.id, path);
@@ -4956,6 +5037,10 @@ function App(): React.ReactElement {
                           await (folder === null
                             ? updatePlayChannel(paneChannel.id, { watch })
                             : setPlayProjectWatch(paneChannel.id, folder, watch));
+                          play.refresh();
+                        }}
+                        onSetApprovals={async (allowSteps) => {
+                          await updatePlayChannel(paneChannel.id, { allowSteps });
                           play.refresh();
                         }}
                         onClose={closePlayPane}
@@ -4981,6 +5066,19 @@ function App(): React.ReactElement {
                         fixAll={canFeatureMap ? fixAll : null}
                         onClose={closeMap}
                       />
+                    ) : agentView ? (
+                      <AgentBrowserPane
+                        open={previewShown}
+                        toolsHost={shell.layout === "open" ? null : previewToolsHost}
+                        lead={
+                          previewShown ? (
+                            <>
+                              <LiveKey state={liveKeyState} open onToggle={closePreview} />
+                              <PaneSwitch agent onChange={setAgentView} />
+                            </>
+                          ) : null
+                        }
+                      />
                     ) : (
                       <AppPreview
                         preview={appPreview}
@@ -4989,7 +5087,10 @@ function App(): React.ReactElement {
                         toolsHost={shell.layout === "open" ? null : previewToolsHost}
                         liveKey={
                           previewShown ? (
-                            <LiveKey state={liveKeyState} open onToggle={closePreview} />
+                            <>
+                              <LiveKey state={liveKeyState} open onToggle={closePreview} />
+                              <PaneSwitch agent={false} onChange={setAgentView} />
+                            </>
                           ) : null
                         }
                         onClose={closePreview}
@@ -5081,7 +5182,7 @@ function App(): React.ReactElement {
                         <LiveTextContext.Provider value={liveText}>
                           <LatestToolsContext.Provider value={newestToolsId}>
                             {mountedItems.flatMap((it) => {
-                              const row = (
+                              const row = playHidden.has(it.id) ? null : (
                                 <TranscriptRow
                                   key={it.id}
                                   item={it}
@@ -5153,6 +5254,7 @@ function App(): React.ReactElement {
                               );
                               // Zero-height landing spot for "You have new chats". A flat
                               // keyed list, so rows never remount when it comes and goes.
+                              const rows = row ? [row] : [];
                               return it.id === firstNewId
                                 ? [
                                     <div
@@ -5161,34 +5263,47 @@ function App(): React.ReactElement {
                                       className="transcript-new-marker"
                                       aria-hidden="true"
                                     />,
-                                    row,
+                                    ...rows,
                                   ]
-                                : [row];
+                                : rows;
                             })}
                           </LatestToolsContext.Provider>
                         </LiveTextContext.Provider>
                       </PromptSendProvider>
                     </PlaySkinContext.Provider>
                     {/* Under the reply being written: EZ Coder's, or a manual @Nolan reply's
-                        (an automatic review stays EZ Coder's). */}
-                    <WorkingLineSlot
-                      active={running || sending || nolanWorking}
-                      // Play's bubbles keep their time in their own foot: there the lane stays as air.
-                      folded={tailHasTimeLane && !playSkin}
-                      who={!running && !sending && nolanWorking ? "ken" : "gg"}
-                      startedAt={
-                        !running && !sending && nolanWorking
-                          ? nolanRunStartTs
-                          : (barActivity.startedAt ?? runStartedAt)
-                      }
-                      state={workingState}
-                      sending={running ? barActivity.startedAt === null : sending}
-                      plan={
-                        workspaceMode === "code" && planTotal > 0
-                          ? { done: Math.min(planDone.size, planTotal), total: planTotal }
-                          : null
-                      }
-                    />
+                        (an automatic review stays EZ Coder's). Play's agent acts it out. */}
+                    {playSkin && !(!running && !sending && nolanWorking) ? (
+                      <PlayWorkingLine
+                        // Another thread never inherits this one's done beat.
+                        key={openSessionPath ?? "play"}
+                        active={running || sending}
+                        face={playSkin.agent}
+                        items={items}
+                        startedAt={barActivity.startedAt ?? runStartedAt}
+                        state={workingState}
+                        sending={running ? barActivity.startedAt === null : sending}
+                      />
+                    ) : (
+                      <WorkingLineSlot
+                        active={running || sending || nolanWorking}
+                        // Play's bubbles keep their time in their own foot: there the lane stays as air.
+                        folded={tailHasTimeLane && !playSkin}
+                        who={!running && !sending && nolanWorking ? "ken" : "gg"}
+                        startedAt={
+                          !running && !sending && nolanWorking
+                            ? nolanRunStartTs
+                            : (barActivity.startedAt ?? runStartedAt)
+                        }
+                        state={workingState}
+                        sending={running ? barActivity.startedAt === null : sending}
+                        plan={
+                          workspaceMode === "code" && planTotal > 0
+                            ? { done: Math.min(planDone.size, planTotal), total: planTotal }
+                            : null
+                        }
+                      />
+                    )}
                   </>
                 )}
               </div>
@@ -5369,6 +5484,10 @@ function App(): React.ReactElement {
                                 activeId={checklistRunId}
                                 notice={checklistNotice}
                                 onRun={handleRunChecklistItem}
+                                knowledgeSwitching={knowledgeSwitching}
+                                onSetKnowledgeOff={(item, off) =>
+                                  void handleSetKnowledgeOff(item, off)
+                                }
                                 onRetry={() => {
                                   setChecklistLoad({ kind: "loading" });
                                   void refreshChecklist();
@@ -5404,7 +5523,11 @@ function App(): React.ReactElement {
                       workspaceMode === "chat"
                         ? {
                             title: "Brain",
-                            body: <MemoryModal onClose={() => closeDeckPanel("brain")} />,
+                            body: (
+                              <Suspense fallback={null}>
+                                <MemoryModal onClose={() => closeDeckPanel("brain")} />
+                              </Suspense>
+                            ),
                           }
                         : undefined,
                   }}
@@ -5591,17 +5714,19 @@ function App(): React.ReactElement {
             )}
             {/* Covers the chat panel only: the sidebar and preview stay in reach. */}
             {workspaceMode === "code" && (planReview ?? closingPlan) !== null && (
-              <PlanReviewModal
-                key={planReviewAttempt}
-                content={planReview ?? closingPlan ?? ""}
-                // Autopilot Nolan reviews submitted plans himself; the indicator tells
-                // the user, but manual Accept/Reject stays live and always wins.
-                nolanReviewing={autopilotReviewing}
-                onAccept={() => decidePlan(() => void acceptPlan())}
-                onFeedback={(feedback) => decidePlan(() => sendPlanFeedback(feedback))}
-                onReject={() => decidePlan(rejectPlan)}
-                onDone={() => setClosingPlan(null)}
-              />
+              <Suspense fallback={null}>
+                <PlanReviewModal
+                  key={planReviewAttempt}
+                  content={planReview ?? closingPlan ?? ""}
+                  // Autopilot Nolan reviews submitted plans himself; the indicator tells
+                  // the user, but manual Accept/Reject stays live and always wins.
+                  nolanReviewing={autopilotReviewing}
+                  onAccept={() => decidePlan(() => void acceptPlan())}
+                  onFeedback={(feedback) => decidePlan(() => sendPlanFeedback(feedback))}
+                  onReject={() => decidePlan(rejectPlan)}
+                  onDone={() => setClosingPlan(null)}
+                />
+              </Suspense>
             )}
           </>,
         )}

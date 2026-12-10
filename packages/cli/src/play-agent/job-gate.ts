@@ -91,7 +91,7 @@ export async function playStepOf(
   const risk = await classifyToolCall(name, args, cwd, worktree ? { worktree } : {});
   if (risk) return risk;
   const legacy = await riskyToolCall(name, args, cwd);
-  return legacy ? { cls: legacyClass(legacy), step: legacy } : null;
+  return legacy ? { cls: legacyClass(legacy.label), step: legacy.label } : null;
 }
 
 const CONSEQUENCE: Record<PlayRiskClass, string> = {

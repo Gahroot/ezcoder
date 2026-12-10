@@ -1,4 +1,3 @@
-import React from "react";
 import { Box, Text } from "ink";
 import { BackgroundTasksBar, type FooterStatusLayoutDecision } from "./BackgroundTasksBar.js";
 import type { BackgroundProcess } from "@prestyj/engine/internal/core/process-manager.js";

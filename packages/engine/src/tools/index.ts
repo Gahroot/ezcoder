@@ -44,6 +44,7 @@ import { resolveBrowserWsEndpoint, type FleetBrowserSelection } from "../core/fl
 import { createSkillTool } from "./skill.js";
 import { BrowserManager, createBrowserTool } from "./browser.js";
 import { createWorkbenchTool } from "./workbench.js";
+import { createProofTool } from "./proof.js";
 import { createGenerateImageTool, type GenerateImageAuth } from "./generate-image.js";
 import { createEnterPlanTool } from "./enter-plan.js";
 import { createExitPlanTool } from "./exit-plan.js";
@@ -201,6 +202,8 @@ export interface CreateToolsOptions {
    * tool tells the agent to ask first.
    */
   askUser?: AskUserHandler;
+  /** The session's file, recorded on each Proof so the app can link back to the run. */
+  getSessionPath?: () => string | undefined;
 }
 
 export interface CreateToolsResult {
@@ -372,6 +375,10 @@ export async function createTools(
     ...(debugManager
       ? [createDebugTool(cwd, debugManager, ops, planModeRef, opts?.getSandboxPolicy)]
       : []),
+    // Proofs live in the project's .ezcoder/proof, so local operations only.
+    ...(ops === localOperations
+      ? [createProofTool(cwd, { getSessionPath: opts?.getSessionPath })]
+      : []),
   ];
 
   if (browserManager) tools.push(createWorkbenchTool(cwd, planModeRef));
@@ -528,6 +535,8 @@ export { createTasksTool } from "./tasks.js";
 export { createChecklistTool } from "./checklist.js";
 export { createSkillTool } from "./skill.js";
 export { BrowserManager, createBrowserTool } from "./browser.js";
+export { createProofTool } from "./proof.js";
+export { createDeviceTool, DeviceState, type DeviceHandler } from "./device.js";
 export { createGenerateImageTool, type GenerateImageAuth } from "./generate-image.js";
 export { createEnterPlanTool } from "./enter-plan.js";
 export { createExitPlanTool } from "./exit-plan.js";

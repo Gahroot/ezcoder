@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { Text, Box } from "ink";
 import type { ThinkingLevel } from "@prestyj/ai";
 import { useTheme } from "@prestyj/cli/ui/theme";

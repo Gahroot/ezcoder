@@ -1,4 +1,3 @@
-import React from "react";
 import type * as AgentLoopModule from "./hooks/useAgentLoop.js";
 import { render } from "ink";
 import { mkdtemp, rm } from "node:fs/promises";

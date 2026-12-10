@@ -1,4 +1,3 @@
-import React from "react";
 import { render } from "ink";
 import { mkdtemp, rm } from "node:fs/promises";
 import { PassThrough } from "node:stream";

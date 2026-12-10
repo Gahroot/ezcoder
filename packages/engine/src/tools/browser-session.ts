@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { Browser, BrowserContext, Dialog, Page, Request, Response } from "playwright";
 import { defaultProcessRegistry, type ProcessRegistry } from "../core/process-registry.js";
+import { PageCapture, type CaptureOwner, type CdpLike, type Recording } from "./browser-capture.js";
 
 export const BROWSER_INSTALL_HINT =
   "No browser available. Install Google Chrome, or add the optional dependency and download Chromium:\n" +
@@ -180,8 +181,19 @@ export class BrowserManager {
   /** The latest page tree per tab and the change count it was taken at. */
   readonly lastSnapshot = new WeakMap<Page, { snap: string; at: string }>();
 
+  /** The recording in progress; it spans calls until `stop()`. */
+  recording: Recording | undefined;
+  /** Screenshots kept by name (`screenshot({as})`) for `compare()`. */
+  readonly namedShots = new Map<string, { path: string; data: Buffer }>();
+  /** Hash of the last screenshot per tab, for `if_changed`. */
+  readonly lastShotHash = new WeakMap<Page, string>();
+  /** Emulated prefers-color-scheme, applied to every tab. */
+  scheme: "light" | "dark" | undefined;
+
   private browser: Browser | undefined;
   private context: BrowserContext | undefined;
+  private readonly captures = new Map<Page, Promise<PageCapture>>();
+  private readonly captureListeners = new Set<(page: Page, capture: PageCapture) => void>();
   private current: Page | undefined;
   private launching: Promise<Page> | undefined;
   private idleTimer: NodeJS.Timeout | undefined;
@@ -199,6 +211,14 @@ export class BrowserManager {
 
   /** The active tab, launching the browser on first use. */
   async page(): Promise<Page> {
+    const p = await this.resolvePage();
+    // A recording follows the active tab, popups included.
+    if (this.recording && this.recording.following !== this.captures.get(p))
+      this.recording.follow(await this.capture(p));
+    return p;
+  }
+
+  private async resolvePage(): Promise<Page> {
     if (this.launching) return this.launching;
     const ws = await this.opts.wsEndpoint?.();
     if (this.launching) return this.launching;
@@ -217,6 +237,76 @@ export class BrowserManager {
     }
     this.launching ??= this.launch(ws).finally(() => (this.launching = undefined));
     return this.launching;
+  }
+
+  /** The active tab without launching, for the live view. */
+  get activePage(): Page | undefined {
+    return this.current && !this.current.isClosed() ? this.current : undefined;
+  }
+
+  /** The tab's CDP screencast and input channel, created on first use. */
+  capture(p: Page): Promise<PageCapture> {
+    let cap = this.captures.get(p);
+    if (cap) return cap;
+    const context = this.context;
+    if (!context) return Promise.reject(new Error("The browser is not open."));
+    cap = context.newCDPSession(p).then(async (session) => {
+      const c = new PageCapture(session as unknown as CdpLike);
+      if (this.scheme) await this.applyScheme(c, this.scheme);
+      for (const fn of this.captureListeners) fn(p, c);
+      return c;
+    });
+    this.captures.set(p, cap);
+    p.once("close", () => {
+      void cap.then((c) => c.close()).catch(() => {});
+      this.captures.delete(p);
+    });
+    cap.catch(() => this.captures.delete(p));
+    return cap;
+  }
+
+  /** Called with each tab capture as it's created (the live view attaches here). */
+  onCapture(fn: (page: Page, capture: PageCapture) => void): () => void {
+    this.captureListeners.add(fn);
+    return () => this.captureListeners.delete(fn);
+  }
+
+  /** Who drives the active tab: the agent, or the user after Take over. */
+  async owner(): Promise<CaptureOwner> {
+    const p = this.activePage;
+    const cap = p ? this.captures.get(p) : undefined;
+    return cap ? ((await cap.catch(() => undefined))?.owner ?? "agent") : "agent";
+  }
+
+  /** Emulate a colour scheme on every tab; undefined goes back to the page's own. */
+  async setScheme(scheme: "light" | "dark" | undefined): Promise<void> {
+    this.scheme = scheme;
+    const active = this.activePage;
+    // A new capture applies the scheme itself.
+    if (active && !this.captures.has(active)) await this.capture(active).catch(() => {});
+    for (const cap of this.captures.values()) {
+      const c = await cap.catch(() => undefined);
+      if (c) await this.applyScheme(c, scheme);
+    }
+  }
+
+  private applyScheme(c: PageCapture, scheme: "light" | "dark" | undefined): Promise<void> {
+    return c
+      .send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-color-scheme", value: scheme ?? "" }],
+      })
+      .then(() => undefined);
+  }
+
+  /** A page in its own context, for drawing reels and grids out of the agent's sight. */
+  async scratchPage(width: number, height: number): Promise<Page> {
+    if (!this.browser) await this.page();
+    const browser = this.browser;
+    if (!browser) throw new Error("The browser is not open.");
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    const page = await ctx.newPage();
+    page.once("close", () => void ctx.close().catch(() => {}));
+    return page;
   }
 
   /** Close the browser after a quiet spell; the next call starts a fresh one. */
@@ -265,6 +355,11 @@ export class BrowserManager {
 
   private reset(): void {
     if (this.browserPid) this.registry?.remove(this.browserPid);
+    void this.recording?.stop();
+    this.recording = undefined;
+    this.captures.clear();
+    this.namedShots.clear();
+    this.scheme = undefined;
     this.browser = undefined;
     this.remoteEndpoint = undefined;
     this.browserPid = undefined;

@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import type { DOMElement } from "ink";
 import { ChatControls, ChatInputStack, ChatLayout, InputArea } from "@prestyj/cli/ui";
 import { BossFooter } from "./boss-footer.js";

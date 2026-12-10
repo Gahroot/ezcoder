@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import type { BossDisplayItem } from "./boss-ui-items.js";
 import { BossTranscriptRow } from "./boss-transcript-rows.js";
 

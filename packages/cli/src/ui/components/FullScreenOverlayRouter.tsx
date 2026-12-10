@@ -1,4 +1,3 @@
-import React from "react";
 import { PixelOverlay } from "./PixelOverlay.js";
 import { PlanOverlay } from "./PlanOverlay.js";
 import { SkillsOverlay } from "./SkillsOverlay.js";

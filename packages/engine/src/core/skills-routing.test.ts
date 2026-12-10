@@ -100,6 +100,7 @@ describe("skill routing prompts", () => {
         "compliance-guard",
         "durable",
         "ez-guide",
+        "proof",
         "task-list",
         "ui-design",
         "workbench",

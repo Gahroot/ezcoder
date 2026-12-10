@@ -1,4 +1,3 @@
-import React from "react";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
 import type { ContextWindowOptions } from "@prestyj/core";
 import type { ThemeName } from "../theme/theme.js";

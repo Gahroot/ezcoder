@@ -4,15 +4,19 @@ import {
   type PlayChannelUpdateInput,
   type PlayCoderState,
   type PlayState,
+  type PlayTint,
 } from "./agent";
 import { allWatch } from "./play-watch";
 import { Pill } from "./settings-ui";
 import { useContextMenu, type MenuEntry } from "./ContextMenu";
-import { CritterMark } from "./CritterMark";
 import { DotCritter, moodFor } from "./DotCritter";
 import { SolarIcon } from "./SolarIcon";
+import { StatusGlyph } from "./StatusGlyph";
 import { CHANNEL_NAME_MAX } from "./PlayChannelNew";
 import { PlayConfirmModal, PlayNameModal, folderName } from "./PlayDialogs";
+import { inPlayOrder, movePlayChannel, usePlayOrder } from "./play-order";
+import { coderCritter } from "./play-faces";
+import { usePinDrag, type PinHandleProps } from "./usePinDrag";
 
 export { folderName };
 
@@ -59,20 +63,33 @@ export function coderUnread(
   return requests.filter((r) => r.channelId === channel.id && rowOf(channel, r) === coder).length;
 }
 
-function leadPreview(channel: PlayChannelState, asking: boolean): string {
-  if (asking) return "Needs you";
-  if (channel.archived) return "Objective ended · history";
-  if (channel.folders.length === 0) return "Add projects to start";
-  if (channel.reading.length > 0) return "Reading projects…";
+/** A row's second line, and the mark in front of it: turning while it runs, `?` while it asks. */
+interface Preview {
+  readonly text: string;
+  readonly mark?: "run" | "ask";
+}
+
+function leadPreview(channel: PlayChannelState, asking: boolean): Preview {
+  if (asking) return { text: "Needs you", mark: "ask" };
+  if (channel.archived) return { text: "Objective ended · history" };
+  if (channel.folders.length === 0) return { text: "Add projects to start" };
+  if (channel.reading.length > 0) return { text: "Reading projects…", mark: "run" };
   // The project count is the row's chip.
-  return channel.status === "working" ? "Working…" : "Idle";
+  // A coder asking makes the channel "asking", yet the rest may still be running.
+  const running = channel.coders.filter((k) => k.status === "working").length;
+  if (running > 0)
+    return { text: `Leading ${running} coder${running === 1 ? "" : "s"}`, mark: "run" };
+  return channel.status === "working" ? { text: "Thinking", mark: "run" } : { text: "Idle" };
 }
 
 /** A live coder's line: its job's title, or what it's waiting on. */
-function coderPreview(coder: PlayCoderState): string {
-  if (coder.status === "asking") return "Needs you";
-  if (coder.status === "queued") return `Waiting: ${coder.title}`;
-  return coder.queued > 0 ? `${coder.title} · ${coder.queued} waiting` : coder.title;
+function coderPreview(coder: PlayCoderState): Preview {
+  if (coder.status === "asking") return { text: "Needs you", mark: "ask" };
+  if (coder.status === "queued") return { text: `Waiting: ${coder.title}` };
+  return {
+    text: coder.queued > 0 ? `${coder.title} · ${coder.queued} waiting` : coder.title,
+    mark: "run",
+  };
 }
 
 type Dialog =
@@ -114,9 +131,20 @@ export function PlaySidebar({
   const [folded, setFolded] = useState(readFolded);
   const ctx = useContextMenu();
   const requests = state?.requests ?? [];
-  const channels = state?.channels ?? [];
+  const all = state?.channels;
+  const channels = inPlayOrder(all ?? [], usePlayOrder());
   const q = query.trim().toLowerCase();
   const approvals = state?.approvals ?? [];
+  // Channels reorder by drag (or Alt+Up/Down), as Code's pinned projects do; not while searching.
+  const sortable = q === "" && channels.length > 1;
+  const drag = usePinDrag((_group, id, target, after) =>
+    movePlayChannel(
+      channels.map((c) => c.id),
+      id,
+      target,
+      after,
+    ),
+  );
   // Archived objective channels are history: they list after the live ones.
   const ordered = [...channels.filter((c) => !c.archived), ...channels.filter((c) => c.archived)];
   const groups = ordered.flatMap((c) => {
@@ -148,9 +176,9 @@ export function PlaySidebar({
       const entries: MenuEntry[] = [];
       if (onOpenProjects) {
         entries.push({
-          label: "Projects",
-          icon: <SolarIcon name="folder" />,
-          keyHint: "P",
+          label: "Space",
+          icon: <SolarIcon name="panel" />,
+          keyHint: "S",
           onSelect: () => onOpenProjects(channel),
         });
       }
@@ -225,7 +253,12 @@ export function PlaySidebar({
           groups.map(({ c, leadCount, showLead, coders }) => {
             const open = !folded.has(c.id) || q !== "";
             return (
-              <section key={c.id} className="play-folder" aria-label={`#${c.name}`}>
+              <section
+                key={c.id}
+                className="play-folder"
+                aria-label={`#${c.name}`}
+                {...(sortable ? drag.item("channels", c.id) : {})}
+              >
                 {/* Code's own fold heading (SessionSidebar's SideLabel), chevron and all. */}
                 <div className="side-label">
                   <button
@@ -234,8 +267,9 @@ export function PlaySidebar({
                     aria-expanded={open}
                     title={open ? `Hide #${c.name}` : `Show #${c.name}`}
                     onClick={() => toggleFold(c.id)}
+                    {...(sortable ? drag.handle("channels", c.id) : {})}
                   >
-                    <span className="trunc">{c.name}</span>
+                    <span className="trunc">#{c.name}</span>
                     <span className="side-fold-chev" aria-hidden="true">
                       <SolarIcon name="chev" size={12} />
                     </span>
@@ -246,6 +280,10 @@ export function PlaySidebar({
                     {showLead && (
                       <div className="play-item" onContextMenu={menuFor(c)}>
                         <PlayRow
+                          // A dot in each running coder's colour: who the captain is leading.
+                          crew={c.coders
+                            .filter((k) => k.status === "working")
+                            .map((k) => coderCritter(all, c, k.project).tint)}
                           face={
                             <DotCritter
                               critter={c.lead.critter}
@@ -268,26 +306,31 @@ export function PlaySidebar({
                           count={leadCount}
                           current={current?.kind === "channel" && current.id === c.id}
                           onClick={() => onChannel(c)}
+                          {...(sortable ? { handle: drag.handle("channels", c.id) } : {})}
                         />
                       </div>
                     )}
                     {coders.map((k) => {
                       const name = folderName(k.project);
+                      const unread = coderUnread(c, k, requests);
+                      // Never its captain's colour, nor any other critter's look in Play.
+                      const look = coderCritter(all, c, k.project);
                       return (
                         <div key={k.project} className="play-item">
                           <PlayRow
                             face={
-                              <CritterMark
-                                critter={k.project}
+                              <DotCritter
+                                critter={look}
+                                seed={k.project}
                                 size={46}
                                 fill
-                                walking={k.status === "working"}
+                                mood={moodFor(unread > 0 ? "asking" : k.status)}
                               />
                             }
                             name={name}
                             chip="Coder"
                             preview={coderPreview(k)}
-                            count={coderUnread(c, k, requests)}
+                            count={unread}
                             current={
                               current?.kind === "coder" &&
                               current.channelId === c.id &&
@@ -347,6 +390,7 @@ function DemoRoomKey(): React.ReactElement {
 }
 
 function PlayRow({
+  crew = [],
   face,
   name,
   chip,
@@ -354,21 +398,26 @@ function PlayRow({
   count,
   current,
   onClick,
+  handle,
 }: {
+  readonly crew?: readonly PlayTint[];
   readonly face: React.ReactNode;
   readonly name: string;
   readonly chip?: string;
-  readonly preview: string;
+  readonly preview: Preview;
   readonly count: number;
   readonly current: boolean;
   readonly onClick: () => void;
+  /** Its channel's drag handle, on the captain's row. */
+  readonly handle?: PinHandleProps;
 }): React.ReactElement {
   return (
     <button
       type="button"
+      {...handle}
       className="play-row"
-      // Dust on hover only: under the open row it would bury the chip and preview.
-      data-dust={current ? "off" : "on"}
+      // The open row holds its dust fill, as Code's sidebar rows do.
+      data-dust=""
       aria-current={current || undefined}
       aria-label={`${name}${chip ? `, ${chip}` : ""}${count > 0 ? `, ${count} unread` : ""}`}
       onClick={onClick}
@@ -385,8 +434,21 @@ function PlayRow({
         <span className="play-hd">
           <b>{name}</b>
           {chip && <span className="play-chip">{chip}</span>}
+          {crew.length > 0 && (
+            <span className="play-crew" aria-hidden="true">
+              {crew.map((t, i) => (
+                <i
+                  key={i}
+                  style={{ background: `var(--play-${t})`, animationDelay: `${i * 0.25}s` }}
+                />
+              ))}
+            </span>
+          )}
         </span>
-        <span className="play-pv">{line}</span>
+        <span className="play-pv" data-mark={line.mark}>
+          {line.mark && <StatusGlyph status={line.mark} size={10} />}
+          <span className={line.mark === "run" ? "trunc shimmer-text" : "trunc"}>{line.text}</span>
+        </span>
       </span>
     </button>
   );

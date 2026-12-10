@@ -55,6 +55,13 @@ describe("Studio window", () => {
     expect(body).toMatch(/background:\s*var\(--float-fill\)/);
   });
 
+  // Regression: the dust rule's `position: relative` would pull floating controls out of place.
+  it("keeps floating controls floating once they take the dust fill", () => {
+    expect(
+      ruleBody(studioCss, ".studio :is(.transcript-new-pill, .transcript-to-bottom, .img-save)"),
+    ).toMatch(/position:\s*absolute/);
+  });
+
   // Regression: at narrow widths a picker's buttons spilled back over its search.
   it("keeps a head row's buttons from being squeezed, and lets its search give way", () => {
     expect(ruleBody(studioCss, ":is(.head-trail, .wtrail) > .picker-head-actions")).toMatch(
@@ -70,5 +77,14 @@ describe("plan review crew", () => {
   it("leaves the chat lane's headroom above the critters", () => {
     expect(ruleBody(studioCss, ".lane-inner")).toMatch(/padding-top:\s*var\(--space-10\)/);
     expect(ruleBody(studioCss, ".plan-review-lane")).toMatch(/padding-top:\s*var\(--space-10\)/);
+  });
+});
+
+describe("answered ask_user bubble", () => {
+  // Regression: answered questions had no margin, so two in a row touched.
+  it("spaces an answered question like any other user message", () => {
+    const userMargin = /margin:\s*calc\(var\(--space-12\) \+ var\(--space-5\)\) 0 var\(--space-8\)/;
+    expect(ruleBody(appCss, ".user-msg")).toMatch(userMargin);
+    expect(ruleBody(appCss, ".ask-band.is-done")).toMatch(userMargin);
   });
 });

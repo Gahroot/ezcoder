@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import type React from "react";
+import { useEffect, useState } from "react";
 import { Box, Text, render } from "ink";
 import { AUTHOR, BRAND, COLORS, GRADIENT, VERSION } from "./branding.js";
 import { getSplashAudioDurationMs, playSplashAudio } from "./audio.js";

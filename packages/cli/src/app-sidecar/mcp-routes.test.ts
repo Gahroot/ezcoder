@@ -1,58 +1,189 @@
-import type http from "node:http";
-import { Readable } from "node:stream";
+import http from "node:http";
 import os from "node:os";
-import { describe, expect, it, vi } from "vitest";
-import { handleMcpRoutes } from "./mcp-routes.js";
-import type * as Mcp from "@prestyj/engine/internal/core/mcp/index.js";
-import { addServer } from "@prestyj/engine/internal/core/mcp/index.js";
-import { probeMcp } from "./mcp-rows.js";
+import path from "node:path";
+import fs from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { loadServers } from "@prestyj/engine/internal/core/mcp/index.js";
+import type { McpAddedServer, McpImportSource } from "@prestyj/protocol";
 import type { SessionRouteContext } from "./route-context.js";
+import type * as McpRows from "./mcp-rows.js";
 
-vi.mock("./mcp-rows.js", () => ({ probeMcp: vi.fn(async () => ({ ok: true, toolCount: 0 })) }));
-vi.mock("@prestyj/engine/internal/core/mcp/index.js", async (orig) => ({
-  ...(await orig<typeof Mcp>()),
-  addServer: vi.fn(async () => ({ ok: true })),
+vi.mock("./mcp-rows.js", async (importActual) => ({
+  ...(await importActual<typeof McpRows>()),
+  probeMcp: vi.fn(async () => ({ ok: true, toolCount: 2 })),
 }));
 
-function post(scope: string | undefined, cwd?: string): Promise<number> {
+const { handleMcpRoutes } = await import("./mcp-routes.js");
+
+let home: string;
+let project: string;
+let base: string;
+let server: http.Server;
+const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+const trustProject = vi.fn(async () => {});
+const syncMcpServer = vi.fn(async () => new Map());
+
+beforeAll(async () => {
+  home = await fs.mkdtemp(path.join(os.tmpdir(), "ez-mcp-routes-home-"));
+  project = await fs.mkdtemp(path.join(os.tmpdir(), "ez-mcp-routes-proj-"));
+  // os.homedir() reads these, so ~/.ezcoder and other apps' configs stay in the temp home.
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
   const ctx = {
-    cwd: "/fallback",
-    session: { trustProject: vi.fn() },
-    syncMcpServer: vi.fn(),
-    trophies: { count: vi.fn() },
+    host: "127.0.0.1",
+    cwd: project,
+    sessionId: "s1",
+    session: { trustProject },
+    syncMcpServer,
+    trophies: { count: vi.fn(async () => {}) },
   } as unknown as SessionRouteContext;
-  const body = { line: "claude mcp add --scope project docs -- docs-server", scope, cwd };
-  const req = Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as http.IncomingMessage;
-  return new Promise((resolve) => {
-    let status = 0;
-    const res = {
-      writeHead(code: number) {
-        status = code;
-        return this;
-      },
-      end() {
-        resolve(status);
-      },
-    } as unknown as http.ServerResponse;
-    handleMcpRoutes(ctx, req, res, "/mcp/add", "POST");
+  server = http.createServer((req, res) => {
+    if (!handleMcpRoutes(ctx, req, res, req.url ?? "/", req.method ?? "GET")) {
+      res.statusCode = 404;
+      res.end();
+    }
   });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterEach(async () => {
+  await fs.rm(path.join(project, ".ezcoder"), { recursive: true, force: true });
+  await fs.rm(path.join(home, ".cursor"), { recursive: true, force: true });
+  vi.clearAllMocks();
+});
+
+afterAll(async () => {
+  server.close();
+  process.env.HOME = saved.HOME;
+  process.env.USERPROFILE = saved.USERPROFILE;
+  await fs.rm(home, { recursive: true, force: true });
+  await fs.rm(project, { recursive: true, force: true });
+});
+
+async function post<T>(route: string, body: unknown): Promise<{ status: number; body: T }> {
+  const r = await fetch(`${base}${route}`, { method: "POST", body: JSON.stringify(body) });
+  return { status: r.status, body: (await r.json()) as T };
 }
 
 describe("POST /mcp/add", () => {
-  it("rejects conflicting scopes and missing targets before probing or writing", async () => {
-    expect(await post("global", os.tmpdir())).toBe(400);
-    expect(await post("project", " ")).toBe(400);
-    expect(probeMcp).not.toHaveBeenCalled();
-    expect(addServer).not.toHaveBeenCalled();
+  it("adds every server in a pasted JSON block", async () => {
+    const line = JSON.stringify({
+      mcpServers: { a: { command: "npx", args: ["a-mcp"] }, b: { url: "https://b.dev/mcp" } },
+    });
+    const r = await post<{ name: string; toolCount: number; added: McpAddedServer[] }>("/mcp/add", {
+      line,
+      scope: "project",
+      cwd: project,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.name).toBe("a");
+    expect(r.body.toolCount).toBe(2);
+    expect(r.body.added.map((a) => [a.name, a.ok, a.connected])).toEqual([
+      ["a", true, true],
+      ["b", true, true],
+    ]);
+    expect((await loadServers(project)).map((s) => s.config.name).sort()).toEqual(["a", "b"]);
+    expect(trustProject).toHaveBeenCalledTimes(1);
+    expect(syncMcpServer).toHaveBeenCalledWith("b");
   });
-  it("saves to the chosen project rather than the window cwd", async () => {
-    expect(await post("project", os.tmpdir())).toBe(200);
-    expect(await post(undefined, os.tmpdir())).toBe(200);
-    expect(addServer).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "docs" }),
-      "project",
-      os.tmpdir(),
-      true,
+
+  it("keeps a Windows path and still accepts the old command line", async () => {
+    const bat = "C:\\Users\\Nolan\\Roblox\\mcp.bat";
+    const r = await post<{ name: string }>("/mcp/add", {
+      line: bat,
+      scope: "project",
+      cwd: project,
+    });
+    expect(r.body.name).toBe("roblox");
+    expect((await loadServers(project))[0]!.config.command).toBe(bat);
+    const old = await post<{ name: string }>("/mcp/add", {
+      line: "claude mcp add n https://n.dev/mcp",
+      scope: "project",
+      cwd: project,
+    });
+    expect(old.body.name).toBe("n");
+  });
+
+  it("explains input it can't read", async () => {
+    const r = await post<{ error: string }>("/mcp/add", {
+      line: "notion",
+      scope: "project",
+      cwd: project,
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toContain("Couldn't recognise");
+  });
+});
+
+describe("MCP import routes", () => {
+  async function cursorConfig(servers: Record<string, unknown>): Promise<void> {
+    await fs.mkdir(path.join(home, ".cursor"), { recursive: true });
+    await fs.writeFile(
+      path.join(home, ".cursor", "mcp.json"),
+      JSON.stringify({ mcpServers: servers }),
     );
+  }
+
+  it("lists other apps' servers and marks ones already added", async () => {
+    await cursorConfig({
+      x: { command: "npx", args: ["-y", "x-mcp"] },
+      y: { url: "https://y.dev/mcp" },
+    });
+    await post("/mcp/add", { line: "y https://other.dev/mcp", scope: "project", cwd: project });
+    const r = await fetch(`${base}/mcp/import-sources?cwd=${encodeURIComponent(project)}`);
+    const { sources } = (await r.json()) as { sources: McpImportSource[] };
+    expect(sources).toEqual([
+      {
+        app: "cursor",
+        apps: ["Cursor"],
+        name: "x",
+        kind: "stdio",
+        summary: "npx -y x-mcp",
+        added: false,
+      },
+      {
+        app: "cursor",
+        apps: ["Cursor"],
+        name: "y",
+        kind: "http",
+        summary: "https://y.dev/mcp",
+        added: true,
+      },
+    ]);
+  });
+
+  it("imports by name from the app's own file, never replacing an existing server", async () => {
+    await cursorConfig({
+      x: { command: "npx", args: ["-y", "x-mcp"] },
+      y: { url: "https://y.dev/mcp" },
+    });
+    await post("/mcp/add", { line: "y https://mine.dev/mcp", scope: "project", cwd: project });
+    trustProject.mockClear();
+    const r = await post<{ results: McpAddedServer[] }>("/mcp/import", {
+      items: [
+        { app: "cursor", name: "x" },
+        { app: "cursor", name: "y" },
+        { app: "cursor", name: "gone" },
+      ],
+      scope: "project",
+      cwd: project,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.results.map((x) => [x.name, x.ok])).toEqual([
+      ["x", true],
+      ["y", false],
+      ["gone", false],
+    ]);
+    const servers = await loadServers(project);
+    expect(servers.find((s) => s.config.name === "x")?.config.args).toEqual(["-y", "x-mcp"]);
+    expect(servers.find((s) => s.config.name === "y")?.config.url).toBe("https://mine.dev/mcp");
+    expect(trustProject).toHaveBeenCalledWith(project);
+  });
+
+  it("rejects an empty import", async () => {
+    const r = await post<{ error: string }>("/mcp/import", { items: [], scope: "global" });
+    expect(r.status).toBe(400);
   });
 });

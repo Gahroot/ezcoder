@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import type { DOMElement } from "ink";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
 import type { ContextWindowOptions } from "@prestyj/core";

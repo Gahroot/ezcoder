@@ -68,6 +68,7 @@ const CHANNEL = {
   coders: [],
   watch: { ci: false, pr: false },
   projectWatch: {},
+  allowSteps: [],
   createdAt: "x",
   dir: "/d",
   status: "working",

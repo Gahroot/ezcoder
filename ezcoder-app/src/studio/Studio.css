@@ -3,8 +3,8 @@
    sidebar and rail, the ASCII pieces and the restyled screens. */
 
 /* ── Dust fill (dust.ts): a ░▒▓ canvas behind each control's label ── */
-/* Modals too: they portal to <body>, outside .studio. */
-:is(.studio, .modal)
+/* Modals too (they portal to <body>, outside .studio), and the What's new window. */
+:is(.studio, .modal, .whatsnew-window)
   :is(
     .key,
     .btn,
@@ -22,7 +22,7 @@
   position: relative;
   isolation: isolate;
 }
-:is(.studio, .modal)
+:is(.studio, .modal, .whatsnew-window)
   :is(
     .key,
     .btn,
@@ -52,7 +52,7 @@
    option) every word on a control is bright ink. A dim readout (a key's well,
    a rail label, a row's note) washes out in the ░▒▓. Filled keys and amber
    cost notes keep their own ink. */
-:is(.studio, .modal)
+:is(.studio, .modal, .whatsnew-window)
   :is(
     .key,
     .btn,
@@ -76,7 +76,7 @@
   ) {
   color: var(--bright);
 }
-:is(.studio, .modal)
+:is(.studio, .modal, .whatsnew-window)
   :is(
     .key,
     .btn,
@@ -732,18 +732,19 @@
 /* Pinned items reorder by drag. A grab hand says they can be picked up; the
    picked-up item lifts onto a raised card and follows the pointer while the
    others slide aside to open the slot it will land in. */
-.slist [data-pin-key] {
+:is(.slist, .play-list) [data-pin-key] {
   position: relative;
   border-radius: var(--radius-button);
 }
-.slist [data-pin-key] :is(.srow, .proj-row),
-.slist .srow[data-pin-key] {
+:is(.slist, .play-list) [data-pin-key] :is(.srow, .proj-row),
+.slist .srow[data-pin-key],
+.play-list [data-pin-key] :is(.side-fold, .play-row) {
   cursor: grab;
 }
-.slist [data-pin-sorting] > [data-pin-key] {
+:is(.slist, .play-list) [data-pin-sorting] > [data-pin-key] {
   transition: transform 200ms var(--ease-out);
 }
-.slist [data-pin-sorting] > [data-pin-key][data-dragging] {
+:is(.slist, .play-list) [data-pin-sorting] > [data-pin-key][data-dragging] {
   z-index: 2;
   background: var(--surface-2);
   color: var(--text);
@@ -755,11 +756,11 @@
     background-color 160ms var(--ease-out);
   animation: pin-lift 160ms var(--ease-out);
 }
-.slist [data-pin-sorting] > [data-pin-key][data-dragging] :is(.srow, .proj-row) {
+:is(.slist, .play-list) [data-pin-sorting] > [data-pin-key][data-dragging] :is(.srow, .proj-row) {
   color: var(--text);
 }
 /* Released: glide into the slot and set down. */
-.slist [data-pin-sorting] > [data-pin-key][data-settling] {
+:is(.slist, .play-list) [data-pin-sorting] > [data-pin-key][data-settling] {
   scale: 1;
   box-shadow: none;
   transition:
@@ -768,11 +769,11 @@
     box-shadow 180ms var(--ease-out),
     background-color 180ms var(--ease-out);
 }
-.slist [data-pin-instant] > [data-pin-key] {
+:is(.slist, .play-list) [data-pin-instant] > [data-pin-key] {
   transition: none !important;
 }
 /* Moved from the keyboard: a brief wash where it now sits. */
-.slist [data-pin-key][data-moved] {
+:is(.slist, .play-list) [data-pin-key][data-moved] {
   animation: pin-moved 600ms var(--ease-out);
 }
 html.pin-grabbing,
@@ -791,8 +792,8 @@ html.pin-grabbing * {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .slist [data-pin-key],
-  .slist [data-pin-sorting] > [data-pin-key] {
+  :is(.slist, .play-list) [data-pin-key],
+  :is(.slist, .play-list) [data-pin-sorting] > [data-pin-key] {
     transition: none !important;
     animation: none !important;
   }
@@ -1646,6 +1647,11 @@ html.pin-grabbing * {
    conversation scrolls under it. */
 .studio-main .transcript:has(> .home2) {
   padding-bottom: var(--dock-h, 0px);
+}
+/* The empty turn lane under it would make the page scroll, and WebKit's scroll
+   anchoring then bounced the hero whenever the dock changed height. */
+.transcript > .home2 ~ .turn-lane:empty {
+  height: 0;
 }
 .home2 .hero {
   /* The phrase sizes itself to this width (asciiFluidStyle), so a side panel shrinks it smoothly. */
@@ -2542,6 +2548,10 @@ html.pin-grabbing * {
 .cs-txt code {
   font: inherit;
   color: var(--text-secondary);
+}
+/* A long command or path wraps instead of widening the row. */
+.cs-txt code.mcp-import-cmd {
+  overflow-wrap: anywhere;
 }
 .cs-txt .mcp-notes {
   display: flex;
@@ -4730,6 +4740,10 @@ textarea.modal-input {
     inset 0 0 0 1px rgb(var(--ink-rgb) / 0.1),
     var(--shadow-md);
 }
+/* These take the dust fill; keep them floating over the dust rule's `position: relative`. */
+.studio :is(.transcript-new-pill, .transcript-to-bottom, .img-save) {
+  position: absolute;
+}
 
 /* The command menus sit a hair above the message box, never over it. */
 .deck .slash-menu {
@@ -4927,4 +4941,177 @@ textarea.modal-input {
   .studio-aside[data-overlay][data-open] {
     transition: none;
   }
+}
+
+/* ── Recordings: the clip's own shape up front (--vw/--vh), its poster under a
+   round play key, then the playing video. Same ring as images. ── */
+.video-card {
+  --video-max-h: 400px;
+  max-width: min(100%, 520px);
+}
+.video-card[data-sized] {
+  aspect-ratio: var(--vw) / var(--vh);
+  width: min(100%, 520px, calc(var(--video-max-h) * var(--vw) / var(--vh)));
+}
+.video-card:not([data-sized]) {
+  width: min(100%, 420px);
+  aspect-ratio: 16 / 10;
+}
+.video-open {
+  position: relative;
+  height: 100%;
+  cursor: pointer;
+}
+.video-open:disabled {
+  cursor: progress;
+}
+.video-poster,
+.video-player {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--wash-strong);
+}
+.video-poster-blank {
+  background: var(--wash);
+}
+.video-play {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--bright);
+  color: var(--on-bright);
+  box-shadow: 0 1px 6px rgb(var(--ink-rgb) / 0.25);
+  transition: background-color var(--t-fast);
+}
+.video-open:hover .video-play {
+  background: var(--text);
+}
+.video-open[aria-busy="true"] .video-play svg {
+  animation: video-spin 1s linear infinite;
+  animation-play-state: var(--loop-play-state, running);
+}
+@keyframes video-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .video-open[aria-busy="true"] .video-play svg {
+    animation: none;
+  }
+}
+.video-length {
+  position: absolute;
+  inset-inline-end: var(--space-3);
+  bottom: var(--space-3);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-button);
+  background: var(--panel-solid);
+  color: var(--text-secondary);
+  font-family: var(--ascii);
+  font-size: var(--fs-xs);
+}
+.video-error {
+  padding: var(--space-3) var(--space-4);
+  background: var(--panel-solid);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+/* ── Proof: a chat card with its steps on the status column and the
+   evidence under them. ── */
+.proof-summary {
+  margin: 0;
+  padding: 0 var(--space-6) var(--space-4);
+  font-size: var(--fs-base);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.proof-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0 var(--space-6) var(--space-5);
+  list-style: none;
+}
+.proof-step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  font-size: var(--fs-base);
+  line-height: 1.45;
+  color: var(--text);
+}
+.proof-step > :first-child {
+  flex: none;
+  margin-top: var(--space-1);
+}
+.proof-step-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.proof-step-detail {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.proof-step-pending .proof-step-title,
+.proof-step-skipped .proof-step-title {
+  color: var(--text-muted);
+}
+.proof-evidence {
+  padding: 0 var(--space-6) var(--space-5);
+}
+.proof-evidence .img-card .img-thumb {
+  --img-max-h: 220px;
+}
+.proof-evidence .video-card {
+  --video-max-h: 220px;
+}
+.proof-shot-wait {
+  display: block;
+  width: 220px;
+  height: 140px;
+  border-radius: var(--radius-card);
+  background: var(--wash);
+}
+
+/* Settings › Remote › Phone: the pairing code and its side note. The plate
+   stays light in both themes: phone cameras read dark modules on light. */
+.phone-qr {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: var(--radius-button);
+}
+.phone-pair-modal .cs-form-actions {
+  align-items: center;
+  margin-top: var(--space-8);
+}
+.phone-pair-left {
+  margin-right: auto;
+  font-size: var(--fs-base);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.phone-qr-plate {
+  fill: #f6f4f1;
+}
+.phone-qr-ink {
+  fill: #141312;
+}
+.phone-list {
+  position: relative;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }

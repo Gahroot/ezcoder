@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import type { Provider } from "@prestyj/ai";
 import { UserMessage } from "../components/UserMessage.js";
 import { AssistantMessage } from "../components/AssistantMessage.js";

@@ -18,6 +18,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   clearMocks();
   localStorage.clear();
   if (scrollToDescriptor)
@@ -75,6 +76,15 @@ function openCodeSession(
 
 const rail = (name: string): HTMLElement =>
   within(screen.getByRole("navigation", { name: "Sections" })).getByRole("button", { name });
+// The session has finished opening (its state and Usage key are in), so the rail remembers it.
+const sessionLoaded = (): Promise<void> =>
+  waitFor(
+    () => {
+      expect(screen.getByRole("button", { name: /^Context \d+% used/ })).toBeTruthy();
+      expect(document.querySelector(".transcript-skeleton")).toBeNull();
+    },
+    { timeout: 5_000 },
+  );
 const pickerShown = (): boolean =>
   screen.queryByRole("region", { name: "Choose a session" }) !== null ||
   screen.queryByRole("region", { name: "New goal" }) !== null;
@@ -213,6 +223,7 @@ describe("going back to a mode", () => {
     });
     render(<App />);
     await screen.findByRole("button", { name: "More" });
+    await sessionLoaded();
 
     // Over to Code: a session in a project.
     fireEvent.click(rail("Code"));
@@ -222,6 +233,7 @@ describe("going back to a mode", () => {
     );
     await vi.waitFor(() => expect(pickerShown()).toBe(false));
     await screen.findByRole("button", { name: "More" });
+    await sessionLoaded();
 
     fireEvent.click(rail("Chat"));
     await vi.waitFor(() =>
@@ -409,13 +421,33 @@ describe("a switch replaced by a newer one", () => {
 });
 
 describe("the launch splash", () => {
-  it("lifts once the restored session has hydrated", async () => {
+  it("lifts once the restored session has hydrated and the sidebar has its projects", async () => {
     boot.resetAppReadyForTests();
     openCodeSession();
+    vi.spyOn(agent, "listProjects").mockResolvedValue([]);
     render(<App />);
     expect(boot.isAppReady()).toBe(false);
     await screen.findByRole("button", { name: "More" });
     await waitFor(() => expect(boot.isAppReady()).toBe(true));
+  });
+
+  // Regression: it lifted on hydration alone, and the sidebar's lists popped in after.
+  it("waits for the sidebar's projects, but only so long", async () => {
+    boot.resetAppReadyForTests();
+    // jsdom has no matchMedia; the shell's later pieces read it.
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      matches: false,
+      media,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    openCodeSession();
+    render(<App />);
+    await screen.findByRole("button", { name: "More" });
+    expect(boot.isAppReady()).toBe(false);
+    await waitFor(() => expect(boot.isAppReady()).toBe(true), {
+      timeout: boot.BOOT_DATA_WAIT_MS + 1500,
+    });
   });
 
   it("stays up while the restored session is still loading", async () => {
@@ -448,6 +480,7 @@ describe("the rail's Play key", () => {
     coders: [],
     watch: { ci: true, pr: true },
     projectWatch: {},
+    allowSteps: [],
     createdAt,
     dir: `/home/me/.ezcoder/play/channels/${id}`,
     leadSessionPath: `/s/${id}.jsonl`,
@@ -547,6 +580,30 @@ describe("the rail's Play key", () => {
     await waitFor(() => expect(screen.queryByRole("navigation", { name: "Play" })).toBeNull());
     expect(document.querySelector(".studio.play")).toBeNull();
     localStorage.removeItem("ez.play.last");
+  });
+
+  // Regression: removing the channel you were in left its chat on screen.
+  it("leaves a removed channel you were in", async () => {
+    const state = openCodeSession();
+    state.cwd = "/home/me/.ezcoder/play/channels/older";
+    state.sessionPath = "/s/older.jsonl";
+    const loaded = vi.spyOn(agent, "getPlayState").mockResolvedValue({
+      channels: [channel("older", "2026-12-01")],
+      requests: [],
+    });
+    vi.spyOn(agent, "selectWorkspace").mockResolvedValue(undefined);
+    const remove = vi.spyOn(agent, "removePlayChannel").mockResolvedValue(undefined);
+    render(<App />);
+    await screen.findByRole("button", { name: "More" });
+    fireEvent.click(rail("Play"));
+    const side = await screen.findByRole("navigation", { name: "Play" });
+
+    loaded.mockResolvedValue({ channels: [], requests: [] });
+    fireEvent.contextMenu(await within(side).findByRole("button", { name: /^Kapitan/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Remove/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith("older"));
+    expect(await screen.findByText(/No channels yet\. Each channel gets a captain/)).toBeTruthy();
   });
 
   it("offers New channel when there are none, and + opens it straight away", async () => {

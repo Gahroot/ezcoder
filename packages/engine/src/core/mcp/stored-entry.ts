@@ -31,6 +31,7 @@ export const StoredServerEntrySchema = z
       .object({
         clientId: z.string().optional(),
         callbackPort: z.number().int().min(1).max(65535).optional(),
+        scope: z.string().optional(),
       })
       .passthrough()
       .optional(),
@@ -64,11 +65,12 @@ export function fromStoredEntry(name: string, entry: StoredServerEntry): MCPServ
     // Streamable HTTP or go straight to legacy SSE.
     if (entry.type === "sse") config.transport = "sse";
     else if (entry.type === "http" || entry.type === "streamable-http") config.transport = "http";
-    const { clientId, callbackPort } = entry.oauth ?? {};
-    if (clientId || callbackPort) {
+    const { clientId, callbackPort, scope } = entry.oauth ?? {};
+    if (clientId || callbackPort || scope) {
       config.oauth = {
         ...(clientId ? { clientId } : {}),
         ...(callbackPort ? { callbackPort } : {}),
+        ...(scope ? { scope } : {}),
       };
     }
   } else if (entry.command) {

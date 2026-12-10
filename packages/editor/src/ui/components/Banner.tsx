@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { Box, Text } from "ink";
 import { useTheme } from "@prestyj/cli/ui/theme";
 import { useTerminalSize } from "@prestyj/cli/ui/hooks/terminal-size";

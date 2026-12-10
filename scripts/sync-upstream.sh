@@ -43,6 +43,8 @@
 #   - @kenkaiiii/kencode-search
 #
 # Identifiers that STAY verbatim (NOT branding — load-bearing contracts):
+#   - gg-phone/1 and gg-relay-host: key-derivation labels of the phone bridge
+#     (phone-bridge/crypto.ts, checked against the shared vectors.json)
 #   - GG_APP_* env vars (GG_APP_PORT/CWD/SESSION_ID, GG_APP_LISTENING/FATAL):
 #     the stdout/stdin IPC handshake between the ezcoder-app Tauri shell and the
 #     cli app-sidecar. Both sides must agree on the literal string, so renaming
@@ -366,6 +368,8 @@ replace_legacy_product_tokens() {
       -e 's|GG_|EZ_|g' \
       -e 's|__SYNC_APP_CONTRACT__|GG_APP_|g' \
       -e 's|gg-|ez-|g' \
+      -e 's|ez-phone/1|gg-phone/1|g' \
+      -e 's|ez-relay-host:|gg-relay-host:|g' \
       -e 's|oez-opus-decoder|ogg-opus-decoder|g' \
       -e 's|OEZ Opus|OGG Opus|g' \
       -e 's|gg_|ez_|g' \

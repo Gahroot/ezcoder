@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import type React from "react";
+import { useState } from "react";
 import { Box, Text, useApp, useInput, render } from "ink";
 import chalk from "chalk";
 import { discoverProjects, type DiscoveredProject, type ProjectSource } from "./discover.js";

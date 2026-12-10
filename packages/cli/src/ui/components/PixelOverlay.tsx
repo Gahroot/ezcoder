@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Box, Text, useInput, useStdout } from "ink";
 import { deletePixelError } from "@prestyj/engine/internal/core/pixel-projects.js";
 import {
