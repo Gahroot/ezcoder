@@ -172,7 +172,7 @@ Play is where you run your projects through **channels**. Each channel has its o
 Opening Play:
 
 - Click **Play** at the top of the icon rail. It opens the channel you were last in, or your newest one. With no channels yet, it offers **New channel**.
-- The sidebar shows each channel as its own group (click the group's name to fold it): the captain's row first, then a row for each coder that's working right now, marked **Coder**, with its job's title (or **Needs you**, or "Waiting:" and the title for a job waiting its turn). Click the captain to open the channel's conversation; click a coder to open its conversation, watch it work and type to steer it. When its job ends, the coder's row goes away.
+- The sidebar shows each channel as its own group (click the group's name to fold it): the captain's row first, then a row for each coder that's working right now, marked **Coder**, with its job's title (or **Needs you**, or "Waiting:" and the title for a job waiting its turn). The captain's line says what it's doing: "Leading 2 coders" while coders run (with a dot in each running coder's colour), "Thinking" while it works alone, or **Idle**. A running row has a turning ring and a moving shine on its line; a `?` marks **Needs you**. A coder never wears its captain's colour, or one close to it. Click the captain to open the channel's conversation; click a coder to open its conversation, watch it work and type to steer it. When its job ends, the coder's row goes away.
 - A coral number counts the open questions on that row. **Search** filters by channel, captain or project name.
 
 Starting a channel:
@@ -185,28 +185,46 @@ Jobs:
 
 - Tell the captain what you need ("fix the video editor"). It picks the project by its description and sends the job to that project's coder.
 - Only one job works in a project at a time, and one more can wait behind it.
-- A coder's thread opens with "Message from" the captain: the job's short title, shown as the captain's own message (click the mark to fold it). The coder gets the whole job; the title is what you and the sidebar see. When the coder finishes, its answer always goes back to the captain's conversation under "Reply from" the project, and the captain decides what's next: it tells you, sends a follow-up, or starts work in another project.
+- A coder's thread opens with a "Message from" the captain line. The job itself isn't shown there; the coder gets the whole job, and the sidebar shows its short title. When the coder finishes, its answer always goes back to the captain's conversation, shown there as a "Reply from" the project line with an Open work link to the coder's thread, and the captain decides what's next: it tells you, sends a follow-up, or starts work in another project.
 - Each reply has an **Open work** link to the conversation of the coder that did it, so a finished job's work stays one click away.
 - The captain checks before it tells you something is done or in place.
 - For routine work the captain can use one of GG's recipes (CI fixes, pull request reviews, releases, dependency updates and issue triage), which give the coder standing instructions for that kind of job.
+
+What the captain remembers:
+
+- Each captain keeps a short memory for its channel: rules and preferences you've given it, decisions, lessons learned and lasting facts, one line each, at most 80. Every captain also reads up to 20 facts about you (your name, time zone, how you like to work), so you only say them once.
+- It saves only what will matter later, never the details of a job. Rules, preferences and facts about you come only from what you say: a coder's reply or a GG watch notice can't add them.
+- It's context, not orders: what you say now always wins. Decisions, lessons and facts that haven't been confirmed for 30 days get checked again before the captain relies on them, and are dropped after 120. An entry can also be saved until a date.
+- See it on the **Memory** tab of **Space**: this channel's entries, then the facts every captain shares, each with its kind and age. Hover an entry and click the bin to delete it; the captain hears about it at its next turn. Deleting a channel deletes its memory too.
+- The captain also has a log of every job the channel's coders ran, with the date, project, title and how it went, so it can check what was done before it redoes anything.
 
 Watching CI and pull requests:
 
 - Each channel watches its projects' CI runs and your open pull requests every 5 minutes with GitHub's `gh` tool. Both are on for a new channel. Turn either off or on from the captain row's right-click menu: **Stop watching CI** / **Watch CI** and **Stop watching PRs** / **Watch PRs**.
 - When a CI run fails, or a pull request gets a review asking for changes, new comments or merge conflicts, the captain gets a notice "from GG watch". It decides whether to start a job for it or just tell you; nothing starts on its own. Failures and reviews from before the first check are skipped, and each one is noticed once.
-- Each project also has its own CI and PRs keys, when you add projects and in **Projects**, to turn its watchers on or off.
+- Each project also has its own CI and PRs keys, when you add projects and on the **Projects** tab of **Space**, to turn its watchers on or off.
 - This needs `gh` installed and signed in (`gh auth login`); without it, watching stays off and the rest of Play works as usual.
 
 The channel's menu:
 
 - Right-click the captain's row.
-- **Projects** opens the channel's projects in a pane beside the conversation (the **Projects** key in the title row opens it too). Click a project to edit its description and click **Save**, click the reload key to read it again, or remove it. **Add** adds more; each new one is read before the captain hears about it. With the sidebar hidden, the pane's **Projects** and **Add** keys sit in the title row.
+- **Space** opens the channel's Space in a pane beside the conversation (the **Space** key in the title row opens it too). It has three tabs: **Projects**, **Memory** and **Approvals**.
+- On **Projects**, click a project to edit its description and click **Save**, click the reload key to read it again, or remove it. **Add** adds more; each new one is read before the captain hears about it. With the sidebar hidden, the pane's **Space** and **Add** keys sit in the title row.
 - **Rename…** changes the channel's name (same rule: one word, up to 10 characters). **Remove** takes the channel and its captain off the sidebar; their conversations stay saved.
 
 Requests:
 
-- Risky steps always stop for your yes, even when the job asked for them: `git push`, `git merge`, `gh pr merge`, deleting a branch, installing packages, and editing dependency files (like `package.json`'s dependencies, `requirements.txt` or `go.mod`) or `.env` files. EZ Coder checks each command and edit itself before it runs. **Reject**, or no answer in time, means the step doesn't run, and the coder carries on without it and says so. Restoring what's already listed (a plain `npm install`) doesn't ask.
-- Open questions collect in **Requests**, tucked behind the message box. In a captain's conversation it lists every open question in the channel, the captain's and all its coders'; in a coder's conversation, only that coder's. **Approve** or **Reject** a yes/no question in one click; **View** scrolls to the question, opening the coder's conversation first if it's a coder's.
+- Risky steps stop for your yes, even when the job asked for them: `git push`, `git merge`, `gh pr merge`, deleting a branch, installing packages, and editing dependency files (like `package.json`'s dependencies, `requirements.txt` or `go.mod`) or `.env` files. EZ Coder checks each command and edit itself before it runs. Restoring what's already listed (a plain `npm install`) doesn't ask, and neither does text written into a file or a commit message (a README that mentions `npm install`).
+- Each ask offers "Reject", "This job" and "Allow once". "Allow once" runs just this step. "This job" runs it and every step of the same kind (every push, say) until the coder's job ends; the next job asks again. "Reject", or no answer in time, means the step doesn't run, and the coder carries on without it and says so.
+- The **Approvals** tab of **Space** has a switch for each kind: **Pushes**, **Merges**, **Branch deletes**, **Installs**, **Dependency edits** and **.env edits**. Lit means coders ask you first. Turn one off and that kind always goes ahead in this channel without asking; it takes effect from the next step, even mid-job. All are lit for a new channel.
+- Open questions collect in **Requests**, tucked behind the message box. In a captain's conversation it lists every open question in the channel, the captain's and all its coders'; in a coder's conversation, only that coder's. Answer a yes/no or short-choice question in one click (**Approve** / **Reject**, or a risky step's three buttons); click a question to scroll to it, opening the coder's conversation first if it's a coder's.
+
+While it works:
+
+- In Play, the line under the chat shows who is working: its critter, its name, what it's doing now ("Reading App.tsx", "Running pnpm test", "Starting a job in ezcoder-app", "Thinking") and how long it has run. Hover the line to see the full action.
+- The critter acts it out: it reads, looks around while searching, types while editing, spins while running a command, buds off a little one when it starts a job, and hops toward you when it **Needs you**. When the turn ends it celebrates **Done** (or slumps if it **Stopped on an error**) for a moment, then the line fades. With reduced motion it holds one still pose.
+- What it says along the way and its tool calls stay out of Play's chat, in captain and coder conversations alike: you see its replies, its questions and the messages it gets.
+- Only Play does this; Code, Chat and Motion keep showing tool blocks and the usual working line.
 
 HTML in replies:
 
@@ -214,7 +232,7 @@ HTML in replies:
 
 Where does Play's data live?
 
-- Channels, with their captains, projects, descriptions and a record of each job's coder conversation, are in `~/.ezcoder/play/channels.json`. Each captain's own folder is `~/.ezcoder/play/channels/<id>`. What the watchers have already seen is in `~/.ezcoder/play/watch.json`. Coders' conversations are kept in `~/.ezcoder/play/sessions`, so they don't show in Code's session lists; Play's folders and captains' conversations never show in Code, Chat or Motion either.
+- Channels, with their captains, projects, descriptions and a record of each job's coder conversation, are in `~/.ezcoder/play/channels.json`. Each captain's own folder is `~/.ezcoder/play/channels/<id>`. What the watchers have already seen is in `~/.ezcoder/play/watch.json`. Captains' memory is in `~/.ezcoder/play/memory`: one file per channel, plus `shared.json` for the facts every captain reads. Coders' conversations are kept in `~/.ezcoder/play/sessions`, so they don't show in Code's session lists; Play's folders and captains' conversations never show in Code, Chat or Motion either.
 
 ## Common questions
 
@@ -270,14 +288,20 @@ A: Channels on the icon rail. Each channel has a captain you talk to, and a code
 Q: How do I start a channel?
 A: Click **+** on the icon rail in Play, type a one-word **Channel name** (letters, digits and dashes, up to 10 characters) and click **Create**. Then click **Add projects**.
 Q: How does the captain know which project I mean?
-A: Each project in a channel has a short description, written when it was added. Check or fix them in **Projects** (right-click the captain's row).
+A: Each project in a channel has a short description, written when it was added. Check or fix them on the **Projects** tab of **Space** (right-click the captain's row, or the **Space** key in the title row).
 Q: Why is a job waiting?
 A: Another job is already working in that project. The next one starts when it finishes.
 Q: A coder wants to push. Where do I say yes?
-A: In **Requests** behind the message box: click **Approve** or **Reject**. The push doesn't run until you approve it.
+A: In **Requests** behind the message box: click "Allow once", "This job" (every push until the job ends) or "Reject". The push doesn't run until you allow it.
+Q: Can coders push without asking me every time?
+A: Yes. Open **Space** and, on the **Approvals** tab, turn off **Pushes**: that channel's coders then push without asking. Turn it back on to be asked again. The other kinds (merges, installs and so on) have their own switches.
 Q: How do I stop a channel watching CI?
 A: Right-click the channel's captain and click **Stop watching CI**. **Stop watching PRs** does the same for pull requests.
 Q: Where is a project's earlier work?
 A: In the captain's conversation: each coder's reply has an **Open work** link to the conversation that did the job. The sidebar only lists coders while they work.
+Q: How do I make the captain remember something?
+A: Just tell it ("always open a PR, never push to main", "I'm in Sydney"). It saves what will matter later and shows it on the **Memory** tab of **Space**. Things about you are shared with every captain.
+Q: The captain remembers something wrong. How do I fix it?
+A: Tell it, and it corrects or forgets the entry. Or open **Space**, find it on the **Memory** tab and delete it.
 Q: Can an HTML preview in Play run code?
 A: No. It runs no scripts and loads nothing from the internet. Use **Code** to see the source.

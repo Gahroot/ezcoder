@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Box, Text } from "ink";
 import type { Provider } from "@prestyj/ai";
 import { getModel, MODELS } from "@prestyj/core";

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useRememberedToggle } from "./remembered-toggle";
 import {
   answerPlayRequest,
   type PlayAskQuestionView,
@@ -7,7 +8,7 @@ import {
 } from "./agent";
 import { DotCritter } from "./DotCritter";
 import { folderName } from "./PlaySidebar";
-import { coderCritter } from "./PlayView";
+import { coderCritter } from "./play-faces";
 import { SolarIcon } from "./SolarIcon";
 import { LEAD_CRITTER } from "./play-skin";
 
@@ -69,7 +70,7 @@ export function PlayRequestsTray({
   /** Show the question where it was asked: here, or in the coder session asking it. */
   readonly onView: (request: PlayRequest) => void;
 }): React.ReactElement | null {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useRememberedToggle("play-requests-tray", true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const requests = requestsFor(state?.requests ?? [], place);
@@ -105,26 +106,25 @@ export function PlayRequestsTray({
               ? folderName(request.project)
               : (channel?.lead.name ?? "The captain");
             const face = request.project
-              ? coderCritter(request.project)
+              ? coderCritter(state?.channels, channel, request.project)
               : (channel?.lead.critter ?? LEAD_CRITTER);
             const first = request.questions[0];
             const quick = first && request.questions.length === 1 ? quickAnswers(first) : null;
             return (
               <div key={`${request.sessionId}:${request.askId}`} className="play-tq">
                 <DotCritter critter={face} size={24} mood="needs" />
-                <div className="play-tq-t" title={first?.detail}>
+                {/* The question itself opens it where it was asked: no View key taking room. */}
+                <button
+                  type="button"
+                  className="play-tq-t"
+                  aria-label={`View ${who}'s question: ${first?.question ?? "A question"}`}
+                  title={first?.detail ?? "View the question"}
+                  onClick={() => onView(request)}
+                >
                   <b>{first?.question ?? "A question"}</b>
                   <span>{who}</span>
-                </div>
+                </button>
                 <div className="play-tq-acts">
-                  <button
-                    type="button"
-                    className="key key-sm"
-                    aria-label={`View ${who}'s question`}
-                    onClick={() => onView(request)}
-                  >
-                    View
-                  </button>
                   {quick &&
                     first &&
                     quick.map((q) => (

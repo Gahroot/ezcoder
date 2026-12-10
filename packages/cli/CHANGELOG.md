@@ -1,5 +1,104 @@
 # @prestyj/cli
 
+## 7.13.3
+
+### Patch Changes
+
+- Update the gg-guide sidebar docs: Now keeps sessions for 2 hours after they were last worked in, and the open session moves there as soon as you send it something.
+  - @prestyj/ai@7.13.3
+  - @prestyj/agent@7.13.3
+  - @prestyj/core@7.13.3
+  - @prestyj/engine@7.13.3
+  - @prestyj/protocol@7.13.3
+
+## 7.13.2
+
+### Patch Changes
+
+- Let a paired phone start a New session and list or delete a Play captain's memory entries.
+  - @prestyj/ai@7.13.2
+  - @prestyj/agent@7.13.2
+  - @prestyj/core@7.13.2
+  - @prestyj/engine@7.13.2
+  - @prestyj/protocol@7.13.2
+
+## 7.13.1
+
+### Patch Changes
+
+- Show messages sent from a paired phone live in the desktop window: the phone bridge marks them as the phone's, and the sidecar announces them with a `phone_prompt` event.
+  - @prestyj/ai@7.13.1
+  - @prestyj/agent@7.13.1
+  - @prestyj/core@7.13.1
+  - @prestyj/engine@7.13.1
+  - @prestyj/protocol@7.13.1
+
+## 7.13.0
+
+### Minor Changes
+
+- Play captains now keep a per-channel memory plus shared facts about you and a work log, channels get per-kind approval switches and "This job" approvals for risky steps, and two EZ Coders on one computer no longer drop each other's paired phones.
+
+### Patch Changes
+
+- @prestyj/ai@7.13.0
+- @prestyj/agent@7.13.0
+- @prestyj/core@7.13.0
+- @prestyj/engine@7.13.0
+- @prestyj/protocol@7.13.0
+
+## 7.12.0
+
+### Patch Changes
+
+- Play: a captain or coder row now updates to Thinking or Idle the moment its turn starts or ends, so the app's sidebar status stays live.
+- Updated dependencies [4aea059]
+- Updated dependencies [b6d2b90]
+  - @prestyj/engine@7.12.0
+  - @prestyj/ai@7.12.0
+  - @prestyj/agent@7.12.0
+  - @prestyj/core@7.12.0
+  - @prestyj/protocol@7.12.0
+
+## 7.11.0
+
+### Minor Changes
+
+- Add the app sidecar's phone bridge: pair EZ Coder Mobile by QR code over an end-to-end encrypted relay, list paired phones with live connection status, and drive sessions from the phone. GG now defaults to CLAUDE.md for project instructions (feature map rules, Initialize Git and /init), falling back to an existing AGENTS.md.
+
+### Patch Changes
+
+- @prestyj/ai@7.11.0
+- @prestyj/agent@7.11.0
+- @prestyj/core@7.11.0
+- @prestyj/engine@7.11.0
+- @prestyj/protocol@7.11.0
+
+## 7.10.0
+
+### Minor Changes
+
+- Add Proofs (screenshots, recordings and verdicts for visible changes), the device tool for phones and desktop windows, MCP import from other apps, and a per-project switch to leave project knowledge out of prompts.
+
+### Patch Changes
+
+- @prestyj/ai@7.10.0
+- @prestyj/agent@7.10.0
+- @prestyj/core@7.10.0
+- @prestyj/engine@7.10.0
+- @prestyj/protocol@7.10.0
+
+## 7.9.1
+
+### Patch Changes
+
+- Code sessions now get the rich reply formatting guide (tables, mermaid, charts, html, math)
+  - @prestyj/ai@7.9.1
+  - @prestyj/agent@7.9.1
+  - @prestyj/core@7.9.1
+  - @prestyj/engine@7.9.1
+  - @prestyj/protocol@7.9.1
+
 ## 7.9.0
 
 ### Minor Changes

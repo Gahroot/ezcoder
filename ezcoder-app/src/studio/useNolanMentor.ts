@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import type { SidecarEvent } from "./agent";
+import { getState, type SidecarEvent } from "./agent";
 import type { Item } from "./App";
 import { readChatError } from "./chat-error";
-import type { LiveTextStore } from "./live-text";
+import { filledReply, type LiveTextStore } from "./live-text";
 
 /**
  * Nolan Grout (mentor agent) client state + event handling, extracted from App.tsx.
@@ -80,6 +80,40 @@ export function useNolanMentor(opts: {
     [liveText, setItems, nextId],
   );
 
+  // Where Nolan's reply stands, in the sidecar's count and in this window's text.
+  // They part when the window missed some of it (joined mid-reply, or its
+  // stream dropped); the sidecar's copy fills the gap.
+  const nolanReplyEndRef = useRef(0);
+  const nolanReplyLenRef = useRef(0);
+  const fillNolanGap = useCallback(
+    (id: number, appAt: number, offset: number, chunk: string) => {
+      void getState().then(
+        (st) => {
+          const sofar = typeof st.nolanStreamingReply === "string" ? st.nolanStreamingReply : "";
+          const fill = (text: string): string | null =>
+            filledReply(text, appAt, sofar, offset, chunk);
+          let filled = false;
+          const live = liveText.update(id, (text) => {
+            const next = fill(text);
+            filled = next !== null;
+            return next ?? text;
+          });
+          if (!live) {
+            setItems((prev) =>
+              prev.map((it) =>
+                it.kind === "ken" && it.id === id ? { ...it, text: fill(it.text) ?? it.text } : it,
+              ),
+            );
+          } else if (filled && nolanStreamingIdRef.current === id) {
+            nolanReplyLenRef.current += offset - appAt;
+          }
+        },
+        () => undefined,
+      );
+    },
+    [liveText, setItems],
+  );
+
   // Ends the CURRENT Nolan streaming bubble (also called mid-turn on tool calls to
   // break the bubble so post-tool text starts a fresh paragraph), writing its
   // final text into `items` once.
@@ -145,7 +179,21 @@ export function useNolanMentor(opts: {
         case "nolan_text_delta":
           // First visible output ends any thinking span (mirrors finalizeThinking).
           finalizeNolanThinking();
-          appendNolan(String(d.text ?? ""));
+          {
+            const chunk = String(d.text ?? "");
+            const offset = typeof d.offset === "number" ? d.offset : null;
+            if (nolanStreamingIdRef.current === null) {
+              nolanReplyEndRef.current = 0;
+              nolanReplyLenRef.current = 0;
+            }
+            const appAt = nolanReplyLenRef.current;
+            const missed = offset !== null && chunk !== "" && offset > nolanReplyEndRef.current;
+            appendNolan(chunk);
+            nolanReplyLenRef.current += chunk.length;
+            if (offset !== null) nolanReplyEndRef.current = offset + chunk.length;
+            const bubble = nolanStreamingIdRef.current;
+            if (missed && bubble !== null) fillNolanGap(bubble, appAt, offset, chunk);
+          }
           return true;
         case "nolan_thinking_delta":
           if (nolanThinkingStartRef.current === null) {
@@ -205,7 +253,7 @@ export function useNolanMentor(opts: {
           return false;
       }
     },
-    [appendNolan, endNolanStreaming, finalizeNolanThinking, setItems, nextId],
+    [appendNolan, endNolanStreaming, finalizeNolanThinking, fillNolanGap, setItems, nextId],
   );
 
   return {

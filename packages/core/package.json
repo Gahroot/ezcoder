@@ -1,6 +1,6 @@
 {
   "name": "@prestyj/core",
-  "version": "7.9.0",
+  "version": "7.13.3",
   "type": "module",
   "description": "Model registry, sign-in and stored credentials, and local model discovery for apps built on @prestyj/ai. No UI, no agent loop.",
   "author": "Nolan Grout",
@@ -61,9 +61,9 @@
     "@prestyj/ai": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.4"
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public"

@@ -1,3 +1,4 @@
+import type { UserAwayReason } from "@prestyj/engine/internal/system-prompt.js";
 import type { RunProgress } from "@prestyj/protocol";
 import type { JiwaStore } from "../chat-agents/jiwa.js";
 import type { MemoryStore } from "../chat-agents/memory.js";
@@ -34,6 +35,7 @@ import type { TrophyManager } from "./trophy-manager.js";
 import type { ShellRunner } from "./shell-runs.js";
 import type { PrCardQueue } from "./pr-card.js";
 import type { HfPullState } from "@prestyj/protocol";
+import type { PhoneControl } from "./phone-bridge/routes.js";
 import type { HfPullJob, SseClient, WorkspaceMode } from "./session-types.js";
 import type { Provider } from "@prestyj/ai";
 
@@ -95,6 +97,8 @@ export interface SessionRouteContext {
   goal: { dir: string; record: GoalRecord } | null;
   readonly broadcast: (type: string, data: unknown) => void;
   scheduledRunActive: boolean;
+  /** Why nobody watches this session's runs whatever started them (Play, Goal), or null. */
+  readonly awayReason: () => UserAwayReason | null;
   readonly loadWorkflowCommandSpecs: () => Promise<WorkflowCommandSpec[]>;
   autopilotCancelled: boolean;
   readonly clearPendingPlan: () => void;
@@ -145,6 +149,13 @@ export interface SessionRouteContext {
   readonly planProgressPayload: () => { total: number; completed: number[] };
   /** The run in progress (start, tokens, step), or null between runs. */
   readonly runProgress: () => RunProgress | null;
+  /** What a window joining mid-run can't rebuild from history: unsaved replies, armed hooks, compaction. */
+  readonly liveRun: () => {
+    streamingReply: string;
+    nolanStreamingReply: string;
+    armedHooks: string[];
+    compacting: boolean;
+  };
   readonly authStatusPayload: () => Promise<{
     providers: (Omit<AuthProviderMeta, "methodDetails"> & {
       connected: boolean;
@@ -194,4 +205,6 @@ export interface SessionRouteContext {
   readonly startHfPull: (repo: string) => Promise<HfPullState>;
   readonly cancelHfPull: () => boolean;
   serveController: ServeController | null;
+  /** The phone bridge, once started (Settings › Remote › Phone). */
+  readonly phone: () => PhoneControl | null;
 }

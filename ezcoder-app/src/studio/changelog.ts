@@ -22,6 +22,84 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.147.0",
+    date: "2026-12-11",
+    items: [
+      "EZ Coder has a brand new face. The `dot critter` icon is everywhere now: your Dock, the installer, the terminal banner, and a launch splash that gathers out of coral dust, then waits until your sidebar and sessions are fully loaded before it lifts. No more half-drawn screens.",
+      "Your sidebar's `Now` section finally keeps up with you. Send a message and that session jumps to the top straight away, no clicking away first. Anything you've worked in stays right there for `2 hours`, newest first, even after you've read it, then quietly heads back to its project.",
+    ],
+  },
+  {
+    version: "0.146.0",
+    date: "2026-12-10",
+    items: [
+      "Your captain's updates in `Play` now stay put. A message it wrote to you mid-task used to vanish the second it reached for its next tool. Now every word it says stays right where you read it.",
+      "Your `Play` channels are yours to arrange. Drag any channel, or press `Alt+Up` and `Alt+Down`, to put it exactly where you want, and it stays that way in every window. Each one wears its proper `#` name in the sidebar too.",
+      "Every critter in Play now has a face of its own. A coder never shows up as a twin of another channel's captain, so you can tell your whole crew apart at a glance.",
+      "EZ Coder opens lighter and quicker. I trimmed the first load by fetching the `Brain` panel and plan review only when you actually open them.",
+    ],
+  },
+  {
+    version: "0.145.2",
+    date: "2026-12-10",
+    items: [
+      "Your desktop and your `Phone` finally talk in perfect sync. Replies no longer stutter into doubled, jumbled words when you hop away from a chat your phone has open and come back, and anything you send from your phone now pops up on the desktop the instant you hit send. No more switching away and back just to see your own message.",
+    ],
+  },
+  {
+    version: "0.145.1",
+    date: "2026-12-10",
+    items: [
+      "Typing is calm again. The critters in your sidebars used to twitch and snap back to their first pose with every key you pressed. Now they keep their own easy rhythm while you write, so the sidebar stays still and lets you focus.",
+    ],
+  },
+  {
+    version: "0.145.0",
+    date: "2026-12-10",
+    items: [
+      "Your Play captains now remember. Tell one your rules, your preferences or that you're in Sydney and it keeps them, sharing facts about you with every captain so you only say them once. It also logs every job its coders ran, so it checks what was done before redoing anything. Open the new `Space` pane and peek at the `Memory` tab to see exactly what it knows, and bin anything it got wrong.",
+      "You decide how often coders stop to ask. Every risky step now offers `This job`, which says yes to every push (or merge, or install) until the job is done, and the `Approvals` tab in `Space` has a switch for each kind, so a channel can just push without bugging you at all.",
+      "Running two EZ Coders on one computer no longer kicks your phone off. Both now share the same paired phones, so your `Phone` remote stays connected whichever one is in charge.",
+    ],
+  },
+  {
+    version: "0.144.0",
+    date: "2026-12-09",
+    items: [
+      "Play just came alive. Your captain and coders now act out their work right under the chat: the critter reads, types, spins while a command runs, buds off a little helper when it hands out a job and celebrates `Done` when it lands. The line spells out exactly what it's up to, like `Running pnpm test`, and all the tool chatter stays out of your channel, so you only see the replies and questions that matter.",
+      "The Play sidebar tells you who's busy at a glance. The captain reads `Leading 2 coders`, `Thinking` or `Idle` the instant it changes, running rows get a turning ring and a moving shine, and a coder never wears a colour close to its captain's, so you always know who's who.",
+      "Gmail's MCP server now just works. I taught GG to carry a client secret and a custom scope for MCP sign-in, and the secret never touches your disk.",
+      "OpenAI models stopped tripping over MCP tools with mixed-type arguments. Tools like REA now run smoothly with `GPT` models instead of erroring out.",
+    ],
+  },
+  {
+    version: "0.143.0",
+    date: "2026-12-09",
+    items: [
+      "Your phone is now a GG remote. Open Settings and hit `Phone`, click `Show code` and scan the QR code with EZ Coder on your phone, and you're driving your sessions from the couch. Everything travels end to end encrypted, and your paired phones line up newest first with a clear `Connected` or `Not connected` tag, so you know exactly which old ones to unpair.",
+      "Project instructions now live in `CLAUDE.md` by default. `/init` and Initialize Git write there, and if your project already has an `AGENTS.md`, GG happily keeps using it.",
+    ],
+  },
+  {
+    version: "0.142.0",
+    date: "2026-12-09",
+    items: [
+      "GG now shows its work instead of just saying done. When it changes something you can see, it records a `Proof`: screenshots, a captioned recording and a clear pass or fail verdict in one card right in the chat. Away from your desk? It lands on Telegram, and one tick tacks it onto your pull request.",
+      "Watch GG drive in real time. Its browser, a phone simulator or any desktop window streams live into the preview, and one click on `Take over` puts you in the driver's seat until you hand it back.",
+      "Adding MCP servers got painless. Paste a command, a docs snippet, an install link or a URL and it just works, or hit `Import all` to pull in every server you already set up in Claude Desktop, Cursor, VS Code and friends.",
+      "Meet `/knowledge`. GG writes down how your project builds things, so every later session follows your patterns instead of guessing, and a new Checklist row keeps it fresh. Want it quiet in one project? Hit `Turn off` and GG ignores the notes while they stay safe on disk.",
+    ],
+  },
+  {
+    version: "0.141.1",
+    date: "2026-12-08",
+    items: [
+      "Long runs read cleaner now. Only the newest tool block stays open while GG works, older ones fold away on their own, and the `Worked for` line sits right under the final reply with every tool the turn used.",
+      "`Play` channels now light up in the rail when they finish while you're looking elsewhere, so you never miss a captain wrapping up a job.",
+      "Plain Code chats now get the full rich treatment too: tables, diagrams, `charts` and math whenever they beat a wall of text. And html previews finally show their real styling instead of bare unstyled pages.",
+    ],
+  },
+  {
     version: "0.141.0",
     date: "2026-12-08",
     items: [

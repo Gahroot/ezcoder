@@ -3,7 +3,6 @@ import type { PlayCoderStatus, PlayCritter } from "./agent";
 import {
   REACT_S,
   TINT_FALLBACK,
-  bodyLift,
   bodyShift,
   nextReaction,
   dotsN,
@@ -57,6 +56,8 @@ export function DotCritter({
   const theme = useThemeName();
   const key = seed ?? `${critter.body}/${critter.ears}/${critter.eyes}/${critter.tint}`;
   const habit = useMemo(() => motionFor(key), [key]);
+  // Callers often build the look fresh each render (dotLookFor), so restart only when it really changes.
+  const { body, ears, eyes, tint } = critter;
 
   useEffect(() => {
     const cv = ref.current;
@@ -67,7 +68,8 @@ export function DotCritter({
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(span * dpr);
     cv.height = Math.round(span * dpr);
-    const rgb = tokenRgb(`--play-${critter.tint}`, TINT_FALLBACK[critter.tint]);
+    const look: PlayCritter = { body, ears, eyes, tint };
+    const rgb = tokenRgb(`--play-${tint}`, TINT_FALLBACK[tint]);
     const still = !studioMotionAllowed();
     const cell = 32 / dotsN(size);
     const k = size / 32;
@@ -82,13 +84,12 @@ export function DotCritter({
       g.clearRect(0, 0, span, span);
       g.translate(size * 0.2, size * 0.2);
       g.scale(k, k);
-      g.translate(
-        Math.round(bodyShift(mood, still, m) / cell) * cell,
-        Math.round(bodyLift(mood, t, still, m) / cell) * cell,
-      );
-      drawDots(g, critter, size, mood, t, rgb, still, m);
+      // drawDots moves the body itself (hops, squash, steps); only the hover wiggle shifts it here.
+      g.translate(Math.round(bodyShift(mood, still, m) / cell) * cell, 0);
+      drawDots(g, look, size, mood, t, rgb, still, m);
     };
-    paint(0);
+    // Start on the shared clock's time, so a restart doesn't snap the pose back to its first frame.
+    paint(still ? 0 : performance.now() / 1000);
     // Every mood has its own shine, so every critter ticks.
     if (still) return;
     const host = cv.parentElement?.closest<HTMLElement>(HOVER_HOST) ?? cv.parentElement;
@@ -105,7 +106,7 @@ export function DotCritter({
       host?.removeEventListener("pointerenter", hop);
       stop();
     };
-  }, [critter, size, mood, theme, habit]);
+  }, [body, ears, eyes, tint, size, mood, theme, habit]);
 
   return (
     <span

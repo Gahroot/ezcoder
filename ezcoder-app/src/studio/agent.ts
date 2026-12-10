@@ -16,6 +16,7 @@ import {
 import { isNotificationsEnabled } from "./notifications";
 import { parseFeatureMapSnapshot } from "./feature-map";
 import { parseFixAllState } from "./fix-all";
+import { parsePlayMemorySnapshot } from "./play-memory";
 import type {
   BackgroundSession,
   BackgroundSessionEnd,
@@ -60,6 +61,8 @@ import type {
   TrophyView as Trophy,
   TrophySnapshot,
   McpServerRow,
+  McpAddedServer,
+  McpImportSource,
   GitHubItem,
   ChangedFile,
   GitOverview,
@@ -92,10 +95,20 @@ import type {
   PlayCritter,
   PlayJobRecord,
   PlayLead,
+  PlayMemory,
+  PlayMemoryKind,
+  PlayMemorySnapshot,
   PlayRequest,
+  PlayRiskyKind,
   PlayState,
   PlayTint,
   PlayWatch,
+  Proof,
+  ProofSummary,
+  AgentStreamInput,
+  AgentStreamOwner,
+  VisualMedia,
+  PhoneStatus,
 } from "@prestyj/protocol";
 export type {
   PlayAskQuestionView,
@@ -109,7 +122,11 @@ export type {
   PlayCritter,
   PlayJobRecord,
   PlayLead,
+  PlayMemory,
+  PlayMemoryKind,
+  PlayMemorySnapshot,
   PlayRequest,
+  PlayRiskyKind,
   PlayState,
   PlayTint,
   PlayWatch,
@@ -160,6 +177,8 @@ export type {
   Trophy,
   TrophySnapshot,
   McpServerRow,
+  McpAddedServer,
+  McpImportSource,
   GitHubItem,
   ChangedFile,
   GitOverview,
@@ -231,6 +250,20 @@ export interface SidecarEvent {
 export interface MemoryChangeEvent extends SidecarEvent {
   type: "memory_change";
   data: { count: number };
+}
+
+export interface PlayMemoryChangeEvent extends SidecarEvent {
+  type: "play_memory_change";
+  /** The channel whose captain or user changed it; shared: the facts every captain reads. */
+  data: { channelId: string; shared: boolean };
+}
+
+export function isPlayMemoryChangeEvent(event: SidecarEvent): event is PlayMemoryChangeEvent {
+  if (event.type !== "play_memory_change" || typeof event.data !== "object" || !event.data) {
+    return false;
+  }
+  const data = event.data as { channelId?: unknown; shared?: unknown };
+  return typeof data.channelId === "string" && typeof data.shared === "boolean";
 }
 
 export function isMemoryChangeEvent(event: SidecarEvent): event is MemoryChangeEvent {
@@ -374,6 +407,14 @@ export interface AgentState {
   /** The run in progress, so a reopened window's activity bar picks up where it is
    *  (validate with `parseRunProgress`). Absent on older sidecars. */
   runProgress?: unknown;
+  /** The latest reply's text, so a window that joins mid-reply can show its start. */
+  streamingReply?: string;
+  /** The same for Nolan's reply. */
+  nolanStreamingReply?: string;
+  /** Pre-final hooks armed now: the reply streaming is a draft held back. */
+  armedHooks?: unknown;
+  /** Context compaction under way. */
+  compacting?: boolean;
 }
 
 /** A project task from the ~/.ezcoder-tasks store (the agent's `tasks` tool). */
@@ -487,7 +528,8 @@ export async function getChecklist(): Promise<ChecklistSnapshot | null> {
       res.items.length > 64 ||
       !res.items.every(checklistEntry) ||
       new Set(res.items.map((item) => item.id)).size !== res.items.length ||
-      (res.detectionWarnings !== undefined && !checklistStrings(res.detectionWarnings, 300))
+      (res.detectionWarnings !== undefined && !checklistStrings(res.detectionWarnings, 300)) ||
+      (res.knowledgeOff !== undefined && typeof res.knowledgeOff !== "boolean")
     ) {
       await logError("agent_checklist returned an invalid snapshot");
       return null;
@@ -496,10 +538,22 @@ export async function getChecklist(): Promise<ChecklistSnapshot | null> {
       staleAfterDays: res.staleAfterDays,
       items: res.items,
       detectionWarnings: res.detectionWarnings ?? [],
+      knowledgeOff: res.knowledgeOff ?? false,
     };
   } catch (e) {
     await logError(`agent_checklist failed: ${String(e)}`);
     return null;
+  }
+}
+
+/** Leave project knowledge out of (or back in) this project's prompts. Throws when it can't be saved. */
+export async function setKnowledgeOff(off: boolean): Promise<void> {
+  await waitForReady();
+  try {
+    await invoke("agent_set_knowledge_off", { off });
+  } catch (e) {
+    await logError(`agent_set_knowledge_off failed: ${String(e)}`);
+    throw e;
   }
 }
 
@@ -1303,6 +1357,10 @@ export interface HistoryEntry {
   /** Tool-produced images rendered inline (same as live `images` items),
    *  reconstructed from ImageContent blocks in persisted tool results. */
   toolImages?: Array<{ src: string; path?: string }>;
+  /** Recordings a browser/device call saved (same as live `videos` items). */
+  toolVideos?: VisualMedia[];
+  /** A Proof card as its proof.json stands now (same as live `proof` items). */
+  proof?: Proof;
   /** A run of tool calls between reply text (same as live `tools` items). */
   tools?: {
     calls: Array<{
@@ -1312,6 +1370,8 @@ export interface HistoryEntry {
       isError: boolean;
       result?: string;
       at?: number;
+      /** No result yet and the session is running: still going. */
+      running?: true;
     }>;
     /** The turn's last block: the turn's time, for "Worked for …". */
     turnMs?: number;
@@ -1777,6 +1837,14 @@ export async function shipGitChanges(
   return invoke<GitShipResponse>("agent_git_ship", { kind, message, newBranch });
 }
 
+/** Whether this project's new pull requests get its latest Proof (off by default). */
+export async function setShipProofPublish(
+  enabled: boolean,
+): Promise<NonNullable<GitShipStatus["proof"]>> {
+  await waitForReady();
+  return invoke<NonNullable<GitShipStatus["proof"]>>("agent_git_ship_proof", { enabled });
+}
+
 export interface GitBranchRow {
   name: string;
   current: boolean;
@@ -2213,6 +2281,24 @@ export async function setPlayProjectAbout(
 export async function refreshPlayProjectAbout(id: string, folder: string): Promise<void> {
   await waitForReady();
   await invoke("agent_play_about_refresh", { id, folder });
+}
+
+/** A channel captain's memory and the shared facts about the user; throws when unreadable. */
+export async function playMemory(channelId: string): Promise<PlayMemorySnapshot> {
+  await waitForReady();
+  const raw = await invoke<unknown>("agent_play_memory", { id: channelId });
+  const snapshot = parsePlayMemorySnapshot(raw);
+  if (!snapshot) {
+    await logError("agent_play_memory returned an invalid snapshot");
+    throw new Error("Couldn't read this channel's memory.");
+  }
+  return snapshot;
+}
+
+/** Delete one memory entry (the channel's, or a shared fact); throws the sidecar's reason. */
+export async function deletePlayMemory(channelId: string, memoryId: string): Promise<void> {
+  await waitForReady();
+  await invoke("agent_play_memory_delete", { id: channelId, memoryId });
 }
 
 /** Delete a channel; its conversations stay where they were stored. */
@@ -2814,6 +2900,40 @@ export async function hfPullCancel(): Promise<void> {
   }
 }
 
+// ── Phone (EZ Coder Mobile, through the relay) ───────────
+
+export type { PhoneStatus, PairedPhone } from "@prestyj/protocol";
+
+/** The phone link: relay, paired phones, and any pairing code on show. */
+export async function getPhoneStatus(): Promise<PhoneStatus> {
+  await waitForReady();
+  return invoke<PhoneStatus>("agent_phone_status");
+}
+
+/** Set the relay phones connect through; throws with a user-facing message. */
+export async function setPhoneRelay(url: string): Promise<PhoneStatus> {
+  await waitForReady();
+  return invoke<PhoneStatus>("agent_phone_relay", { url });
+}
+
+/** Show a fresh single-use pairing code (five minutes). */
+export async function startPhonePairing(): Promise<PhoneStatus> {
+  await waitForReady();
+  return invoke<PhoneStatus>("agent_phone_pair", { cancel: false });
+}
+
+/** Withdraw the pairing code on show. */
+export async function cancelPhonePairing(): Promise<PhoneStatus> {
+  await waitForReady();
+  return invoke<PhoneStatus>("agent_phone_pair", { cancel: true });
+}
+
+/** Unpair a phone; its access ends at once. */
+export async function unpairPhone(id: string): Promise<PhoneStatus> {
+  await waitForReady();
+  return invoke<PhoneStatus>("agent_phone_unpair", { id });
+}
+
 // ── Telegram serve (remote control via Telegram) ───────────
 
 /** Telegram config status. `configured` is false until a bot token + user id
@@ -2995,6 +3115,8 @@ export interface AddMcpResult {
   error?: string;
   /** True when the server needs an interactive OAuth login before it connects. */
   requiresAuth?: boolean;
+  /** Every server the paste added (JSON can hold several); the fields above are the first. */
+  added?: McpAddedServer[];
 }
 
 /** List configured MCP servers with live connection status + tool counts.
@@ -3013,7 +3135,8 @@ export async function listMcpServers(cwd?: string): Promise<McpServerRow[]> {
   }
 }
 
-/** Add an MCP server from a pasted `claude mcp add …` line. `cwd` is required
+/** Add MCP servers from pasted text: a `claude mcp add …` line, docs JSON, an
+ *  install link, a URL or a launch command. `cwd` is required
  *  for project scope (the target project path). Throws with a user-facing
  *  message on parse/save failure. */
 export async function addMcpServer(
@@ -3023,6 +3146,32 @@ export async function addMcpServer(
 ): Promise<AddMcpResult> {
   await waitForReady();
   return invoke<AddMcpResult>("agent_mcp_add", { line, scope, cwd: cwd ?? null });
+}
+
+/** MCP servers set up in other apps (Claude Desktop, Cursor, VS Code…), each
+ *  marked `added` when a server of that name is already configured for `cwd`. */
+export async function listMcpImportSources(cwd?: string): Promise<McpImportSource[]> {
+  await waitForReady();
+  const res = await invoke<{ sources: McpImportSource[] }>("agent_mcp_import_sources", {
+    cwd: cwd ?? null,
+  });
+  return res.sources ?? [];
+}
+
+/** Import servers from other apps by app + name; one result per item, in order.
+ *  `cwd` is required for project scope. */
+export async function importMcpServers(
+  items: { app: string; name: string }[],
+  scope: "global" | "project",
+  cwd?: string,
+): Promise<McpAddedServer[]> {
+  await waitForReady();
+  const res = await invoke<{ results: McpAddedServer[] }>("agent_mcp_import", {
+    items,
+    scope,
+    cwd: cwd ?? null,
+  });
+  return res.results ?? [];
 }
 
 /** Begin an interactive OAuth login for a remote (HTTP) MCP server. Returns
@@ -3148,4 +3297,80 @@ export async function waitForReady(): Promise<void> {
  */
 export async function retryWindowSession(): Promise<void> {
   await invoke("retry_window_session");
+}
+
+export type {
+  AgentStreamFrame,
+  AgentStreamInput,
+  AgentStreamOwner,
+  Proof,
+  ProofStage,
+  ProofSummary,
+  VisualMedia,
+} from "@prestyj/protocol";
+
+/** This window's project Proofs, newest first. */
+export async function listProofs(): Promise<ProofSummary[]> {
+  await waitForReady();
+  const r = await invoke<{ proofs: ProofSummary[] }>("agent_proofs");
+  return r.proofs;
+}
+
+/** One Proof as it stands now. */
+export async function getProof(id: string): Promise<Proof> {
+  await waitForReady();
+  const r = await invoke<{ proof: Proof }>("agent_proof", { id });
+  return r.proof;
+}
+
+// Blob URLs by file path, so a re-render doesn't fetch a video twice; the oldest are freed.
+const mediaUrls = new Map<string, Promise<string>>();
+const MAX_MEDIA_URLS = 40;
+
+/**
+ * A screenshot, recording or poster under the project's `.ezcoder/proof`,
+ * `.ezcoder/browser` or `.ezcoder/device`, as a blob URL the webview can show
+ * (it can't load the sidecar's files directly).
+ */
+export function proofMediaUrl(path: string, mediaType: string): Promise<string> {
+  const cached = mediaUrls.get(path);
+  if (cached) return cached;
+  const pending = (async () => {
+    await waitForReady();
+    const bytes = await invoke<ArrayBuffer>("agent_proof_media", { path });
+    return URL.createObjectURL(new Blob([bytes], { type: mediaType }));
+  })();
+  mediaUrls.set(path, pending);
+  pending.catch(() => mediaUrls.delete(path));
+  if (mediaUrls.size > MAX_MEDIA_URLS) {
+    const [oldest, url] = mediaUrls.entries().next().value as [string, Promise<string>];
+    mediaUrls.delete(oldest);
+    void url.then((u) => URL.revokeObjectURL(u)).catch(() => {});
+  }
+  return pending;
+}
+
+export interface AgentStreamStatus {
+  source: "browser" | "device" | null;
+  owner: AgentStreamOwner;
+  watching: boolean;
+}
+
+export async function getAgentStreamStatus(): Promise<AgentStreamStatus> {
+  await waitForReady();
+  return invoke<AgentStreamStatus>("agent_stream_status");
+}
+
+/** Start or stop live frames of the agent's browser or device (`agent_stream` events). */
+export async function watchAgentStream(on: boolean): Promise<AgentStreamStatus> {
+  await waitForReady();
+  return invoke<AgentStreamStatus>("agent_stream_watch", { on });
+}
+
+/** Take over, give back, or send input while the user drives. */
+export async function sendAgentStreamInput(
+  input: AgentStreamInput,
+): Promise<{ owner: AgentStreamOwner }> {
+  await waitForReady();
+  return invoke<{ owner: AgentStreamOwner }>("agent_stream_input", { input });
 }

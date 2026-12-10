@@ -1,5 +1,25 @@
 # @prestyj/ai
 
+## 7.13.3
+
+## 7.13.2
+
+## 7.13.1
+
+## 7.13.0
+
+## 7.12.0
+
+### Patch Changes
+
+- b6d2b90: Keep OpenAI conversations working when MCP tools such as REA accept mixed-type arguments that cannot use strict validation.
+
+## 7.11.0
+
+## 7.10.0
+
+## 7.9.1
+
 ## 7.9.0
 
 ## 7.8.1

@@ -73,6 +73,7 @@ EZ Coder is a desktop coding agent that gets more out of the AI subscription you
 - **EZ Goals:** hand over a whole goal; a team of workers sees it through.
 - **Chat:** conversations that remember context.
 - **EZ Motion:** turns your ideas into videos.
+- **EZ Coder for iPhone:** your agents in your pocket. Answer, approve and stop them from anywhere. [Join the beta on TestFlight](https://testflight.apple.com/join/gHGMuU1K).
 
 ## Get started
 

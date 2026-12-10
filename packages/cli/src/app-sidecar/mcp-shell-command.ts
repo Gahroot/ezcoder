@@ -25,7 +25,7 @@ import {
 import type { SessionRouteContext } from "./route-context.js";
 
 /**
- * `!claude mcp …` / `!ezcoder mcp …` typed in the app's input. Handled here
+ * `!claude mcp …` / `!ezcoder mcp …` (or codex/gemini) typed in the app's input. Handled here
  * instead of in a shell so the line pasted from an MCP server's docs manages
  * EZ Coder's own servers (the same files as the MCP modal), not Claude Code's.
  */
@@ -77,8 +77,8 @@ Scopes (--scope):
   local / project   .ezcoder/mcp.json in this project (default)
   user / global     ~/.ezcoder/mcp.json, for every project
 
-\`ezcoder mcp …\` works the same. To run Claude Code's own CLI instead, use
-\`!command claude mcp …\`.`;
+\`ezcoder mcp …\`, \`codex mcp …\` and \`gemini mcp …\` work the same. To run
+another app's own CLI instead, use \`!command claude mcp …\`.`;
 
 function scopeFile(scope: MCPScope, cwd: string): string {
   return scope === "global" ? globalMcpPath() : projectMcpPath(cwd);

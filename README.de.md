@@ -69,6 +69,7 @@ EZ Coder ist ein Coding-Agent für den Desktop, der mehr aus dem KI-Abo herausho
 - **EZ Goals:** Übergib ein ganzes Ziel, ein Team von Workern zieht es durch.
 - **Chat:** Unterhaltungen, die sich an den Kontext erinnern.
 - **EZ Motion:** macht aus deinen Ideen Videos.
+- **EZ Coder fürs iPhone:** deine Agenten in der Hosentasche. Antworte, gib frei und stoppe sie von überall. [Zur Beta auf TestFlight](https://testflight.apple.com/join/gHGMuU1K).
 
 ## Loslegen
 

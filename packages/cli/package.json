@@ -1,6 +1,6 @@
 {
   "name": "@prestyj/cli",
-  "version": "7.9.0",
+  "version": "7.13.3",
   "type": "module",
   "description": "The engine and CLI behind the EZ Coder desktop app: a lean coding agent for Claude, ChatGPT, Grok, Kimi, 12 providers and local models.",
   "author": "Nolan Grout",
@@ -56,15 +56,18 @@
     "@prestyj/engine": "workspace:*",
     "@prestyj/protocol": "workspace:*",
     "@modelcontextprotocol/client": "^2.4.0",
+    "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
     "chalk": "^6.0.1",
     "diff": "^8.0.4",
     "fast-glob": "^3.3.3",
-    "ignore": "^7.0.16",
+    "ignore": "^7.0.17",
     "ink": "npm:@kenkaiiii/ink@6.8.0-gg.2",
     "lowlight": "^3.3.0",
-    "marked": "^15.0.12",
+    "marked": "^18.4.0",
     "react": "^19.3.1",
-    "string-width": "^8.3.0",
+    "string-width": "^9.0.0",
     "strip-ansi": "^7.2.0",
     "tslib": "2.9.1",
     "wrap-ansi": "^10.0.2",
@@ -75,12 +78,12 @@
   },
   "devDependencies": {
     "@types/hast": "^3.0.4",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "esbuild": "0.28.2",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.4"
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public"
