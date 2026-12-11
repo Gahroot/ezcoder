@@ -1,5 +1,14 @@
 # @prestyj/engine
 
+## 6.6.1
+
+### Patch Changes
+
+- @prestyj/ai@6.6.1
+- @prestyj/agent@6.6.1
+- @prestyj/core@6.6.1
+- @prestyj/protocol@6.6.1
+
 ## 6.6.0
 
 ### Minor Changes

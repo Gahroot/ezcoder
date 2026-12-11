@@ -1,5 +1,16 @@
 # @prestyj/cli
 
+## 6.6.1
+
+### Patch Changes
+
+- Keep provider requests on HTTP/1.1 (undici 8 turned on HTTP/2, whose pooled sessions could go invalid and fail every request), move retries onto a fresh connection pool after a transport failure, and log the root cause of provider stream errors.
+  - @prestyj/ai@6.6.1
+  - @prestyj/agent@6.6.1
+  - @prestyj/core@6.6.1
+  - @prestyj/engine@6.6.1
+  - @prestyj/protocol@6.6.1
+
 ## 6.6.0
 
 ### Minor Changes
