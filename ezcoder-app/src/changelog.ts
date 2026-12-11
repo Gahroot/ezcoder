@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.147.3",
+    date: "2026-12-11",
+    items: [
+      "No more endless reconnect loops. When a connection to your model drops, I now start the next attempt on a completely fresh line instead of retrying the broken one, so a hiccup costs you `1 retry` instead of all `10`. Every model gets this, from `GPT` to `Claude`.",
+    ],
+  },
+  {
     version: "0.147.2",
     date: "2026-12-11",
     items: [
