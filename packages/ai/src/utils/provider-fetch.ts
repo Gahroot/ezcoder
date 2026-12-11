@@ -76,12 +76,14 @@ export function createProviderFetch(
   timeoutMs: number,
   { useEnvProxy = nodeUsesEnvProxy() }: ProviderFetchOptions = {},
 ): typeof globalThis.fetch {
-  const timeouts = {
+  const options = {
+    // Undici 8 enabled HTTP/2 by default; invalid pooled sessions broke provider streams.
+    allowH2: false,
     headersTimeout: timeoutMs,
     bodyTimeout: timeoutMs,
     keepAliveTimeout: PROVIDER_KEEP_ALIVE_TIMEOUT_MS,
   };
-  const dispatcher = useEnvProxy ? new EnvHttpProxyAgent(timeouts) : new Agent(timeouts);
+  const dispatcher = useEnvProxy ? new EnvHttpProxyAgent(options) : new Agent(options);
   const builtinFetch = globalThis.fetch;
   const providerFetch: typeof globalThis.fetch = async (input, init) => {
     // A host that replaced the global fetch (instrumentation, polyfills, test

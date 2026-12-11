@@ -1,5 +1,7 @@
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import { createSecureServer } from "node:http2";
+import type { AddressInfo, Socket } from "node:net";
+import tls from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PROVIDER_TRANSPORT_TIMEOUT_MS,
@@ -15,6 +17,23 @@ import {
  * watchdogs, so long replies failed identically on every retry. Provider
  * transports must run on a fetch whose timeouts we set.
  */
+
+// Public test fixture: trust this certificate only for the loopback test server.
+const localKey = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgc6iwRqT+oL0GUtue
+V/+KSrtNOZcZq0Usx8Zi9dVNNZ6hRANCAASLMb6AGDIYoiTY6gl6ndTE/9AYUbAC
+C7Z6Ijx03cFnKDhLw7WekiIuSQgC/HYKot8fpPLvLLWRTLdXdWghyexB
+-----END PRIVATE KEY-----`;
+const localCert = `-----BEGIN CERTIFICATE-----
+MIIBbTCCAROgAwIBAgIUZOIB2dFoG/krd7XHy5ubOvY6olUwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJMTI3LjAuMC4xMB4XDTIwMDEwMTAwMDAwMFoXDTQ2MTIwNjE0
+MzgxMlowFDESMBAGA1UEAwwJMTI3LjAuMC4xMFkwEwYHKoZIzj0CAQYIKoZIzj0D
+AQcDQgAEizG+gBgyGKIk2OoJep3UxP/QGFGwAgu2eiI8dN3BZyg4S8O1npIiLkkI
+Avx2CqLfH6Ty7yy1kUy3V3VoIcnsQaNDMEEwHQYDVR0OBBYEFG8jbH3j7GuPTY6R
+Zg7gEC1f+n93MA8GA1UdEwEB/wQFMAMBAf8wDwYDVR0RBAgwBocEfwAAATAKBggq
+hkjOPQQDAgNIADBFAiA7wV13cg71BrjdTK3pGqTSrMByiGtJ8PSw6eI86scWRgIh
+AJKyEtjcXk5yPGihmWd2bLCGbfCJfRQlU6zjDYwuX0Cm
+-----END CERTIFICATE-----`;
 
 type Server = { url: string; close: () => Promise<void> };
 
@@ -61,6 +80,53 @@ afterEach(async () => {
 });
 
 describe("createProviderFetch", () => {
+  it("keeps provider POST streams on HTTP/1.1 when the server offers broken HTTP/2", async () => {
+    const origin = createSecureServer({ key: localKey, cert: localCert, allowHTTP1: true });
+    const sockets = new Set<Socket>();
+    origin.on("connection", (socket: Socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+    });
+    const protocols: string[] = [];
+    origin.on("session", (session) => session.destroy());
+    origin.on("request", (req, res) => {
+      if (req.httpVersionMajor !== 1) return;
+      protocols.push(req.httpVersion);
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end("data: OK\n\n");
+      });
+    });
+    await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+    const { port } = origin.address() as AddressInfo;
+    const connect = tls.connect;
+    const trustLocal = vi
+      .spyOn(tls, "connect")
+      .mockImplementation(((options: tls.ConnectionOptions, callback: () => void) =>
+        connect(
+          Number(options.port) === port ? { ...options, ca: localCert } : options,
+          callback,
+        )) as typeof connect);
+    try {
+      const fetch = createProviderFetch(5_000, { useEnvProxy: false });
+      for (let turn = 0; turn < 3; turn++) {
+        const response = await fetch(`https://127.0.0.1:${port}/v1/messages`, {
+          method: "POST",
+          body: "{}",
+        });
+        expect(await response.text()).toBe("data: OK\n\n");
+      }
+      expect(protocols).toEqual(["1.1", "1.1", "1.1"]);
+    } finally {
+      trustLocal.mockRestore();
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve, reject) => {
+        origin.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
   it("applies its own header timeout instead of undici's default", async () => {
     server = await serve(lateHeaders(2_000));
     const strict = createProviderFetch(200);

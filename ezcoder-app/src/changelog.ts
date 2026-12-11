@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.147.2",
+    date: "2026-12-11",
+    items: [
+      "I fixed a connection bug that could leave `Claude Sonnet 5.5` hanging mid-reply, including when you start a `Goal` from Code. You don’t need to sign in again.",
+    ],
+  },
+  {
     version: "0.147.1",
     date: "2026-12-10",
     items: [
