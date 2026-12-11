@@ -93,7 +93,7 @@ describe("phone crypto", () => {
       "Ed25519",
       key,
       new Uint8Array(sig),
-      new TextEncoder().encode(`ez-relay-host:${room}:n1`),
+      new TextEncoder().encode(`gg-relay-host:${room}:n1`),
     );
     expect(ok).toBe(true);
   });

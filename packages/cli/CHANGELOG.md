@@ -1,5 +1,80 @@
 # @prestyj/cli
 
+## 7.16.0
+
+### Minor Changes
+
+- Add GPT-6.3 Astra, queued-message steer/send-now controls, model-switch markers, and app support for the waiting strip, reasoning slider and selection quoting
+
+### Patch Changes
+
+- @prestyj/ai@7.16.0
+- @prestyj/agent@7.16.0
+- @prestyj/core@7.16.0
+- @prestyj/engine@7.16.0
+- @prestyj/protocol@7.16.0
+
+## 7.15.0
+
+### Minor Changes
+
+- Add TLDR mode for short Code replies, side-panel Git pane sidecar support (worktree branch on sessions), and steering polls that defer context-only notes at turn end
+
+### Patch Changes
+
+- @prestyj/ai@7.15.0
+- @prestyj/agent@7.15.0
+- @prestyj/core@7.15.0
+- @prestyj/engine@7.15.0
+- @prestyj/protocol@7.15.0
+
+## 7.14.3
+
+### Patch Changes
+
+- Find opensrc in the packed Windows sidecar runtime, push phone notifications only for Play sessions, and stream proof recordings to the phone in parts.
+  - @prestyj/ai@7.14.3
+  - @prestyj/agent@7.14.3
+  - @prestyj/core@7.14.3
+  - @prestyj/engine@7.14.3
+  - @prestyj/protocol@7.14.3
+
+## 7.14.2
+
+### Patch Changes
+
+- Remove Telegram voice-note transcription and its heavy onnxruntime/transformers dependencies, shrinking installs and the desktop sidecar.
+  - @prestyj/ai@7.14.2
+  - @prestyj/agent@7.14.2
+  - @prestyj/core@7.14.2
+  - @prestyj/engine@7.14.2
+  - @prestyj/protocol@7.14.2
+
+## 7.14.1
+
+### Patch Changes
+
+- Keep Play coders listed while they still run or ask after their job ends, and push a phone notification for every finished run
+  - @prestyj/ai@7.14.1
+  - @prestyj/agent@7.14.1
+  - @prestyj/core@7.14.1
+  - @prestyj/engine@7.14.1
+  - @prestyj/protocol@7.14.1
+
+## 7.14.0
+
+### Minor Changes
+
+- Add encrypted push notifications for paired phones (per-phone push key and prefs in the phone bridge) and the new dot-face CLI banner
+
+### Patch Changes
+
+- @prestyj/ai@7.14.0
+- @prestyj/agent@7.14.0
+- @prestyj/core@7.14.0
+- @prestyj/engine@7.14.0
+- @prestyj/protocol@7.14.0
+
 ## 7.13.3
 
 ### Patch Changes

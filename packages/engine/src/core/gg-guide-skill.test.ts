@@ -124,6 +124,7 @@ const COVERAGE: Record<string, string> = {
   AsciiHero: "getting-started.md",
   PixelMark: "getting-started.md",
   SidebarUpdate: "getting-started.md",
+  UpdateDots: "getting-started.md",
   WhatsNewLounge: "getting-started.md",
   WhatsNewModal: "getting-started.md",
   WhatsNewParts: "getting-started.md",
@@ -159,6 +160,8 @@ const COVERAGE: Record<string, string> = {
   // code-mode.md
   Composer: "code-mode.md",
   BranchPicker: "code-mode.md",
+  SelectionActions: "code-mode.md",
+  WaitingStrip: "code-mode.md",
   ProjectWorktrees: "code-mode.md",
   FileMentionMenu: "code-mode.md",
   AttachmentBar: "code-mode.md",
@@ -189,6 +192,8 @@ const COVERAGE: Record<string, string> = {
   ProofCard: "code-mode.md",
   VideoCard: "code-mode.md",
   FeatureMapPanel: "code-mode.md",
+  GitPane: "code-mode.md",
+  SidePanelTabs: "code-mode.md",
   FixAllDialog: "code-mode.md",
   FixesPanel: "code-mode.md",
   MermaidBlock: "code-mode.md",
@@ -229,6 +234,7 @@ const COVERAGE: Record<string, string> = {
   SecurityNotice: "checklist-and-safety.md",
   // models-and-sign-in.md
   ModelPanel: "models-and-sign-in.md",
+  ReasoningSlider: "models-and-sign-in.md",
   ModelSelect: "models-and-sign-in.md",
   ProvidersList: "models-and-sign-in.md",
   ProviderLoginModal: "models-and-sign-in.md",

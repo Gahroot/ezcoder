@@ -22,6 +22,60 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.150.0",
+    date: "2026-12-12",
+    items: [
+      "You now steer every queued message. Point at one and hit `Send now` to cut in right away, `Send next` to hold it for its own turn, or `Edit` to pull it back into the box. Total control while GG works.",
+      "Meet the `waiting strip`. One tidy line above the message box tells you exactly what's going on: plan progress, running processes, helpers at work and anything that broke. Unfold it to stop processes or jump to the details.",
+      "Picking a model feels brand new. The Model panel floats right above the button, your provider logos lead the way, and a smooth `Reasoning` slider sets how hard GG thinks. Switch models mid-chat and a quiet marker shows who wrote what.",
+      "Reply to exactly the part you mean. Select any text in the chat and hit `Quote` to drop it into your message, or `Attach` to hand it to GG as a file.",
+      "`GPT-6.3 Astra` is here, OpenAI's new flagship, plus a `Check for updates` button in Settings, a sleek blue update bar, and a quick link to grab EZ Coder for iPhone.",
+    ],
+  },
+  {
+    version: "0.149.0",
+    date: "2026-12-12",
+    items: [
+      "Your code window just got a proper command center. One `side panel` now holds your live app, GG's own browser, the feature map and a brand new `Git` tab, one click apart, all sharing the same width so nothing jumps around.",
+      "The new `Git` tab puts your whole repo at your fingertips. See every changed file with its added and removed lines, switch or create branches, browse pull requests and issues, and ship with one big button that always knows the next step.",
+      "Meet `TLDR` mode. Flip it on in the More panel and GG answers with just the outcome and a few bullets, in every Code session, so you get what matters and skip the essay.",
+      "Sessions working in their own branch now show that branch right on their row, and `F2` renames or `Delete` removes a focused session in a flash.",
+    ],
+  },
+  {
+    version: "0.148.3",
+    date: "2026-12-11",
+    items: [
+      "Installing and updating on `Windows` is now lightning quick. I packed thousands of tiny files into just `3`, so antivirus stops freezing your PC mid-install, and old update downloads get swept away automatically so they stop eating your disk.",
+      "Updates fight through antivirus now. If a scanner blocks the download, I grab a fresh copy and try again by myself, and if it still won't budge I tell you exactly what to allow instead of a cryptic error.",
+      "No more flicker of wrong info. `PR cards` wait for GitHub before showing buttons, so a merged PR never offers `Ship it` again, and the model list and Hugging Face pulls open straight into their real state.",
+      "Your phone only buzzes for `Play` runs now, and proof recordings play right on your phone.",
+    ],
+  },
+  {
+    version: "0.148.2",
+    date: "2026-12-11",
+    items: [
+      "EZ Coder just went on a diet. I cut the heavy speech engine behind `Telegram` voice notes out of the app, so updates download faster and it launches lighter. Type your Telegram messages instead and everything else works exactly as before.",
+    ],
+  },
+  {
+    version: "0.148.1",
+    date: "2026-12-11",
+    items: [
+      "Your `Play` crew is easier to read at a glance. Coders now sit neatly tucked under their captain as slim one-line rows with a small critter, just like sessions under a project in `Code`. And a coder never vanishes from the sidebar again while it still has work going or a question for you, even when you approve something late.",
+      "Your rail always shows where you are. Open a `Code`, `Chat` or `Motion` session and its key stays lit, just like `Play` does.",
+      "Your phone now pings you the moment any run finishes, quick ones included, not just the long ones.",
+    ],
+  },
+  {
+    version: "0.148.0",
+    date: "2026-12-11",
+    items: [
+      "Your paired phone now buzzes you the moment EZ Coder needs you. Get a nudge when a long run is `done` or when GG has a question, a plan to review or a Play request waiting, then tap straight into that session. Every notification is end-to-end encrypted, so only your phone can read it, and you pick which ones you get and whether they make a sound.",
+    ],
+  },
+  {
     version: "0.147.0",
     date: "2026-12-11",
     items: [

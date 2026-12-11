@@ -383,6 +383,9 @@ export interface AgentState {
   /** Autopilot (auto-review) toggle for this window's project. Per-window,
    *  persisted server-side; absent on frames from older sidecars. */
   autopilot?: boolean;
+  /** TLDR mode: short replies in every Code session. App-wide, persisted
+   *  server-side; false outside Code, absent on older sidecars. */
+  tldr?: boolean;
   /** Provider of the model Nolan (mentor + autopilot) uses next turn. */
   nolanProvider?: string;
   /** The model Nolan uses next turn — his pin when set, else EZ Coder's model.
@@ -1252,6 +1255,19 @@ export async function setAutopilot(enabled: boolean): Promise<boolean> {
   }
 }
 
+/** Turn TLDR mode on or off. App-wide: every Code window follows (`tldr`
+ *  event). Returns the new value. */
+export async function setTldr(enabled: boolean): Promise<boolean> {
+  try {
+    await waitForReady();
+    const res = await invoke<{ tldr?: boolean }>("agent_tldr_set", { enabled });
+    return res.tldr ?? enabled;
+  } catch (e) {
+    await logError(`agent_tldr_set failed: ${String(e)}`);
+    return enabled;
+  }
+}
+
 /**
  * Accept the pending plan: bakes its `## Steps` into the agent's system prompt
  * so it emits `[DONE:n]` progress markers as it implements each step (which the
@@ -1348,6 +1364,8 @@ export interface HistoryEntry {
   checkoutNotice?: string;
   /** The user stopped the run here, and with what. */
   stopped?: { source: string | null };
+  /** The model changed here: from one model id to another. */
+  modelSwitch?: { from: string; to: string };
   /** A PR card, at the place the live card went. */
   prCard?: PrCardData;
   /** On a user row: the PR card this message answered. */
@@ -1718,6 +1736,32 @@ export interface QueuedMessage {
   text: string;
   /** Already handed to the agent, which reads it at its next turn: no longer cancellable. */
   delivering?: boolean;
+  /** Held for the next turn instead of steering the running one. */
+  next?: boolean;
+}
+
+/** Switch a queued message between steering this turn and waiting for the next. */
+export async function setQueuedMode(id: string, mode: "steer" | "next"): Promise<boolean> {
+  try {
+    await waitForReady();
+    const res = await invoke<{ changed?: boolean }>("agent_queued_mode", { id, mode });
+    return res.changed === true;
+  } catch (e) {
+    await logError(`agent_queued_mode failed: ${String(e)}`);
+    return false;
+  }
+}
+
+/** Stop the run and send this queued message as a fresh turn. */
+export async function sendQueuedNow(id: string): Promise<boolean> {
+  try {
+    await waitForReady();
+    const res = await invoke<{ sent?: boolean }>("agent_queued_send_now", { id });
+    return res.sent === true;
+  } catch (e) {
+    await logError(`agent_queued_send_now failed: ${String(e)}`);
+    return false;
+  }
 }
 
 /**

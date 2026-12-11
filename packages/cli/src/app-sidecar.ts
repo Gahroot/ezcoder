@@ -174,6 +174,8 @@ import {
   loadProjectModelPrefs,
   loadNolanModelPref,
   loadAutopilot,
+  loadTldr,
+  saveTldr,
 } from "./app-sidecar/app-settings.js";
 import { NOLAN_ALLOWED_TOOLS, lastAssistantText } from "./app-sidecar/nolan-context.js";
 import { type ProgressManager, createProgressManager } from "./app-sidecar/progress-manager.js";
@@ -544,6 +546,21 @@ async function main(): Promise<void> {
     for (const ctx of sessions.values()) ctx.broadcast(type, data);
   };
 
+  // TLDR mode is app-wide: one value for every window, saved in ezcoder-app.json.
+  let tldr = false;
+  const tldrLoaded = loadTldr().then(
+    (on) => {
+      tldr = on;
+    },
+    () => {},
+  );
+  const setTldrEverywhere = async (on: boolean): Promise<void> => {
+    await saveTldr(on);
+    tldr = on;
+    for (const ctx of sessions.values()) ctx.applyTldr(on);
+    broadcastAll("tldr", { tldr: on });
+  };
+
   // A synced OpenRouter catalog replaces the built-in list; never fatal.
   void loadOpenRouterCatalog(auth)
     .then((s) => {
@@ -683,10 +700,13 @@ async function main(): Promise<void> {
     { preview = false }: { preview?: boolean } = {},
   ): Promise<SessionContext> => {
     const id = randomUUID();
+    await tldrLoaded;
     const ctx = await createSession(
       {
         auth,
         paths,
+        tldr: () => tldr,
+        setTldrEverywhere,
         progress,
         trophies,
         memoryStore,
@@ -1636,6 +1656,10 @@ async function createSession(
     jiwaStore: JiwaStore;
     /** Fan one frame out to EVERY window, not just this session's. */
     broadcastAll: (type: string, data: unknown) => void;
+    /** TLDR mode's app-wide value. */
+    tldr: () => boolean;
+    /** Save TLDR mode and apply it to every window. */
+    setTldrEverywhere: (on: boolean) => Promise<void>;
     /**
      * Providers with an OAuth flow in progress in SOME window. Daemon-wide
      * because a login writes the shared auth file — see `/auth/oauth/start`.
@@ -1953,6 +1977,7 @@ async function createSession(
     onTimeout: (prompt) => {
       log("WARN", "app-sidecar", "ask_user deadline passed; agent proceeding", { id: prompt.id });
       broadcast("ask_user_deferred", { id: prompt.id });
+      if (isPlaySession) deps.onPlayChange();
     },
     onClosed: (ids) => {
       broadcast("ask_user_closed", { ids });
@@ -2709,15 +2734,17 @@ async function createSession(
   // snapshot to the app.
   let approvedPlanPath: string | null = null;
   let approvedPlanTotal = 0;
+  let approvedPlanSteps: string[] = [];
   let approvedPlanMarkers = new Set<number>();
   let approvedPlanGeneration = 0;
   let planMarkerTail = "";
   let planProgressSync: Promise<boolean> = Promise.resolve(false);
 
-  function planProgressPayload(): { total: number; completed: number[] } {
+  function planProgressPayload(): { total: number; completed: number[]; steps: string[] } {
     return {
       total: approvedPlanTotal,
       completed: stepsDoneThrough(approvedPlanMarkers, approvedPlanTotal),
+      steps: approvedPlanSteps.slice(0, approvedPlanTotal),
     };
   }
 
@@ -2727,10 +2754,13 @@ async function createSession(
     const content = await fs.readFile(planPath, "utf-8").catch(() => null);
     if (approvedPlanPath !== planPath || generation !== approvedPlanGeneration) return false;
     if (content !== null) {
-      const freshTotal = extractPlanSteps(content).length;
+      const fresh = extractPlanSteps(content);
       // During an in-place rewrite the step section can briefly disappear.
       // Keep the last real total instead of flashing 0 or declaring completion.
-      if (freshTotal > 0 || approvedPlanTotal === 0) approvedPlanTotal = freshTotal;
+      if (fresh.length > 0 || approvedPlanTotal === 0) {
+        approvedPlanTotal = fresh.length;
+        approvedPlanSteps = fresh.map((step) => step.text);
+      }
     }
     const progress = planProgressPayload();
     broadcast("plan_progress", progress);
@@ -2764,6 +2794,7 @@ async function createSession(
     approvedPlanGeneration++;
     approvedPlanPath = null;
     approvedPlanTotal = 0;
+    approvedPlanSteps = [];
     approvedPlanMarkers = new Set();
     planMarkerTail = "";
     planProgressSync = Promise.resolve(false);
@@ -2964,6 +2995,12 @@ async function createSession(
   // runAutopilotCycle after the user's turn settles — Nolan auto-reviews the work
   // and drives the review→prompt→review loop.
   let autopilot = mode === "code" && (await autopilotPending);
+  // TLDR mode reaches Code sessions only: never Goals, Play, Chat or Motion.
+  const tldrApplies = mode === "code" && !goal && !isPlaySession;
+  const applyTldr = (on: boolean): void => {
+    session.setTldr(tldrApplies && on);
+  };
+  applyTldr(deps.tldr());
   // True while an autopilot review is in flight (used to defer nolanAuto model
   // switches, like nolanRunning does for chat Nolan, and to drive the spinner).
   let autopilotReviewing = false;
@@ -4077,6 +4114,10 @@ async function createSession(
     set autopilot(v) {
       autopilot = v;
     },
+    get tldr() {
+      return tldrApplies && deps.tldr();
+    },
+    setTldr: deps.setTldrEverywhere,
     nolanStatePayload,
     footerExtras,
     progress,
@@ -4493,6 +4534,7 @@ async function createSession(
     gitDir: () => gitCwd,
     ggWorktreeOf: () => ggWorktreeOf,
     fixAll: () => fixAll,
+    applyTldr,
   };
 }
 

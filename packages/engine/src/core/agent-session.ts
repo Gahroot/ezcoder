@@ -6,6 +6,7 @@ import {
   type AgentEvent,
   type AgentTool,
   type AgentTurnEndEvent,
+  type SteeringPollContext,
   type ToolExecuteResult,
 } from "@prestyj/agent";
 import {
@@ -784,6 +785,7 @@ export class AgentSession {
    */
   private renderedEnvironment: SystemPromptEnvironment = {};
   private userAway: UserAwayReason | undefined;
+  private tldr = false;
   /** Project files as of the first prompt build (undefined until then). */
   private projectFiles: ProjectFileList | null | undefined;
   /** `git ls-files` started at the top of initialize(), overlapping the rest of setup. */
@@ -866,6 +868,8 @@ export class AgentSession {
     text: string;
     attachments: SessionAttachment[];
     answeredAsk?: boolean;
+    // Held for the next turn: never steered into the running one.
+    next?: true;
   }> = [];
   // Steering whose text the model already read in an ask_user result.
   private askAnswerSteering = new WeakSet<Message>();
@@ -1901,7 +1905,7 @@ export class AgentSession {
       ...(options.disableTools
         ? {}
         : { resolveTool: (name: string) => this.promoteDeferredBuiltin(name) }),
-      getSteeringMessages: () => this.getHookSteeringMessages(),
+      getSteeringMessages: (context) => this.getHookSteeringMessages(context),
       steeringAlreadyRead: (message) => this.askAnswerSteering.has(message),
       onSteeringAvailable: (listener) => {
         this.steeringListeners.add(listener);
@@ -2512,7 +2516,7 @@ export class AgentSession {
    * post-compaction re-grounding. At most one loop-break/re-grounding per run.
    * Mirrors the TUI's getSteeringMessages ordering.
    */
-  private getHookSteeringMessages(): Message[] | null {
+  private getHookSteeringMessages(context?: SteeringPollContext): Message[] | null {
     // Environment drift: settings can move the network allowlist mid-session,
     // and `/add-dir` can widen the workspace, with no prompt rebuild — leaving
     // the cached Environment section describing facts that are no longer real.
@@ -2535,11 +2539,12 @@ export class AgentSession {
       log("INFO", "session", "Injecting plan state update instead of rebuilding the prompt");
     }
     const mcpNotice = this.takeMcpNotice();
-    if (environmentDelta) {
+    const markEnvironmentTold = (): void => {
+      if (!environmentDelta) return;
       // The model has now been told; only a further change re-triggers this.
       this.renderedEnvironment = this.promptEnvironment();
       log("INFO", "session", "Injecting an environment update the prompt is too stale to show");
-    }
+    };
 
     // Push notifications: a child that finished or a background build that
     // exited is new *fact*, not a correction, and it is cheap (bounded to 1 KiB
@@ -2574,8 +2579,8 @@ export class AgentSession {
 
     // User steering wins: drain any messages queued during this run first so the
     // agent sees them mid-loop instead of after it stops.
-    if (this.userQueue.length > 0) {
-      const queued = this.userQueue.splice(0);
+    const queued = this.takeSteerEntries();
+    if (queued.length > 0) {
       // `queue_drained` fires when each lands in the transcript (its
       // steering_message event), not here, so clients drop the "queued" look
       // when the agent reads it, not minutes later at run end.
@@ -2607,6 +2612,7 @@ export class AgentSession {
         this.deliveringQueue.push({ id, text, content: message.content });
       });
       const userShell = this.takeUserShellContext();
+      markEnvironmentTold();
       return [
         ...(environmentDelta ? [environmentDelta] : []),
         ...(planNotice ? [planNotice] : []),
@@ -2616,7 +2622,11 @@ export class AgentSession {
         ...(notificationMessage ? [notificationMessage] : []),
       ];
     }
-    if (environmentDelta || planNotice || mcpNotice || notificationMessage) {
+    // A finished reply must not be restarted just to hear a setting change (a
+    // second, unasked reply); the note waits for the next turn's first poll.
+    const deferEnvironment = context?.atStop === true;
+    if ((environmentDelta && !deferEnvironment) || planNotice || mcpNotice || notificationMessage) {
+      markEnvironmentTold();
       return [
         ...(environmentDelta ? [environmentDelta] : []),
         ...(planNotice ? [planNotice] : []),
@@ -3219,7 +3229,7 @@ export class AgentSession {
           : { resolveTool: (name: string) => this.promoteDeferredBuiltin(name) }),
         // Self-correction hooks (same as the TUI): loop-break + re-grounding are
         // polled mid-loop; the ideal review is polled when the agent would stop.
-        getSteeringMessages: () => this.getHookSteeringMessages(),
+        getSteeringMessages: (context) => this.getHookSteeringMessages(context),
         onSteeringAvailable: (listener) => {
           this.steeringListeners.add(listener);
           return () => this.steeringListeners.delete(listener);
@@ -4539,13 +4549,20 @@ export class AgentSession {
     return this.planModeRef.current;
   }
 
+  /** Remove and return the queued entries meant to steer the running turn. */
+  private takeSteerEntries(): typeof this.userQueue {
+    const steer = this.userQueue.filter((m) => !m.next);
+    if (steer.length > 0) this.userQueue = this.userQueue.filter((m) => m.next);
+    return steer;
+  }
+
   /** Queue a user message (optionally with attachments) to be injected mid-run
    *  as steering. Returns the new queue length. No-op semantics are the caller's
    *  concern. */
   queueMessage(
     text: string,
     attachments: SessionAttachment[] = [],
-    opts: { answeredAsk?: boolean } = {},
+    opts: { answeredAsk?: boolean; next?: boolean } = {},
   ): number {
     this.queueSeq += 1;
     this.userQueue.push({
@@ -4553,10 +4570,38 @@ export class AgentSession {
       text,
       attachments,
       ...(opts.answeredAsk ? { answeredAsk: true } : {}),
+      ...(opts.next ? { next: true as const } : {}),
     });
-    // Instant interrupt: preempt running tools so the steer lands right away.
-    for (const listener of [...this.steeringListeners]) listener();
+    if (!opts.next) this.fireSteeringListeners();
     return this.userQueue.length;
+  }
+
+  /** Instant interrupt: preempt running tools so the steer lands right away. */
+  private fireSteeringListeners(): void {
+    for (const listener of [...this.steeringListeners]) listener();
+  }
+
+  /**
+   * Switch a pending message between steering the running turn and waiting
+   * for the next one; `front` also moves it to the head of the queue. False
+   * once it is delivering or gone.
+   */
+  setQueuedMessageMode(
+    id: string,
+    mode: "steer" | "next",
+    opts: { front?: boolean } = {},
+  ): boolean {
+    const index = this.userQueue.findIndex((m) => m.id === id);
+    if (index === -1) return false;
+    const entry = this.userQueue[index]!;
+    if (mode === "next") entry.next = true;
+    else delete entry.next;
+    if (opts.front && index > 0) {
+      this.userQueue.splice(index, 1);
+      this.userQueue.unshift(entry);
+    }
+    if (mode === "steer") this.fireSteeringListeners();
+    return true;
   }
 
   /**
@@ -4593,10 +4638,14 @@ export class AgentSession {
 
   /** Pending queued messages (id + text), oldest first, for client display.
    *  `delivering` ones are already with the agent and can no longer be cancelled. */
-  listQueuedMessages(): Array<{ id: string; text: string; delivering?: true }> {
+  listQueuedMessages(): Array<{ id: string; text: string; delivering?: true; next?: true }> {
     return [
       ...this.deliveringQueue.map((m) => ({ id: m.id, text: m.text, delivering: true as const })),
-      ...this.userQueue.map((m) => ({ id: m.id, text: m.text })),
+      ...this.userQueue.map((m) => ({
+        id: m.id,
+        text: m.text,
+        ...(m.next ? { next: true as const } : {}),
+      })),
     ];
   }
 
@@ -4976,7 +5025,8 @@ export class AgentSession {
   private recordRenderedEnvironment(): SystemPromptEnvironment {
     const environment = this.promptEnvironment();
     // The prompt never states whether the user is away, so a rebuild hasn't told the model.
-    this.renderedEnvironment = { ...environment, userAway: undefined };
+    // Same for TLDR mode: only the env-delta note carries it.
+    this.renderedEnvironment = { ...environment, userAway: undefined, tldr: undefined };
     return environment;
   }
 
@@ -4987,6 +5037,11 @@ export class AgentSession {
    */
   setUserAway(reason: UserAwayReason | null): void {
     this.userAway = reason ?? undefined;
+  }
+
+  /** TLDR mode (app ⋯ panel); heard as an env-delta note at the next turn, like `setUserAway`. */
+  setTldr(on: boolean): void {
+    this.tldr = on;
   }
 
   /** Environment facts that vary per session rather than per host. */
@@ -5001,6 +5056,7 @@ export class AgentSession {
       projectFiles: this.projectFiles,
       knowledgeIndex: this.knowledgeIndex ?? null,
       ...(this.userAway ? { userAway: this.userAway } : {}),
+      ...(this.tldr ? { tldr: true } : {}),
     };
   }
 

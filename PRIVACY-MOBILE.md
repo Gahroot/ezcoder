@@ -2,7 +2,7 @@
 
 _Last updated: 10 December 2026_
 
-EZ Coder for iPhone ("the app") is made by Indiana Rustan Di. It's a companion to the EZ Coder app on your own computer. This policy explains what the app handles and where it goes.
+EZ Coder for iPhone ("the app") is made by Nolan Grout. It's a companion to the EZ Coder app on your own computer. This policy explains what the app handles and where it goes.
 
 ## The short version
 

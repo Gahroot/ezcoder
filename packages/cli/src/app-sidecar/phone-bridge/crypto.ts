@@ -2,11 +2,11 @@
 // for line; vectors.json pins both to the same bytes.
 //
 // Key schedule (e = ephemeral, s = static X25519 keys; phone first):
-//   open key    = HKDF-SHA256(ikm = DH(e_p, s_h) || DH(s_p, s_h), salt = e_p, info = "ez-phone/1 open")
+//   open key    = HKDF-SHA256(ikm = DH(e_p, s_h) || DH(s_p, s_h), salt = e_p, info = "gg-phone/1 open")
 //   session key = HKDF-SHA256(ikm = DH(e_p, e_h) || DH(e_p, s_h) || DH(s_p, e_h) || DH(s_p, s_h),
-//                            salt = e_p || e_h, info = "ez-phone/1 session", 64 bytes)
+//                            salt = e_p || e_h, info = "gg-phone/1 session", 64 bytes)
 //                 → phone-to-host key (first 32), host-to-phone key (last 32)
-// Boxes: XChaCha20-Poly1305, random 24-byte nonce, AAD "ez-phone/1 <open|c2h|h2c>".
+// Boxes: XChaCha20-Poly1305, random 24-byte nonce, AAD "gg-phone/1 <open|c2h|h2c>".
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
@@ -88,7 +88,7 @@ export function phoneOpenKey(
   hostStaticPub: Uint8Array,
 ): Uint8Array {
   const ikm = concat(dh(phoneEph.secret, hostStaticPub), dh(phoneStatic.secret, hostStaticPub));
-  return hkdf(sha256, ikm, phoneEph.pub, enc.encode("ez-phone/1 open"), 32);
+  return hkdf(sha256, ikm, phoneEph.pub, enc.encode("gg-phone/1 open"), 32);
 }
 
 /** Host side of the open key. */
@@ -98,7 +98,7 @@ export function hostOpenKey(
   phoneEphPub: Uint8Array,
 ): Uint8Array {
   const ikm = concat(dh(hostStatic.secret, phoneEphPub), dh(hostStatic.secret, phoneStaticPub));
-  return hkdf(sha256, ikm, phoneEphPub, enc.encode("ez-phone/1 open"), 32);
+  return hkdf(sha256, ikm, phoneEphPub, enc.encode("gg-phone/1 open"), 32);
 }
 
 export interface SessionKeys {
@@ -115,7 +115,7 @@ function splitSession(
     sha256,
     ikm,
     concat(phoneEphPub, hostEphPub),
-    enc.encode("ez-phone/1 session"),
+    enc.encode("gg-phone/1 session"),
     64,
   );
   return { c2h: okm.slice(0, 32), h2c: okm.slice(32, 64) };
@@ -151,7 +151,7 @@ export function hostSessionKeys(
   return splitSession(ikm, phoneEphPub, hostEph.pub);
 }
 
-const aad = (label: BoxLabel) => enc.encode(`ez-phone/1 ${label}`);
+const aad = (label: BoxLabel) => enc.encode(`gg-phone/1 ${label}`);
 
 export function seal(
   key: Uint8Array,
@@ -180,7 +180,7 @@ export function openBox<T = unknown>(key: Uint8Array, label: BoxLabel, box: Seal
 export function pairingDerivations(secret: Uint8Array): { relayToken: string; proof: string } {
   const derive = (info: string) =>
     toB64url(hkdf(sha256, secret, new Uint8Array(0), enc.encode(info), 32));
-  return { relayToken: derive("ez-phone/1 relay-token"), proof: derive("ez-phone/1 pair-proof") };
+  return { relayToken: derive("gg-phone/1 relay-token"), proof: derive("gg-phone/1 pair-proof") };
 }
 
 /** How the relay stores a token: SHA-256 hex of its UTF-8. */
@@ -194,5 +194,5 @@ export function roomId(ed25519Pub: Uint8Array): string {
 }
 
 export function signChallenge(identity: KeyPair, room: string, nonce: string): string {
-  return toB64url(ed25519.sign(enc.encode(`ez-relay-host:${room}:${nonce}`), identity.secret));
+  return toB64url(ed25519.sign(enc.encode(`gg-relay-host:${room}:${nonce}`), identity.secret));
 }

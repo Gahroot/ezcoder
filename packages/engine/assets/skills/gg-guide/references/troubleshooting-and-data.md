@@ -17,7 +17,7 @@ EZ Coder keeps its data in one folder in the user's home directory, `~/.ezcoder/
 Settings and sign-ins:
 
 - `~/.ezcoder/settings.json`: agent settings such as the chosen model, thinking level, keep-awake and the trust choices for project MCP servers. Shared with the CLI.
-- `~/.ezcoder/ezcoder-app.json`: desktop-app settings, such as the projects folder and per-project app options like autopilot.
+- `~/.ezcoder/ezcoder-app.json`: desktop-app settings, such as the projects folder and per-project app options like autopilot, and TLDR mode (one setting for all Code sessions).
 - `~/.ezcoder/ezcoder-app-workspace.json`: a record of which windows were open, with their project, chat and position. The app uses it to reopen windows after a restart.
 - `~/.ezcoder/auth.json`: sign-ins and API keys for AI providers. Every app window and the CLI share it. This is a credential file. Never share it.
 - `~/.ezcoder/openai-host-id` and `~/.ezcoder/openai-chatgpt-client.json`: identity data for the ChatGPT sign-in. Treat them as credentials.
@@ -118,6 +118,8 @@ App updates:
 
 - The sidebar's "Update ready" key offers the new version. Installing it downloads the update, then restarts the app.
 - If the install fails, the sidebar shows **Update failed** with **Retry**, and a **Download** key that opens the latest release on GitHub.
+- If antivirus blocks the install, the app tries once more with a fresh download. If that also fails, hovering **Update failed** says the antivirus may have blocked it: allow EZ Coder in the antivirus and retry, or use **Download**.
+- On Windows the first launch after an update unpacks the app's agent engine, which can take longer than usual. If antivirus blocks that, the app says it couldn't unpack the agent engine; allow EZ Coder in the antivirus and click **Try again**.
 
 Quit and relaunch:
 
@@ -162,7 +164,7 @@ Q: My MCP server won't connect.
 A: Open Settings, MCP and read the error under the server's row. Click **Sign in** if it needs a login, and for project servers make sure the project is trusted by adding the server for that project.
 
 Q: The update failed.
-A: Click **Retry** at the foot of the sidebar. If it still fails, click **Download** next to it to get the latest release from GitHub.
+A: Click **Retry** at the foot of the sidebar. Hover **Update failed** to see why; if it says antivirus may have blocked the update, allow EZ Coder in the antivirus first. If it still fails, click **Download** next to it to get the latest release from GitHub.
 
 Q: Will my windows come back after I quit?
 A: Yes. The app reopens each window with its project, chat and position on the next launch, including after an update.
