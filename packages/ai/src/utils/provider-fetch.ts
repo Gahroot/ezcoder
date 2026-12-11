@@ -77,13 +77,30 @@ export function createProviderFetch(
   { useEnvProxy = nodeUsesEnvProxy() }: ProviderFetchOptions = {},
 ): typeof globalThis.fetch {
   const options = {
-    // Undici 8 enabled HTTP/2 by default; invalid pooled sessions broke provider streams.
+    // Undici 8 turned HTTP/2 on by default. Its pooled HTTP/2 sessions could go
+    // invalid and stay pooled, so every later request to that origin failed in
+    // milliseconds with ERR_HTTP2_INVALID_SESSION (surfaced by the OpenAI SDK as
+    // a bare "fetch failed") and all 10 agent-loop retries hit the same dead
+    // session. Provider APIs all speak HTTP/1.1; stay on it.
     allowH2: false,
     headersTimeout: timeoutMs,
     bodyTimeout: timeoutMs,
     keepAliveTimeout: PROVIDER_KEEP_ALIVE_TIMEOUT_MS,
   };
-  const dispatcher = useEnvProxy ? new EnvHttpProxyAgent(options) : new Agent(options);
+  const createDispatcher = () =>
+    useEnvProxy ? new EnvHttpProxyAgent(options) : new Agent(options);
+  let dispatcher = createDispatcher();
+  // A request that fails at the transport level (fetch itself rejects, not an
+  // abort) may have left the pool holding a broken connection. Hand later
+  // requests a fresh pool so the agent loop's retry never re-enters the same
+  // dead connection; the old pool is closed gracefully, so streams still
+  // running on it finish normally. One swap per pool, however many requests
+  // fail on it at once.
+  const retireDispatcher = (failed: typeof dispatcher) => {
+    if (failed !== dispatcher) return;
+    dispatcher = createDispatcher();
+    failed.close().catch(() => {});
+  };
   const builtinFetch = globalThis.fetch;
   const providerFetch: typeof globalThis.fetch = async (input, init) => {
     // A host that replaced the global fetch (instrumentation, polyfills, test
@@ -101,10 +118,18 @@ export function createProviderFetch(
     ) {
       return globalThis.fetch(input, init);
     }
-    const response = await undiciFetch(input, {
-      ...(init as Parameters<typeof undiciFetch>[1]),
-      dispatcher,
-    });
+    const used = dispatcher;
+    let response: Awaited<ReturnType<typeof undiciFetch>>;
+    try {
+      response = await undiciFetch(input, {
+        ...(init as Parameters<typeof undiciFetch>[1]),
+        dispatcher: used,
+      });
+    } catch (error) {
+      const aborted = init?.signal?.aborted || (error as Error)?.name === "AbortError";
+      if (!aborted) retireDispatcher(used);
+      throw error;
+    }
     // undici's Response implements the same WHATWG interface as the global one.
     return response as unknown as Response;
   };

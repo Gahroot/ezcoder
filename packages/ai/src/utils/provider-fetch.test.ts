@@ -2,6 +2,7 @@ import http from "node:http";
 import { createSecureServer } from "node:http2";
 import type { AddressInfo, Socket } from "node:net";
 import tls from "node:tls";
+import { Agent } from "undici";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PROVIDER_TRANSPORT_TIMEOUT_MS,
@@ -69,6 +70,13 @@ const silentBody =
     res.on("close", () => clearTimeout(timer));
   };
 
+/**
+ * Provider pools closed so far. Distinct Agents, because undici also closes its
+ * per-origin pools itself and `close()` re-enters itself with a callback.
+ */
+const agentCloses = (spy: { mock: { contexts: unknown[] } }) =>
+  new Set(spy.mock.contexts.filter((self) => self instanceof Agent)).size;
+
 // undici checks transport timeouts on a coarse (~0.5-1s) tick, so the strict
 // case uses a 200ms timeout against a 2s delay to fire reliably.
 let server: Server | undefined;
@@ -80,50 +88,99 @@ afterEach(async () => {
 });
 
 describe("createProviderFetch", () => {
-  it("keeps provider POST streams on HTTP/1.1 when the server offers broken HTTP/2", async () => {
-    const origin = createSecureServer({ key: localKey, cert: localCert, allowHTTP1: true });
-    const sockets = new Set<Socket>();
-    origin.on("connection", (socket: Socket) => {
-      sockets.add(socket);
-      socket.once("close", () => sockets.delete(socket));
-    });
-    const protocols: string[] = [];
-    origin.on("session", (session) => session.destroy());
-    origin.on("request", (req, res) => {
-      if (req.httpVersionMajor !== 1) return;
-      protocols.push(req.httpVersion);
-      req.resume();
-      req.on("end", () => {
-        res.writeHead(200, { "content-type": "text/event-stream" });
-        res.end("data: OK\n\n");
+  it.each([
+    ["direct", false],
+    ["env-proxy route without a proxy", true],
+  ])(
+    "keeps provider POST streams on HTTP/1.1 when the server offers broken HTTP/2 (%s)",
+    async (_route, useEnvProxy) => {
+      for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]) {
+        vi.stubEnv(name, "");
+      }
+      const origin = createSecureServer({ key: localKey, cert: localCert, allowHTTP1: true });
+      const sockets = new Set<Socket>();
+      origin.on("connection", (socket: Socket) => {
+        sockets.add(socket);
+        socket.once("close", () => sockets.delete(socket));
       });
+      const protocols: string[] = [];
+      origin.on("session", (session) => session.destroy());
+      origin.on("request", (req, res) => {
+        if (req.httpVersionMajor !== 1) return;
+        protocols.push(req.httpVersion);
+        req.resume();
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end("data: OK\n\n");
+        });
+      });
+      await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+      const { port } = origin.address() as AddressInfo;
+      const connect = tls.connect;
+      const trustLocal = vi
+        .spyOn(tls, "connect")
+        .mockImplementation(((options: tls.ConnectionOptions, callback: () => void) =>
+          connect(
+            Number(options.port) === port ? { ...options, ca: localCert } : options,
+            callback,
+          )) as typeof connect);
+      try {
+        const fetch = createProviderFetch(5_000, { useEnvProxy });
+        for (let turn = 0; turn < 3; turn++) {
+          const response = await fetch(`https://127.0.0.1:${port}/v1/messages`, {
+            method: "POST",
+            body: "{}",
+          });
+          expect(await response.text()).toBe("data: OK\n\n");
+        }
+        expect(protocols).toEqual(["1.1", "1.1", "1.1"]);
+      } finally {
+        trustLocal.mockRestore();
+        for (const socket of sockets) socket.destroy();
+        await new Promise<void>((resolve, reject) => {
+          origin.close((error) => (error ? reject(error) : resolve()));
+        });
+      }
+    },
+  );
+
+  // Regression: one broken pooled connection made every retry fail in
+  // milliseconds, because all 10 agent-loop retries reused the same pool.
+  it("gives the next request a fresh pool after a transport failure", async () => {
+    let requests = 0;
+    server = await serve((req, res) => {
+      requests++;
+      if (requests === 1) {
+        req.socket.destroy();
+        return;
+      }
+      res.end("ok");
     });
-    await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
-    const { port } = origin.address() as AddressInfo;
-    const connect = tls.connect;
-    const trustLocal = vi
-      .spyOn(tls, "connect")
-      .mockImplementation(((options: tls.ConnectionOptions, callback: () => void) =>
-        connect(
-          Number(options.port) === port ? { ...options, ca: localCert } : options,
-          callback,
-        )) as typeof connect);
+    const close = vi.spyOn(Agent.prototype, "close");
     try {
       const fetch = createProviderFetch(5_000, { useEnvProxy: false });
-      for (let turn = 0; turn < 3; turn++) {
-        const response = await fetch(`https://127.0.0.1:${port}/v1/messages`, {
-          method: "POST",
-          body: "{}",
-        });
-        expect(await response.text()).toBe("data: OK\n\n");
-      }
-      expect(protocols).toEqual(["1.1", "1.1", "1.1"]);
+      await expect(fetch(server.url, { method: "POST", body: "{}" })).rejects.toThrow();
+      expect(agentCloses(close)).toBe(1);
+      const response = await fetch(server.url, { method: "POST", body: "{}" });
+      expect(await response.text()).toBe("ok");
+      expect(agentCloses(close)).toBe(1);
     } finally {
-      trustLocal.mockRestore();
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve, reject) => {
-        origin.close((error) => (error ? reject(error) : resolve()));
-      });
+      close.mockRestore();
+    }
+  });
+
+  it("keeps the pool when the caller aborts", async () => {
+    server = await serve(lateHeaders(2_000));
+    const close = vi.spyOn(Agent.prototype, "close");
+    try {
+      const fetch = createProviderFetch(5_000, { useEnvProxy: false });
+      const controller = new AbortController();
+      const pending = fetch(server.url, { signal: controller.signal });
+      setTimeout(() => controller.abort(), 50);
+      await expect(pending).rejects.toThrow();
+      expect(agentCloses(close)).toBe(0);
+    } finally {
+      close.mockRestore();
     }
   });
 

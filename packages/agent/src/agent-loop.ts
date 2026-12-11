@@ -1535,6 +1535,7 @@ export async function* agentLoop(
         const errMsg = err instanceof Error ? err.message : String(err);
         diag("stream_error", {
           error: errMsg.slice(0, 200),
+          ...(rootCauseCode(err) ? { cause: rootCauseCode(err) } : {}),
           events: streamEventCount,
           totalMs: Date.now() - streamCallStart,
           idleTimedOut,
@@ -3371,4 +3372,21 @@ function stripThinkingBlocks(messages: Message[]): void {
     }
     (msg as { content: ContentPart[] }).content = next;
   }
+}
+
+/**
+ * The innermost `code` on an error's cause chain (e.g. ERR_HTTP2_INVALID_SESSION,
+ * UND_ERR_SOCKET, ECONNRESET). SDKs wrap transport failures as "fetch failed" or
+ * "Connection error.", hiding the reason in `cause`; logging it is what tells a
+ * dead pooled connection apart from a real outage.
+ */
+function rootCauseCode(err: unknown): string | undefined {
+  let code: string | undefined;
+  let current: unknown = err;
+  for (let depth = 0; depth < 6 && current && typeof current === "object"; depth++) {
+    const value = (current as { code?: unknown }).code;
+    if (typeof value === "string" && value) code = value;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return code;
 }
