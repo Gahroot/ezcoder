@@ -196,7 +196,7 @@ async function* runStream(
     body.tools = toCodexTools(liveTools, strictTools);
   }
   await media?.prepare(input, videos);
-  if (videos.size && !media?.fallback)
+  if (videos.size && !media?.fallback && !media?.finished)
     body.tools = [
       ...((body.tools as unknown[] | undefined) ?? []),
       { type: "video_read", execution: "client" },

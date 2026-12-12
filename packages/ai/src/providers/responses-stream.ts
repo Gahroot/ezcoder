@@ -630,6 +630,11 @@ export function toResponsesInput(
     toolNamespace?: string;
   },
 ) {
+  // Only eager fallback decodes every reference. Don't reprocess old attachments on follow-ups.
+  const currentTurn = options.omitVideoReplay
+    ? messages.map((m) => m.role).lastIndexOf("user")
+    : -1;
+  let historical = false;
   const videos = new Map<string, VideoContent>();
   function media(part: ImageContent | AudioContent | VideoContent) {
     if (part.type === "image")
@@ -642,6 +647,11 @@ export function toResponsesInput(
       throw new ProviderError("openai", `This endpoint cannot analyze ${part.type}.`);
     if (part.type === "audio")
       return { type: "input_audio", audio_url: `data:${part.mediaType};base64,${part.data}` };
+    if (historical)
+      return {
+        type: "input_text",
+        text: "[Earlier video omitted from automatic sampling. Use read to inspect it again.]",
+      };
     const video_id = `clip_${videos.size + 1}`;
     videos.set(video_id, part);
     return { type: "input_video_reference", execution: "client", video_id };
@@ -663,7 +673,8 @@ export function toResponsesInput(
   const loadedTools = new Set<string>();
   let toolLoads = 0;
 
-  for (const msg of messages) {
+  for (const [index, msg] of messages.entries()) {
+    historical = index < currentTurn;
     if (msg.role === "system") {
       system = msg.content;
       continue;

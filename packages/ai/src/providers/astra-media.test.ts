@@ -4,23 +4,27 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { stream } from "../stream.js";
 import { AstraMedia } from "./astra-media.js";
 
-function clip(sound = true) {
-  const data = execFileSync("ffmpeg", [
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "testsrc=size=96x64:duration=2:rate=10",
-    ...(sound ? ["-f", "lavfi", "-i", "sine=frequency=500:duration=2"] : []),
-    "-c:v",
-    "mpeg4",
-    "-movflags",
-    "frag_keyframe+delay_moov",
-    "-f",
-    "mp4",
-    "pipe:1",
-  ]);
+function clip(sound = true, seconds = 2) {
+  const data = execFileSync(
+    "ffmpeg",
+    [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `testsrc=size=96x64:duration=${seconds}:rate=10`,
+      ...(sound ? ["-f", "lavfi", "-i", `sine=frequency=500:duration=${seconds}`] : []),
+      "-c:v",
+      "mpeg4",
+      "-movflags",
+      "frag_keyframe+delay_moov",
+      "-f",
+      "mp4",
+      "pipe:1",
+    ],
+    { maxBuffer: 8 * 1024 * 1024, timeout: 15000, killSignal: "SIGKILL" },
+  );
   return { type: "video" as const, mediaType: "video/mp4", data: data.toString("base64") };
 }
 const meta = {
@@ -119,7 +123,7 @@ describe("Astra client media", () => {
     expect(input[7].output.audio).toBeDefined();
     expect(JSON.stringify(input)).not.toContain(video.data);
   });
-  it("returns frames without invented sound and rejects invalid references and oversized reads", async () => {
+  it("returns frames without invented sound and rejects invalid references and splits dense reads", async () => {
     const media = new AstraMedia();
     media.videos.set("clip_1", clip(false));
     const outputs = await media.outputs([
@@ -130,8 +134,56 @@ describe("Astra client media", () => {
     expect(outputs[0].output).toHaveProperty("frames");
     expect(outputs[0].output).not.toHaveProperty("audio");
     expect(outputs[1].output).toBe("Unknown video reference.");
-    expect(outputs[2].output).toMatch(/64 frames/);
+    expect(outputs[2].output).toHaveProperty("frames.length", 90);
+    expect(outputs[2].output).toHaveProperty("frames.64.timestamp_seconds", 64 / 60);
   });
+  it("splits long reads across frame and audio boundaries on the original timeline", async () => {
+    const media = new AstraMedia();
+    media.videos.set("clip_1", clip(true, 125));
+    const [{ output }] = await media.outputs([
+      { ...read, start_seconds: 1, end_seconds: 124, frames: { fps: 1 } },
+    ]);
+    expect(output).toHaveProperty("frames.length", 123);
+    expect(output).toHaveProperty("frames.64.timestamp_seconds", 65);
+    expect(output).toHaveProperty("frames.122.timestamp_seconds", 123);
+    expect(output).toHaveProperty("audio.start_seconds", 1);
+    const wav = Buffer.from(
+      (output as { audio: { audio_url: string } }).audio.audio_url.split(",")[1],
+      "base64",
+    );
+    expect(wav.readUInt32LE(40)).toBe(123 * 32000);
+    expect(wav.length).toBe(44 + 123 * 32000);
+    const fallback = new AstraMedia();
+    fallback.fallback = true;
+    const input = [
+      { role: "user", content: [{ type: "input_video_reference", video_id: "clip_1" }] },
+    ];
+    await fallback.prepare(input, media.videos);
+    expect(input[0].content.filter((p) => p.type === "input_audio")).toHaveLength(2);
+    expect(input[0].content.filter((p) => p.type === "input_image")).toHaveLength(32);
+  }, 20000);
+  it("returns a final answer instead of aborting on a batch over the local budget", async () => {
+    const calls = Array.from({ length: 18 }, (_, i) => ({
+      ...read,
+      id: `vr_${i}`,
+      call_id: `c_${i}`,
+      modalities: ["frames"],
+      frames: { fps: 1 },
+    }));
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(sse(...calls))
+      .mockResolvedValueOnce(sse());
+    vi.stubGlobal("fetch", fetch);
+    await stream({ ...options, messages: [{ role: "user", content: [clip(false)] }] }).response;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(fetch.mock.calls[1][1].body);
+    expect(body.tools ?? []).not.toContainEqual(expect.objectContaining({ type: "video_read" }));
+    const results = body.input.filter((p: { type: string }) => p.type === "video_read_call_output");
+    expect(results).toHaveLength(18);
+    expect(results[0].output.frames).toHaveLength(1);
+    expect(results.at(-1).output).toMatch(/sampling is complete/);
+  }, 20000);
   it("stops on cancellation and explains missing tools without exposing paths", async () => {
     const controller = new AbortController();
     const media = new AstraMedia(controller.signal);
@@ -173,6 +225,41 @@ describe("Astra client media", () => {
     expect(parts[4].image_url).toMatch(/^data:image\/jpeg/);
     expect(parts.at(-1).audio_url).toMatch(/^data:audio\/wav;base64,UklG/);
   });
+  it("accepts follow-ups after fallback exhausts its budget without replaying old clips", async () => {
+    const rejectVideo = () =>
+      new Response(JSON.stringify({ error: { message: "Unsupported tool: video_read" } }), {
+        status: 400,
+      });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(rejectVideo())
+      .mockResolvedValueOnce(sse())
+      .mockResolvedValueOnce(rejectVideo())
+      .mockResolvedValueOnce(sse());
+    vi.stubGlobal("fetch", fetch);
+    const video = clip(false);
+    const history = [{ role: "user" as const, content: Array(18).fill(video) }];
+    const request = { ...options, accountId: "account" };
+    const first = await stream({ ...request, messages: history }).response;
+    const body = (i: number) => {
+      const payload = fetch.mock.calls[i][1].body;
+      return typeof payload === "string"
+        ? payload
+        : new TextDecoder().decode(zstd.decompress(payload));
+    };
+    expect(body(1)).toContain("sampling is complete");
+    expect(body(1)).toContain("input_image");
+    vi.stubEnv("PATH", "");
+    await stream({
+      ...request,
+      messages: [...history, first.message, { role: "user", content: "What about the next link?" }],
+    }).response;
+    expect(body(3)).toContain("What about the next link?");
+    expect(body(3)).not.toMatch(
+      /video_read|input_video_reference|input_image|sampling stopped|Install FFmpeg/,
+    );
+    expect(history[0].content[0]).toBe(video);
+  }, 20000);
   it("preserves parallel function calls until their matching tool results are available", async () => {
     const fn = {
       type: "function_call",
@@ -205,7 +292,7 @@ describe("Astra client media", () => {
       { type: "function_call_output", call_id: "fc_call_3", output: "result" },
     ]);
   });
-  it("rejects excessive calls and disallows playlist inputs", async () => {
+  it("bounds excessive calls and disallows playlist inputs", async () => {
     const media = new AstraMedia();
     media.videos.set("clip_1", {
       type: "video",
@@ -217,9 +304,9 @@ describe("Astra client media", () => {
     expect((await media.outputs([meta]))[0].output).toBe(
       "Video decoding failed or exceeded the local limit. Try a shorter MP4.",
     );
-    await expect(media.outputs(Array(16).fill({ ...meta, video_id: "invalid" }))).rejects.toThrow(
-      /read limit/,
-    );
+    const results = await media.outputs(Array(16).fill({ ...meta, video_id: "invalid" }));
+    expect(results.at(-1)?.output).toMatch(/sampling is complete/);
+    expect(media.finished).toBe(true);
   });
   it("does not fall back for API keys or silently drop rejected audio", async () => {
     const fetch = vi

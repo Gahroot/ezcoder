@@ -15,6 +15,8 @@ const maxBytes = 20 * 1024 * 1024;
 const maxFrames = 64;
 const maxSeconds = 120;
 const maxCalls = 16;
+const budgetNote =
+  "Video sampling is complete for this turn. Use the available results and identify any gaps in coverage.";
 const dimensions = z.object({
   width: z.int().positive().max(8192),
   height: z.int().positive().max(8192),
@@ -161,87 +163,116 @@ function wav(pcm: Buffer) {
   return `data:audio/wav;base64,${Buffer.concat([header, pcm]).toString("base64")}`;
 }
 
-async function readSegment(bytes: Buffer, info: Metadata, call: Item, signal?: AbortSignal) {
+async function readSegment(
+  bytes: Buffer,
+  info: Metadata,
+  call: Item,
+  reserve: () => void,
+  charge: (bytes: number) => void,
+  signal?: AbortSignal,
+) {
   const parsed = segment.safeParse(call);
   if (!parsed.success) throw capability("Invalid video interval or frame parameters.");
   const { start_seconds: start, end_seconds, modalities, frames } = parsed.data;
   const duration = Math.min(end_seconds ?? info.duration_seconds, info.duration_seconds) - start;
-  if (duration <= 0 || duration > maxSeconds)
-    throw capability(`Request an interval within the clip of at most ${maxSeconds} seconds.`);
+  if (duration <= 0) throw capability("Request an interval within the clip.");
   const output: {
     frames?: { timestamp_seconds: number; image_url: string }[];
     audio?: { start_seconds: number; audio_url: string };
   } = {};
   if (modalities.includes("frames")) {
     if (!frames) throw capability("Specify the frame rate for this video read.");
-    const { fps, crop, size } = frames;
+    const { crop, size } = frames;
+    // Bound dense whole-video reads without sampling only the beginning.
+    const fps = Math.min(frames.fps, (4 * maxFrames) / duration);
     const count = Math.ceil(duration * fps - 1e-9);
     const { width, height } = size ?? crop ?? info;
     if (
       count < 1 ||
-      count > maxFrames ||
+      !Number.isSafeInteger(count) ||
       width * height > 4096 * 2160 ||
       (crop && (crop.x + crop.width > info.width || crop.y + crop.height > info.height))
     )
-      throw capability("Request a smaller crop or resolution and at most 64 frames per interval.");
+      throw capability("Request a smaller crop or resolution within the clip.");
     const filters = [`fps=${fps}:start_time=0:round=up:eof_action=pass`];
     if (crop) filters.push(`crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}:exact=1`);
     if (size) filters.push(`scale=${width}:${height}`);
-    const images = await decode(
-      "ffmpeg",
-      bytes,
-      [
-        "-map",
-        "0:v:0",
-        "-vf",
-        filters.join(","),
-        "-frames:v",
-        String(count),
-        "-threads",
-        "2",
-        "-c:v",
-        "mjpeg",
-        "-f",
-        "mjpeg",
-        "pipe:1",
-      ],
-      signal,
-      start,
-    );
+    // Seek on the original frame grid so fractional rates don't drift between clips.
+    const step = Math.max(1, Math.min(maxFrames, Math.floor(maxSeconds * fps)));
     output.frames = [];
-    let offset = 0;
-    while (offset < images.length && output.frames.length < count) {
-      const end = images.indexOf(Buffer.from([0xff, 0xd9]), offset);
-      if (end < 0) break;
-      output.frames.push({
-        timestamp_seconds: start + output.frames.length / fps,
-        image_url: `data:image/jpeg;base64,${images.toString("base64", offset, end + 2)}`,
-      });
-      offset = end + 2;
+    for (let first = 0; first < count; first += step) {
+      reserve();
+      const limit = Math.min(step, count - first);
+      const images = await decode(
+        "ffmpeg",
+        bytes,
+        [
+          "-map",
+          "0:v:0",
+          "-vf",
+          filters.join(","),
+          "-frames:v",
+          String(limit),
+          "-threads",
+          "2",
+          "-c:v",
+          "mjpeg",
+          "-f",
+          "mjpeg",
+          "pipe:1",
+        ],
+        signal,
+        start + first / fps,
+      );
+      let offset = 0;
+      while (offset < images.length && output.frames.length < first + limit) {
+        const end = images.indexOf(Buffer.from([0xff, 0xd9]), offset);
+        if (end < 0) break;
+        const image_url = `data:image/jpeg;base64,${images.toString("base64", offset, end + 2)}`;
+        charge(image_url.length);
+        output.frames.push({
+          timestamp_seconds: start + output.frames.length / fps,
+          image_url,
+        });
+        offset = end + 2;
+      }
+      if (output.frames.length !== first + limit)
+        throw capability("Could not decode every requested frame. Try a shorter interval.");
     }
-    if (output.frames.length !== count)
-      throw capability("Could not decode every requested frame. Try a shorter interval.");
   }
   if (modalities.includes("audio") && info.has_audio) {
-    const pcm = await decode(
-      "ffmpeg",
-      bytes,
-      [
-        "-map",
-        "0:a:0",
-        "-t",
-        String(duration),
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        "-f",
-        "s16le",
-        "pipe:1",
-      ],
-      signal,
-      start,
-    );
+    // Join PCM, not WAV headers. Balance windows to avoid a tiny tail at EOF.
+    const windows = Math.ceil(duration / maxSeconds);
+    const chunks: Buffer[] = [];
+    for (let i = 0; i < windows; i++) {
+      if (i || !output.frames) reserve();
+      const from = Math.round((i / windows) * duration * 16000);
+      const until = Math.round(((i + 1) / windows) * duration * 16000);
+      const chunk = await decode(
+        "ffmpeg",
+        bytes,
+        [
+          "-map",
+          "0:a:0",
+          "-t",
+          String((until - from) / 16000),
+          "-ac",
+          "1",
+          "-ar",
+          "16000",
+          "-f",
+          "s16le",
+          "pipe:1",
+        ],
+        signal,
+        start + from / 16000,
+      );
+      charge(Math.ceil(chunk.length / 3) * 4);
+      chunks.push(chunk);
+      if (!chunk.length) break;
+    }
+    const pcm = Buffer.concat(chunks);
+    charge("data:audio/wav;base64,".length + Math.ceil(44 / 3) * 4);
     if (pcm.length < 400)
       throw capability("Too little audio in this interval. Request a longer interval.");
     output.audio = { start_seconds: start, audio_url: wav(pcm) };
@@ -262,12 +293,30 @@ export class AstraMedia {
   private readonly metadata = new Map<string, Metadata>();
   private remaining = maxBytes * 2;
   private calls = 0;
+  finished = false;
+
+  private reserve = () => {
+    this.signal?.throwIfAborted();
+    if (this.calls >= maxCalls || this.finished) {
+      this.finished = true;
+      throw capability(budgetNote);
+    }
+    this.calls++;
+  };
+
+  private charge = (length: number) => {
+    this.remaining -= length;
+    if (this.remaining < 0) {
+      this.finished = true;
+      throw capability(budgetNote);
+    }
+  };
   constructor(readonly signal?: AbortSignal) {}
 
-  private async read(id: string, call?: Item) {
+  private async source(id: string) {
     this.signal?.throwIfAborted();
-    if (++this.calls > maxCalls)
-      throw capability("Astra reached the local video read limit. Try a shorter clip.");
+    const cached = this.metadata.get(id);
+    if (!cached) this.reserve();
     const clip = this.videos.get(id);
     if (!clip) throw capability("Unknown video reference.");
     if (
@@ -276,31 +325,9 @@ export class AstraMedia {
     )
       throw capability("Video exceeds 20 MiB. Trim it and retry.");
     const bytes = Buffer.from(clip.data, "base64");
-    const info = this.metadata.get(id) ?? (await probe(bytes, this.signal));
+    const info = cached ?? (await probe(bytes, this.signal));
     this.metadata.set(id, info);
-    if (call?.type === "video_metadata_call") return { info };
-    const ratio = Math.min(1, 768 / Math.max(info.width, info.height));
-    const result = await readSegment(
-      bytes,
-      info,
-      call ?? {
-        modalities: ["frames", "audio"],
-        frames: {
-          fps: Math.min(2, 16 / info.duration_seconds),
-          size: {
-            width: Math.max(1, Math.round(info.width * ratio)),
-            height: Math.max(1, Math.round(info.height * ratio)),
-          },
-        },
-      },
-      this.signal,
-    );
-    this.remaining -=
-      (result.audio?.audio_url.length ?? 0) +
-      (result.frames ?? []).reduce((sum, f) => sum + f.image_url.length, 0);
-    if (this.remaining < 0)
-      throw capability("Video results exceed the local byte limit. Try a shorter clip.");
-    return { info, result };
+    return { info, bytes };
   }
 
   async outputs(calls: Item[]) {
@@ -315,11 +342,17 @@ export class AstraMedia {
         throw capability("Invalid or incomplete client video call.");
       let output;
       try {
-        const { info, result } = await this.read(String(call.video_id), call);
-        output = result ?? info;
+        this.signal?.throwIfAborted();
+        const id = String(call.video_id);
+        if (this.finished) output = budgetNote;
+        else if (call.type === "video_metadata_call")
+          output = this.metadata.get(id) ?? (await this.source(id)).info;
+        else {
+          const { info, bytes } = await this.source(id);
+          output = await readSegment(bytes, info, call, this.reserve, this.charge, this.signal);
+        }
       } catch (error) {
         this.signal?.throwIfAborted();
-        if (this.calls > maxCalls || this.remaining < 0) throw error;
         output = error instanceof EZCoderAIError ? error.message : "Cannot decode this video.";
       }
       results.push({
@@ -330,6 +363,7 @@ export class AstraMedia {
         output,
       });
     }
+    if (this.calls >= maxCalls) this.finished = true;
     return results;
   }
 
@@ -337,6 +371,8 @@ export class AstraMedia {
     this.videos = videos;
     if (!this.fallback) {
       input.push(...this.replay);
+      if (this.finished)
+        input.push({ role: "user", content: [{ type: "input_text", text: budgetNote }] });
       return;
     }
     for (const message of input as Item[]) {
@@ -347,20 +383,61 @@ export class AstraMedia {
           parts.push(part);
           continue;
         }
-        const { info, result } = await this.read(String(part.video_id));
-        parts.push({
-          type: "input_text",
-          text: `Sampled video ${part.video_id} (${info.duration_seconds}s). ${info.has_audio ? "Soundtrack follows the frames." : "No audio track."}`,
-        });
-        for (const frame of result?.frames ?? []) {
-          parts.push(
-            { type: "input_text", text: `Frame at ${frame.timestamp_seconds}s:` },
-            { type: "input_image", image_url: frame.image_url, detail: "auto" },
-          );
+        try {
+          if (this.finished) throw capability(budgetNote);
+          await this.sample(String(part.video_id), parts);
+        } catch (error) {
+          this.signal?.throwIfAborted();
+          if (!(error instanceof EZCoderAIError)) throw error;
+          parts.push({
+            type: "input_text",
+            text: `Video ${part.video_id} sampling stopped: ${error.message}`,
+          });
         }
-        if (result?.audio) parts.push({ type: "input_audio", audio_url: result.audio.audio_url });
       }
       message.content = parts;
+    }
+  }
+
+  private async sample(id: string, parts: Item[]) {
+    const { info, bytes } = await this.source(id);
+    const ratio = Math.min(1, 768 / Math.max(info.width, info.height));
+    // Use contiguous clips where possible, spaced excerpts for exceptionally long files.
+    const windows = Math.min(8, Math.ceil(info.duration_seconds / 90));
+    const span = Math.min(info.duration_seconds / windows, 90);
+    for (let i = 0; i < windows; i++) {
+      const start = windows === 1 ? 0 : (i * (info.duration_seconds - span)) / (windows - 1);
+      const end = start + span;
+      const result = await readSegment(
+        bytes,
+        info,
+        {
+          start_seconds: start,
+          end_seconds: end,
+          modalities: ["frames", "audio"],
+          frames: {
+            fps: Math.min(2, 16 / span),
+            size: {
+              width: Math.max(1, Math.round(info.width * ratio)),
+              height: Math.max(1, Math.round(info.height * ratio)),
+            },
+          },
+        },
+        this.reserve,
+        this.charge,
+        this.signal,
+      );
+      parts.push({
+        type: "input_text",
+        text: `Sampled video ${id} (${start}s to ${end}s of ${info.duration_seconds}s). ${info.has_audio ? "Soundtrack follows the frames." : "No audio track."}`,
+      });
+      for (const frame of result.frames ?? []) {
+        parts.push(
+          { type: "input_text", text: `Frame at ${frame.timestamp_seconds}s:` },
+          { type: "input_image", image_url: frame.image_url, detail: "auto" },
+        );
+      }
+      if (result.audio) parts.push({ type: "input_audio", audio_url: result.audio.audio_url });
     }
   }
 }
@@ -434,9 +511,9 @@ export async function* withAstraMedia(
       calls.length &&
       (response.stopReason === "tool_use" || response.stopReason === "end_turn")
     ) {
-      if (round >= 8)
-        throw capability("Astra reached the local video round limit. Try a shorter clip.");
+      if (media.finished) throw capability("Unexpected video call after video sampling completed.");
       const results = await media.outputs(calls);
+      if (round >= 7) media.finished = true;
       if (response.stopReason === "end_turn") {
         media.replay.push(...media.output, ...results);
         commentary.push(...parts.filter((p) => p.type === "text"));
