@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 6.8.0
+
+### Minor Changes
+
+- Let Astra 6.3 and Astra Fast listen to recordings and analyze local video with synchronized sound from attachments or project folders.
+
+### Patch Changes
+
+- @prestyj/ai@6.8.0
+- @prestyj/agent@6.8.0
+- @prestyj/core@6.8.0
+- @prestyj/engine@6.8.0
+- @prestyj/protocol@6.8.0
+
 ## 6.7.0
 
 ### Minor Changes
