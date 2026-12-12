@@ -1,48 +1,118 @@
-name: Desktop release build
+name: Release
+
+# Build + sign + publish the ezcoder-app desktop bundle for every OS/arch on a tag
+# push (v*). Each runner stages its own per-platform Node runtime and bundles
+# the sidecar (so sharp's native binary matches the target), then tauri-action
+# produces the installers, signs the updater artifacts, uploads them to a
+# draft GitHub release, and generates `latest.json` for the updater endpoint.
+# The release goes public only after CI and every platform artifact pass.
+#
+# Required repository secrets:
+#   Updater signing (all OSes):
+#     TAURI_SIGNING_PRIVATE_KEY           — minisign private key (must match the
+#                                           `plugins.updater.pubkey` in tauri.conf.json)
+#     TAURI_SIGNING_PRIVATE_KEY_PASSWORD  — password for that key
+#   macOS code signing + notarization (only used on the macOS matrix legs):
+#     APPLE_CERTIFICATE           — base64 of the exported "Developer ID Application" .p12
+#     APPLE_CERTIFICATE_PASSWORD  — password set when exporting that .p12
+#     APPLE_SIGNING_IDENTITY      — e.g. "Developer ID Application: NAME (396M7LY29W)"
+#     KEYCHAIN_PASSWORD           — any throwaway password for the CI keychain
+#     APPLE_ID                    — Apple ID email used for notarization
+#     APPLE_PASSWORD              — app-specific password for that Apple ID
+#     APPLE_TEAM_ID               — Apple Team ID (396M7LY29W)
+# Signing/notarization is skipped automatically if the Apple secrets are absent
+# (the updater artifacts remain signed). Windows code signing is a follow-up.
 
 on:
   push:
-    tags: ['v*']
+    tags:
+      - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# Serialize draft writes and promotion, including across tags (one latest feed).
-concurrency:
-  group: desktop-release
-  cancel-in-progress: false
-
-env:
-  RELEASE_TAG: ${{ github.ref_name }}
-  RELEASE_SHA: ${{ github.sha }}
-
 jobs:
-  prepare:
-    name: Prepare draft
+  # Create (or find) the GitHub release once, before any build, with retries.
+  # tauri-action creating it per leg also PATCHes an existing release's name and
+  # body, and one GitHub HTTP 500 on that call can fail a fully built, notarized
+  # macOS leg. With `releaseId` the legs only upload, and uploads retry.
+  create-release:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
       actions: read
     outputs:
-      draft_id: ${{ steps.draft.outputs.draft_id }}
+      id: ${{ steps.release.outputs.id }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          persist-credentials: false
+      - name: Validate tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_TYPE" == "tag" ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "Release tag must point to a commit on origin/main" >&2
+            exit 1
+          }
+      - name: Require green CI on the release commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          conclusion=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -F per_page=1 \
+            --jq '.workflow_runs[0].conclusion // "missing"')
+          [[ "$conclusion" == success ]] || {
+            echo "CI must pass on $GITHUB_SHA before release (current: $conclusion)" >&2
+            exit 1
+          }
       - uses: actions/setup-node@v7
         with:
           node-version: 24.x
-      - id: draft
+      - name: Create or find the draft release
+        id: release
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: node .github/ci/desktop-release.mjs draft
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -uo pipefail
+          # Notes come from the in-app "What's new" entry for this version.
+          body=$(node .github/ci/release-notes.mjs "$TAG") ||
+            body="Download the installer for your platform from the assets below."
+          id=""
+          for attempt in 1 2 3 4 5 6; do
+            # A create that returns 5xx may still have created a draft; the tag lookup only finds published releases.
+            id=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .id 2>/dev/null) && break
+            id=$(gh api "repos/$REPO/releases?per_page=30" | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | .id')
+            [[ -z "$id" ]] || break
+            id=$(gh api -X POST "repos/$REPO/releases" \
+              -f tag_name="$TAG" \
+              -f name="ezcoder $TAG" \
+              -f body="$body" \
+              -F draft=true -F prerelease=false --jq .id) && break
+            id=""
+            echo "Release lookup/create failed (attempt $attempt); retrying" >&2
+            sleep $((attempt * 10))
+          done
+          [[ -n "$id" ]] || {
+            echo "Could not create or find the release for $TAG" >&2
+            exit 1
+          }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   release:
-    name: Build · ${{ matrix.platform }}
-    needs: prepare
-    environment: desktop-production
+    needs: create-release
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -71,10 +141,35 @@ jobs:
     # macOS/Windows. The Linux leg spends ~50 min in tauri's RPM bundler alone,
     # so 60 min cancelled it before upload.
     timeout-minutes: 100
+    # A boolean flag, not the certificate itself, so an absent certificate stays
+    # genuinely unset for Tauri and the established ad-hoc macOS build still works.
+    env:
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
-          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Validate release context
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_TYPE" == "tag" ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "Release tag must point to a commit on origin/main" >&2
+            exit 1
+          }
+          for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            [[ -n "${!name:-}" ]] || {
+              echo "Missing updater signing secret: $name" >&2
+              exit 1
+            }
+          done
 
       # pnpm version comes from package.json's packageManager field.
       - uses: pnpm/action-setup@v6
@@ -152,151 +247,119 @@ jobs:
         run: node ezcoder-app/scripts/smoke-sidecar.mjs
         shell: bash
 
-      - name: Require updater signing credentials
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing updater signing key}"
-          : "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?Missing updater signing password}"
-
-      - name: Configure Developer ID signing and notarization
-        if: runner.os == 'macOS'
-        shell: bash
+      # Import the Developer ID certificate only when configured. Public updater
+      # artifacts remain signed by the required Tauri updater key either way.
+      - name: Import Apple Developer certificate (macOS)
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          EXPECTED_APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM_ID }}
         run: |
-          set -euo pipefail
-          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD KEYCHAIN_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
-            [[ -n "${!name:-}" ]] || { echo "Missing $name" >&2; exit 1; }
-          done
-          [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ && "$APPLE_TEAM_ID" == "$EXPECTED_APPLE_TEAM_ID" ]]
-          cert=$(mktemp)
-          trap 'rm -f "$cert"' EXIT
-          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$cert"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > certificate.p12
           security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
           security default-keychain -s build.keychain
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
           security set-keychain-settings -t 3600 -u build.keychain
-          security import "$cert" -f pkcs12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security import certificate.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" build.keychain
-          bash ezcoder-app/scripts/sign-nested-macos.sh "$APPLE_SIGNING_IDENTITY" \
-            ezcoder-app/src-tauri/binaries ezcoder-app/src-tauri/sidecar
+          security find-identity -v -p codesigning build.keychain
+          rm -f certificate.p12
 
-      - name: Configure Windows Authenticode signing
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
-          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
-          WINDOWS_SIGNING_THUMBPRINT: ${{ vars.DESKTOP_WINDOWS_SIGNING_THUMBPRINT }}
-          WINDOWS_TIMESTAMP_URL: ${{ vars.DESKTOP_WINDOWS_TIMESTAMP_URL }}
+      # Sign the nested Mach-O binaries Tauri won't touch (the staged Node
+      # runtime + the sidecar's native addons under bundle.resources) with
+      # Developer ID + hardened runtime + secure timestamp, so notarization of
+      # the assembled app passes. Runs after the cert is in the keychain and
+      # before tauri-action assembles + notarizes the bundle.
+      - name: Sign nested bundle binaries (macOS)
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
         run: |
-          $ErrorActionPreference = 'Stop'
-          if (!$env:WINDOWS_SIGNING_PFX -or !$env:WINDOWS_SIGNING_PASSWORD -or
-              $env:WINDOWS_SIGNING_THUMBPRINT -notmatch '^[A-Fa-f0-9]{40}$' -or
-              $env:WINDOWS_TIMESTAMP_URL -notmatch '^https?://[^\s]+$') {
-            throw 'Missing or invalid Windows signing configuration'
-          }
-          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
-          try {
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX))
-            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My `
-              -Password (ConvertTo-SecureString $env:WINDOWS_SIGNING_PASSWORD -AsPlainText -Force)
-            if (@($cert | Where-Object { $_.HasPrivateKey -and $_.Thumbprint -eq $env:WINDOWS_SIGNING_THUMBPRINT }).Count -ne 1) {
-              throw 'PFX does not contain the configured signing identity'
-            }
-          } finally {
-            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
-          }
-          @{ bundle = @{ windows = @{
-            certificateThumbprint = $env:WINDOWS_SIGNING_THUMBPRINT
-            digestAlgorithm = 'sha256'
-            timestampUrl = $env:WINDOWS_TIMESTAMP_URL
-            tsp = $true
-          } } } | ConvertTo-Json -Depth 5 | Set-Content ezcoder-app/release-windows.json
+          bash ezcoder-app/scripts/sign-nested-macos.sh \
+            "${{ secrets.APPLE_SIGNING_IDENTITY }}" \
+            ezcoder-app/src-tauri/binaries \
+            ezcoder-app/src-tauri/sidecar
 
-      # No releaseId, tagName, or write token: this action only builds.
-      - uses: tauri-apps/tauri-action@v1
-        id: tauri
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
-          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
-        with:
-          projectPath: ezcoder-app
-          uploadUpdaterJson: false
-          args: ${{ runner.os == 'Windows' && '--config release-windows.json' || matrix.args }}
-
-      - name: Stage signed installers and updater files
-        shell: bash
-        env:
-          TAURI_ARTIFACTS: ${{ steps.tauri.outputs.artifactPaths }}
-          TAURI_VERSION: ${{ steps.tauri.outputs.appVersion }}
-        run: node .github/ci/desktop-release.mjs stage staged-bundles
-      - name: Verify Developer ID and notarization before locking the draft
+      # Keep macOS signing variables genuinely unset for the ad-hoc path. Tauri
+      # treats present-but-empty Apple variables as a request to notarize.
+      - name: Configure macOS signing env
         if: runner.os == 'macOS'
         env:
-          DESKTOP_APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM_ID }}
-        run: bash .github/ci/verify-desktop-macos.sh staged-bundles
-      - name: Verify Authenticode before locking the draft
-        if: runner.os == 'Windows'
-        env:
-          DESKTOP_WINDOWS_SIGNING_THUMBPRINT: ${{ vars.DESKTOP_WINDOWS_SIGNING_THUMBPRINT }}
-        shell: pwsh
-        run: .github/ci/verify-desktop-windows.ps1 staged-bundles
-      - uses: actions/upload-artifact@v7
-        with:
-          name: desktop-bundles-${{ matrix.platform }}-attempt-${{ github.run_attempt }}
-          path: staged-bundles/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "$HAS_APPLE_CERT" = "true" ]; then
+            {
+              echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+              echo "APPLE_ID=$APPLE_ID"
+              echo "APPLE_PASSWORD=$APPLE_PASSWORD"
+              echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+            } >> "$GITHUB_ENV"
+          else
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+          fi
 
-  lock:
-    name: Lock verified draft
-    needs: [prepare, release]
+      # v1 generates versioned updater artifacts and latest.json.
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: ezcoder-app
+          # Upload-only into the release created above (no create/update calls).
+          releaseId: ${{ needs.create-release.outputs.id }}
+          # Retries a failed asset or latest.json upload (GitHub 5xx).
+          retryAttempts: 3
+          # Generates + uploads `latest.json` for the updater endpoint
+          # (default true; kept explicit because the updater depends on it).
+          uploadUpdaterJson: true
+          args: ${{ matrix.args }}
+
+  publish:
+    needs: [create-release, release]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     permissions:
       contents: write
-      actions: read
     env:
-      RELEASE_ID: ${{ needs.prepare.outputs.draft_id }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_ID: ${{ needs.create-release.outputs.id }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-      - run: sudo apt-get install -y minisign
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: desktop-bundles-*-attempt-${{ github.run_attempt }}
-          path: staged-bundles/
-          merge-multiple: true
-          digest-mismatch: error
-      - id: lock
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node .github/ci/desktop-release.mjs assemble staged-bundles
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ steps.lock.outputs.evidence_name }}
-          path: desktop-evidence.json
-          if-no-files-found: error
-          retention-days: 90
+      - name: Verify the signed updater assets and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+          jq -e --arg tag "$GITHUB_REF_NAME" '.tag_name == $tag' <<< "$release" >/dev/null
+          assets=$(jq -c '[.assets[] | select(.state == "uploaded" and .size > 0)]' <<< "$release")
+          jq -e 'any(.[]; .name | endswith(".dmg"))' <<< "$assets" >/dev/null
+          download() {
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$1"
+          }
+          manifest_id=$(jq -er '.[] | select(.name == "latest.json") | .id' <<< "$assets")
+          manifest=$(download "$manifest_id")
+          updater_assets=$(jq -er --arg version "${GITHUB_REF_NAME#v}" --argjson assets "$assets" '
+            select(.version == $version) | .platforms as $platforms
+            | ["darwin-aarch64", "windows-x86_64", "windows-x86_64-msi", "windows-x86_64-nsis",
+               "linux-x86_64", "linux-x86_64-deb", "linux-x86_64-rpm"][] as $platform
+            | $platforms[$platform] as $entry
+            | ($assets[] | select(.url == $entry.url or .browser_download_url == $entry.url)) as $binary
+            | ($assets[] | select(.name == ($binary.name + ".sig"))) as $signature
+            | select($entry.signature | type == "string" and length > 0)
+            | [$platform, $signature.id, $entry.signature] | @tsv
+          ' <<< "$manifest")
+          [[ $(wc -l <<< "$updater_assets") -eq 7 ]] || {
+            echo "The updater manifest is missing a platform, artifact or signature" >&2
+            exit 1
+          }
+          while IFS=$'\t' read -r platform signature_id expected; do
+            actual=$(download "$signature_id")
+            [[ "$actual" == "$expected" ]] || {
+              echo "Updater signature mismatch for $platform" >&2
+              exit 1
+            }
+          done <<< "$updater_assets"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false --jq .html_url

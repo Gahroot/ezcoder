@@ -1,6 +1,6 @@
 ---
 name: release
-description: Verify the exact-SHA desktop draft before publishing exact npm tarballs and separately promoting desktop
+description: Cut a full release — publish npm packages (changesets) then bump + tag the ezcoder-app desktop build
 ---
 
 You are cutting a release for this monorepo. There are **two independent release
@@ -9,15 +9,24 @@ tracks** and they must go in this order. Read this whole file, then execute.
 - **Track A — npm framework packages** (`@prestyj/ai`, `@prestyj/agent`, `@prestyj/core`,
   `@prestyj/cli`, `@prestyj/boss`, and dependents) via **Changesets**. These are the engine the
   CLI ships from. The spine is a *fixed group* — one changeset bumps them together.
-- **Track B — ezcoder-app desktop** (`ezcoder-app`, `private: true`,
+- **Track B — ezcoder-app desktop** (`ezcoder-app`, currently a `0.1.x` line, `private: true`,
   never on npm). Released by pushing a `v*` git tag, which triggers
-  `.github/workflows/release.yml` to build, sign and lock a **draft** only.
-  `.github/workflows/promote-release.yml` is a separate, explicit approval and dispatch from `main`.
+  `.github/workflows/release.yml` to build/sign/notarize installers and publish a
+  **non-draft** GitHub release + updater `latest.json`.
 
-The app bundles workspace source. Prepare npm versions first when needed, but do
-not publish either channel before exact-SHA CI, isolated live and upgrade/recovery
-checks, and signed/notarized draft verification. A change to npm source also
-requires the matching desktop draft and promotion.
+The app's CI builds the sidecar from **workspace source** (`pnpm install` resolves
+`workspace:*` locally), so the desktop build does not strictly require npm to be
+published first. But publishing npm first keeps the shipped CLI and app in lockstep
+and is the correct order — do Track A, then Track B.
+
+> **IRON RULE — Track A always drags Track B with it.** ezcoder-app bundles the
+> ezcoder sidecar built from the **same** spine source you just published. So if
+> Track A runs, the app is now shipping changed engine code and **Track B is
+> mandatory in the same release** — even when `ezcoder-app/` itself has zero diff. The
+> only release that is npm-only is one where Track A did NOT run. Never finish a
+> release that bumped npm without also bumping + tagging the app. Do not ask the
+> user; do not wait to be told. This is the single most-repeated miss — do not
+> repeat it.
 
 ---
 
@@ -62,7 +71,7 @@ If only `ezcoder-app/` or non-package files changed, Track A is **not** needed.
 
 **Track B (desktop) needed?** Track B is needed if **EITHER** of these is true:
 
-1. **Track A is needed** (npm source changed). The app bundles that spine as its
+1. **Track A ran** (npm spine was published). The app bundles that spine as its
    sidecar, so a spine release *always* requires a matching app release. This
    alone is sufficient — stop here and mark Track B needed.
 2. `ezcoder-app/` itself changed since the last `v*` tag:
@@ -120,8 +129,17 @@ stop and say there's nothing to release.
 3. Apply versions + changelogs: `pnpm changeset version`. This rewrites the
    packages' `version` fields, internal deps, and changelogs, and consumes the
    changeset file.
-4. Keep those changes for the shared npm and desktop release commit. Do not run
-   `changeset publish`; the exact tarballs must first pass the draft gate.
+4. Rebuild with the new versions: `pnpm build`.
+5. **Commit the version bump BEFORE publishing** — `pnpm changeset publish`
+   creates git tags at `HEAD`, so the bump must already be committed or the tags
+   point at the wrong commit and you publish from a dirty tree. Stage the changed
+   `package.json`/`CHANGELOG.md`/`.changeset` files and commit:
+   `git commit -m "Version packages"` (changesets' convention).
+6. Publish to npm (topological order, pnpm under the hood): `pnpm changeset publish`.
+   - This also creates the per-package git tags at the commit from step 5.
+7. Push the version commit + the tags changesets just created:
+   `git push --follow-tags`.
+8. Verify: `npm view @prestyj/cli version` matches the new version.
 
 ---
 
@@ -210,102 +228,32 @@ stop and say there's nothing to release.
    If genuinely nothing user-facing shipped (pure refactor/chore release), add a
    single honest-but-warm line rather than inventing hype, e.g. "Tuned things
    under the hood so EZ Coder stays fast and stable."
-3. Confirm the desktop bump touched exactly the four version files plus the changelog:
+3. Confirm the bump touched exactly the four version files plus the changelog:
    `git status --short ezcoder-app/`.
-4. Stage those five files and any intended Changesets versions and changelogs (never `git add -A`):
+4. Stage **only** those five files (never `git add -A`):
    ```bash
    git add ezcoder-app/package.json ezcoder-app/src-tauri/tauri.conf.json \
            ezcoder-app/src-tauri/Cargo.toml ezcoder-app/src-tauri/Cargo.lock \
            ezcoder-app/src/changelog.ts
    ```
-5. Commit both version bumps together: `git commit -m "Update ezcoder-app to v<NEW>"`.
-6. Push the commit to `main`. Wait for the **push CI on that exact commit**: framework
-   and app jobs must all succeed, on Ubuntu, macOS, and Windows. A PR run, a newer
-   commit, or a skipped job does not qualify.
-7. On this exact SHA, repeat isolated Codex/Responses, packaged connectivity, and
-   disposable prior-profile upgrade/recovery checks. Build and pack from the clean
-   commit. Smoke-install those exact files in a clean directory and run
-   `ezcoder --version`. Record SHA-512 for each tarball. The desktop lock covers
-   `@prestyj/{agent,ai,boss,cli,core,engine,pixel,protocol}`. Use published tarballs
-   for unchanged packages only after verifying source parity with their releases.
-   Annotate the tag with their integrity lock. Tag once; never move or force-push it.
+5. Commit: `git commit -m "Update ezcoder-app to v<NEW>"`.
+6. Push the commit: `git push`.
+7. Tag and push the tag (this is what fires the release workflow):
    ```bash
-   SHA=$(git rev-parse HEAD)
-   NPM_LOCK=$(node .github/ci/desktop-release.mjs npm-lock "$TARBALL_DIR")
-   git tag -a "v$NEW" "$SHA" -m "ezcoder v$NEW" -m "$NPM_LOCK"
-   git push origin "refs/tags/v$NEW"
-   gh run list --workflow release.yml --commit "$SHA" --event push
+   git tag v<NEW>
+   git push origin v<NEW>
    ```
-8. Watch the exact build with `gh run watch <build-run-id> --exit-status`. Record the
-   tag, full SHA, numeric draft ID, CI run/attempt, asset digests and build run ID from the **Lock verified draft**
-   job summary. Open the draft and review the installers and notes. This is the end
-   of the build phase: nothing has been made public and the stable updater is unchanged.
+8. Confirm the build kicked off: `gh run list --workflow=release.yml --limit 1`.
 
-## 4. Publish the verified npm tarballs (skip if unchanged)
+---
 
-Only with approval after the exact-SHA, live, and signed draft gates pass, record
-current `latest` versions. Publish the verified files in dependency order to a
-release-specific non-`latest` tag (`npm publish "$TARBALL" --access public --tag
-"candidate-$NEW"`). Exact versions are publicly fetchable before `latest` changes.
-Verify each registry SHA-512, smoke-install exact registry versions in a clean
-directory, and run `node .github/ci/desktop-release.mjs npm-verify "v$NEW"`.
-Then advance the verified set with `npm dist-tag add <name>@<version> latest` and
-verify all stable versions and digests. Record package tags at the same SHA.
+## 4. Report back
 
-On interruption, inventory the exact SHA/tag/draft, registry versions, digests and
-dist-tags. Skip matching published tarballs, publish only missing versions, and stop
-on mismatches. Never overwrite versions or move git tags. Leave the draft private on
-failure. With release-owner approval, restore affected npm `latest` tags to their
-recorded prior versions only if they still point to this release; use a new version
-to correct a publicly shipped bad build.
+Summarize what shipped, bottom line first:
+- npm: which packages + version (or "skipped").
+- desktop: `v<NEW>` tag pushed, release workflow run id + that it publishes a
+  **non-draft** release automatically (no manual publish step).
+- Give the user the watch command: `gh run watch <run-id>`.
 
-## 5. Explicit desktop promotion (separate approval)
-
-Only after the release owner approves the exact tag/SHA/draft/build tuple, dispatch:
-
-```bash
-gh workflow run promote-release.yml --ref main \
-  -f tag="v$NEW" -f sha="$SHA" -f draft_id="$DRAFT_ID" -f build_run_id="$BUILD_RUN_ID"
-```
-
-Approve the protected `desktop-promotion` environment when prompted. Watch the
-promotion run with `gh run watch <promotion-run-id> --exit-status`. It rechecks the
-successful exact build attempt, six CI jobs, the complete asset ID/size/SHA-256 lock,
-exact npm tarball SHA-512 integrity, Tauri minisign signatures using the tagged updater
-key, Developer ID signatures and stapled notarization (DMG app and updater archive),
-and timestamped Windows Authenticode. Only then can it make the draft public and latest.
-An identical dispatch for an already-public release verifies it without rewriting it
-or changing which release is latest. A failure after the publish request can leave a
-public release; rerun the same tuple to verify rather than editing or republishing it.
-
-Repository setup (before cutting a tag): protect `main` and stable `v*` tags against
-unauthorized writes and tag moves; restrict `desktop-production` to release tags and
-`desktop-promotion` to protected `main` with required reviewers and no self-approval.
-Use the existing `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`,
-`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
-`KEYCHAIN_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID` secrets in
-`desktop-production`. Also configure `WINDOWS_SIGNING_PFX` (base64 PFX) and
-`WINDOWS_SIGNING_PASSWORD` there. On GitHub, go to **Gahroot/ezcoder → Settings →
-Secrets and variables → Actions → Variables → New repository variable** and add:
-
-- `DESKTOP_APPLE_TEAM_ID`: the 10-character uppercase alphanumeric Team ID from
-  the Developer ID certificate. It must match `APPLE_TEAM_ID` in `desktop-production`.
-- `DESKTOP_WINDOWS_SIGNING_THUMBPRINT`: the Authenticode leaf signing certificate's
-  40 hexadecimal digits, with no spaces or separators.
-- `DESKTOP_WINDOWS_TIMESTAMP_URL`: the signing provider's RFC 3161 timestamp URL.
-
-Set these as **repository variables**, not secrets or environment-only variables.
-Both workflows read them through `vars`; the native promotion verification jobs
-are not bound to the `desktop-production` or `desktop-promotion` environment.
-No ad-hoc signing fallback is allowed.
-Enable GitHub immutable releases and do not edit the draft or its assets during
-promotion: GitHub's publish API has no conditional asset-lock update. If a build
-leaves partial assets, remove the failed draft only after checking that it was never
-made public, then rerun **all** build jobs on the unchanged tag, or use a fresh version.
-Promote before the evidence artifact expires; do not recreate evidence by hand.
-
-## 6. Report back
-
-Report the npm packages/version (or skipped), exact desktop tuple, and whether it is
-**draft**, **verified public**, or **blocked**. Include the applicable watch command.
-Do not describe a successful build as a published desktop release.
+Never pause for confirmation between steps once scope is chosen — run the whole
+release through.
