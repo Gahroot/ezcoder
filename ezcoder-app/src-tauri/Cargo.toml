@@ -1,6 +1,6 @@
 [package]
 name = "ezcoder-app"
-version = "0.148.0"
+version = "0.149.0"
 description = "EZ Coder — the coding agent, on your desktop"
 authors = ["Nolan Grout <nolan@prestyj.com>"]
 license = "AGPL-3.0-only"
