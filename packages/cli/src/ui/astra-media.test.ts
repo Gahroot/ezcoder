@@ -12,7 +12,11 @@ import { expect, it, vi } from "vitest";
 import { buildUserContentWithAttachments } from "./prompt-routing.js";
 
 function ffmpeg(args: string[], input?: Buffer) {
-  return execFileSync("ffmpeg", ["-loglevel", "error", ...args], { input, timeout: 10000 });
+  return execFileSync("ffmpeg", ["-nostdin", "-loglevel", "error", ...args], {
+    input,
+    timeout: 10000,
+    killSignal: "SIGKILL",
+  });
 }
 
 function completed(...output: unknown[]) {
@@ -47,9 +51,11 @@ it("routes attached sound and video through read and returns the requested synch
       "-f",
       "lavfi",
       "-i",
-      "color=red:s=64x64:r=10:d=1[r];color=blue:s=64x64:r=10:d=1[b];[r][b]concat=n=2:v=1:a=0",
+      "color=red:s=64x64:r=10:d=2,drawbox=color=blue:t=fill:enable='gte(n,10)'",
       "-i",
       wav,
+      "-t",
+      "2",
       "-c:v",
       "mpeg4",
       "-c:a",
@@ -190,6 +196,8 @@ it("lets the agent discover and inspect a project video without an attachment", 
       "lavfi",
       "-i",
       "sine=duration=2",
+      "-t",
+      "2",
       "-c:v",
       "mpeg4",
       "-c:a",
