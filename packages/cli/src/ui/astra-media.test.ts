@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { stream } from "@prestyj/ai";
@@ -47,21 +47,8 @@ it("routes attached sound and video through read and returns the requested synch
       "adelay=1000",
       wav,
     ]);
-    ffmpeg([
-      "-f",
-      "lavfi",
-      "-i",
-      "color=red:s=64x64:r=10:d=2,drawbox=color=blue:t=fill:enable='gte(n,10)'",
-      "-i",
-      wav,
-      "-t",
-      "2",
-      "-c:v",
-      "mpeg4",
-      "-c:a",
-      "aac",
-      mp4,
-    ]);
+    // Keep the timed clip fixed: FFmpeg 9.1 can hang muxing WAV and lavfi on macOS.
+    await copyFile(new URL("./fixtures/astra-sync.mp4", import.meta.url), mp4);
     const model = getModel("gpt-6.3-astra-fast")!;
     const attachments = await Promise.all([wav, mp4].map(readMediaFile));
     const content = buildUserContentWithAttachments(
