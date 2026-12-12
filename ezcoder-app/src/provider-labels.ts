@@ -89,3 +89,13 @@ export function groupByProvider<T extends { provider: string; endpoint?: string 
         providerRank(a.provider) - providerRank(b.provider) || a.label.localeCompare(b.label),
     );
 }
+
+/** Display the added OpenAI models without changing native auth metadata or model IDs. */
+export function withModelDescription<T extends { value: string; description: string }>(
+  provider: T,
+): T {
+  if (provider.value !== "openai" || provider.description.includes("GPT-6.3 Astra")) {
+    return provider;
+  }
+  return { ...provider, description: `GPT-6.3 Astra, GPT-6.3 Astra Fast, ${provider.description}` };
+}

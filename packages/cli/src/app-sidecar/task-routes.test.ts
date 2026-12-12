@@ -109,6 +109,7 @@ function harness(tasks: TaskListItem[]) {
     session,
     running: false,
     autopilot: false,
+    tldr: false,
     autopilotActive: false,
     autopilotCancelled: false,
     taskRunAll: false,

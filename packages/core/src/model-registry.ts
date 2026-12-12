@@ -288,6 +288,42 @@ export const MODELS: ModelInfo[] = [
   },
   // ── OpenAI (Codex) ─────────────────────────────────────
   {
+    // GPT-6.3 Astra (2026-12): 1.05M context on the public Responses API
+    // (922K max input), 272K on ChatGPT's Codex route. Both accept low through
+    // max on the wire; Ultra is the client orchestration preset and sends xhigh.
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    provider: "openai",
+    contextWindow: 1_050_000,
+    codexContextWindow: 272_000,
+    maxOutputTokens: 128_000,
+    supportsThinking: true,
+    defaultThinkingLevel: "low",
+    supportsImages: true,
+    supportsVideo: false,
+    costTier: "high",
+    maxThinkingLevel: "ultra",
+  },
+  {
+    // Codex Fast mode for Astra (catalog `service_tiers: priority`, "2x speed,
+    // increased usage"). @prestyj/ai's `stream()` sends it as `gpt-6.3-astra` +
+    // `service_tier: "priority"`, exactly what the Codex CLI sends. On a
+    // ChatGPT plan it draws included limits at 2.5x the standard rate.
+    id: "gpt-6.3-astra-fast",
+    name: "GPT-6.3 Astra Fast",
+    provider: "openai",
+    contextWindow: 1_050_000,
+    codexContextWindow: 272_000,
+    maxOutputTokens: 128_000,
+    supportsThinking: true,
+    defaultThinkingLevel: "low",
+    supportsImages: true,
+    supportsVideo: false,
+    costTier: "high",
+    maxThinkingLevel: "ultra",
+    billing: CODEX_FAST_BILLING,
+  },
+  {
     // GPT-6.2 Astra — released 2026-11-17, "Our most capable model for your
     // hardest projects." (Codex catalog priority 2, default low, client >=
     // 0.166.0). $8/$40 MTok, cached input $0.40. 1.05M on the public Responses

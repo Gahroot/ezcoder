@@ -47,6 +47,10 @@ export interface SessionRouteContext {
   running: boolean;
   readonly runLifecycle: RunLifecycle;
   autopilot: boolean;
+  /** TLDR mode as this session uses it (always false outside Code). */
+  readonly tldr: boolean;
+  /** Save TLDR mode app-wide and apply it to every window. */
+  readonly setTldr: (on: boolean) => Promise<void>;
   readonly nolanStatePayload: () => EffectiveNolanModel;
   readonly footerExtras: () => {
     contextWindow: number;
@@ -145,7 +149,7 @@ export interface SessionRouteContext {
   readonly fixAllHolds: () => Promise<string | null>;
   readonly deactivateApprovedPlan: () => void;
   readonly activateApprovedPlan: (planPath: string | undefined) => Promise<number>;
-  readonly planProgressPayload: () => { total: number; completed: number[] };
+  readonly planProgressPayload: () => { total: number; completed: number[]; steps: string[] };
   /** The run in progress (start, tokens, step), or null between runs. */
   readonly runProgress: () => RunProgress | null;
   /** What a window joining mid-run can't rebuild from history: unsaved replies, armed hooks, compaction. */

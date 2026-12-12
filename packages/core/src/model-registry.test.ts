@@ -99,6 +99,7 @@ describe("model registry invariants", () => {
     expect(fastIds).toEqual([
       "claude-fable-5-2-fast",
       "claude-opus-5-5-fast",
+      "gpt-6.3-astra-fast",
       "gpt-6.2-astra-fast",
       "gpt-6.2-sol-fast",
       "gpt-6.1-terra-fast",
@@ -357,11 +358,14 @@ describe("GPT-6.2 Sol", () => {
   });
 });
 
-describe("GPT-6.2 Astra", () => {
+describe.each([
+  ["gpt-6.3-astra", "GPT-6.3 Astra"],
+  ["gpt-6.2-astra", "GPT-6.2 Astra"],
+])("%s", (id, name) => {
   it("matches the OpenAI model page and Codex catalog: 272K Codex window, low default, Ultra ladder", () => {
-    expect(getModel("gpt-6.2-astra")).toEqual({
-      id: "gpt-6.2-astra",
-      name: "GPT-6.2 Astra",
+    expect(getModel(id)).toEqual({
+      id,
+      name,
       provider: "openai",
       contextWindow: 1_050_000,
       codexContextWindow: 272_000,
@@ -373,12 +377,15 @@ describe("GPT-6.2 Astra", () => {
       costTier: "high",
       maxThinkingLevel: "ultra",
     });
-    expect(getModel("gpt-6.2-astra-fast")?.billing?.paid).toBe(false);
+    expect(getModel(`${id}-fast`)?.billing?.paid).toBe(false);
+    expect(getAuthStorageKeys("openai", id)).toEqual(["openai"]);
+    expect(getAuthStorageKeys("openai", `${id}-fast`)).toEqual(["openai"]);
   });
 });
 
 describe("model registry context windows", () => {
   it.each([
+    ["gpt-6.3-astra", 1_050_000],
     ["gpt-6.2-astra", 1_050_000],
     ["gpt-6.2-sol", 1_050_000],
     ["gpt-6-luna", 1_050_000],
@@ -387,6 +394,7 @@ describe("model registry context windows", () => {
   });
 
   it.each([
+    ["gpt-6.3-astra", 272_000],
     ["gpt-6.2-astra", 272_000],
     ["gpt-6.2-sol", 500_000],
     ["gpt-6-luna", 272_000],
@@ -487,11 +495,11 @@ describe("model registry context windows", () => {
     // openai/codex models.json `default_reasoning_level`: the deep-reasoning
     // models (Astra, GPT-6.2 Sol) ship "low", GPT-6 Luna "medium". Defaulting to
     // maxThinkingLevel made fresh Astra sessions reason at max effort.
-    expect(getDefaultThinkingLevel("gpt-6.2-astra")).toBe("low");
+    expect(getDefaultThinkingLevel("gpt-6.3-astra")).toBe("low");
     expect(getDefaultThinkingLevel("gpt-6.2-sol")).toBe("low");
     expect(getDefaultThinkingLevel("gpt-6-luna")).toBe("medium");
     // Ceilings are unchanged — users can still opt up.
-    expect(getModel("gpt-6.2-astra")?.maxThinkingLevel).toBe("ultra");
+    expect(getModel("gpt-6.3-astra")?.maxThinkingLevel).toBe("ultra");
     expect(getModel("gpt-6-luna")?.maxThinkingLevel).toBe("max");
   });
 

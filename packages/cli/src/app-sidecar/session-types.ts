@@ -77,6 +77,8 @@ export interface SessionContext {
   lastAnswer?: () => string;
   /** Stop the session's current run (Play: a cancelled, paused or overdue objective job). */
   abortRun?: () => void;
+  /** Apply app-wide TLDR mode; a no-op outside Code sessions (Goals, Play, Chat, Motion). */
+  applyTldr: (on: boolean) => void;
 }
 
 /** The sidecar's running `ollama pull`: the wire state plus its process. */

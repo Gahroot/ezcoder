@@ -66,6 +66,12 @@ General opens first. It has no Save button: every change saves as soon as you ma
 - Changing the folder doesn't affect your saved models, Autopilot choices, hidden projects or local endpoints.
 - **Full Disk Access** (macOS only): shows **Granted** with a ✓ once EZ Coder has it. Otherwise it shows a **Grant access…** button, which opens your computer's System Settings so you can turn it on. EZ Coder checks again each time you switch back to its window, so the row updates on its own. The row is hidden on systems where there is nothing to grant.
 
+### Updates
+
+- **App updates** shows the version you're on. Click **Check for updates** to look for a new version now; EZ Coder also checks every hour. If you're current, "EZ Coder is up to date." appears; if the check can't reach the server, it says so.
+- When a new version is out, the button becomes **Update and restart**. While it installs, a row of blue dots fills in with a percentage, then EZ Coder restarts.
+- If an install fails, **Retry update** tries again.
+
 ## AI Providers
 
 - Lists every AI provider you can connect, in sections: United States, Japan, Gateways and China (and Other if there are any). Each section heading shows how many are connected, for example "1 of 3".
@@ -138,6 +144,7 @@ Steroids lets your agent read current code from real repositories on your comput
 - Model and thinking level: the Model panel in each session, saved per project.
 - Nolan's model: the Nolan target in the Model panel.
 - Autopilot is switched on per project inside a code window.
+- **TLDR** is switched on in the **More** panel of a code window; it applies to every Code session.
 - Other agent behaviour (for example compaction) has no switch in the app.
 
 ## Common questions

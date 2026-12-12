@@ -2162,7 +2162,7 @@ export async function* agentLoop(
         // Destructive polls: don't consume queued work if it cannot reach another turn.
         if (options.signal?.aborted) break;
         if (hasNextTurn) {
-          const steering = await options.getSteeringMessages?.();
+          const steering = await options.getSteeringMessages?.({ atStop: true });
           if (steering?.length) {
             yield* injectQueuedMessages(steering, "steering_message");
             if (options.signal?.aborted) break;

@@ -42,19 +42,22 @@ describe("thinking-level helpers", () => {
     },
   );
 
-  it("cycles GPT-6.2 Astra through the full six-rung ladder up to ultra", () => {
-    expect(getSupportedThinkingLevels("openai", "gpt-6.2-astra")).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-      "ultra",
-    ]);
-    expect(getNextThinkingLevel("openai", "gpt-6.2-astra", undefined)).toBe("low");
-    expect(getNextThinkingLevel("openai", "gpt-6.2-astra", "max")).toBe("ultra");
-    expect(getNextThinkingLevel("openai", "gpt-6.2-astra", "ultra")).toBeUndefined();
-  });
+  it.each(["gpt-6.3-astra", "gpt-6.3-astra-fast", "gpt-6.2-astra", "gpt-6.2-astra-fast"])(
+    "cycles %s through the full six-rung ladder up to ultra",
+    (model) => {
+      expect(getSupportedThinkingLevels("openai", model)).toEqual([
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+      ]);
+      expect(getNextThinkingLevel("openai", model, undefined)).toBe("low");
+      expect(getNextThinkingLevel("openai", model, "max")).toBe("ultra");
+      expect(getNextThinkingLevel("openai", model, "ultra")).toBeUndefined();
+    },
+  );
 
   it("keeps the legacy medium/high ladder for unregistered custom GPT ids", () => {
     expect(getSupportedThinkingLevels("openai", "gpt-5.2")).toEqual(["medium", "high"]);

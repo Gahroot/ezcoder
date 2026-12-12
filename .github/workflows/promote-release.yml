@@ -1,0 +1,174 @@
+name: Desktop release promotion
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Exact stable tag (vX.Y.Z)'
+        required: true
+        type: string
+      sha:
+        description: 'Exact 40-character tagged commit SHA'
+        required: true
+        type: string
+      draft_id:
+        description: 'Numeric GitHub release ID from the build summary'
+        required: true
+        type: string
+      build_run_id:
+        description: 'Successful Desktop release build run ID'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+  RELEASE_SHA: ${{ inputs.sha }}
+  RELEASE_ID: ${{ inputs.draft_id }}
+  BUILD_RUN_ID: ${{ inputs.build_run_id }}
+
+jobs:
+  verify:
+    name: Verify build provenance and updater binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # GitHub only serves draft release assets to a token with push access.
+    environment: desktop-promotion
+    permissions:
+      contents: write
+      actions: read
+    if: github.repository == 'Gahroot/ezcoder' && github.ref == 'refs/heads/main'
+    outputs:
+      native_artifact_id: ${{ steps.native_files.outputs.artifact-id }}
+      artifact_id: ${{ steps.resolve.outputs.artifact_id }}
+      artifact_digest: ${{ steps.resolve.outputs.artifact_digest }}
+    steps:
+      - name: Require dispatch from canonical main
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: test "$GITHUB_REF" = refs/heads/main && test "$REPOSITORY" = Gahroot/ezcoder
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/ci/desktop-release.mjs resolve
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+          artifact-ids: ${{ steps.resolve.outputs.artifact_id }}
+          path: evidence/
+          digest-mismatch: error
+      - run: sudo apt-get install -y minisign
+      - name: Verify exact npm tarballs and cryptographic updater signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_ID: ${{ steps.resolve.outputs.artifact_id }}
+          EVIDENCE_DIGEST: ${{ steps.resolve.outputs.artifact_digest }}
+        run: node .github/ci/desktop-release.mjs verify locked-assets
+
+      - uses: actions/upload-artifact@v7
+        id: native_files
+        with:
+          name: native-gate-inputs-${{ github.run_attempt }}
+          path: |
+            locked-assets/*.dmg
+            locked-assets/*.app.tar.gz
+            locked-assets/*.msi
+            locked-assets/*-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  native:
+    name: Native signing · ${{ matrix.os }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          path: evidence/
+          digest-mismatch: error
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.verify.outputs.native_artifact_id }}
+          path: locked-assets/
+          digest-mismatch: error
+      - name: Hash native installers against exact build evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_ID: ${{ needs.verify.outputs.artifact_id }}
+          EVIDENCE_DIGEST: ${{ needs.verify.outputs.artifact_digest }}
+        shell: bash
+        run: node .github/ci/desktop-release.mjs "$RUNNER_OS" locked-assets
+      - name: Verify Developer ID and notarization
+        if: runner.os == 'macOS'
+        env:
+          DESKTOP_APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM_ID }}
+        run: bash .github/ci/verify-desktop-macos.sh locked-assets
+      - name: Verify Windows Authenticode signatures
+        if: runner.os == 'Windows'
+        env:
+          DESKTOP_WINDOWS_SIGNING_THUMBPRINT: ${{ vars.DESKTOP_WINDOWS_SIGNING_THUMBPRINT }}
+        shell: pwsh
+        run: .github/ci/verify-desktop-windows.ps1 locked-assets
+
+  promote:
+    name: Promote or verify already public
+    needs: [verify, native]
+    if: github.repository == 'Gahroot/ezcoder' && github.ref == 'refs/heads/main'
+    environment: desktop-promotion
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          path: evidence/
+          digest-mismatch: error
+      - name: Recheck exact CI, asset lock, npm integrity, and promote the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_ID: ${{ needs.verify.outputs.artifact_id }}
+          EVIDENCE_DIGEST: ${{ needs.verify.outputs.artifact_digest }}
+        run: node .github/ci/desktop-release.mjs promote

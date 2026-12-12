@@ -30,7 +30,7 @@ import {
   playThreadOf,
 } from "./PlayView";
 import { PlayChannelNew, validChannelName } from "./PlayChannelNew";
-import { PlayProjectsKey, PlayProjectsPane } from "./PlayProjectsPane";
+import { PlayProjectsPane } from "./PlayProjectsPane";
 import type { PlayChannelState, PlayRiskyKind, PlayState } from "./agent";
 
 const critter = { body: "round", ears: "none", eyes: "big", tint: "sky" } as const;
@@ -213,6 +213,18 @@ describe("PlaySidebar", () => {
     expect(
       screen.getByRole("button", { name: /^Kapitan/ }).getAttribute("aria-current"),
     ).toBeNull();
+  });
+
+  // Regression: coders were drawn at the captain's size, flush with it.
+  it("draws a coder as Code's session row: one line, a project-sized critter, its unread a dot", () => {
+    sidebar();
+    const coder = screen.getByRole("button", { name: "site, Coder, 1 unread" });
+    expect(coder.classList.contains("play-coder")).toBe(true);
+    expect(coder.querySelector(".play-chip, .play-badge, .play-hd")).toBeNull();
+    expect(coder.querySelector(".proj-tile-mark")?.getAttribute("data-status")).toBe("ask");
+    const captain = screen.getByRole("button", { name: /^Kapitan/ });
+    expect(captain.classList.contains("play-coder")).toBe(false);
+    expect(captain.querySelector(".play-badge")?.textContent).toBe("1");
   });
 
   it("moves a channel with Alt+Down on its heading, and remembers the order", () => {
@@ -558,7 +570,6 @@ describe("PlayProjectsPane", () => {
       channel: crew,
       open: true,
       overlay: false,
-      paneKey: <PlayProjectsKey open onToggle={vi.fn()} />,
       onAdd: vi.fn(async () => {}),
       onRemove: vi.fn(async () => {}),
       onSetAbout: vi.fn(async () => {}),
@@ -694,13 +705,26 @@ describe("PlayProjectsPane", () => {
     expect(caret).not.toHaveBeenCalled();
   });
 
-  it("puts its head in the title row when that runs across the window, as Map does", () => {
+  it("heads with tabs, then a tools row naming the channel", () => {
+    pane();
+    const region = screen.getByRole("region", { name: "#crew's space" });
+    const tabs = within(region).getByRole("tablist", { name: "Space" });
+    expect(tabs.closest(".sp-tabs")).toBeTruthy();
+    const tools = within(region).getByRole("toolbar", { name: "Space" }).closest(".sp-tools")!;
+    expect(tools.querySelector(".sp-meta")?.textContent).toBe("#crew");
+    expect(tabs.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const t of within(tabs).getAllByRole("tab")) expect(t.getAttribute("title")).toBeTruthy();
+  });
+
+  it("puts its tools in the title row when that runs across the window, as Map does", () => {
     const host = document.createElement("div");
     document.body.append(host);
     pane({ toolsHost: host });
     expect(host.querySelector('[role="toolbar"][aria-label="Space"]')).toBeTruthy();
-    expect(within(host).getByRole("button", { name: /^Space/ })).toBeTruthy();
     expect(within(host).getByRole("button", { name: "Add" })).toBeTruthy();
+    // The tabs stay at the top of the pane.
+    expect(within(host).queryByRole("tab")).toBeNull();
+    expect(screen.getByRole("tablist", { name: "Space" })).toBeTruthy();
     cleanup();
     // Hidden, nothing of it stays in the title row.
     pane({ toolsHost: host, open: false });
@@ -708,20 +732,20 @@ describe("PlayProjectsPane", () => {
     host.remove();
   });
 
-  it("offers Add projects when empty, says why a change failed, and its key toggles it", async () => {
-    const onToggle = vi.fn();
+  it("offers Add projects when empty, says why a change failed, and × closes it", async () => {
     const onAdd = vi.fn(async () => {
       throw new Error("not a folder");
     });
-    pane({
+    const props = pane({
       channel: { ...crew, folders: [], about: {}, reading: [] },
       onAdd,
-      paneKey: <PlayProjectsKey open onToggle={onToggle} />,
     });
     fireEvent.click(screen.getByRole("button", { name: "Add projects" }));
     expect((await screen.findByRole("alert")).textContent).toBe("not a folder");
-    fireEvent.click(screen.getByRole("button", { name: /^Space/ }));
-    expect(onToggle).toHaveBeenCalled();
+    const close = screen.getByRole("button", { name: "Close the space" });
+    expect(close.getAttribute("title")).toBe("Close");
+    fireEvent.click(close);
+    expect(props.onClose).toHaveBeenCalled();
   });
 
   it("shows projects, memory and approvals in tabs, with Add only on Projects", () => {

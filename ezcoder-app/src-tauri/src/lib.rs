@@ -58,6 +58,7 @@ mod paths;
 mod play_service;
 mod process;
 mod settings;
+mod sidecar_runtime;
 mod state;
 mod tray;
 mod window_drag;
@@ -213,6 +214,7 @@ pub fn run() {
             commands::agent::agent_nolan_prompt,
             commands::agent::agent_nolan_cancel,
             commands::agent::agent_autopilot_set,
+            commands::agent::agent_tldr_set,
             commands::agent::agent_shell_run,
             commands::agent::agent_add_dir,
             commands::agent::agent_remove_dir,
@@ -231,6 +233,8 @@ pub fn run() {
             commands::agent::agent_kill_task,
             commands::agent::agent_import_transcript,
             commands::agent::agent_cancel_queued,
+            commands::agent::agent_queued_mode,
+            commands::agent::agent_queued_send_now,
             commands::agent::agent_radio_state,
             commands::agent::agent_radio_set,
             commands::agent::agent_radio_volume,

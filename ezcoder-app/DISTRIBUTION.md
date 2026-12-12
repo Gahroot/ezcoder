@@ -28,6 +28,19 @@ to make that work:
    dependency trees, pnpm symlinks dereferenced) into
    `src-tauri/sidecar/node_modules/`.
 
+   **Windows ships it packed.** On win32, `bundle-sidecar.mjs` ends with
+   `scripts/pack-sidecar.mjs`, which writes `src-tauri/sidecar-packed/`:
+   `deps.tar` (`node_modules`), `app.tar` (`app-sidecar.mjs`, `skills/`,
+   `motion/`, `live-preview/`) and `manifest.json` with a content key for each.
+   `src-tauri/tauri.windows.conf.json` swaps `bundle.resources` to that folder,
+   so the unsigned installer writes 3 sidecar files instead of ~8,700 (antivirus
+   scanning each one froze users' PCs). On launch `src-tauri/src/sidecar_runtime.rs`
+   unpacks them once per key into
+   `%LOCALAPPDATA%\com.prestyj.ezcoder\sidecar-runtime\<depsKey>\[node_modules | app-<appKey>]`,
+   then deletes versions unused for two days and the loose `sidecar/` an older
+   install left behind. macOS (nested signing) and Linux (read-only install) keep
+   the plain folder.
+
 At runtime the Rust shell resolves both from the bundle in production and falls
 back to the workspace in dev (`src-tauri/src/lib.rs`, `resolve_node` /
 `resolve_sidecar`): a debug build, or `EZ_NODE_BIN` / `EZ_SIDECAR_PATH` being
@@ -91,9 +104,10 @@ top offset on Windows/Linux.
 
 `.github/workflows/release.yml` runs on a `v*` tag: a matrix (`macos-latest` arm64,
 `windows-latest`, `ubuntu-22.04`) stages node + sidecar, smoke tests, then
-`tauri-apps/tauri-action` bundles, signs the updater artifacts, uploads them to
-a published GitHub release, and generates `latest.json` for the updater endpoint
-in `tauri.conf.json`. Linux builds `deb` + `rpm` (AppImage is skipped — its
+`tauri-apps/tauri-action` builds and signs installers without publishing. The
+workflow verifies signing and notarization, then locks a draft with signed updater
+assets and an exact source link. The separate `promote-release.yml` verifies the
+build, CI, assets and npm evidence before making the draft public. Linux builds `deb` + `rpm` (AppImage is skipped — its
 `linuxdeploy` step reliably hangs on CI for Node-bundling apps) on 22.04 so the
 binary's glibc floor stays low. `latest.json` carries `linux-x86_64-deb` /
 `linux-x86_64-rpm` keys; the updater installs those in place behind a pkexec
@@ -158,7 +172,7 @@ leave unset to ship an unsigned build — the workflow stays green):
    commit it; store it only as a GitHub secret. If one leaks, revoke and
    regenerate.
 5. **Add all seven secrets** under repo Settings → Secrets and variables →
-   Actions, then push a `v*` tag to trigger the release.
+   Actions. Follow the [release runbook](../.ezcoder/commands/release.md) for the protected environments, Windows signing configuration, and draft gates.
 
 > Notarization uses the Apple ID path (`APPLE_ID` + `APPLE_PASSWORD` +
 > `APPLE_TEAM_ID`). To switch to the App Store Connect API key path instead, set

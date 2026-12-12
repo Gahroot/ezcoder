@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { packSidecar } from "./pack-sidecar.mjs";
 import { pruneOnnxRuntimePayloads } from "./prune-native-payloads.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -388,6 +389,7 @@ async function main() {
   console.log(
     `bundled sidecar → ${outFile}\ncopied ${copied.size} external packages → ${nodeModulesOut}`,
   );
+  if (process.platform === "win32") packSidecar(outDir);
 }
 
 main().catch((err) => {

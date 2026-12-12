@@ -4,6 +4,7 @@
 //   - invoke("agent_state" | "agent_prompt" | "agent_cancel")
 //   - listen("agent-event")  ← forwarded SSE frames
 import { invoke } from "@tauri-apps/api/core";
+import { withModelDescription } from "./provider-labels";
 import type { GeminiTarget } from "@prestyj/protocol";
 import type { ChatErrorData } from "./chat-error";
 import type { HostedGoalRun } from "./goal-hosted";
@@ -1325,7 +1326,7 @@ async function readAuthStatus(): Promise<{
 }
 
 export async function authStatus(): Promise<AuthProvider[]> {
-  return (await readAuthStatus()).providers ?? [];
+  return ((await readAuthStatus()).providers ?? []).map(withModelDescription);
 }
 
 /** Ready for onboarding: a cloud login or a reachable local model that can call tools. */

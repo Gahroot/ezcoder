@@ -27,6 +27,7 @@
 - Working line and working beam
 - Sub-agents
 - Notices in the transcript
+- Model switches in the chat
 - Moving around the transcript
 - Common questions
 
@@ -60,6 +61,26 @@ A Code-mode window is one session on one project folder. You type in the compose
 - You can keep typing during a run. Enter queues the message instead of interrupting.
 - A queued message goes to EZ at the next turn boundary, not after the whole run ends. It shows in the chat dimmed, with a **queued** label above it.
 - To cancel a queued message, click the x next to its label (**Cancel this queued message**). Each queued message has its own x. A message that is already being delivered can't be cancelled.
+- Point at a queued message to see its buttons (on a touch screen they always show):
+  - **Send now** stops the run and sends this message straight away as a new turn. The chat notes that you stopped the run to send it.
+  - **Send next** holds it until GG finishes, then sends it as its own turn instead of steering the current one. Its label changes to **next turn**. **Steer** switches it back.
+  - **Edit** takes it off the queue and puts its text back in the message box. It isn't offered for a message with attachments.
+- If you press Stop, every queued message, including held ones, goes back into the message box.
+
+## Quoting or attaching text from the chat
+
+- Select text in the chat and a small bar appears by it with **Quote** and **Attach**.
+- **Quote** adds the text to your message as a Markdown quote (`> ` lines), with a blank line under it to write your reply.
+- **Attach** adds it as a file named `selection.md`, which GG can open and read.
+- The bar hides when you clear the selection, press Escape or click elsewhere. It doesn't appear for text in the message box or other inputs.
+
+## What's waiting
+
+- A one-line strip above the message box sums up what's still going, for example "Plan 3 of 7 · 2 running · 1 stopped". It only shows when there's something in it. Click it to unfold or fold it; the app remembers your choice.
+- **Plan**: the approved plan's steps, with done ones ticked and the current one bright. When every step is done it says **All done**, and **Dismiss** hides it until the next plan.
+- **Running**: background processes GG started, with how long each has run. **Stop** stops one, **Stop all** stops them all, and **Details** opens the full **Background tasks** list. "N finished" shows the ones that ended cleanly; **Clear** hides them.
+- **Helpers**: sub-agents at work, with what each is doing now.
+- **Stopped**: background processes that exited with an error, with their exit code. **Dismiss** hides one.
 
 ## Stopping a run
 
@@ -84,7 +105,7 @@ A Code-mode window is one session on one project folder. You type in the compose
 - It works in Code and Chat windows. In a code project, the folder name's tooltip in the title row lists them.
 - You can add a folder while EZ is working. A folder already inside the workspace can't be added twice, and the message says why.
 - Commands in the added folder's `.ezcoder/commands` show up in the `/` menu.
-- To drop one again, click **Remove folder** (it appears right after **Add folder** once a folder is added). The **Added folders** panel lists each folder with its own **Remove** key.
+- To drop one again, click **Remove folder** (it appears right after **Add folder** once a folder is added). The **Added folders** panel lists each folder as a row, with the folder it sits in; point at a row (or tab to it) and click its bin key (**Remove**) to drop it.
 
 ## Live preview
 
@@ -98,7 +119,8 @@ A Code-mode window is one session on one project folder. You type in the compose
 
 ### Preview inside the window
 
-- Click **Live** (or **Preview**) left of **Commit** in the title row to open the preview panel on the right. Its dot pulses green while the app runs. While the panel is open, the key moves to the panel's top-left corner, at the head of its tools; click it there to close the panel.
+- Click **Live** (or **Preview**) left of **Commit** in the title row to open the side panel on the right, on its **App** tab. Its dot pulses green while the app runs, and the **App** tab carries the same dot. The panel has four tabs across its top, **App**, **EZ's view**, **Map** and **Git**: click one (or use the arrow keys) to switch, and click the × at the end of the tabs to close the panel. While it's open, the title row's **Live** and **Map** keys step aside.
+- Under the tabs, a row shows the page's address on the left and the page's tools on the right.
 - The open page shows on top, scaled to fit. Every page of the project shows underneath as a live thumbnail, read from your framework's page files (Next, SvelteKit, Astro, Nuxt, Remix, or plain `.html`). Pages with a variable in their address, like `/posts/[id]`, aren't listed. Click a thumbnail, or use the arrow keys, to open that page. The page-strip key hides the thumbnails. A project with a single page shows no thumbnails. For a site served from one of its folders, the pages are listed as that server serves them.
 - The panel updates as EZ saves. A thumbnail says **Editing** while EZ changes its page, then **Updated**.
 - Click the pointer key, then click an element on the page. It shows as a chip above the message box, like an attachment; type what to change and send, and EZ gets the element with your message. Picking stays on, so you can pick again (a new pick replaces the chip) until you click the pointer key again or press Esc. There's no separate chat in the panel.
@@ -116,7 +138,7 @@ A Code-mode window is one session on one project folder. You type in the compose
 - Click a box to see its findings. Each has a button that sends the exact fix to EZ in this chat, and **Explain how it works** asks EZ to walk you through the feature.
 - The map stays live. While EZ works, the boxes it's changing show a turning ring and the head says **Updating as EZ Coder works**; each edit is re-checked, so a fixed finding disappears. Findings read from Git history (**Keeps breaking**, **Hidden link**) clear once their fix changed those files, and come back only with newer evidence.
 - General checks run on any project: files that are too big, functions that are too complex, untested or copy-pasted code, dead code, heavy packages and accessibility problems. Checks for this project's own conventions run only when its CLAUDE.md (or AGENTS.md) states them, and each quotes that line.
-- Drag to move the map, scroll to pan, and ⌘/Ctrl+scroll or pinch to zoom; the − and + keys zoom and the percentage key fits the map again. With the sidebar hidden, the map's keys sit in the title row like the preview's.
+- Drag to move the map, scroll to pan, and ⌘/Ctrl+scroll or pinch to zoom; the − and + keys zoom and the percentage key fits the map again. The map's keys sit in the row under the panel's tabs, like the preview's.
 - A folder that isn't a Git repository says **Can't map this project**.
 - **Fix all** (next to **Update map**) fixes every finding it can, one at a time, on a new branch named `gg/fix-all-…`, in a folder of its own (a worktree under `~/.ezcoder/worktrees`). Your project folder and its branch stay exactly as they are, uncommitted work included, so you can keep working while it runs. The first checks there install dependencies and build from scratch, so they take longer. The dialog shows how many it will fix in each phase (dead code first, then tests, bugs, merging copies, and splitting big files last) and what it leaves for you (wording, older prompts, TODOs, light mode, heavy packages, and fixes in code none of your checks run on, such as Swift with no test command). It waits until your project's checks pass before the first fix. Checks in subfolders (say, an app's own `package.json` or `Cargo.toml`) run too, for fixes inside them; one that already fails is left out, and the dialog says what that leaves for you.
 - Each fix runs in a fresh session. EZ Coder then runs your project's checks and commits the fix when they pass. A fix that still fails after one retry is undone and set aside with the reason. A fix that passes but the map still flags is kept, noted, and not tried again unless it made progress. Ignored files such as `.env` are never touched. Before splitting or simplifying code, the run pauses and asks you to continue. In a workspace project, each fix is checked in the packages it touched and the ones that use them, and the full checks run every 10 fixes and at the end. The fixes run in a background session listed in the sidebar; click **Open** in the Fixes panel to watch it. Every session in the project, on any branch, shows the same run and can pause, resume or stop it. Nothing is pushed or merged: you end up with a branch of small commits to review. The run's folder stays afterwards so you can review the branch; remove it from Home's worktree list when you're done. A run that ends without a single fix (its first checks failed, you cancelled it, or every fix failed) removes its folder and branch itself.
@@ -193,6 +215,14 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 - Turn **Autopilot** on or off in the **More** panel (the ⋯ key on the bottom bar). After each run, Nolan reviews the work and EZ continues if it needs changes. Busywork such as commits or status checks is skipped.
 - You can't change the switch during a run or a review.
 
+## TLDR
+
+- Turn **TLDR** on or off in the **More** panel (the ⋯ key on the bottom bar), right after **Autopilot**. Its tooltip says: **TLDR: EZ Coder's replies say only what you need to know, in every Code session**. You'll see "TLDR IS ON" or "TLDR IS OFF" over the chat for a moment.
+- With it on, GG's reply is just the outcome in one line, then a few bullets for anything you must do or decide. Ask for more detail any time.
+- It's one setting for the whole app: turning it on in one window turns it on in every Code window, and it's remembered after a restart. It's off until you turn it on.
+- It doesn't change Goals, Play, Chat or Motion, or Nolan's reviews.
+- You can't change the switch during a run.
+
 ## Tasks
 
 - **Tasks** in the deck lists the project's tasks. Each shows **Pending**, **Running** or **Done**.
@@ -250,6 +280,11 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 - Compaction: when the context is compacted, a line led by a critter silhouette shows it working and then done.
 - Hooks: when a project hook steps in, a shimmering line led by a critter says what it's doing, for example "A critter is running the project's checks…". Others cover reviewing the work, re-checking new edits, checking that tests weren't weakened, breaking out of a loop, or re-reading the request after compaction. They are informational; no action is needed.
+
+## Model switches in the chat
+
+- When you change the model partway through a conversation, a quiet line in the chat marks the spot, for example "Switched from Opus 5.5 to Sol 6.2". It's there live and when you reopen the conversation.
+- Switching several times in a row without sending a message shows one line, from the first model to the latest. Switching back to where you started removes it.
 
 ## Moving around the transcript
 

@@ -51,7 +51,7 @@ The icon rail, top to bottom (point at a button for its name):
 
 The session sidebar, top to bottom:
 
-- The mode's name sits in the title row, just right of the sidebar toggle: **EZ Coder**, **EZ Chat**, **EZ Goals** or **EZ Motion**, in pixel letters, following the mode the sidebar shows. In a very narrow window it hides while the sidebar is hidden, to leave room for the session's title.
+- The mode's name sits in the title row, just right of the sidebar toggle: **EZ Coder**, **EZ Chat**, **EZ Goals**, **EZ Motion** or EZ Play, in pixel letters, following the mode the sidebar shows. In a very narrow window it hides while the sidebar is hidden, to leave room for the session's title.
 - A **Search** field (**Search sessions**), always open, level with the **+** on the icon rail. It filters projects and sessions by name. Escape clears it, and a second Escape leaves the field.
 - To start something new, use the **+** at the top of the icon rail. A window too narrow for the rail has the same **+** in its title row.
 - What follows depends on the mode picked on the icon rail, or the open session's mode:
@@ -79,7 +79,7 @@ The session sidebar, top to bottom:
 - Opening a session keeps its done check until it starts working again, and a session's mark fades from one state to the next.
 - While you search, every match shows, even in folded projects.
 - Each open session is listed once. Its tooltip says "Open here" or "Open in another window".
-- At the bottom, your plan usage when the provider reports it, for example "5h usage 42%". While an app update is out, a green "Update ready v<version>" key takes its place (see Updates).
+- At the bottom, your plan usage when the provider reports it, for example "5h usage 42%". While an app update is out, a blue "Update ready v<version>" key takes its place (see Updates).
 
 Clicking a session in the sidebar:
 
@@ -137,7 +137,7 @@ In an empty code session:
 
 - **Code** on the icon rail shows its start page (or goes back to the open code session). Your projects are listed in the sidebar: point at one and click its + to start a session there.
 - To open a folder that isn't listed, click the + next to **Projects** in the sidebar (**Open a project**) or the start key on Home, **Open a project to start a session**. Pick any folder and a fresh session starts in it. There's no separate project list.
-- A project's full session list: right-click it in the sidebar and choose **All sessions**, or use **All sessions** in the **More** panel of a code window.
+- A project's full session list: right-click it in the sidebar and choose **All sessions**.
   - **+ New session** starts fresh, and "Search sessions…" searches its whole history.
   - Clicking an earlier session resumes it.
   - A Claude Code or Codex conversation is quietly imported and opens as a EZ Coder session.
@@ -174,9 +174,9 @@ In an empty code session:
 
 ## Updates
 
-- The app checks for updates in the background about once an hour.
-- When one is out, Home shows an "Update to v<version>" key next to **What's new**. In a workspace, the sidebar shows a green "Update ready v<version>" key in place of the usage line. Clicking either installs the update and restarts the app. There's no update bar under the message box.
-- While installing, the Home key reads "Updating" with a percentage, and the sidebar key fills an ASCII bar with a percentage, then reads "Restarting…" and the app restarts.
+- The app checks for updates in the background about once an hour. To check right away, click **Check for updates** in **Settings** › **General** › **Updates**.
+- When one is out, Home shows an "Update to v<version>" key next to **What's new**. In a workspace, the sidebar shows a blue "Update ready v<version>" key in place of the usage line. Clicking either installs the update and restarts the app. There's no update bar under the message box.
+- While installing, the Home key reads "Updating" with a percentage, and the sidebar key turns dark with a row of ten blue dots filling in (like the logo) and a percentage, then reads "Restarting…" and the app restarts.
 - If the install fails, the sidebar shows **Update failed** with **Retry**, and a **Download** key that opens the latest release page on GitHub.
 - The tray's "Update now" item does the same install.
 
@@ -269,7 +269,7 @@ Q: How do I make a new project?
 A: Click the + next to **Projects** in the sidebar, create a folder in the folder picker, and open it.
 
 Q: How do I update the app?
-A: Click the "Update to v<version>" key on Home, the "Update ready" key at the foot of the sidebar, or "Update now" in the menu-bar menu. It installs and restarts.
+A: Click the "Update to v<version>" key on Home, the "Update ready" key at the foot of the sidebar, **Update and restart** in **Settings** › **General** › **Updates**, or "Update now" in the menu-bar menu. It installs and restarts. To look for one now, click **Check for updates** there.
 
 Q: The update failed. What now?
 A: Click **Retry** next to **Update failed** at the foot of the sidebar, or **Download** to get the latest release from GitHub.

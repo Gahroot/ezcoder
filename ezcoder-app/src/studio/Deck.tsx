@@ -1,22 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import {
-  getGitOverview,
   killTask,
-  openUrl,
-  type ChangedFile,
-  type GitHubItem,
-  type GitOverview,
   type AgentState,
   type BackgroundTask,
-  type GitHubCI,
   type ModelOption,
   type ProgressSnapshot,
   type TrophySnapshot,
 } from "./agent";
 import type { ActiveSchedule } from "./RunningSchedulesButton";
 import { RunningSchedulesButton } from "./RunningSchedulesButton";
-import { BranchPicker } from "./BranchPicker";
-import { CIIndicator } from "./CIIndicator";
 import { PanelHead } from "./DeckPanelHead";
 import { useDeckEscape } from "./deck-escape";
 import { EmbeddedModal } from "./modal-embed";
@@ -24,28 +17,30 @@ import { SolarIcon } from "./SolarIcon";
 import { ProviderMark } from "./ProviderMark";
 import { modelDisplayName, modelShortName } from "./model-name";
 import { ModelPanel, type SecondAgent } from "./ModelPanel";
+import { FloatingSurface } from "./FloatingSurface";
+import { useAnchoredPopover } from "./popover";
 import { thinkingLabel } from "./thinking-display";
+import { levelPosition, miniField, thinkingKey } from "./reasoning-field";
 import { useSubscriptionUsage } from "./TitleUsageMeter";
 import { compactResetLabel, fullResetLabel } from "./usage-display";
 import { toast } from "./toast";
 import { TrophiesPanel } from "./TrophiesPanel";
 import { useRadio, type Radio } from "./useRadio";
 import { pluralize } from "./workspace-title";
+import { formatRunFor, useNow } from "./run-clock";
 import { RowsSkeleton } from "./Skeleton";
 import { StatusGlyph } from "./StatusGlyph";
 import type { FixAllBadge } from "./fix-all";
 import { basename } from "./tool-format";
 
-/** Matches the sidecar's fetch limit (utils/git-overview.ts). */
-const GITHUB_ITEM_LIMIT = 20;
-
 /**
  * What can take the message box's place. One at a time. "bg" is background
  * processes; "todo" is the project's task list; "brain" is chat memory.
+ * "model" is the exception: it floats over the chat from its key, and the
+ * message box stays live under it.
  */
 export type DeckPanelId =
   | "model"
-  | "git"
   | "usage"
   | "bg"
   | "radio"
@@ -105,11 +100,10 @@ export interface DeckProps {
   trophies: TrophySnapshot | null;
   /** Notes, Tasks and Brain: undefined where the workspace has no such tool. */
   tools: Partial<Record<DeckToolId, DeckTool>>;
-  /**
-   * Re-open this window in `path` (its own worktree, from the branch picker),
-   * resuming its conversation. Undefined where a window can't move (Goals).
-   */
-  onMoveToWorktree?: (path: string, sessionPath: string | null) => Promise<void>;
+  /** The branch key: opens (or closes) the side panel's Git tab. */
+  onOpenGit?: () => void;
+  /** The Git tab shows. */
+  gitOpen?: boolean;
   /** A Fix all run's badge: a footer key, working or not, until dismissed. */
   fixes?: FixAllBadge | null;
   /** The Fixes panel is open. */
@@ -123,7 +117,8 @@ export interface DeckProps {
  * footer of readouts below it. A readout (or a tool from ⋯) opens IN PLACE of
  * the message box rather than floating above the chat, so a tiny window never
  * loses its conversation to a pop-over. The draft survives: the composer stays
- * mounted, just hidden.
+ * mounted, just hidden. The model picker is the one exception: a small panel
+ * that floats from its key (it opens folded), with the message box live below.
  *
  * Switching is instant in layout: the deck takes its new height in the same
  * frame, so every row is already where it ends up and only opacity changes.
@@ -174,6 +169,20 @@ export function Deck(props: DeckProps): React.ReactElement {
   }
 
   const planMode = state?.planMode === true;
+  const modelOpen = panel === "model";
+  // Only the panels that take the field; the model picker floats instead.
+  const fieldPanel = modelOpen ? null : panel;
+  const {
+    anchorRef: modelKeyRef,
+    popoverRef: modelPopRef,
+    style: modelPopStyle,
+    side: modelPopSide,
+  } = useAnchoredPopover<HTMLButtonElement, HTMLDivElement>(
+    modelOpen,
+    () => onPanelChange(null),
+    "auto",
+    { align: "end" },
+  );
 
   return (
     <div
@@ -184,15 +193,15 @@ export function Deck(props: DeckProps): React.ReactElement {
     >
       {/* The field: the message box, or the panel that took its place. */}
       <div className="deck-box">
-        {panel && (
+        {fieldPanel && (
           <div
-            key={panel}
+            key={fieldPanel}
             className="deck-panel-host"
-            data-tool={isTool(panel) || undefined}
+            data-tool={isTool(fieldPanel) || undefined}
             role="region"
-            aria-label={PANEL_NAMES[panel]}
+            aria-label={PANEL_NAMES[fieldPanel]}
           >
-            <PanelBody {...props} panel={panel} radio={radio} />
+            <PanelBody {...props} panel={fieldPanel} radio={radio} />
           </div>
         )}
         {/* While a panel has the field, the message box steps aside, but stays
@@ -200,19 +209,49 @@ export function Deck(props: DeckProps): React.ReactElement {
             re-measures, remounts or replays an entrance on the way back (the
             composer strips, the draft's height), so returning is a fade, never
             a jump. */}
-        <div className="deck-main" data-away={panel !== null || undefined} inert={panel !== null}>
+        <div
+          className="deck-main"
+          data-away={fieldPanel !== null || undefined}
+          inert={fieldPanel !== null}
+        >
           {props.top}
           <div className="deck-compose">{props.composer}</div>
         </div>
       </div>
-      <Rail {...props} radio={radio} toggle={toggle} />
+      <Rail {...props} radio={radio} toggle={toggle} modelKeyRef={modelKeyRef} />
+      {createPortal(
+        <FloatingSurface>
+          {modelOpen && (
+            <div
+              ref={modelPopRef}
+              className="studio pop-panel model-pop"
+              data-side={modelPopSide}
+              role="dialog"
+              aria-label={PANEL_NAMES.model}
+              style={modelPopStyle}
+            >
+              <ModelPanel
+                state={props.state}
+                models={props.models}
+                modelsFailed={props.modelsFailed}
+                running={props.running}
+                onSelectModel={props.onSelectModel}
+                onOpenGemini={props.onOpenGemini}
+                second={props.second}
+                onClose={() => onPanelChange(null)}
+                compact
+              />
+            </div>
+          )}
+        </FloatingSurface>,
+        document.body,
+      )}
     </div>
   );
 }
 
 const PANEL_NAMES: Readonly<Record<DeckPanelId, string>> = {
   model: "Model and thinking",
-  git: "Git",
   usage: "Usage",
   bg: "Background tasks",
   radio: "Radio",
@@ -237,18 +276,21 @@ function Rail({
   contextPct,
   models,
   second,
-  tasks,
   schedules,
   onStopSchedule,
   radio,
   toggle,
+  modelKeyRef,
   menu,
   fixes,
   fixesOpen = false,
   onOpenFixes,
+  onOpenGit,
+  gitOpen = false,
 }: DeckProps & {
   radio: Radio;
   toggle: (id: DeckPanelId, event: React.MouseEvent<HTMLElement>) => void;
+  modelKeyRef: RefObject<HTMLButtonElement | null>;
 }): React.ReactElement {
   const key = (id: DeckPanelId) => ({
     "aria-expanded": panel === id,
@@ -257,7 +299,6 @@ function Rail({
   const branch = state?.gitBranch ?? null;
   const project = state?.cwd ? basename(state.cwd) : null;
   const dirty = state?.gitDirtyFileCount ?? 0;
-  const runningTasks = tasks.filter((t) => t.exitCode === null).length;
   const levels = state?.supportedThinkingLevels ?? [];
   const modelName = modelDisplayName(models, state?.model);
   // A model that spends real money (Claude fast mode) says so on the rail, not
@@ -269,14 +310,16 @@ function Rail({
 
   return (
     <div className="deck-rail" aria-label="Readouts" inert={frozen || undefined}>
-      {showGit && branch && (
+      {showGit && branch && onOpenGit && (
         <button
           type="button"
           className="key rail-key branch-key"
           title={`${project ? `${project} › ` : ""}${branch}\n${dirty ? pluralize(dirty, "uncommitted file", "uncommitted files") : "No uncommitted changes"}`}
           data-tip="split"
           aria-label={`${project ? `Project ${project}, ` : ""}branch ${branch}${dirty ? `, ${dirty} uncommitted` : ", clean"}. Git`}
-          {...key("git")}
+          aria-expanded={gitOpen}
+          aria-controls={gitOpen ? "git-pane" : undefined}
+          onClick={onOpenGit}
         >
           {project && (
             <>
@@ -293,22 +336,6 @@ function Rail({
         <span className="deck-flag" title="Plan mode: EZ Coder reads and plans, and edits nothing">
           Plan mode
         </span>
-      )}
-      {runningTasks > 0 && (
-        <button
-          type="button"
-          className="key rail-key"
-          title={pluralize(runningTasks, "background task running", "background tasks running")}
-          aria-label={pluralize(
-            runningTasks,
-            "background task running",
-            "background tasks running",
-          )}
-          {...key("bg")}
-        >
-          <SolarIcon name="tasks" size={16} />
-          <span className="well">{runningTasks}</span>
-        </button>
       )}
       {schedules.length > 0 && (
         <RunningSchedulesButton schedules={schedules} onStop={onStopSchedule} />
@@ -362,8 +389,10 @@ function Rail({
       )}
       <span className="deck-spacer" />
       <button
+        ref={modelKeyRef}
         type="button"
         className="key rail-key model-key"
+        aria-haspopup="dialog"
         title={[
           state?.model ? modelName : "Model",
           levels.length ? `Thinking ${thinkingLabel(state?.thinkingLevel).toLowerCase()}` : "",
@@ -377,6 +406,7 @@ function Rail({
         data-tip="split"
         aria-label={`Model ${modelName}${levels.length ? `, thinking ${thinkingLabel(state?.thinkingLevel)}` : ""}${paid ? `, ${modelBilling?.label}` : ""}. Change`}
         data-paid={paid || undefined}
+        data-think={levels.length > 0 ? thinkingKey(state?.thinkingLevel) : undefined}
         {...key("model")}
       >
         <ProviderMark
@@ -385,9 +415,14 @@ function Rail({
         />
         <span className="well trunc">{modelShortName(models, state?.model)}</span>
         {levels.length > 0 && (
-          <span className="rail-label model-effort" aria-hidden="true">
-            {thinkingLabel(state?.thinkingLevel)}
-          </span>
+          <>
+            <span className="model-gauge" aria-hidden="true">
+              {miniField(levelPosition(levels, state?.thinkingLevel))}
+            </span>
+            <span className="rail-label model-effort" aria-hidden="true">
+              {thinkingLabel(state?.thinkingLevel)}
+            </span>
+          </>
         )}
         {paid && (
           <span className="rail-label model-cost" aria-hidden="true">
@@ -452,27 +487,8 @@ function PanelBody(
   const close = (): void => props.onPanelChange(null);
   switch (props.panel) {
     case "model":
-      return (
-        <ModelPanel
-          state={props.state}
-          models={props.models}
-          modelsFailed={props.modelsFailed}
-          running={props.running}
-          onSelectModel={props.onSelectModel}
-          onOpenGemini={props.onOpenGemini}
-          second={props.second}
-          onClose={close}
-        />
-      );
-    case "git":
-      return (
-        <GitPanel
-          state={props.state}
-          running={props.running}
-          onMoveToWorktree={props.onMoveToWorktree}
-          onClose={close}
-        />
-      );
+      // Floats from its key instead (see Deck).
+      return null;
     case "usage":
       return (
         <UsagePanel
@@ -551,209 +567,6 @@ function ToolPanel({ tool, onClose }: { tool: DeckTool; onClose: () => void }): 
         <EmbeddedModal>{tool.body}</EmbeddedModal>
       </div>
     </div>
-  );
-}
-
-type GitTab = "changes" | "branches" | "pulls" | "issues";
-
-/**
- * The Git panel (the branch key): the working tree's changed files with line
- * counts, and the repo's open pull requests and issues, each a tab, plus a
- * key to open the repo on GitHub. It loads when opened; GitHub lists are
- * missing (not empty) when `gh` can't be asked.
- */
-function GitPanel({
-  state,
-  running,
-  onMoveToWorktree,
-  onClose,
-}: {
-  state: AgentState | null;
-  running: boolean;
-  onMoveToWorktree?: (path: string, sessionPath: string | null) => Promise<void>;
-  onClose: () => void;
-}): React.ReactElement {
-  const branch = state?.gitBranch ?? null;
-  const dirty = state?.gitDirtyFileCount ?? 0;
-  const repo = state?.gitHubRepoUrl ?? null;
-  const ci: GitHubCI | null = state?.gitHubCI ?? null;
-  const [tab, setTab] = useState<GitTab>("changes");
-  const [data, setData] = useState<GitOverview | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    getGitOverview()
-      .then((overview) => {
-        if (!cancelled) setData(overview);
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-    // Re-read when the repo moves (a commit from the title bar's ship key).
-  }, [branch, dirty]);
-
-  const counts: Record<GitTab, number | null> = {
-    changes: data ? data.changes.length : dirty,
-    branches: null,
-    pulls: data?.pulls?.length ?? state?.gitHubPRs ?? null,
-    issues: data?.issues?.length ?? state?.gitHubIssues ?? null,
-  };
-  const tabs: ReadonlyArray<{ id: GitTab; label: string }> = repo
-    ? [
-        { id: "changes", label: "Changes" },
-        { id: "branches", label: "Branches" },
-        { id: "pulls", label: "Pull requests" },
-        { id: "issues", label: "Issues" },
-      ]
-    : [
-        { id: "changes", label: "Changes" },
-        { id: "branches", label: "Branches" },
-      ];
-
-  return (
-    <div className="deck-panel tool-panel git-panel">
-      <PanelHead
-        title={branch ?? "Git"}
-        meta={dirty > 0 ? pluralize(dirty, "uncommitted file", "uncommitted files") : "Clean"}
-        onClose={onClose}
-      />
-      <div className="deck-prow git-tabs">
-        <div className="key-group goal-view-switch" role="tablist" aria-label="Git">
-          {tabs.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              className="key key-sm"
-              aria-selected={tab === id}
-              aria-pressed={tab === id}
-              onClick={() => setTab(id)}
-            >
-              {label}
-              {counts[id] !== null && <span className="tab-n">{counts[id]}</span>}
-            </button>
-          ))}
-        </div>
-        <span className="deck-spacer" />
-        <CIIndicator ci={ci} />
-        {repo && (
-          <button type="button" className="key key-sm" onClick={() => void openUrl(repo)}>
-            Open on GitHub
-          </button>
-        )}
-      </div>
-      <div className="tool-body git-body" role="tabpanel" tabIndex={-1}>
-        {tab === "branches" ? (
-          <BranchPicker running={running} onMoveToWorktree={onMoveToWorktree} />
-        ) : failed ? (
-          <p className="deck-note">Couldn&apos;t read this project&apos;s git status.</p>
-        ) : !data ? (
-          <RowsSkeleton label="Reading git status…" />
-        ) : tab === "changes" ? (
-          <ChangesList files={data.changes} />
-        ) : (
-          <GitHubList
-            items={tab === "pulls" ? data.pulls : data.issues}
-            kind={tab === "pulls" ? "pull requests" : "issues"}
-            more={repo ? `${repo}/${tab === "pulls" ? "pulls" : "issues"}` : null}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
-const STATUS_WORD: Readonly<Record<ChangedFile["status"], string>> = {
-  M: "Modified",
-  A: "Added",
-  D: "Deleted",
-  R: "Renamed",
-};
-
-function ChangesList({ files }: { files: ChangedFile[] }): React.ReactElement {
-  if (files.length === 0) return <p className="deck-note">Nothing to commit.</p>;
-  return (
-    <ul className="git-list">
-      {files.map((file) => {
-        const slash = file.path.lastIndexOf("/");
-        return (
-          <li key={file.path} className="git-row" title={file.path}>
-            <span className="git-st" data-st={file.status} title={STATUS_WORD[file.status]}>
-              {file.status}
-            </span>
-            <span className="git-path trunc">
-              {slash >= 0 && <span className="git-dir">{file.path.slice(0, slash + 1)}</span>}
-              {file.path.slice(slash + 1)}
-            </span>
-            <span className="git-delta">
-              {file.added === null && file.removed === null ? (
-                <span className="git-bin">{file.status === "A" ? "new" : "binary"}</span>
-              ) : (
-                <>
-                  {!!file.added && <span className="git-add">+{file.added}</span>}
-                  {!!file.removed && <span className="git-del">&minus;{file.removed}</span>}
-                </>
-              )}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function GitHubList({
-  items,
-  kind,
-  more,
-}: {
-  items: GitHubItem[] | null;
-  kind: string;
-  more: string | null;
-}): React.ReactElement {
-  if (items === null) {
-    return (
-      <p className="deck-note">
-        Couldn&apos;t ask GitHub. Sign in with <code>gh auth login</code> to see {kind} here.
-      </p>
-    );
-  }
-  if (items.length === 0) return <p className="deck-note">No open {kind}.</p>;
-  return (
-    <ul className="git-list">
-      {items.map((item) => (
-        <li key={item.number}>
-          <button
-            type="button"
-            className="git-row git-link"
-            title={`Open #${item.number} on GitHub`}
-            onClick={() => void openUrl(item.url)}
-          >
-            <span className="git-num">#{item.number}</span>
-            <span className="git-title trunc">{item.title}</span>
-            <span className="git-meta">
-              {item.draft ? "Draft · " : ""}
-              {item.author}
-            </span>
-          </button>
-        </li>
-      ))}
-      {more && items.length >= GITHUB_ITEM_LIMIT && (
-        <li>
-          <button
-            type="button"
-            className="git-row git-link git-more"
-            onClick={() => void openUrl(more)}
-          >
-            See all {kind} on GitHub
-          </button>
-        </li>
-      )}
-    </ul>
   );
 }
 
@@ -897,27 +710,6 @@ function UsagePanel({
       {!progress && extras && <div className="deck-prow">{extras}</div>}
     </div>
   );
-}
-
-function formatRunFor(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  return h > 0
-    ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`
-    : `${m}:${String(r).padStart(2, "0")}`;
-}
-
-/** The clock, ticking each second while `live`. */
-function useNow(live: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!live) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [live]);
-  return now;
 }
 
 function TasksPanel({

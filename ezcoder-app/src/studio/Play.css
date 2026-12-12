@@ -54,8 +54,9 @@
   min-height: 0;
   border-left: 1px solid var(--hairline);
 }
+/* No extra top padding: the first channel's heading lines up with Code's "Now". */
 .play-list {
-  padding-top: var(--space-4);
+  padding-top: 0;
 }
 .play-fold {
   margin: var(--space-6) 0 var(--space-2);
@@ -205,6 +206,48 @@
 }
 .play-item {
   position: relative;
+}
+/* A coder: Code's session row (.srow) in geometry and type, its critter
+   the size of Code's project critters (.proj-critter). */
+.play-coder {
+  height: 30px;
+  margin: 0 0 var(--space-2);
+  padding: 0 var(--space-5) 0 var(--space-12);
+  color: var(--text-dim);
+  font-size: var(--fs-md);
+  line-height: 1.25;
+}
+.play-coder:hover {
+  color: var(--text);
+}
+.play-coder[data-mark] {
+  color: var(--bright);
+}
+.play-coder .play-av {
+  width: 20px;
+  height: 20px;
+}
+.play-coder-name {
+  flex: 0 0 auto;
+  max-width: 60%;
+}
+.play-coder[data-mark] .play-coder-name {
+  font-weight: 500;
+}
+/* Its job sits in the session row's right-hand column (.srow-end), the mark last. */
+.play-coder .play-pv {
+  flex: 1 1 0;
+  justify-content: flex-end;
+  gap: var(--space-4);
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  line-height: inherit;
+}
+.play-coder .play-pv .g {
+  flex: none;
+  width: 11px;
+  height: 11px;
 }
 /* The New channel dialog: the name after its #, then a box holding its projects. */
 .play-new-modal {
@@ -636,30 +679,11 @@
   display: grid;
   gap: var(--space-8);
 }
-/* The Space pane's tabs, over whichever one shows. */
-/* The tabs: the code block's Preview/Code strip (.code-seg), across the pane,
-   each tab an equal share. */
-.ps-tabs {
-  display: flex;
-}
-.ps-tabs button {
-  flex: 1 1 0;
-  justify-content: center;
-  min-width: 0;
-}
 .ps-panel {
   display: grid;
   align-content: start;
   gap: var(--space-8);
   min-width: 0;
-}
-.ps-tabs .tab-n {
-  margin-left: var(--space-3);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.ps-tabs [aria-selected="true"] .tab-n {
-  color: var(--text-secondary);
 }
 /* A row with no editor (an approval, a memory): the project row's icon and
    two lines, not a button. */

@@ -177,9 +177,9 @@ over running the steps by hand.
 - **Track A — npm framework packages** (`@prestyj/ai`, `@prestyj/agent`, `@prestyj/core`,
   `@prestyj/cli`, `@prestyj/boss`, + dependents) via **Changesets**. This is the CLI engine.
 - **Track B — ezcoder-app desktop** (`ezcoder-app`, the `0.1.x` line, `private: true`, never on
-  npm). Released by pushing a `v*` git tag, which fires
-  `.github/workflows/release.yml` to build/sign/notarize installers and publish a
-  **non-draft** GitHub release + updater `latest.json`.
+  npm). A protected `v*` tag triggers `.github/workflows/release.yml` to build and
+  verify a **draft only**. Separate `promote-release.yml` dispatch verifies
+  exact-SHA CI, the asset lock and stable npm before promotion.
 
 ### How ezcoder-app consumes the packages
 
@@ -199,38 +199,10 @@ in `.changeset/config.json`: a changeset touching any one bumps them all to the 
 version together (this is what kept drifting before). Dependents like `@prestyj/editor` /
 `@prestyj/voice` get an automatic patch bump.
 
-```bash
-pnpm changeset            # describe the change; pick bump level (patch/minor/major)
-pnpm changeset version    # apply bumps + update internal deps + write changelogs
-pnpm build                # rebuild with the new versions
-git commit -am "Version packages"   # COMMIT BEFORE PUBLISH — publish tags HEAD
-pnpm changeset publish    # publishes in topological order + creates git tags
-git push --follow-tags    # push the version commit + the new tags
-```
-
-Commit the version bump **before** `pnpm changeset publish` — publish creates git tags
-at `HEAD`, so an uncommitted bump tags the wrong commit and publishes from a dirty tree.
-`pnpm changeset status` shows the pending release graph at any time.
-
-### npm publish auth + 2FA
-
-`pnpm changeset publish` runs from a developer machine and needs two interactive steps
-that are easy to get wrong from an agent shell:
-
-1. **Login.** A stale `~/.npmrc` token surfaces as `npm whoami` 401 and publish
-   `PUT … 404` (npm masks bad auth as 404 on publish). Refresh with the web flow: run
-   `npm login --auth-type=web` in a **background task**, then `open` the login URL it
-   prints so the user can approve in their browser. The process exits when npm gets the
-   callback and writes the new token.
-2. **2FA.** Direct publishes are gated by npm web-2FA. Without a TTY the publish fails
-   with `ERR_PNPM_OTP_NON_INTERACTIVE` and prints an `authUrl`. Give pnpm a real PTY:
-
-   ```bash
-   python3 -c "import pty; pty.spawn(['pnpm','changeset','publish'])"   # background task
-   ```
-
-   Then `open` the printed `https://www.npmjs.com/auth/cli/…` URL (or send ENTER to the
-   task's stdin). One browser approval authorizes the whole publish queue.
+Use `pnpm changeset status` to review the graph and `pnpm changeset version` to
+prepare version bumps. Follow the [release runbook](.ezcoder/commands/release.md)
+for packing, verifying, and publishing the exact tarballs. Do not use `changeset
+publish`: it repacks the workspace and can bypass the signed draft gate.
 
 **Verifying a publish**: `npm view` and packument reads can lag briefly after publish
 (registry CDN propagation), so retry for a few minutes or confirm directly with the raw
@@ -249,20 +221,10 @@ The desktop version lives in **four files that must stay in lockstep**:
 and `ezcoder-app/src-tauri/Cargo.lock`. **Never hand-edit them** — use the helper, which
 bumps all four at once and prints the new version:
 
-```bash
-pnpm --filter ezcoder-app bump <patch|minor|major|x.y.z>   # scripts/bump-version.mjs
-git add ezcoder-app/package.json ezcoder-app/src-tauri/tauri.conf.json \
-        ezcoder-app/src-tauri/Cargo.toml ezcoder-app/src-tauri/Cargo.lock
-git commit -m "Update ezcoder-app to v<NEW>"
-git push
-git tag v<NEW> && git push origin v<NEW>   # fires release.yml
-gh run list --workflow=release.yml --limit 1   # confirm the build kicked off
-```
-
-The workflow has `releaseDraft: false` — it publishes a **live, non-draft** release
-automatically when the build finishes; there is no manual publish step. It builds for
-macOS (arm64) + Windows only (Linux/Intel-mac legs are intentionally omitted — see the
-comments in `release.yml`).
+Follow the [release runbook](.ezcoder/commands/release.md) for the shared version
+commit, exact-SHA CI, annotated tag and tarball lock. The draft builds macOS arm64,
+Windows x64 and Linux x64. Do not publish either channel before the signed draft
+and isolated verification gates pass.
 
 ### npm auth (Track A)
 

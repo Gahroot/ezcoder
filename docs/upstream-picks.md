@@ -169,3 +169,72 @@ Drop:
   screenshot.
 - Dependabot bumps: 18c403dd, 6451005a, d6e1c993, 7e57c2b9, f6e9a22c, 77c1517d.
   Take them when needed.
+
+## v0.150.0 snapshot integration
+
+Pinned `KenKaiii/gg-framework` release commit
+`82a4a535ec4630dc127121df9ead182ebb3649a8`, rebranded snapshot `ea3f100522`,
+previous snapshot `defd7b5b7`, fork baseline `d93df5579`.
+
+- Retained the fork HTTP/1.1 pooled transport, retry connection rollover,
+  underlying stream error codes, and Codex OAuth/zstd. Retained the sidecar's
+  token handshake and no-proxy Rust loopback client.
+- Added Astra 6.3 and Astra 6.3 Fast on both transports, keeping saved 6.2 IDs
+  and their original wire mapping, the 6.2 Sol default, and fork login keys.
+  Did not import the upstream OpenAI product sign-in migration.
+- Kept Classic fork-owned, merged Studio changes with local customizations,
+  and kept fork installer artwork, app identity, updater trust and versioning.
+  Windows packed sidecar is compatible with fork installer resources. Deferred
+  automatic deletion of extracted updater installers pending a rollback drill.
+- Kept local Telegram voice notes and native payload pruning: `@prestyj/boss`
+  still uses the shared engine transcription path removed upstream.
+- Deferred mobile push and corresponding relay/privacy/protocol changes.
+  Desktop and preexisting phone pairing are not gated on a mobile release.
+- Kept the fork frontend size baseline. The Windows baseline failure was the
+  bash handoff test's 400 ms stdout race (CI run `48826336473`, assertion at
+  `bash.test.ts:773`); the test now controls when the budget elapses and when
+  the real child may exit, retaining output and exit-code assertions.
+
+Local verification used disposable homes: workspace build, types, lint, formatting,
+package suites (desktop suite passed on a bounded-concurrency rerun), sidecar bundle
+and smoke, startup and size gates, macOS Rust tests (231 pass, two ignored) and
+Clippy, and the draft/promotion fixture tests with real minisign. The packed sidecar
+resolver remains fallible in both Play and the per-launch daemon. The draft path
+locks downloaded assets and the exact main CI attempt without requiring npm to be
+published first; manual promotion rechecks those and the stable npm bytes.
+
+The credential-free macOS profile drill passed. The v0.147.3 baseline sidecar
+created and resumed synthetic plain and archived sessions with images. A backup
+was taken before the integrated bundled sidecar reopened the same profile and
+preserved the transcripts, exact image bytes, and saved Astra 6.2 model IDs.
+The native Tauri updater rejected a tampered loopback download signed with a
+fixture key and left a copied prior desktop executable byte-identical. The
+baseline sidecar then reopened both sessions with their assets intact. No active
+profile, production feed, or release signing keys were used. This is not a
+signed installer upgrade; repeat packaged checks on the release SHA.
+
+Live provider checks, native release signing/notarization, and the exact release
+commit's hosted matrix remain gates. No release resources were created.
+
+The credential-free profile smoke used the v0.147.3 baseline sidecar and a
+fresh profile with plain and archived sessions. The bundled candidate resumed
+both with exact image bytes and left the saved Astra 6.2 model ID intact.
+In a debug-only loopback test, Tauri rejected a tampered payload signed with a
+throwaway key before changing a disposable copy of the prior executable. The
+baseline then reopened both sessions from the pre-upgrade backup in a second
+fresh home. This did not exercise a production-signed installer or live provider.
+
+### Astra 6.3 live Codex diagnosis
+
+On the same isolated account and unchanged EZ Coder request shape, swapping
+only `version` from 0.166.0 to the verified official 0.177.1 made Astra stream
+successfully. Changing only User-Agent still reproduced the rejection. The live
+catalog lists 0.177.0 as Astra's minimum and advertises `priority` for Fast.
+The fork now sends the tested version consistently, with its transport unchanged.
+
+The rebuilt CLI streamed `PONG` on Sol, Astra, and Astra Fast, with one request
+per turn and the expected response model. Fast sent `priority` but the backend
+reported `default` at completion. The official 0.177.1 client also sent
+`priority` and received `default` when its live Fast request and completion were
+observed. No priority delivery is claimed; a requested tier is not proof of an
+effective tier. The release gate remains open.

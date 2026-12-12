@@ -121,11 +121,15 @@ describe("streamOpenAICodex", () => {
   );
 
   it.each([
+    { model: "gpt-6.3-astra", tier: undefined },
+    { model: "gpt-6.3-astra-fast", tier: "priority" },
+    { model: "gpt-6.2-astra", tier: undefined },
+    { model: "gpt-6.2-astra-fast", tier: "priority" },
     { model: "gpt-6-luna-fast", tier: "priority" },
     { model: "gpt-6.2-sol-fast", tier: "priority" },
     { model: "gpt-6.1-terra-fast", tier: "priority" },
     { model: "gpt-6-luna", tier: undefined },
-  ])("sends Codex Fast mode as service_tier priority: $model", async ({ model, tier }) => {
+  ])("sends the Codex wire model and service tier: $model", async ({ model, tier }) => {
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
       createSseResponse([{ type: "response.completed", response: {} }]),
     );
@@ -139,8 +143,14 @@ describe("streamOpenAICodex", () => {
     });
     await result.response;
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1].body));
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://chatgpt.com/backend-api/codex/responses");
+    expect(body.reasoning.effort).toBe("low");
     expect(body.model).toBe(model.replace(/-fast$/, ""));
     expect(body.service_tier).toBe(tier);
+    expect(fetchMock.mock.calls[0]?.[1].headers).toMatchObject({
+      version: "0.177.1",
+      "User-Agent": "codex_cli_rs/0.177.1",
+    });
   });
 
   it("preserves streamed function call arguments", async () => {
@@ -293,9 +303,13 @@ describe("streamOpenAICodex", () => {
     ["gpt-5.5", "high", "high"],
     ["gpt-5.5", "xhigh", "xhigh"],
     ["gpt-6-sol", "ultra", "max"],
+    ["gpt-6.3-astra", "ultra", "xhigh"],
+    ["gpt-6.3-astra-fast", "ultra", "xhigh"],
     ["gpt-6.2-astra", "ultra", "xhigh"],
+    ["gpt-6.2-astra-fast", "ultra", "xhigh"],
     ["gpt-6.2-sol", "ultra", "xhigh"],
     ["gpt-6.1-terra", "ultra", "xhigh"],
+    ["gpt-6.3-astra", "max", "max"],
     ["gpt-6.2-astra", "max", "max"],
     ["gpt-6.2-sol", "max", "max"],
   ] as const)(
@@ -314,7 +328,7 @@ describe("streamOpenAICodex", () => {
       );
 
       const fetchMock = vi.mocked(fetch);
-      const result = streamOpenAICodex({
+      const result = stream({
         provider: "openai",
         model,
         messages: [{ role: "user", content: "hi" }],
@@ -697,8 +711,8 @@ describe("streamOpenAICodex", () => {
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(init.headers).toMatchObject({
       originator: "codex_cli_rs",
-      version: "0.166.0",
-      "User-Agent": "codex_cli_rs/0.166.0",
+      version: "0.177.1",
+      "User-Agent": "codex_cli_rs/0.177.1",
       "X-OpenAI-Internal-Codex-Responses-Lite": "true",
     });
     expect(body).toMatchObject({
@@ -748,7 +762,7 @@ describe("streamOpenAICodex", () => {
     // The server rejects parallel_tool_calls under lite, so the header and the
     // flag must flip together; the Codex identity and verbosity stay.
     expect(headers).not.toHaveProperty("X-OpenAI-Internal-Codex-Responses-Lite");
-    expect(headers).toMatchObject({ originator: "codex_cli_rs", version: "0.166.0" });
+    expect(headers).toMatchObject({ originator: "codex_cli_rs", version: "0.177.1" });
     expect(body.parallel_tool_calls).toBe(true);
     expect(body.reasoning).not.toHaveProperty("context");
     expect(body.text).toEqual({ verbosity: "low" });

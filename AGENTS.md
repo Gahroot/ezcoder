@@ -14,16 +14,11 @@ boundaries, app architecture, workflows, gotchas).
 ## CI
 
 CI lives in `.github/workflows/` and **must stay green**. `ci.yml` runs
-build + typecheck + test + sidecar smoke on Linux/macOS/Windows for pushes to
-main (pull requests run the Linux legs only) — the Windows leg is a blocking
-gate; never make it pass with `continue-on-error` or skipped tests. Its
-`changes` job skips jobs a change can't affect: docs-only changes (`docs/`,
-`.changeset/`, `.ezcoder/`, root `*.md`) run nothing, and ezcoder-app-only changes skip
-the framework `test` job. Release automation (`release.yml`) triggers on `v*`
-tags and builds into a draft; its `publish` job makes the release public only
-after `ci.yml` passes on the tagged commit. Tag runs can't restore other
-tags' caches, so `release-cache.yml` keeps the release Rust cache warm on main;
-keep its matrix and build command in step with `release.yml`'s `release` job.
+build + typecheck + test + sidecar smoke on Linux/macOS/Windows. The Windows
+leg is a blocking gate; never use `continue-on-error` or skipped tests to make
+it pass. `release.yml` only builds and verifies a draft on protected `v*` tags.
+Separate manual `promote-release.yml` dispatch requires the exact tagged main
+CI, signed assets, and stable npm integrity.
 See `.ezcoder/commands/release.md`.
 
 Never commit with `--no-verify`.

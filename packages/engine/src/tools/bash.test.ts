@@ -760,14 +760,40 @@ describe("auto-background on the default budget", () => {
 
   it("moves a still-running command to the background and keeps all its output", async () => {
     const manager = new ProcessManager({ bgDir: path.join(tmpHome, "bg") });
+    const controller = new AbortController();
+    const release = path.join(tmpHome, "release-handoff");
+    await fs.writeFile(
+      path.join(tmpHome, "handoff.cjs"),
+      `const { existsSync } = require('node:fs');
+       console.log('first');
+       const poll = setInterval(() => {
+         if (!existsSync('release-handoff')) return;
+         clearInterval(poll);
+         console.log('second');
+         process.exitCode = 3;
+       }, 10);
+       setTimeout(() => process.exit(91), 20000).unref();`,
+    );
     try {
-      const controller = new AbortController();
+      // Windows may spend the whole foreground budget starting Node.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let foreground = "";
       const out = String(
         await makeTool(manager).execute(
-          { command: slowCommand },
-          { signal: controller.signal, toolCallId: "auto-bg" },
+          { command: "node handoff.cjs" },
+          {
+            signal: controller.signal,
+            toolCallId: "auto-bg",
+            onUpdate: (event) => {
+              if (typeof event !== "object" || !event || !("output" in event)) return;
+              if (typeof event.output !== "string") return;
+              foreground += event.output;
+              if (foreground.includes("first")) vi.advanceTimersByTime(400);
+            },
+          },
         ),
       );
+      vi.useRealTimers();
       expect(out).toContain("moved to the background");
       expect(out).not.toContain("TIMEOUT");
       expect(out).toContain("first");
@@ -778,15 +804,18 @@ describe("auto-background on the default budget", () => {
 
       // Stopping the turn must not take the adopted process with it.
       controller.abort();
+      await fs.writeFile(release, "");
       expect(await manager.waitForExitOrWake(id ?? "", 10_000)).toBe("exited");
       const read = await manager.readOutput(id ?? "", true);
       expect(read.exitCode).toBe(3);
       expect(read.output).toContain("first");
       expect(read.output).toContain("second");
     } finally {
+      vi.useRealTimers();
+      controller.abort();
       await shutdownAndWait(manager);
     }
-  });
+  }, 15_000);
 
   it("still stops a command when the model set an explicit timeout", async () => {
     const manager = new ProcessManager({ bgDir: path.join(tmpHome, "bg") });

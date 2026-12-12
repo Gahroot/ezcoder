@@ -24,7 +24,7 @@
     "category": "DeveloperTool",
     "homepage": "https://github.com/Gahroot/ezcoder",
     "externalBin": ["binaries/eznode"],
-    "resources": ["sidecar/"],
+    "resources": ["sidecar/", "../../LICENSE", "../../NOTICE"],
     "macOS": {
       "entitlements": "entitlements.plist",
       "dmg": {

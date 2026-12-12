@@ -60,3 +60,36 @@ describe("release platform matrix", () => {
     expect(workflow).not.toMatch(/--bundles [^"\n]*appimage/i);
   });
 });
+
+const promotion = readFileSync(
+  new URL("../../.github/workflows/promote-release.yml", import.meta.url),
+  "utf8",
+);
+
+describe("desktop release split", () => {
+  it("keeps the tag build draft-only and uses the same concurrency group as promotion", () => {
+    expect(workflow).toMatch(/^  push:/m);
+    expect(workflow).not.toMatch(/workflow_dispatch|desktop-release\.mjs promote|draft=false/);
+    expect(workflow).toContain("desktop-release.mjs assemble");
+    for (const definition of [workflow, promotion]) {
+      expect(definition).toMatch(/^  group: desktop-release$/m);
+      expect(definition).toMatch(/^  cancel-in-progress: false$/m);
+    }
+  });
+
+  it("gates a manual dispatch on build evidence and both native verification legs", () => {
+    expect(promotion).toMatch(/^  workflow_dispatch:/m);
+    expect(promotion).not.toMatch(/^  (push|workflow_run):/m);
+    for (const input of ["tag", "sha", "draft_id", "build_run_id"]) {
+      expect(promotion).toMatch(
+        new RegExp(
+          `^      ${input}:\\n        description:.+\\n        required: true\\n        type: string$`,
+          "m",
+        ),
+      );
+    }
+    expect(promotion).toContain("os: [macos-latest, windows-latest]");
+    expect(promotion).toContain("needs: [verify, native]");
+    expect(promotion).toContain("environment: desktop-promotion");
+  });
+});

@@ -119,27 +119,35 @@ describe("streamOpenAIResponses", () => {
   );
 
   it.each([
+    { model: "gpt-6.3-astra", tier: undefined },
+    { model: "gpt-6.3-astra-fast", tier: "priority" },
+    { model: "gpt-6.2-astra", tier: undefined },
+    { model: "gpt-6.2-astra-fast", tier: "priority" },
     { model: "gpt-6-luna-fast", tier: "priority" },
     { model: "gpt-6.2-sol-fast", tier: "priority" },
     { model: "gpt-6.1-terra-fast", tier: "priority" },
     { model: "gpt-6-luna", tier: undefined },
-  ])("sends Codex Fast mode as service_tier priority: $model", async ({ model, tier }) => {
-    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
-      createSseResponse([{ type: "response.completed", response: {} }]),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    const result = stream({
-      provider: "openai",
-      model,
-      apiKey: "test",
-      accountId: "acct",
-      messages: [{ role: "user", content: "hi" }],
-    });
-    await result.response;
-    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1].body));
-    expect(body.model).toBe(model.replace(/-fast$/, ""));
-    expect(body.service_tier).toBe(tier);
-  });
+  ])(
+    "sends the public Responses API wire model and service tier: $model",
+    async ({ model, tier }) => {
+      const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+        createSseResponse([{ type: "response.completed", response: {} }]),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const result = stream({
+        provider: "openai",
+        model,
+        apiKey: "test",
+        messages: [{ role: "user", content: "hi" }],
+      });
+      await result.response;
+      const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1].body));
+      expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.openai.com/v1/responses");
+      expect(body.reasoning.effort).toBe("low");
+      expect(body.model).toBe(model.replace(/-fast$/, ""));
+      expect(body.service_tier).toBe(tier);
+    },
+  );
 
   it("preserves streamed function call arguments", async () => {
     vi.stubGlobal(
@@ -291,13 +299,17 @@ describe("streamOpenAIResponses", () => {
     ["gpt-5.5", "high", "high"],
     ["gpt-5.5", "xhigh", "xhigh"],
     ["gpt-6-sol", "ultra", "max"],
+    ["gpt-6.3-astra", "ultra", "xhigh"],
+    ["gpt-6.3-astra-fast", "ultra", "xhigh"],
     ["gpt-6.2-astra", "ultra", "xhigh"],
+    ["gpt-6.2-astra-fast", "ultra", "xhigh"],
     ["gpt-6.2-sol", "ultra", "xhigh"],
     ["gpt-6.1-terra", "ultra", "xhigh"],
+    ["gpt-6.3-astra", "max", "max"],
     ["gpt-6.2-astra", "max", "max"],
     ["gpt-6.2-sol", "max", "max"],
   ] as const)(
-    "maps %s %s to %s reasoning effort through Codex transport",
+    "maps %s %s to %s reasoning effort through the public Responses API",
     async (model, thinking, effort) => {
       vi.stubGlobal(
         "fetch",
@@ -312,12 +324,11 @@ describe("streamOpenAIResponses", () => {
       );
 
       const fetchMock = vi.mocked(fetch);
-      const result = streamOpenAIResponses({
+      const result = stream({
         provider: "openai",
         model,
         messages: [{ role: "user", content: "hi" }],
         apiKey: "token",
-        accountId: "acct",
         thinking,
       });
 
