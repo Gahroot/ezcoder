@@ -86,7 +86,7 @@ export function measureConversationChars(messages: Message[]): {
     }
     if (!Array.isArray(msg.content)) continue;
     for (const part of msg.content as (ContentPart | ToolResult)[]) {
-      if (part.type === "image" || part.type === "video") {
+      if (part.type === "image" || part.type === "video" || part.type === "audio") {
         hasMedia = true;
       } else if (part.type === "tool_call") {
         const serializedArgs = JSON.stringify(part.args);
@@ -153,6 +153,8 @@ export function estimateMessageTokens(message: Message): number {
     for (const part of message.content) {
       if ("text" in part && typeof part.text === "string") {
         tokens += estimateTokens(part.text);
+      } else if (part.type === "audio" || part.type === "video") {
+        tokens += 1500;
       } else if ("type" in part && part.type === "tool_call") {
         const tc = part as ContentPart & { type: "tool_call" };
         tokens += estimateTokens(tc.name);

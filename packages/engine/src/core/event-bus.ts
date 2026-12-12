@@ -91,7 +91,12 @@ export interface BusEventMap {
 
   // Session lifecycle
   session_start: { sessionId: string };
-  model_change: { provider: string; model: string; supportsVideo?: boolean };
+  model_change: {
+    provider: string;
+    model: string;
+    supportsVideo?: boolean;
+    supportsAudio?: boolean;
+  };
   compaction_start: { messageCount: number };
   compaction_end: {
     compacted: boolean;

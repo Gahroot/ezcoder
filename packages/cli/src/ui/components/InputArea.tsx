@@ -1588,7 +1588,8 @@ export function InputArea({
                 let videoNum = 0;
                 return images
                   .map((img) => {
-                    if (img.kind === "text") return `[File: ${img.fileName}]`;
+                    if (img.kind === "text" || img.kind === "audio")
+                      return `[File: ${img.fileName}]`;
                     if (img.kind === "video") return `[🎬 Video #${++videoNum}]`;
                     return `[Image #${++imageNum}]`;
                   })

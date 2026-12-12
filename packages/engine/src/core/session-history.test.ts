@@ -6,6 +6,7 @@ import type {
   NolanTurnPayload,
 } from "./session-manager.js";
 import { STEERING_PREFIX, buildNotificationSteeringText } from "./steering.js";
+import { audioAttachmentNote } from "../utils/image.js";
 import { frameAutopilotInjection } from "./autopilot-cycle.js";
 import { buildLivePreviewPrompt } from "./live-preview.js";
 import {
@@ -252,6 +253,21 @@ describe("restoreUserRow", () => {
     expect(row.images).toEqual(["data:image/png;base64,aGk="]);
     expect(row.videoWarning).toBe(false);
   });
+
+  it.each([true, false])(
+    "restores a recording chip, not internal read instructions (audio=%s)",
+    (supported) => {
+      const row = restoreUserRow([
+        { type: "text", text: "Listen" },
+        {
+          type: "text",
+          text: audioAttachmentNote("/p/.ezcoder/uploads/abc-meeting.wav", supported),
+        },
+      ]);
+      expect(row.text).toBe("Listen");
+      expect(row.attachments).toEqual([{ kind: "file", name: "meeting.wav" }]);
+    },
+  );
 
   it("flags the non-native-video note so resume re-shows the live info row", () => {
     const row = restoreUserRow([

@@ -13,6 +13,7 @@ import {
   providerHtmlErrorMessage,
   readHeader,
 } from "../errors.js";
+import { withAstraMedia, type AstraMedia } from "./astra-media.js";
 import { StreamResult } from "../utils/event-stream.js";
 import { providerDiag } from "../utils/diag.js";
 import { mergeProviderOptions } from "../utils/provider-options.js";
@@ -21,7 +22,6 @@ import { makeStrictToolSchema, UnsupportedStrictSchemaError } from "../utils/str
 import { normalizePromptCacheKey } from "./prompt-cache-key.js";
 import {
   downgradeUnsupportedImages,
-  downgradeUnsupportedVideos,
   toCodexReasoningEffort,
   planDeferredTools,
   supportsResponsesToolSearch,
@@ -79,20 +79,19 @@ function toResponsesToolChoice(choice: ToolChoice | undefined, tools: Tool[] | u
 }
 
 export function streamOpenAIResponses(options: StreamOptions): StreamResult {
-  return new StreamResult(runStream(options), options.signal);
+  return new StreamResult(withAstraMedia(options, runStream), options.signal);
 }
 
 async function* runStream(
   options: StreamOptions,
+  media?: AstraMedia,
   retriedWithoutReasoning = false,
 ): AsyncGenerator<StreamEvent, StreamResponse> {
   const plan = isChatGPTPlanRoute(options);
   const baseUrl = (options.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const url = `${baseUrl}/responses`;
 
-  const downgradedImages = downgradeUnsupportedImages(options.messages, options.supportsImages);
-  // The Responses API takes no video input.
-  const downgraded = downgradeUnsupportedVideos(downgradedImages, options.supportsVideo);
+  const downgraded = downgradeUnsupportedImages(options.messages, options.supportsImages);
   // Client tool search (GPT-5.4+, API keys only — the plan route rejects
   // `tool_search`): a promoted tool is loaded by a tool_search_output in the
   // transcript instead of growing `tools`, which would miss the cached prefix.
@@ -111,7 +110,9 @@ async function* runStream(
       )
     : undefined;
   const liveTools = deferredPlan?.live ?? options.tools;
-  const { system, input } = toResponsesInput(downgraded, {
+  const { system, input, videos } = toResponsesInput(downgraded, {
+    astraMedia: options.model === "gpt-6.3-astra" && baseUrl === DEFAULT_BASE_URL,
+    omitVideoReplay: media?.fallback,
     supportsImages: options.supportsImages,
     toolSearchLoads,
     mapId: remapCallId,
@@ -146,6 +147,12 @@ async function* runStream(
         ]
       : wire;
   }
+  await media?.prepare(input, videos);
+  if (videos.size && !media?.fallback)
+    body.tools = [
+      ...((body.tools as unknown[] | undefined) ?? []),
+      { type: "video_read", execution: "client" },
+    ];
   // A prompt_cache_key routes requests with the same prefix to the same cache
   // shard, so shared system+tool prefixes across sub-agents hit reliably.
   body.prompt_cache_key = normalizePromptCacheKey(options.promptCacheKey ?? "ezcoder");
@@ -226,7 +233,7 @@ async function* runStream(
             }
           : msg,
       );
-      return yield* runStream({ ...options, messages }, true);
+      return yield* runStream({ ...options, messages }, media, true);
     }
 
     if (plan) {
@@ -259,6 +266,7 @@ async function* runStream(
   }
 
   return yield* consumeResponsesEvents(parseSSE(response.body), {
+    media: videos.size && !media?.fallback ? media : undefined,
     provider: "openai",
     label: "OpenAI",
     diagPrefix: "openai_responses",

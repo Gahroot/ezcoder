@@ -388,7 +388,7 @@ const INPUT_PLACEHOLDER = "Ask anything, @ to mention, / for commands";
 // video analysis. Shared by the live send path and history restore so the
 // resumed transcript matches the live one exactly.
 const VIDEO_CAPABILITY_WARNING =
-  "This model can't watch video directly. The agent can still extract frames or audio with ffmpeg if needed — switch to a video-capable model (Kimi, MiniMax, MiMo) for native video analysis.";
+  "This model can't watch video directly. The agent can still extract frames or audio with ffmpeg if needed — switch to a video-capable model such as Astra for native video analysis.";
 
 // `/schedule` lives in the webview, not the sidecar's command registry: it
 // registers a recurring timer instead of prompting the agent. Declared here so
@@ -3165,6 +3165,15 @@ function App(): React.ReactElement {
             ...(prAnswer ? { prAnswer } : {}),
           }
         : undefined;
+    if (
+      state?.supportsAudio === false &&
+      attachments.some((a) => /^audio\/(wav|mpeg)$/.test(a.mediaType))
+    ) {
+      toast(
+        "This model can’t listen to the recording directly. Switch to Astra for audio analysis.",
+        "warning",
+      );
+    }
     // While a run is in flight, the message is QUEUED as steering (the sidecar
     // injects it mid-loop). Attachments queue too — they're persisted and ride
     // the same native-block path when the queue drains. Queued rows render

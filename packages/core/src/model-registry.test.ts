@@ -373,10 +373,15 @@ describe.each([
       supportsThinking: true,
       defaultThinkingLevel: "low",
       supportsImages: true,
-      supportsVideo: false,
+      supportsVideo: id === "gpt-6.3-astra",
+      ...(id === "gpt-6.3-astra" ? { supportsAudio: true } : {}),
       costTier: "high",
       maxThinkingLevel: "ultra",
     });
+    for (const model of [id, `${id}-fast`]) {
+      expect(!!getModel(model)?.supportsAudio).toBe(id === "gpt-6.3-astra");
+      expect(getModel(model)?.supportsVideo).toBe(id === "gpt-6.3-astra");
+    }
     expect(getModel(`${id}-fast`)?.billing?.paid).toBe(false);
     expect(getAuthStorageKeys("openai", id)).toEqual(["openai"]);
     expect(getAuthStorageKeys("openai", `${id}-fast`)).toEqual(["openai"]);

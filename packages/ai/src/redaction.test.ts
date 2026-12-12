@@ -236,3 +236,8 @@ describe("redactValue", () => {
     expect(result.media).not.toBe(media);
   });
 });
+
+it("preserves audio bytes through history scrubbing", () => {
+  const recording = { type: "audio", mediaType: "audio/wav", data: "A".repeat(1000100) };
+  expect(redactValue(recording)).toEqual(recording);
+});

@@ -15,6 +15,7 @@ import {
   providerHtmlErrorMessage,
   readHeader,
 } from "../errors.js";
+import { withAstraMedia, type AstraMedia } from "./astra-media.js";
 import { StreamResult } from "../utils/event-stream.js";
 import { providerDiag } from "../utils/diag.js";
 import { mergeProviderOptions } from "../utils/provider-options.js";
@@ -23,7 +24,6 @@ import { makeStrictToolSchema, UnsupportedStrictSchemaError } from "../utils/str
 import { normalizePromptCacheKey } from "./prompt-cache-key.js";
 import {
   downgradeUnsupportedImages,
-  downgradeUnsupportedVideos,
   toCodexReasoningEffort,
   planDeferredTools,
   supportsResponsesToolSearch,
@@ -136,19 +136,18 @@ function toCodexToolChoice(choice: ToolChoice | undefined, tools: Tool[] | undef
 }
 
 export function streamOpenAICodex(options: StreamOptions): StreamResult {
-  return new StreamResult(runStream(options), options.signal);
+  return new StreamResult(withAstraMedia(options, runStream), options.signal);
 }
 
 async function* runStream(
   options: StreamOptions,
+  media?: AstraMedia,
   retriedWithoutReasoning = false,
 ): AsyncGenerator<StreamEvent, StreamResponse> {
   const baseUrl = (options.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const url = `${baseUrl}/codex/responses`;
 
-  const downgradedImages = downgradeUnsupportedImages(options.messages, options.supportsImages);
-  // Codex (GPT OAuth) has no video support — always strip video to a placeholder.
-  const downgraded = downgradeUnsupportedVideos(downgradedImages, options.supportsVideo);
+  const downgraded = downgradeUnsupportedImages(options.messages, options.supportsImages);
   // Client tool search (GPT-5.4+): a promoted tool is loaded by a
   // tool_search_output in the transcript instead of growing `tools`, which
   // would miss the whole cached prefix (live: cached 0 → 5,248 of 5,413).
@@ -166,7 +165,9 @@ async function* runStream(
       )
     : undefined;
   const liveTools = deferredPlan?.live ?? options.tools;
-  const { system, input } = toResponsesInput(downgraded, {
+  const { system, input, videos } = toResponsesInput(downgraded, {
+    astraMedia: options.model === "gpt-6.3-astra" && baseUrl === DEFAULT_BASE_URL,
+    omitVideoReplay: media?.fallback,
     supportsImages: options.supportsImages,
     toolSearchLoads,
     mapId: remapCodexId,
@@ -194,6 +195,12 @@ async function* runStream(
   if (liveTools?.length) {
     body.tools = toCodexTools(liveTools, strictTools);
   }
+  await media?.prepare(input, videos);
+  if (videos.size && !media?.fallback)
+    body.tools = [
+      ...((body.tools as unknown[] | undefined) ?? []),
+      { type: "video_read", execution: "client" },
+    ];
   // Always set a prompt_cache_key. OpenAI uses this key to route requests
   // with the same prefix to the same cache shard — without it, the codex
   // backend hashes only the request body, so cache hits for shared
@@ -314,7 +321,7 @@ async function* runStream(
             }
           : msg,
       );
-      return yield* runStream({ ...options, messages }, true);
+      return yield* runStream({ ...options, messages }, media, true);
     }
 
     // ChatGPT-subscription usage-window exhaustion. The codex backend returns
@@ -351,6 +358,7 @@ async function* runStream(
   }
 
   return yield* consumeResponsesEvents(parseSSE(response.body), {
+    media: videos.size && !media?.fallback ? media : undefined,
     provider: "openai",
     label: "Codex",
     diagPrefix: "codex",

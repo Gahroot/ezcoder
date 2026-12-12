@@ -109,17 +109,7 @@ function isToolCall(p: ContentPart): p is ToolCall {
   return p.type === "tool_call";
 }
 
-function userMessageText(
-  content: string | ({ type: "text"; text: string } | { type: "image" } | { type: "video" })[],
-): string {
-  if (typeof content === "string") return content;
-  return content
-    .filter((c): c is { type: "text"; text: string } => c.type === "text")
-    .map((c) => c.text)
-    .join("");
-}
-
-function toolResultText(content: ToolResult["content"]): string {
+function historyText(content: ToolResult["content"]): string {
   if (typeof content === "string") return content;
   return content
     .filter((c): c is TextContent => c.type === "text")
@@ -1101,7 +1091,7 @@ export const bossStore = {
     const items: HistoryItem[] = [];
     for (const m of messages) {
       if (m.role === "user") {
-        const text = userMessageText(m.content);
+        const text = historyText(m.content);
         if (!text) continue;
         // Strip the scope prefix the user never typed — only the boss sees it.
         const cleaned = text.replace(/^\[scope:[^\]]+\]\s*/, "");
@@ -1126,7 +1116,7 @@ export const bossStore = {
               textBuf = "";
             }
             const result = toolResults.get(p.id);
-            const resultText = result ? toolResultText(result.content) : "";
+            const resultText = result ? historyText(result.content) : "";
             items.push({
               kind: "tool_done",
               id: id(),

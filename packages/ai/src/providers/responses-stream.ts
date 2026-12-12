@@ -1,6 +1,8 @@
 import type {
   ContentPart,
+  AudioContent,
   ImageContent,
+  VideoContent,
   Message,
   RawContent,
   StopReason,
@@ -13,6 +15,7 @@ import { ProviderError } from "../errors.js";
 import { providerDiag } from "../utils/diag.js";
 import { parseToolArguments } from "../utils/json.js";
 import { extractRequestIdFromMessage } from "../utils/request-id.js";
+import { isVideoCall, type AstraMedia } from "./astra-media.js";
 import { toolResultText } from "./transform.js";
 
 /**
@@ -22,6 +25,7 @@ import { toolResultText } from "./transform.js";
  * speaks it: OpenAI's Responses API and xAI's.
  */
 export interface ResponsesStreamContext {
+  media?: AstraMedia;
   /** Provider name stamped on errors. */
   provider: string;
   /** Human label used in error messages, e.g. "Codex". */
@@ -86,8 +90,7 @@ export async function* consumeResponsesEvents(
   // recorded inline so each one keeps its position relative to the function_call
   // it reasoned about — preserving the reasoning anchor even for parallel tool
   // calls (parallels the Anthropic thinking round-trip).
-  const orderedItems: ({ kind: "reasoning"; part: ContentPart } | { kind: "tool"; id: string })[] =
-    [];
+  const orderedItems: ({ kind: "raw"; part: ContentPart } | { kind: "tool"; id: string })[] = [];
   const outputItemTypes = new Map<string, string>();
   const outputTextByPart = new Map<string, string>();
   const pendingOutputTextByPart = new Map<
@@ -326,6 +329,14 @@ export async function* consumeResponsesEvents(
     if (type === "response.output_item.done") {
       const item = event.item as Record<string, unknown>;
       textPhase = messagePhase(item) ?? textPhase;
+      if (ctx.media && item) {
+        ctx.media.output.push(item);
+        if (isVideoCall(item))
+          orderedItems.push({
+            kind: "raw",
+            part: { type: "raw", data: item, origin: "openai:astra" },
+          });
+      }
       if (item?.type === "reasoning") {
         const encrypted = item.encrypted_content as string | undefined;
         const reasoningId = item.id as string | undefined;
@@ -336,7 +347,7 @@ export async function* consumeResponsesEvents(
           // store:false replay valid — reconstructing a subset risks dropping
           // fields the API echoes back.
           orderedItems.push({
-            kind: "reasoning",
+            kind: "raw",
             part: {
               type: "raw",
               data: { ...item, summary: Array.isArray(item.summary) ? item.summary : [] },
@@ -397,6 +408,19 @@ export async function* consumeResponsesEvents(
       // now — only for items the server positively types as "message", so
       // reasoning text still can't leak.
       if (Array.isArray(resp?.output)) {
+        if (ctx.media && resp.output.length) {
+          const output = resp.output as Record<string, unknown>[];
+          // Some endpoints include the completed call only on the terminal event.
+          for (const item of output.filter(isVideoCall)) {
+            if (!ctx.media.output.some((prev) => prev.call_id === item.call_id)) {
+              orderedItems.push({
+                kind: "raw",
+                part: { type: "raw", data: item, origin: "openai:astra" },
+              });
+            }
+          }
+          ctx.media.output = output;
+        }
         for (const raw of resp.output as unknown[]) {
           const item = raw as { id?: unknown; type?: unknown } | null;
           if (typeof item?.id !== "string" || typeof item.type !== "string") continue;
@@ -489,7 +513,7 @@ export async function* consumeResponsesEvents(
   const seenTool = new Set<string>();
   let textInserted = false;
   for (const entry of orderedItems) {
-    if (entry.kind === "reasoning") {
+    if (entry.kind === "raw") {
       contentParts.push(entry.part);
       continue;
     }
@@ -582,6 +606,8 @@ export function toResponsesInput(
   messages: Message[],
   options: {
     supportsImages?: boolean;
+    astraMedia?: boolean;
+    omitVideoReplay?: boolean;
     /** Rewrite a tool-call id into the server's id grammar; identity by default. */
     mapId?: (id: string, idMap: Map<string, string>) => string;
     /** Whether a captured encrypted reasoning part may be replayed to this server. */
@@ -603,7 +629,23 @@ export function toResponsesInput(
     /** Namespace the request's tools are grouped under; replayed calls name it too. */
     toolNamespace?: string;
   },
-): { system: string | undefined; input: unknown[] } {
+) {
+  const videos = new Map<string, VideoContent>();
+  function media(part: ImageContent | AudioContent | VideoContent) {
+    if (part.type === "image")
+      return {
+        type: "input_image",
+        detail: "auto",
+        image_url: `data:${part.mediaType};base64,${part.data}`,
+      };
+    if (!options.astraMedia)
+      throw new ProviderError("openai", `This endpoint cannot analyze ${part.type}.`);
+    if (part.type === "audio")
+      return { type: "input_audio", audio_url: `data:${part.mediaType};base64,${part.data}` };
+    const video_id = `clip_${videos.size + 1}`;
+    videos.set(video_id, part);
+    return { type: "input_video_reference", execution: "client", video_id };
+  }
   const mapId = options.mapId ?? ((id: string) => id);
   const assistantText = (text: string, phase?: TextContent["phase"]): unknown =>
     options.minimalAssistantItems
@@ -633,11 +675,7 @@ export function toResponsesInput(
           ? [{ type: "input_text", text: msg.content }]
           : msg.content.map((part) => {
               if (part.type === "text") return { type: "input_text", text: part.text };
-              return {
-                type: "input_image",
-                detail: "auto",
-                image_url: `data:${part.mediaType};base64,${part.data}`,
-              };
+              return media(part);
             });
       input.push({ role: "user", content });
       continue;
@@ -650,7 +688,17 @@ export function toResponsesInput(
       }
 
       for (const part of msg.content) {
-        if (part.type === "raw" && isEncryptedReasoning(part.data)) {
+        if (part.type === "raw" && part.origin === "openai:astra") {
+          if (
+            options.astraMedia &&
+            !options.omitVideoReplay &&
+            videos.size &&
+            (isVideoCall(part.data) ||
+              part.data.type === "video_metadata_call_output" ||
+              part.data.type === "video_read_call_output")
+          )
+            input.push(part.data);
+        } else if (part.type === "raw" && isEncryptedReasoning(part.data)) {
           if (!options.keepReasoning(part)) continue;
           // Re-emit the captured reasoning item verbatim in its original
           // position so it precedes the following function_call (requires
@@ -681,7 +729,7 @@ export function toResponsesInput(
     }
 
     if (msg.role === "tool") {
-      const toolImages: ImageContent[] = [];
+      const toolMedia: (ImageContent | AudioContent | VideoContent)[] = [];
       for (const result of msg.content) {
         const [callId] = result.toolCallId.includes("|")
           ? result.toolCallId.split("|", 2)
@@ -690,7 +738,12 @@ export function toResponsesInput(
         input.push({
           type: "function_call_output",
           call_id: mapId(callId, idMap),
-          output: text.length > 0 ? text : "(see attached image)",
+          output:
+            text ||
+            (Array.isArray(result.content) &&
+            result.content.some((b) => b.type === "audio" || b.type === "video")
+              ? "(see attached media)"
+              : "(see attached image)"),
         });
         const loads = options.toolSearchLoads;
         const names = loads
@@ -717,28 +770,34 @@ export function toResponsesInput(
             },
           );
         }
-        if (options.supportsImages !== false && Array.isArray(result.content)) {
+        if (Array.isArray(result.content)) {
           for (const block of result.content) {
-            if (block.type === "image") toolImages.push(block);
+            if (
+              (block.type === "image" && options.supportsImages !== false) ||
+              block.type === "audio" ||
+              block.type === "video"
+            )
+              toolMedia.push(block);
           }
         }
       }
-      if (toolImages.length > 0) {
+      if (toolMedia.length > 0) {
         input.push({
           type: "message",
           role: "user",
           content: [
-            { type: "input_text", text: "Attached image(s) from tool result:" },
-            ...toolImages.map((img) => ({
-              type: "input_image",
-              detail: "auto",
-              image_url: `data:${img.mediaType};base64,${img.data}`,
-            })),
+            {
+              type: "input_text",
+              text: toolMedia.every((b) => b.type === "image")
+                ? "Attached image(s) from tool result:"
+                : "Attached media from tool result:",
+            },
+            ...toolMedia.map(media),
           ],
         });
       }
     }
   }
 
-  return { system, input };
+  return { system, input, videos };
 }

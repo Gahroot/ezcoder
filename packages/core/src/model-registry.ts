@@ -29,6 +29,7 @@ export interface ModelInfo {
   defaultThinkingLevel?: ThinkingLevel;
   supportsImages: boolean;
   supportsVideo: boolean;
+  supportsAudio?: boolean;
   /**
    * Max video payload (bytes) this model's transport accepts, used to decide
    * when an attached/read video must be compressed before sending. Differs by
@@ -300,7 +301,8 @@ export const MODELS: ModelInfo[] = [
     supportsThinking: true,
     defaultThinkingLevel: "low",
     supportsImages: true,
-    supportsVideo: false,
+    supportsVideo: true,
+    supportsAudio: true,
     costTier: "high",
     maxThinkingLevel: "ultra",
   },
@@ -318,7 +320,8 @@ export const MODELS: ModelInfo[] = [
     supportsThinking: true,
     defaultThinkingLevel: "low",
     supportsImages: true,
-    supportsVideo: false,
+    supportsVideo: true,
+    supportsAudio: true,
     costTier: "high",
     maxThinkingLevel: "ultra",
     billing: CODEX_FAST_BILLING,

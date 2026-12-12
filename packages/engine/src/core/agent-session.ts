@@ -274,6 +274,7 @@ import fs from "node:fs/promises";
 import type { Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { AUDIO_MEDIA_TYPES, audioAttachmentNote } from "../utils/image.js";
 import {
   resolveSessionToolResultCharLimit,
   resolveSessionTurnToolResultCharLimit,
@@ -2506,6 +2507,8 @@ export class AgentSession {
             text: `[User attached a video file but it could not be saved for analysis.]`,
           });
         }
+      } else if (AUDIO_MEDIA_TYPES[path.extname(a.path ?? a.name).toLowerCase()]) {
+        parts.push({ type: "text", text: audioAttachmentNote(a.path, !!modelInfo?.supportsAudio) });
       } else if (a.path) {
         fileNotes.push(`- ${a.name} (saved at ${a.path})`);
       } else {
@@ -3895,6 +3898,7 @@ export class AgentSession {
       provider: this.provider,
       model: this.model,
       supportsVideo: getModel(this.model)?.supportsVideo ?? false,
+      supportsAudio: getModel(this.model)?.supportsAudio ?? false,
     });
 
     // Rebuild the read tool for the new model's video byte cap. The tool's

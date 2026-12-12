@@ -248,7 +248,7 @@ const PLACEHOLDER_SHUFFLE_FRAME_MS = 24;
 // video analysis. Shared by the live send path and history restore so the
 // resumed transcript matches the live one exactly.
 const VIDEO_CAPABILITY_WARNING =
-  "This model can't watch video directly. The agent can still extract frames or audio with ffmpeg if needed — switch to a video-capable model (Kimi, MiniMax, MiMo) for native video analysis.";
+  "This model can't watch video directly. The agent can still extract frames or audio with ffmpeg if needed — switch to a video-capable model such as Astra for native video analysis.";
 
 function shufflePlaceholderFrame(target: string, frame: number): string {
   const revealCount = Math.ceil((target.length * frame) / PLACEHOLDER_SHUFFLE_FRAMES);
@@ -2471,6 +2471,15 @@ function App(): React.ReactElement {
     // the message is the unedited enhanced text (the bubble shows `trimmed`).
     const sentEnhancements =
       enhancement && enhancement.plain === trimmed ? enhancement.segments : undefined;
+    if (
+      state?.supportsAudio === false &&
+      attachments.some((a) => /^audio\/(wav|mpeg)$/.test(a.mediaType))
+    ) {
+      toast(
+        "This model can’t listen to the recording directly. Switch to Astra for audio analysis.",
+        "warning",
+      );
+    }
     // While a run is in flight, the message is QUEUED as steering (the sidecar
     // injects it mid-loop). Attachments queue too — they're persisted and ride
     // the same native-block path when the queue drains. Queued rows render

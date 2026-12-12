@@ -22,6 +22,18 @@ describe("createReadTool", () => {
     return { signal: new AbortController().signal, toolCallId: id };
   }
 
+  it("returns original sound only on capable models and rejects oversized audio", async () => {
+    const file_path = path.join(tmpDir, "tone.wav");
+    await fs.writeFile(file_path, "RIFF");
+    const tool = createReadTool(tmpDir, undefined, undefined, undefined, 1024, true);
+    expect(await tool.execute({ file_path }, ctx("audio"))).toMatchObject({
+      content: [{ type: "text" }, { type: "audio", mediaType: "audio/wav", data: "UklGRg==" }],
+    });
+    expect(await createReadTool(tmpDir).execute({ file_path }, ctx("other"))).toMatch(/binary/i);
+    await fs.truncate(file_path, 21 * 1024 * 1024);
+    expect(await tool.execute({ file_path }, ctx("large"))).toMatch(/large|limit|exceed/i);
+  });
+
   it("reads a file and returns numbered lines in cat -n format", async () => {
     const filePath = path.join(tmpDir, "hello.txt");
     await fs.writeFile(filePath, "alpha\nbeta\ngamma");

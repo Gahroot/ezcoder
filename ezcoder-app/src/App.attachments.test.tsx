@@ -141,6 +141,47 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 }
 
 describe("composer attachments", () => {
+  it.each([false, true])(
+    "sends WAV and MP4 together after switching to Astra (queued=%s)",
+    async (running) => {
+      const { input, sends, emit } = await setup(running);
+      act(() =>
+        emit({
+          type: "model_change",
+          data: {
+            provider: "openai",
+            model: "gpt-6.3-astra",
+            supportsVideo: true,
+            supportsAudio: true,
+          },
+        }),
+      );
+      fireEvent.change(document.querySelector('input[type="file"]')!, {
+        target: { files: [new File(["RIFF"], "demo.wav"), new File(["ftyp"], "demo.mp4")] },
+      });
+      await screen.findByRole("button", { name: "Remove demo.wav" });
+      await screen.findByRole("button", { name: "Remove demo.mp4" });
+      fireEvent.change(input, { target: { value: "Listen and watch" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() =>
+        expect(sends).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            text: "Listen and watch",
+            attachments: [
+              { kind: "file", name: "demo.wav", mediaType: "audio/wav", data: "UklGRg==" },
+              { kind: "video", name: "demo.mp4", mediaType: "video/mp4", data: "ZnR5cA==" },
+            ],
+          }),
+        ),
+      );
+      expect(screen.queryByText(/can't watch video directly/)).toBeNull();
+      expect(notifications.toast).not.toHaveBeenCalledWith(
+        expect.stringContaining("listen"),
+        "warning",
+      );
+    },
+  );
+
   it("sends a pasted PDF and shows it by name in the sent message", async () => {
     const { input, sends } = await setup();
     fireEvent.paste(input, {

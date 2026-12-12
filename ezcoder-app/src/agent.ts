@@ -196,6 +196,7 @@ export interface AgentState {
   additionalRoots?: string[];
   /** True when the active model can accept native video input. */
   supportsVideo?: boolean;
+  supportsAudio?: boolean;
   /** Autopilot (auto-review) toggle for this window's project. Per-window,
    *  persisted server-side; absent on frames from older sidecars. */
   autopilot?: boolean;

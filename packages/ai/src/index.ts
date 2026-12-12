@@ -46,6 +46,7 @@ export type {
   TextContent,
   ThinkingContent,
   ImageContent,
+  AudioContent,
   VideoContent,
   ToolCall,
   ToolResult,

@@ -38,6 +38,11 @@ beforeEach(async () => {
         refreshToken: "test-anthropic-refresh",
         expiresAt: Date.now() + 3_600_000,
       },
+      openai: {
+        accessToken: "test-openai-token",
+        refreshToken: "",
+        expiresAt: Date.now() + 3_600_000,
+      },
       glm: { accessToken: "test-glm-token", refreshToken: "", expiresAt: Date.now() + 3_600_000 },
     }),
   );
@@ -60,7 +65,7 @@ const image = {
   path: "/tmp/ezcoder-img-123.png",
 };
 
-async function createSession(provider: "anthropic" | "glm", model: string) {
+async function createSession(provider: "anthropic" | "glm" | "openai", model: string) {
   const { AgentSession } = await import("./agent-session.js");
   const session = new AgentSession({
     provider,
@@ -87,6 +92,38 @@ function lastUserParts(session: { getMessages: () => { role: string; content: un
 }
 
 describe("AgentSession attachment routing (app/sidecar path)", () => {
+  it.each(["gpt-6.3-astra", "gpt-6.3-astra-fast"])(
+    "routes saved audio and video through read on %s",
+    async (model) => {
+      const session = await createSession("openai", model);
+      try {
+        await session.promptWithAttachments("Listen", [
+          {
+            kind: "file",
+            name: "tone.wav",
+            data: "",
+            mediaType: "audio/wav",
+            path: "/tmp/tone.wav",
+          },
+          {
+            kind: "video",
+            name: "clip.mp4",
+            data: "",
+            mediaType: "video/mp4",
+            path: "/tmp/clip.mp4",
+          },
+        ]);
+        const parts = lastUserParts(session);
+        for (const file of ["tone.wav", "clip.mp4"])
+          expect(parts.some((p) => p.text?.includes(file) && p.text.includes("read tool"))).toBe(
+            true,
+          );
+      } finally {
+        await session.dispose();
+      }
+    },
+    20000,
+  );
   it("routes GLM image attachments to the zai vision MCP tool, not inline pixels", async () => {
     const session = await createSession("glm", "glm-5.3");
     try {

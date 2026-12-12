@@ -17,6 +17,7 @@ import { lineHash } from "../core/hashline.js";
 import { DOCUMENT_EXTENSIONS, MAX_DOCUMENT_BYTES, extractDocumentText } from "./document-text.js";
 import { PdfExtractorUnavailable } from "./pdf-extract.js";
 import {
+  AUDIO_MEDIA_TYPES,
   IMAGE_EXTENSIONS,
   IMAGE_MEDIA_TYPES,
   VIDEO_EXTENSIONS,
@@ -132,6 +133,7 @@ export function createReadTool(
    *  native `video` content part (compressed to fit this cap); when undefined
    *  they fall through to the generic binary-file notice. */
   videoByteLimit?: number,
+  supportsAudio = false,
 ): AgentTool<typeof ReadParams> {
   const returnVideoNatively = videoByteLimit !== undefined;
   return {
@@ -141,7 +143,11 @@ export function createReadTool(
       (returnVideoNatively
         ? " and video (.mp4/.mov/.webm/.mkv/.avi) natively — you can watch videos"
         : " natively") +
-      ".",
+      (supportsAudio ? "; listen to audio (.wav/.mp3)" : "") +
+      "." +
+      (supportsAudio && returnVideoNatively
+        ? " For a local video, including its soundtrack, read the file directly without asking for an upload. If given a folder, locate the requested file with ls or find first. Use video_read on the returned reference for the intervals you need."
+        : ""),
     parameters: ReadParams,
     async execute({ file_path, offset, limit, anchors }, context) {
       const resolved = resolvePath(cwd, file_path);
@@ -195,6 +201,24 @@ export function createReadTool(
         }
       }
 
+      const audioType = AUDIO_MEDIA_TYPES[ext];
+      if (supportsAudio && audioType) {
+        try {
+          const bytes = await readFileBounded(resolved, 20 * 1024 * 1024);
+          return {
+            content: [
+              { type: "text", text: `Read audio file ${resolved} [${audioType}]` },
+              { type: "audio", mediaType: audioType, data: bytes.toString("base64") },
+            ],
+          };
+        } catch (err) {
+          return (
+            describeBoundedReadError(err) ??
+            `Could not read audio ${resolved}: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      }
+
       // Video: when the active model can watch video natively, return the clip
       // as a `video` content part. Each provider's transport delivers it (Kimi
       // uploads + references; Gemini inlineData; MiniMax base64). Otherwise fall
@@ -211,6 +235,9 @@ export function createReadTool(
           let videoPath = resolved;
           let note = "";
           if (stat.size > videoByteLimit) {
+            // Astra decodes original bytes only, never arbitrary paths via ffmpeg.
+            if (supportsAudio)
+              return `Video exceeds ${limitMb} MB. Trim the clip with its audio and retry.`;
             const result = await compressVideoToFit(resolved, videoByteLimit, context?.signal);
             if (!result.ok) {
               const mb = (stat.size / (1024 * 1024)).toFixed(1);
@@ -230,7 +257,14 @@ export function createReadTool(
           const mediaType = VIDEO_MEDIA_TYPES[ext] ?? "video/mp4";
           return {
             content: [
-              { type: "text", text: `Read video file ${resolved} [${mediaType}]${note}` },
+              {
+                type: "text",
+                text:
+                  `Read video file ${resolved} [${mediaType}]${note}` +
+                  (supportsAudio
+                    ? " Request relevant frames and audio with video_read; check metadata for duration and available tracks."
+                    : ""),
+              },
               { type: "video", mediaType, data: rawBuffer.toString("base64") },
             ],
           };

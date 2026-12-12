@@ -13,7 +13,7 @@ import { TestImpactIndex } from "../core/test-impact.js";
 import { createDebugTool, DebugManager } from "./debug.js";
 import type { EditSource } from "../core/lsp/edit-telemetry.js";
 import { createReadTool } from "./read.js";
-import { getVideoByteLimit } from "@prestyj/core";
+import { getModel, getVideoByteLimit } from "@prestyj/core";
 import { createWriteTool } from "./write.js";
 import { UiRegistry } from "../core/ui-registry.js";
 import { adoptionOperations } from "../core/ui-adoption.js";
@@ -308,7 +308,14 @@ export async function createTools(
     : opts?.onPreFileMutation;
 
   const tools: AgentTool[] = [
-    createReadTool(cwd, readFiles, ops, opts?.onFileRead, videoByteLimit),
+    createReadTool(
+      cwd,
+      readFiles,
+      ops,
+      opts?.onFileRead,
+      videoByteLimit,
+      opts?.model ? getModel(opts.model)?.supportsAudio : false,
+    ),
     createWriteTool(
       cwd,
       readFiles,
@@ -494,7 +501,14 @@ export async function createTools(
   }
 
   const rebuildReadTool = (model: string): AgentTool =>
-    createReadTool(cwd, readFiles, ops, opts?.onFileRead, getVideoByteLimit(model));
+    createReadTool(
+      cwd,
+      readFiles,
+      ops,
+      opts?.onFileRead,
+      getVideoByteLimit(model),
+      getModel(model)?.supportsAudio,
+    );
 
   const clearReadTracker = (): void => readFiles.clear();
   const recordStepBashReads = async (

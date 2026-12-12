@@ -410,7 +410,22 @@ export function stream(requested: StreamOptions): StreamResult {
   // model can't watch it (e.g. a video read under Kimi/Gemini left in history,
   // then the user switched to a text-only model). Without this, the provider
   // rejects the video block with an opaque "invalid tag 'video'" API error.
-  if (options.supportsVideo !== true && messagesContainVideo(options.messages)) {
+  const astra =
+    options.provider === "openai" &&
+    options.model === "gpt-6.3-astra" &&
+    (!options.baseUrl ||
+      options.baseUrl.replace(/\/+$/, "") ===
+        (options.accountId ? "https://chatgpt.com/backend-api" : "https://api.openai.com/v1"));
+  if (!astra && messagesContain(options.messages, "audio")) {
+    throw new EZCoderAIError("This model or endpoint can't analyze audio.", {
+      source: "capability",
+      hint: "Select GPT-6.3 Astra on OpenAI or remove the recording.",
+    });
+  }
+  if (
+    (options.supportsVideo !== true || (options.provider === "openai" && !astra)) &&
+    messagesContain(options.messages, "video")
+  ) {
     throw new VideoUnsupportedError();
   }
   const wireMessages = stripMessageProvenance(options.messages);
@@ -502,14 +517,14 @@ function stripMessageProvenance(messages: Message[]): Message[] {
   return stripped ?? messages;
 }
 
-/** True if any message carries a video block, in user content or a tool result. */
-function messagesContainVideo(messages: Message[]): boolean {
+/** True if any message carries a media block, in user content or a tool result. */
+function messagesContain(messages: Message[], type: "video" | "audio"): boolean {
   for (const msg of messages) {
     if (typeof msg.content === "string" || !Array.isArray(msg.content)) continue;
     for (const part of msg.content) {
-      if (part.type === "video") return true;
+      if (part.type === type) return true;
       if (part.type === "tool_result" && Array.isArray(part.content)) {
-        if (part.content.some((block) => block.type === "video")) return true;
+        if (part.content.some((block) => block.type === type)) return true;
       }
     }
   }

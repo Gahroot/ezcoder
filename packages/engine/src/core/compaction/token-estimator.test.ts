@@ -346,3 +346,12 @@ describe("calibrateEstimatorFromUsage", () => {
     expect(counted).toBeGreaterThan(3.2); // moved toward 3.73, not toward the 2.0 floor
   });
 });
+
+it("excludes audio bytes from text calibration", () => {
+  const message: Message = {
+    role: "user",
+    content: [{ type: "audio", mediaType: "audio/wav", data: "AAAA" }],
+  };
+  expect(measureConversationChars([message])).toEqual({ chars: 0, hasMedia: true });
+  expect(estimateMessageTokens(message)).toBeGreaterThan(4);
+});

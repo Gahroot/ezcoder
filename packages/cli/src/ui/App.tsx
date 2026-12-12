@@ -2908,6 +2908,7 @@ export function App(props: AppProps) {
         modelSupportsImages,
         modelSupportsVideo,
         modelInfo?.provider,
+        modelInfo?.supportsAudio,
       );
 
       // ── Queue message if agent is already running ──

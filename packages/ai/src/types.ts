@@ -59,6 +59,12 @@ export interface ImageContent {
   data: string; // base64
 }
 
+export interface AudioContent {
+  type: "audio";
+  mediaType: string;
+  data: string; // base64
+}
+
 export interface VideoContent {
   type: "video";
   mediaType: string; // e.g. "video/mp4"
@@ -79,7 +85,8 @@ export interface ToolCall {
   thoughtSignature?: string;
 }
 
-export type ToolResultContent = string | (TextContent | ImageContent | VideoContent)[];
+export type ToolResultContent =
+  string | (TextContent | ImageContent | AudioContent | VideoContent)[];
 
 export interface ToolResult {
   type: "tool_result";
@@ -140,6 +147,7 @@ export type ContentPart =
   | TextContent
   | ThinkingContent
   | ImageContent
+  | AudioContent
   | VideoContent
   | ToolCall
   | ServerToolCall
@@ -192,7 +200,7 @@ export interface SystemMessage extends MessageMetadata {
 
 export interface UserMessage extends MessageMetadata {
   role: "user";
-  content: string | (TextContent | ImageContent | VideoContent)[];
+  content: string | (TextContent | ImageContent | AudioContent | VideoContent)[];
 }
 
 export interface AssistantMessage extends MessageMetadata {

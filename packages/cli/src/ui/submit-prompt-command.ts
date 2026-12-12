@@ -142,6 +142,7 @@ export async function submitPromptCommand({
     modelSupportsImages,
     modelSupportsVideo,
     modelInfo?.provider,
+    modelInfo?.supportsAudio,
   );
 
   const userItem: UserItem = {

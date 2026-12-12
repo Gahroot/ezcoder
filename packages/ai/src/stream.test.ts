@@ -465,3 +465,24 @@ describe("OpenCode request shape", () => {
     }
   });
 });
+
+it.each(["audio", "video"] as const)(
+  "blocks stale %s before dispatch on model or transport switch",
+  (type) => {
+    const part = { type, mediaType: `${type}/mp4`, data: "AAAA" };
+    for (const options of [
+      { model: "gpt-6.2-astra" },
+      { model: "gpt-6.3-astra", accountId: "acct", baseUrl: "https://custom.invalid" },
+      { model: "gpt-6.3-astra-fast", baseUrl: "https://custom.invalid" },
+    ]) {
+      for (const messages of [
+        [{ role: "user", content: [part] }],
+        [{ role: "tool", content: [{ type: "tool_result", toolCallId: "id", content: [part] }] }],
+      ] as StreamOptions["messages"][]) {
+        expect(() =>
+          stream({ provider: "openai", ...options, messages, supportsVideo: true }),
+        ).toThrow(`analyze ${type}`);
+      }
+    }
+  },
+);

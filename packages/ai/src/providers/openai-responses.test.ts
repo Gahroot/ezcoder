@@ -149,6 +149,54 @@ describe("streamOpenAIResponses", () => {
     },
   );
 
+  it("sends Astra user and read media without uploading video or losing functions", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+      createSseResponse([{ type: "response.completed", response: {} }]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const audio = { type: "audio" as const, mediaType: "audio/wav", data: "UklGRg==" };
+    const video = { type: "video" as const, mediaType: "video/mp4", data: "cHJpdmF0ZQ==" };
+    await stream({
+      provider: "openai",
+      model: "gpt-6.3-astra-fast",
+      apiKey: "test",
+      supportsVideo: true,
+      tools: [{ name: "read", description: "read", parameters: z.object({}) }],
+      messages: [
+        { role: "user", content: [audio, video] },
+        {
+          role: "assistant",
+          content: [{ type: "tool_call", id: "call_1|fc_1", name: "read", args: {} }],
+        },
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool_result",
+              toolCallId: "call_1|fc_1",
+              content: [{ type: "text", text: "clip" }, video, audio],
+            },
+          ],
+        },
+      ],
+    }).response;
+    const raw = String(fetchMock.mock.calls[0][1].body);
+    expect(raw).not.toContain(video.data);
+    const body = JSON.parse(raw);
+    expect(body.tools).toMatchObject([
+      { type: "function", name: "read" },
+      { type: "video_read", execution: "client" },
+    ]);
+    const clip = { type: "input_video_reference", execution: "client", video_id: "clip_1" };
+    const sound = { type: "input_audio", audio_url: "data:audio/wav;base64,UklGRg==" };
+    expect(body.input).toMatchObject([
+      { role: "user", content: [sound, clip] },
+      { type: "function_call", name: "read" },
+      { type: "function_call_output", output: "clip" },
+      { role: "user", content: [{ type: "input_text" }, { ...clip, video_id: "clip_2" }, sound] },
+    ]);
+  });
+
   it("preserves streamed function call arguments", async () => {
     vi.stubGlobal(
       "fetch",

@@ -3170,11 +3170,11 @@ function normalizeToolResult(raw: ToolExecuteResult): StructuredToolResult {
 }
 
 /** Flatten tool result content to a plain-text preview for the tool_call_end event.
- *  Image blocks become a "[image]" placeholder so the UI has something to render. */
+ *  Media stays out of the preview. */
 function toolResultPreview(content: ToolResultContent): string {
   if (typeof content === "string") return content;
   return content
-    .map((block) => (block.type === "text" ? block.text : `[image ${block.mediaType}]`))
+    .map((block) => (block.type === "text" ? block.text : `[${block.type} ${block.mediaType}]`))
     .join("\n");
 }
 

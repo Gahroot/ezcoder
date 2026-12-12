@@ -198,3 +198,17 @@ describe("prompt-template slash commands with attachments", () => {
     expect(parts[1]!.text).toContain("/tmp/big.mp4");
   });
 });
+
+it("routes audio paths without passing recordings as images", () => {
+  const audio: ImageAttachment = {
+    kind: "audio",
+    fileName: "tone.wav",
+    filePath: "/tmp/tone.wav",
+    mediaType: "audio/wav",
+    data: "",
+  };
+  expect(buildUserContentWithAttachments("", [audio], true, true, "openai", true)).toMatch(
+    /tone.wav.*read tool/,
+  );
+  expect(buildUserContentWithAttachments("", [audio], true, false)).toContain("cannot listen");
+});

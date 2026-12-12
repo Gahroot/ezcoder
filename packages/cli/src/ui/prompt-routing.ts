@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Provider, TextContent, ImageContent, VideoContent } from "@prestyj/ai";
 import type { ImageAttachment } from "@prestyj/engine/internal/utils/image.js";
-import { VIDEO_MEDIA_TYPES } from "@prestyj/engine/internal/utils/image.js";
+import { audioAttachmentNote, VIDEO_MEDIA_TYPES } from "@prestyj/engine/internal/utils/image.js";
 import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
 import { expandPromptCommand } from "@prestyj/engine/internal/core/prompt-command-expansion.js";
 import type { CustomCommand } from "@prestyj/engine/internal/core/custom-commands.js";
@@ -58,6 +58,7 @@ export function buildUserContentWithAttachments(
   modelSupportsImages: boolean,
   modelSupportsVideo: boolean,
   provider?: Provider,
+  modelSupportsAudio = false,
 ): string | (TextContent | ImageContent | VideoContent)[] {
   if (inputImages.length === 0) return text;
 
@@ -72,6 +73,8 @@ export function buildUserContentWithAttachments(
         type: "text",
         text: `<file name="${img.fileName}">\n${img.data}\n</file>`,
       });
+    } else if (img.kind === "audio") {
+      parts.push({ type: "text", text: audioAttachmentNote(img.filePath, modelSupportsAudio) });
     } else if (img.kind === "video") {
       const videoPath = resolveVideoPath(img);
       if (modelSupportsVideo) {

@@ -27,3 +27,16 @@ describe("bossStore submitted user rows", () => {
     expect(state.history.map((item) => item.id)).toContain(userItem.id);
   });
 });
+
+it("restores user text without rendering audio bytes in history", () => {
+  bossStore.restoreHistory([
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "Listen" },
+        { type: "audio", mediaType: "audio/wav", data: "UklGRg==" },
+      ],
+    },
+  ]);
+  expect(getBossState().history.at(-1)).toMatchObject({ kind: "user", text: "Listen" });
+});

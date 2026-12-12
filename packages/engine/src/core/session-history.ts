@@ -323,7 +323,10 @@ const ATTACHED_FILES_HEADER = "Attached files (inspect with your tools):";
 
 /** Attachment-note text parts injected alongside the typed text. These never
  *  appeared in the live user bubble. */
+const AUDIO_NOTE =
+  /^(?:The user attached audio at (.+)\. Call the read tool on this file to listen to it\.|\[Audio file at (.+)\. This model cannot listen directly\.\])$/s;
 const ATTACHMENT_NOTE_PATTERNS = [
+  AUDIO_NOTE,
   /^\[Image saved at .+\]$/s,
   /^The user attached a video at .+/s,
   /^\[User attached a video file .+\]$/s,
@@ -350,6 +353,8 @@ function attachmentsInText(text: string): RestoredAttachment[] {
       text,
     );
   if (video) return [{ kind: "video", name: uploadDisplayName(video[1]!) }];
+  const audio = AUDIO_NOTE.exec(text);
+  if (audio) return [{ kind: "file", name: uploadDisplayName(audio[1] ?? audio[2]!) }];
   const unsaved = /^\[User attached a file "(.+)" but it could not be saved/s.exec(text);
   if (unsaved) return [{ kind: "file", name: unsaved[1]! }];
   const idx = text.startsWith(ATTACHED_FILES_HEADER)

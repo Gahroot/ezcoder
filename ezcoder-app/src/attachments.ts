@@ -27,6 +27,14 @@ export interface PendingAttachment extends Attachment {
 let seq = 0;
 const nextId = (): number => ++seq;
 
+// Native drops and some webviews return no MIME type for local recordings.
+function recordingType(name: string, mime: string): string {
+  if (/\.wav$/i.test(name)) return "audio/wav";
+  if (/\.mp3$/i.test(name)) return "audio/mpeg";
+  if (/\.mp4$/i.test(name) && (!mime || mime === "application/octet-stream")) return "video/mp4";
+  return mime || "application/octet-stream";
+}
+
 function kindForType(mime: string): Attachment["kind"] {
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
@@ -44,7 +52,7 @@ export function fileToPending(file: File): Promise<PendingAttachment> {
       // data:<mime>;base64,<data> — strip the prefix for the raw payload.
       const comma = result.indexOf(",");
       const data = comma >= 0 ? result.slice(comma + 1) : result;
-      const mediaType = file.type || "application/octet-stream";
+      const mediaType = recordingType(file.name, file.type);
       const kind = kindForType(mediaType);
       resolve({
         id: nextId(),
@@ -69,8 +77,11 @@ export function toWire(a: PendingAttachment): Attachment {
  *  attachment — same shape `fileToPending` builds from a File, so a native
  *  drop attaches identically to a paste/picker file. */
 export function attachmentToPending(a: Attachment): PendingAttachment {
+  const mediaType = recordingType(a.name, a.mediaType);
   return {
     ...a,
+    mediaType,
+    kind: kindForType(mediaType),
     id: nextId(),
     previewUrl: a.kind === "image" ? `data:${a.mediaType};base64,${a.data}` : undefined,
   };

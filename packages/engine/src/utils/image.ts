@@ -110,10 +110,22 @@ export function boundedSize(width: number, height: number): { width: number; hei
 
 export const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 export const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".avi", ".mkv"]);
+export const AUDIO_MEDIA_TYPES: Record<string, string> = {
+  ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+};
+
+export function audioAttachmentNote(filePath: string | undefined, supported: boolean): string {
+  if (!filePath) return "[Audio attachment unavailable: no saved file.]";
+  return supported
+    ? `The user attached audio at ${filePath}. Call the read tool on this file to listen to it.`
+    : `[Audio file at ${filePath}. This model cannot listen directly.]`;
+}
 const TEXT_EXTENSIONS = new Set([".md", ".txt"]);
 const ATTACHABLE_EXTENSIONS = new Set([
   ...IMAGE_EXTENSIONS,
   ...VIDEO_EXTENSIONS,
+  ...Object.keys(AUDIO_MEDIA_TYPES),
   ...TEXT_EXTENSIONS,
 ]);
 
@@ -264,7 +276,7 @@ export const VIDEO_MEDIA_TYPES: Record<string, string> = {
 const MEDIA_TYPES = IMAGE_MEDIA_TYPES;
 
 export interface ImageAttachment {
-  kind: "image" | "video" | "text";
+  kind: "image" | "video" | "audio" | "text";
   fileName: string;
   filePath: string;
   mediaType: string;
@@ -625,6 +637,8 @@ export async function readImageFile(filePath: string): Promise<ImageAttachment> 
   const ext = path.extname(filePath).toLowerCase();
   const fileName = path.basename(filePath);
 
+  const audioType = AUDIO_MEDIA_TYPES[ext];
+  if (audioType) return { kind: "audio", fileName, filePath, mediaType: audioType, data: "" };
   if (VIDEO_EXTENSIONS.has(ext)) {
     try {
       const mediaType = VIDEO_MEDIA_TYPES[ext] ?? "video/mp4";
