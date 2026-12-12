@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 6.7.0
+
+### Minor Changes
+
+- Add Astra 6.3 and Astra 6.3 Fast, refresh the Studio layout (side panel with Git, waiting strip, selection actions), and carry the upstream v0.150.0 fixes while keeping fork transport and login behavior.
+
+### Patch Changes
+
+- @prestyj/ai@6.7.0
+- @prestyj/agent@6.7.0
+- @prestyj/core@6.7.0
+- @prestyj/engine@6.7.0
+- @prestyj/protocol@6.7.0
+
 ## 6.6.1
 
 ### Patch Changes

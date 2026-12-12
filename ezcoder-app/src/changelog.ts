@@ -17,6 +17,15 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.148.0",
+    date: "2026-12-11",
+    items: [
+      "Meet `Astra 6.3` and `Astra 6.3 Fast`. Pick them in the model panel and go. Your saved `Astra 6.2` choices keep working exactly as they did.",
+      "The workspace got a fresh layout. A new side panel puts your `Git` changes one click away, a waiting strip shows what I am holding for you, and selecting text in a reply now gives you quick actions right there.",
+      "`Play` got a cleaner sidebar and a tidier projects pane, so jumping between your channels and projects feels lighter.",
+    ],
+  },
+  {
     version: "0.147.3",
     date: "2026-12-11",
     items: [
