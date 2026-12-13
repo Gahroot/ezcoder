@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.149.1",
+    date: "2026-12-13",
+    items: [
+      "I taught `Astra` to break long videos into shorter clips and keep the sound in sync. If it hits the read limit, you can keep chatting without running `/compact`.",
+    ],
+  },
+  {
     version: "0.149.0",
     date: "2026-12-12",
     items: [
