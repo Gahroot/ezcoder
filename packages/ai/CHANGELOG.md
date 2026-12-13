@@ -1,5 +1,11 @@
 # @prestyj/ai
 
+## 6.8.1
+
+### Patch Changes
+
+- Split long Astra video reads into shorter intervals and keep follow-up messages working when video sampling reaches its limit.
+
 ## 6.8.0
 
 ## 6.7.0

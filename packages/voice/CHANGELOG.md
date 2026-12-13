@@ -1,5 +1,13 @@
 # @prestyj/voice
 
+## 4.6.68
+
+### Patch Changes
+
+- Updated dependencies
+  - @prestyj/ai@6.8.1
+  - @prestyj/agent@6.8.1
+
 ## 4.6.67
 
 ### Patch Changes
