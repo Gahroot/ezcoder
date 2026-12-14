@@ -57,6 +57,7 @@
         "turn",
         "tool",
         "stream",
+        "source_path",
         "agent"
       ]
     },
@@ -653,6 +654,7 @@
         "ezcoder-app/src/provider-labels.ts",
         "ezcoder-app/src/thinking-display.tsx",
         "ezcoder-app/src/TitleUsageMeter.tsx",
+        "ezcoder-app/src/UsageRings.tsx",
         "ezcoder-app/src/usage-display.ts",
         "ezcoder-app/src/useSetupReady.ts",
         "packages/cli/src/app-sidecar/auth-routes.ts",
@@ -785,28 +787,6 @@
       ]
     },
     {
-      "id": "steroids",
-      "name": "Steroids",
-      "area": "Setup",
-      "say": "Installs a helper that gives the agent up-to-date open-source code to read.",
-      "files": [
-        "ezcoder-app/src/SteroidsPage.tsx",
-        "packages/engine/src/core/steroids.ts",
-        "packages/engine/src/tools/steroids.ts",
-        "packages/engine/src/tools/source-path.ts"
-      ],
-      "links": [
-        "coding-session"
-      ],
-      "commands": [
-        "agent_steroids_status",
-        "agent_steroids_install"
-      ],
-      "logs": [
-        "source_path"
-      ]
-    },
-    {
       "id": "app-settings",
       "name": "General Settings",
       "area": "Setup",
@@ -887,33 +867,6 @@
         "reveal_whatsnew_window",
         "window_tray_intent",
         "set_update_available"
-      ]
-    },
-    {
-      "id": "progress-trophies",
-      "name": "XP & Trophies",
-      "area": "Setup",
-      "say": "Awards XP, ranks and trophies as you ship work and shows them on a scorecard.",
-      "files": [
-        "ezcoder-app/src/Scorecard.tsx",
-        "ezcoder-app/src/TrophiesPanel.tsx",
-        "ezcoder-app/src/TrophyUnlock.tsx",
-        "ezcoder-app/src/useTrophies.ts",
-        "ezcoder-app/src/useProgress.ts",
-        "ezcoder-app/src/trophy-sound.ts",
-        "packages/cli/src/app-sidecar/progress-manager.ts",
-        "packages/cli/src/app-sidecar/trophy-manager.ts",
-        "packages/engine/src/core/progress/",
-        "packages/engine/src/core/trophies/",
-        "packages/protocol/src/progress.ts",
-        "packages/protocol/src/trophies.ts"
-      ],
-      "links": [
-        "git-ship"
-      ],
-      "commands": [
-        "agent_progress",
-        "agent_trophies"
       ]
     },
     {

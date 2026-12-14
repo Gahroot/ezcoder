@@ -10,6 +10,7 @@ import { Readable } from "node:stream";
 import {
   handleRunControlRoutes,
   resolveThinkingRequest,
+  stopActiveRun,
   stopSource,
 } from "./run-control-routes.js";
 
@@ -102,7 +103,6 @@ describe("POST /cancel", () => {
         session: { drainQueue: () => "", persistAppMarker: vi.fn(async () => {}) },
         broadcast: vi.fn(),
         CANCEL_TIMEOUT_MS: 1000,
-        trophies: { count: vi.fn(async () => {}) },
         sessionId: "s",
         goal: { dir: created.value.dir, record: created.value.record },
       };
@@ -125,6 +125,22 @@ describe("POST /cancel", () => {
 });
 
 describe("stopping a run", () => {
+  it("can stop a Play job without taking the user's pending turn", async () => {
+    const session = {
+      drainQueue: vi.fn(() => "follow up"),
+      persistAppMarker: vi.fn(async () => {}),
+    };
+    const ctx = {
+      session,
+      runLifecycle: { running: true, cancel: async () => ({ status: "cancelled" }) },
+      stopFixAll: vi.fn(),
+      broadcast: vi.fn(),
+    };
+    await stopActiveRun(ctx as unknown as SessionRouteContext, "captain", { keepQueue: true });
+    expect(session.drainQueue).not.toHaveBeenCalled();
+    expect(ctx.broadcast).toHaveBeenCalledWith("run_stopped", { source: "captain" });
+  });
+
   // Regression: a stopped run left no trace in the chat, so it looked like the
   // agent just quit, and nothing said what had stopped it.
   it("keeps a 'stopped' row in the transcript saying what stopped it", async () => {
@@ -143,7 +159,6 @@ describe("stopping a run", () => {
       session: { drainQueue: () => "", persistAppMarker },
       broadcast: vi.fn(),
       CANCEL_TIMEOUT_MS: 1000,
-      trophies: { count: vi.fn(async () => {}) },
       sessionId: "s",
       goal: null,
     };
@@ -179,7 +194,6 @@ describe("stopping a run", () => {
       session: { drainQueue: () => "", persistAppMarker },
       broadcast: vi.fn(),
       CANCEL_TIMEOUT_MS: 1000,
-      trophies: { count: vi.fn(async () => {}) },
       sessionId: "s",
       goal: null,
     };
@@ -285,7 +299,6 @@ describe("queued message choices", () => {
       broadcast: vi.fn(),
       runStrandedQueue: vi.fn(async () => {}),
       CANCEL_TIMEOUT_MS: 1000,
-      trophies: { count: vi.fn(async () => {}) },
       sessionId: "s",
       goal: null,
     };

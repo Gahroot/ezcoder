@@ -1,5 +1,121 @@
 # @prestyj/cli
 
+## 8.1.7
+
+### Patch Changes
+
+- Fix long sessions' `/history` reply being cut into `[TRUNCATED]` rows, which crashed the desktop app's tool blocks; update the gg-guide for the tray's new mode items and the removed Remote toggle
+  - @prestyj/ai@8.1.7
+  - @prestyj/agent@8.1.7
+  - @prestyj/core@8.1.7
+  - @prestyj/engine@8.1.7
+  - @prestyj/protocol@8.1.7
+
+## 8.1.6
+
+### Patch Changes
+
+- Update the gg-guide skill's Sound setting for the new drag-to-reorder sounds.
+  - @prestyj/ai@8.1.6
+  - @prestyj/agent@8.1.6
+  - @prestyj/core@8.1.6
+  - @prestyj/engine@8.1.6
+  - @prestyj/protocol@8.1.6
+
+## 8.1.5
+
+### Patch Changes
+
+- Update the gg-guide skill for the rail's What's new key, drag-to-reorder sidebar sections and projects, Home's list staying beside opened sessions, and the tray's Quit EZ Coder item.
+  - @prestyj/ai@8.1.5
+  - @prestyj/agent@8.1.5
+  - @prestyj/core@8.1.5
+  - @prestyj/engine@8.1.5
+  - @prestyj/protocol@8.1.5
+
+## 8.1.4
+
+### Patch Changes
+
+- Update the gg-guide skill for GG Home's per-mode sidebar and instant session deletes
+  - @prestyj/ai@8.1.4
+  - @prestyj/agent@8.1.4
+  - @prestyj/core@8.1.4
+  - @prestyj/engine@8.1.4
+  - @prestyj/protocol@8.1.4
+
+## 8.1.3
+
+### Patch Changes
+
+- Fix OpenAI cache reporting and custom-endpoint cache health, make background task alerts reliable after exits and stops, and trim system and tool prompts.
+  - @prestyj/ai@8.1.3
+  - @prestyj/agent@8.1.3
+  - @prestyj/core@8.1.3
+  - @prestyj/engine@8.1.3
+  - @prestyj/protocol@8.1.3
+
+## 8.1.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @prestyj/engine@8.1.2
+  - @prestyj/ai@8.1.2
+  - @prestyj/agent@8.1.2
+  - @prestyj/core@8.1.2
+  - @prestyj/protocol@8.1.2
+
+## 8.1.1
+
+### Patch Changes
+
+- Limit automatic Proof reports for visible changes to requests from paired phones. Other sessions can still request a Proof explicitly.
+  - @prestyj/ai@8.1.1
+  - @prestyj/agent@8.1.1
+  - @prestyj/core@8.1.1
+  - @prestyj/engine@8.1.1
+  - @prestyj/protocol@8.1.1
+
+## 8.1.0
+
+### Minor Changes
+
+- Keep conversation history across compaction and resume, let the Play captain stop individual jobs without dropping queued messages, and add native macOS window recording.
+
+### Patch Changes
+
+- @prestyj/ai@8.1.0
+- @prestyj/agent@8.1.0
+- @prestyj/core@8.1.0
+- @prestyj/engine@8.1.0
+- @prestyj/protocol@8.1.0
+
+## 8.0.0
+
+### Major Changes
+
+- Remove the `/steroids` command and `steroids` tool, and retire XP, Scorecard and trophies. Drop references to the progress and trophy types in `@prestyj/protocol` and the `progressFile`, `progressBackupFile` and `trophiesFile` fields returned by `getAppPaths()`. Session listings now include an optional `createdMs` for sorting by start time.
+
+### Patch Changes
+
+- @prestyj/ai@8.0.0
+- @prestyj/agent@8.0.0
+- @prestyj/core@8.0.0
+- @prestyj/engine@8.0.0
+- @prestyj/protocol@8.0.0
+
+## 7.16.1
+
+### Patch Changes
+
+- Fix Claude Code sign-in when Claude Code prints a short authorize link, and update the gg-guide skill for the Tools popover, Double-check and the Background tasks panel.
+  - @prestyj/ai@7.16.1
+  - @prestyj/agent@7.16.1
+  - @prestyj/core@7.16.1
+  - @prestyj/engine@7.16.1
+  - @prestyj/protocol@7.16.1
+
 ## 7.16.0
 
 ### Minor Changes

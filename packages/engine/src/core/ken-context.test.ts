@@ -28,7 +28,6 @@ const NOLAN_ALLOWED_TOOLS = [
   "web_fetch",
   "web_search",
   "browser",
-  "steroids",
 ];
 
 // Mirror of AgentSession.isToolAllowed (which is private): Nolan whitelists no
@@ -41,7 +40,6 @@ describe("Nolan allowedTools filter", () => {
   it("excludes every mutating tool from the Nolan set", async () => {
     const { tools, processManager, lspManager } = await createTools(os.tmpdir(), {
       lspDiagnostics: false,
-      steroidsBin: "/nonexistent/steroids",
     });
     try {
       const nolanTools = tools.filter((t) => isToolAllowed(t.name)).map((t) => t.name);
@@ -51,7 +49,7 @@ describe("Nolan allowedTools filter", () => {
         expect(nolanTools).not.toContain(banned);
       }
       // The read-only research/vision tools must survive.
-      for (const allowed of ["read", "grep", "find", "ls", "browser", "steroids"]) {
+      for (const allowed of ["read", "grep", "find", "ls", "browser", "source_path", "web_fetch"]) {
         expect(nolanTools).toContain(allowed);
       }
     } finally {
@@ -60,9 +58,7 @@ describe("Nolan allowedTools filter", () => {
     }
   });
 
-  it("allows the native steroids tool but blocks every MCP tool", () => {
-    // steroids is Nolan's research corpus: a native tool, no MCP server needed.
-    expect(isToolAllowed("steroids")).toBe(true);
+  it("blocks every MCP tool", () => {
     // Any MCP server (e.g. a user-configured one) is blocked, even if it
     // exposes an innocuous-looking name.
     expect(isToolAllowed("mcp__some-other-server__searchCode")).toBe(false);

@@ -39,7 +39,6 @@ Work and history:
 - `~/.ezcoder/tool-output`: full tool outputs kept for recovery. The app deletes them after 48 hours.
 - `~/.ezcoder/diagnostics/sessions`: diagnostic records. The app deletes them after 30 days.
 - `~/.ezcoder/skills`: the user's global skills.
-- `~/.ezcoder/progress.json` and `~/.ezcoder/trophies.json`: progress and earned trophies.
 
 Logs and housekeeping:
 

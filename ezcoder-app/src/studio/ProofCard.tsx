@@ -1,13 +1,7 @@
-import { useEffect, useState } from "react";
-import {
-  openProjectPath,
-  proofMediaUrl,
-  type Proof,
-  type ProofStage,
-  type VisualMedia,
-} from "./agent";
+import { openProjectPath, type Proof, type ProofStage, type VisualMedia } from "./agent";
+import { useProofMedia } from "./useProofMedia";
 import { ImageCard } from "./ImageCard";
-import { SolarIcon } from "./SolarIcon";
+import { Icon } from "./Icon";
 import { StatusGlyph, type SessionStatus } from "./StatusGlyph";
 import { VideoCard } from "./VideoCard";
 import { proofState } from "./proof-items";
@@ -39,24 +33,13 @@ const STEP_WORD: Record<Proof["steps"][number]["status"], string> = {
 };
 
 function ProofImage({ media, onLoad }: { media: VisualMedia; onLoad?: () => void }) {
-  const [src, setSrc] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    proofMediaUrl(media.path, media.mediaType).then(
-      (url) => alive && setSrc(url),
-      () => {},
-    );
-    return () => {
-      alive = false;
-    };
-  }, [media.path, media.mediaType]);
+  const src = useProofMedia(media.path, media.mediaType);
   if (!src) return <span className="proof-shot-wait" aria-hidden="true" />;
   return (
     <ImageCard
       src={src}
       alt={media.label ?? media.path.split(/[/\\]/).pop() ?? "screenshot"}
       path={media.path}
-      original={media.path}
       title={media.path}
       onLoad={onLoad}
     />
@@ -87,7 +70,7 @@ export function ProofCard({
       aria-label={`Proof: ${proof.title}, ${word}`}
     >
       <div className="chat-card-head">
-        <SolarIcon name={target.icon} />
+        <Icon name={target.icon} />
         <span className="chat-card-ref">Proof</span>
         <span className="chat-card-sub">{target.label}</span>
         {report && (

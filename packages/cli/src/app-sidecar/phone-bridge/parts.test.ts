@@ -56,8 +56,6 @@ describe("route allowlist", () => {
       ["GET", "/feature-map"],
       ["GET", "/memories"],
       ["POST", "/shell/run"],
-      ["GET", "/progress"],
-      ["GET", "/trophies"],
       ["GET", "/usage?provider=anthropic"],
       ["POST", "/autopilot"],
     ] as const) {
@@ -72,7 +70,6 @@ describe("route allowlist", () => {
       ["GET", "/auth/status"],
       ["POST", "/mcp/add"],
       ["POST", "/mcp/login"],
-      ["POST", "/steroids/install"],
       ["POST", "/telegram"],
       ["POST", "/shell/trust"],
       ["POST", "/workspace/add-dir"],

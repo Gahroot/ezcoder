@@ -7,7 +7,7 @@
 - Attaching images and files
 - Sending while GG is busy
 - Quoting or attaching text from the chat
-- What's waiting
+- Background tasks
 - Stopping a run
 - Running your own commands with !
 - Working across more than one folder
@@ -20,7 +20,10 @@
 - Schedules
 - Prompt enhancement
 - Plan mode and plan review
+- Tools
 - Autopilot
+- TLDR
+- Double-check
 - Tasks
 - Notes
 - Checklist
@@ -76,13 +79,12 @@ A Code-mode window is one session on one project folder. You type in the compose
 - **Attach** adds it as a file named `selection.md`, which GG can open and read.
 - The bar hides when you clear the selection, press Escape or click elsewhere. It doesn't appear for text in the message box or other inputs.
 
-## What's waiting
+## Background tasks
 
-- A one-line strip above the message box sums up what's still going, for example "Plan 3 of 7 · 2 running · 1 stopped". It only shows when there's something in it. Click it to unfold or fold it; the app remembers your choice.
-- **Plan**: the approved plan's steps, with done ones ticked and the current one bright. When every step is done it says **All done**, and **Dismiss** hides it until the next plan.
-- **Running**: background processes GG started, with how long each has run. **Stop** stops one, **Stop all** stops them all, and **Details** opens the full **Background tasks** list. "N finished" shows the ones that ended cleanly; **Clear** hides them.
-- **Helpers**: sub-agents at work, with what each is doing now.
-- **Stopped**: background processes that exited with an error, with their exit code. **Dismiss** hides one.
+- While GG has processes running in the background (a dev server, a watcher), a key under the message box shows how many. Click it to open the **Background tasks** list in the message box's place.
+- Running ones come first, each with its tool's icon, its command and how long it has run. Ones that ended sit under them as **Finished**, **Stopped** (you stopped it) or "Exit N" (it failed with that code).
+- **Stop** stops one. **Stop all** shows when more than one is running and stops them all. Stopping the last running one takes you back to the message box.
+- The key goes away once nothing is running.
 
 ## Stopping a run
 
@@ -150,13 +152,16 @@ A Code-mode window is one session on one project folder. You type in the compose
 - Ask GG to test your web app in the browser (for example "check the signup flow works"). It opens pages in its own browser, clicks, fills in forms and takes screenshots, and reports console errors and failed or slow requests.
 - It runs on this computer, so it can only reach pages this computer can reach, such as your local dev server.
 - GG can also drive a phone app on a booted iOS Simulator or Android emulator, or a desktop app's window. Taps on the iOS Simulator need idb (`pip install fb-idb`). On macOS, desktop windows need EZ Coder allowed under System Settings → Privacy & Security → Screen Recording and Accessibility.
-- After a change you can see, GG takes a screenshot before saying it's done. For layout or theme changes it can show every width and light/dark in one grid, and for a visual fix a before/after side by side.
+- GG checks visible changes and can use screenshots as needed. For layout or theme changes it can show every width and light/dark in one grid, and for a visual fix a before/after side by side.
 
 ## Recordings and Proofs
 
-- For a flow or an animation, GG records a short video: a cursor, a ripple where it clicks, zoom toward the action, captions for each step, and a title and end slide. Idle moments are cut short. The video shows in the chat with its poster and length; click it to play.
+- Click a screenshot or a linked picture to open it in chat. Other local file links open in your default app. If the file can't be found, the app tells you.
+- On macOS 15 or newer, native window recordings include the selected app's sound, not the microphone. Screenshot-based recordings have no audio. Older silent recordings stay silent.
+
+- GG can record a flow or animation as a short video: a cursor, a ripple where it clicks, zoom toward the action, captions for each step, and a title and end slide. Idle moments are cut short. The video shows in the chat with its poster and length; click it to play.
 - A **Proof** is GG's verdict on a change you can see: the checks it planned, each step's result, and the screenshots and recordings that show it. It shows as one card in the chat that moves from **Planned** to **Passed**, **Failed** or **Partly passed**. **Open report** opens a single HTML page with everything in it, saved in the project's `.ezcoder/proof` folder.
-- GG makes a Proof when you're away (a scheduled run, Telegram, your phone, Play, a Goal or Fix all), before opening a pull request, or when you ask. While you're watching it just shows screenshots. With Telegram serving, a Proof arrives there when the run ends: the verdict, a few screenshots and the clip.
+- GG automatically makes a Proof for visible changes only when you message from your paired phone. It uses screenshots unless the behaviour needs video. Otherwise, including scheduled runs and pull requests, GG makes a Proof or records video only when you ask for it.
 - A Proof only passes when every step passed and it has evidence; otherwise it says what failed.
 - After the first passing Proof in a project, GG may ask to save how it started and tested the app as a `test-this-app` skill, so the next run starts faster. It never writes passwords or keys into it.
 
@@ -175,7 +180,6 @@ Type `/` to open the menu. You only see commands in a Code-mode window.
 - `/commit`: runs the project's checks and tests and fixes failures, has a helper review the diff, stages the changed files, commits with a one-line message and pushes if the branch has an upstream. If the review finds real issues, GG asks whether to fix them first or commit anyway. A project's own `.ezcoder/commands/commit.md` takes precedence.
 - `/setup-commit`: writes a project-specific `.ezcoder/commands/commit.md` with that project's checks.
 - `/expand`: researches similar products and reports a ranked table of user-facing features to add. Nothing is changed until you pick an option. Text after the command sets a focus.
-- `/steroids`: finds well-maintained repos like this project, shows them in a table, asks how many to index, then adds them to the Steroids index. It needs Agent Steroids installed.
 
 Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder becomes a `/<name>` command with its own description. Folders added with **Add folder** bring their `.ezcoder/commands` too. A custom command can't take over a built-in name.
 
@@ -203,7 +207,7 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 - In plan mode GG reads and plans but edits nothing. A **Plan mode** line appears in the chat with GG's reason for planning under it. Once you decide, the line reads APPROVED, REVISED or SHELVED.
 - There is no plan-mode switch for the user. GG enters plan mode itself for larger or riskier changes, and you can ask it to plan first.
 - When GG finishes a plan, the **Plan review** screen opens with the plan and the status **Your call on the plan**.
-  - **Accept plan**: GG leaves plan mode and carries the plan out.
+  - **Accept plan**: GG leaves plan mode and carries the plan out. Whether you or Autopilot approve it, the planning messages stay in the same conversation, including when you reopen it. GG starts the work with the approved plan in a fresh context.
   - **Reject**: turns the plan down. GG doesn't start the work.
   - Type in the **Tell GG what to change in the plan…** box and press Enter (or click send) to ask for a revision. GG revises and shows the plan again.
   - A few critters walk a floor marked with one numbered stake per step. One keeps pace as you scroll, they react when you point at Accept or Reject, and they play out your decision before the screen closes. They're decoration.
@@ -211,18 +215,33 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 - While Autopilot is on, Nolan may review the plan as well. The status then reads **Nolan is reviewing it. Your call still wins**.
 - During a run, the working line under the reply shows plan progress as "step X of Y". Each finished step leaves a line in the chat such as "✓ Step 2 completed".
 
+## Tools
+
+- The **Tools** key on the bottom bar, beside ⋯, opens GG's own switches: **Autopilot**, **TLDR** and **Double-check**. It shows in Code windows.
+- It floats over the chat from its key, like the model picker, so the message box stays where it is and you can keep typing. Click outside it or press Esc to close it.
+- Each tool has its own critter. It's up and moving while its tool is on, and rests, dimmed, while it's off.
+
 ## Autopilot
 
-- Turn **Autopilot** on or off in the **More** panel (the ⋯ key on the bottom bar). After each run, Nolan reviews the work and GG continues if it needs changes. Busywork such as commits or status checks is skipped.
+- Turn **Autopilot** on or off in the **Tools** popover (the **Tools** key on the bottom bar, beside ⋯). After each run, Nolan reviews the work and GG continues if it needs changes. Busywork such as commits or status checks is skipped.
 - You can't change the switch during a run or a review.
 
 ## TLDR
 
-- Turn **TLDR** on or off in the **More** panel (the ⋯ key on the bottom bar), right after **Autopilot**. Its tooltip says: **TLDR: GG's replies say only what you need to know, in every Code session**. You'll see "TLDR IS ON" or "TLDR IS OFF" over the chat for a moment.
+- Turn **TLDR** on or off in the **Tools** popover (the **Tools** key on the bottom bar, beside ⋯), right after **Autopilot**. Its tooltip says: **TLDR: GG's replies say only what you need to know, in every Code session**. You'll see "TLDR IS ON" or "TLDR IS OFF" over the chat for a moment.
 - With it on, GG's reply is just the outcome in one line, then a few bullets for anything you must do or decide. Ask for more detail any time.
 - It's one setting for the whole app: turning it on in one window turns it on in every Code window, and it's remembered after a restart. It's off until you turn it on.
 - It doesn't change Goals, Play, Chat or Motion, or Nolan's reviews.
 - You can't change the switch during a run.
+
+## Double-check
+
+- Turn **Double-check** on or off in the **Tools** popover (the **Tools** key on the bottom bar, beside ⋯), right after **TLDR**. Its tooltip says: **Double-check: press Enter in an empty message box to ask GG if everything is clear and done, in every Code session**.
+- With it on, once the session has loaded and is idle, the empty composer's placeholder reads **Is everything clear? Have you done everything I've asked for in this conversation?** Press Enter or click send without typing anything, and that question goes to GG as a normal message.
+- Type something, or attach, mention or pick something, and the composer works as usual: only what you wrote is sent.
+- It waits while GG, Nolan or an Autopilot review is working, or while a question is open: the placeholder goes back to normal and Enter in an empty composer does nothing. During a run the send button is Stop.
+- It's one setting for the whole app: turning it on in one window turns it on in every Code window, and it's remembered after a restart. It's off until you turn it on.
+- It doesn't apply in Goals, Play, Chat or Motion.
 
 ## Tasks
 
@@ -249,7 +268,7 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 - In a repository with uncommitted changes, the title row shows **Commit** with the number of changed files. Clicking it opens the side panel's **Git** tab, and so does the branch key under the message box; click either again to close it.
 - When there is nothing to commit it shows **Clean** (tooltip **Nothing to commit**).
 - **Initialize Git** is disabled while GG is running.
-- The **Git** tab shows the branch and how many files are uncommitted, CI progress while it runs, and a globe key to **Open on GitHub**. Under that is the ship key, full width, then folding sections: **Changes** (each changed file with its folder, the lines added and removed, and its status letter), **Branches**, and for GitHub projects **Pull requests** and **Issues** (click one to open it on GitHub). Each section remembers whether you folded it.
+- The **Git** tab shows the branch and how many files are uncommitted, CI progress while it runs, and a globe key to **Open on GitHub**. Under that is the ship key, full width, then tabs for **Changes** (each changed file with its folder, the lines added and removed, and its status letter), **Branches**, and for GitHub projects **Pull requests** and **Issues**. The last two show the full open counts and list 50 at a time, newest first. Use **Previous page** and **Next page** at the bottom to browse, or click an item to open it on GitHub.
 - The Git tab's ship key offers the next step for the repo, with the changed-file count inside it, or **Clean** when there's nothing to do: the confirm's title names the branch: "Commit & push to main" on the default branch, "Commit & push to feat/x, open PR" on another branch (without the PR part when one is already open, or `gh` isn't signed in), "Push to …" (optionally with "open PR") for unpushed commits, "Pull from …" when only the remote moved (runs at once, fast-forward only), or "Commit to …" without a remote. It confirms first with the target, the changed-file count and an AI-written commit message you can edit (the first line becomes the PR title). On the default branch, **Open a PR instead** commits on a new `gg/…` branch and opens a PR (needs `gh` signed in, and no other window on the folder). When the project has a recent Proof, **Add the Proof to the pull request** (off by default, remembered per project) puts its verdict, steps and screenshots in the PR description; the screenshots and clip go to a `ez-proof` branch on GitHub (up to about 10 MB per PR), never into your branch. It waits while the agent works, runs the repo's hooks, and never force-pushes. When it can't go through (diverged branch, detached HEAD) or git fails, it shows why with **Ask EZ Coder to fix**.
 - A GitHub pull request gets a card after the reply of the run that opened it, with the PR's title, `owner/repo#N` and **Open on GitHub**. Cards come for PRs opened by the agent (`gh pr create`, including one that says the PR already exists, `gh api` to `/pulls`, or a GitHub MCP tool), by its sub-agents and background workers, and by the ship key's "open PR". A worker that finishes after its run adds its card at once. PRs opened with `gh pr create --web` or on GitLab and other hosts get no card. **Ship it** tells the agent to merge it; **Request changes** puts "Changes for owner/repo#N: " in the message box for you to finish (you can rewrite those words; the reply still counts). Once answered, merged (**Shipped**) or closed, the card folds to one line. An answered card moves below the reply of the run your answer started; if the merge didn't happen, it says **Not merged yet** and keeps its buttons. The card re-checks GitHub when you come back to the window and every couple of minutes while GG is idle. Reopened sessions show each card where it was.
 - Each window can be on its own branch. The Git tab's **Branches** section filters, creates and picks branches. If no other window uses the folder, picking a branch switches it there. If other windows share the folder, this window moves to its own git worktree for that branch (under `~/.ezcoder/worktrees`, with ignored `.env` files copied over) and keeps its conversation; the project's setup (for example its install) runs there once as a background task.
@@ -321,8 +340,8 @@ Q: Can I make a queued message wait until GG is done, or send it right away?
 A: Point at it and click **Send next** to hold it for its own turn, or **Send now** to stop the run and send it at once.
 Q: How do I reply to one part of GG's answer?
 A: Select that text in the chat and click **Quote**. It goes into your message as a quote.
-Q: Where did the background tasks key go?
-A: Running processes now show in the strip above the message box. Unfold it and click **Details** for the full list.
+Q: How do I stop a dev server GG started?
+A: Click the key under the message box that counts background tasks, then click **Stop** next to it in the **Background tasks** list.
 Q: How do I stop GG?
 A: Click the square send button (**Stop the run**) or press Esc.
 Q: How do I reference a file?
@@ -345,6 +364,8 @@ Q: How do I see my web app and talk to GG from it?
 A: Click **Live preview** in the **More** panel (the ⋯ key). If your dev server isn't running yet, click **Start dev server**. Your app opens in the browser with GG's chat on it; right-click an element to ask about it.
 Q: How do I work on two folders at once?
 A: Click **Add folder** in the **More** panel (the ⋯ key on the bottom bar) and pick the folder. To drop it, click **Remove folder** and then **Remove** next to it.
+Q: GG missed something I asked for. Is there a quick way to check?
+A: Turn on **Double-check** in the **Tools** popover (the **Tools** key on the bottom bar). Then press Enter in an empty composer and GG is asked whether everything is clear and done.
 Q: Where can I keep private notes?
 A: Open **Notes** in the deck. GG never sees them.
 Q: How do I fix everything on the Feature map at once?

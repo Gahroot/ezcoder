@@ -10,6 +10,16 @@ function ruleBody(css: string, selector: string): string | undefined {
 }
 
 describe("Studio window", () => {
+  // Regression: dialogs on macOS were the opaque glass's panel grey, darker and
+  // cooler than the see-through panels around them.
+  it("gives macOS dark its own solid panel, read off its lighter glass", () => {
+    expect(appCss).toMatch(/--panel-solid:\s*#27282b/);
+    expect(ruleBody(studioCss, ':root.platform-macos:not([data-theme="light"])')).toMatch(
+      /--panel-solid:\s*#2d2d2f/,
+    );
+    expect(ruleBody(studioCss, ".modal")).toMatch(/background:\s*var\(--panel-solid\)/);
+  });
+
   // Regression: Play's coders were the captain's size, not Code's session rows.
   it("sizes and insets a Play coder exactly as Code's session row and critter", () => {
     const coder = ruleBody(playCss, ".play-coder") ?? "";
@@ -54,6 +64,14 @@ describe("Studio window", () => {
     const stage = ruleBody(previewCss, ".pv-stage") ?? "";
     expect(stage).not.toMatch(/background|border-radius|margin/);
     expect(previewCss.match(/^\.pv \{/gm)).toHaveLength(1);
+  });
+
+  it("keeps the frosted title row out of the mount dissolve when the sidebar toggles", () => {
+    const heads = ruleBody(
+      studioCss,
+      ".studio-win[data-overlay-head] .studio-head,\n.studio-win[data-overlay-head] > .wtop",
+    );
+    expect(heads).toMatch(/animation:\s*none;/);
   });
 
   // Regression: a narrow window's sidebar sat on the see-through glass, so the

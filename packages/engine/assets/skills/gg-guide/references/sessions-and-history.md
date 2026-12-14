@@ -27,8 +27,7 @@ A session is one conversation with GG in one window. This page covers starting, 
 - Click a mode on the icon rail (**Code**, **Chat**, **Goal** or **Motion**). For Code, click the + next to a project in the sidebar, or open a new folder with **Open a project**. **Chat** and **Motion** open a fresh session straight away, and **Goal** opens the **New goal** page.
 - The **+** at the top of the icon rail (**New session**) goes back to Home, where you can start fresh. While Chat is picked it reads **New chat** and opens a fresh chat; while Goal is picked it reads **New goal** and opens the **New goal** page; while Motion is picked it reads **New video**.
 - In the sidebar, point at a project and click its + (**New session here**) to start a fresh session in it right away.
-- Inside a window, open the **More** panel and click **New session** (in a Chat window it reads **New chat**). It starts a fresh session in the same window and project.
-- New session is greyed out while GG is running. Stop the run or wait for it to finish first.
+- Inside a window, the **New** row at the top of the sidebar (or Cmd/Ctrl+N) starts a fresh session in the same window and project. If GG is still working, that run carries on in the background.
 - A new session starts with an empty context. Skills and MCP tools added since the last session are picked up.
 
 ## Resuming an earlier session
@@ -81,16 +80,12 @@ The row at the top of every window's main panel. It is frosted, so the chat scro
 - Then the session's title, which is its first prompt.
 - Right, in Code windows: **Commit** with the number of uncommitted files, **Clean** when there is nothing to commit, or **Initialize Git** when the folder isn't a git repository yet.
 - Right, in a started Goal: one readout with a status mark, the working/done/failed counts that aren't zero, and the pause/play button.
-- XP gains float up briefly from the right of the row.
 - There's no back button in the title row. Use the sidebar or the rail.
 
 ## The More panel
 
 The deck runs along the bottom of the window. Its **More** key (shown as ⋯) opens the **More** panel, which holds these keys (which ones appear depends on the window):
 
-- **New session** / **New chat**: start fresh in this window.
-- **Autopilot** (Code): after each run, Nolan reviews the work and GG continues if it needs changes. See `code-mode.md`.
-- **TLDR** (Code): GG's replies say only what you need to know, in every Code session. See `code-mode.md`.
 - **Checklist** (Code): the project health checklist.
 - **Notes**: your notes.
 - **Tasks** (Code): the project's tasks, with a count of pending ones.
@@ -102,14 +97,16 @@ The deck runs along the bottom of the window. Its **More** key (shown as ⋯) op
 - **Export chat**: save the conversation as Markdown.
 - **Arrange**: tidy the open windows on screen.
 
+In a Code window, the **Tools** key beside the ⋯ key opens the **Tools** popover: the **Autopilot**, **TLDR** and **Double-check** switches. See `code-mode.md`.
+
 ## Context usage and compaction
 
-- The deck shows a small ring for context use. Hover it for "Context used" and the percentage; it turns hot at 80% or more.
-- Click it to open the **Usage** panel. The **Context** meter shows how full the model's context window is, next to your plan's usage windows where the provider reports them.
-- Compaction summarises older messages so the conversation fits again. It happens automatically when the context gets close to full.
+- The right end of the bar under the message box has a small ring for context use, after the model name. Hover it (or Tab to it) for a card with **Context**, the percentage, the tokens used out of the model's window and how many are left. It turns amber from 75% and red from 90%.
+- Beside it, a second ring shows your plan's usage limits where the provider reports them. See `models-and-sign-in.md`.
+- Compaction summarises older messages so the conversation fits again. It happens automatically when the context gets close to full. With a ChatGPT plan, the default is 90% before the next model request: 450,000 tokens for Sol and Terra, 244,800 for Astra and Luna (including Fast).
 - To compact by hand, send `/compact`. Add a focus to say what the summary should keep, for example `/compact the database migration decisions`.
 - While it works, a line led by a walking critter silhouette appears in the transcript (for example "A critter is munching on the context…"), then a done line saying how many messages became how many.
-- Session titles survive compaction.
+- Compaction shortens what the model reads, not the conversation you see. Reopen the same session under its original title and scroll up to see earlier messages. If an older session file is missing, only the available history is shown.
 
 ## The transcript
 
@@ -120,14 +117,15 @@ The deck runs along the bottom of the window. Its **More** key (shown as ⋯) op
 - An ` ```html ` block shows the same **Preview** and **Code** tabs. The preview runs no scripts and loads nothing from the internet.
 - Math in a reply (`$…$`, `$$…$$`, `\(…\)`, `\[…\]` or a ` ```math ` block) is shown as a typeset formula.
 - Files you referenced with `@` are listed with the message they were sent with.
-- Images you attached appear above your message, on the right. GG's and tools' images show on their own, rounded, with the file name as a tooltip; hover one for its save button. Click any image in the chat (yours, GG's or a tool's), or a link GG gives to a picture file, to see it full size inside the app over a dimmed, blurred window; it grows out of its spot. Screenshots and generated images open from their original file at full quality, never enlarged past their own size, so they stay sharp. Click outside it, press Escape or click the x (**Close image**) to shrink it back.
+- Images you attached appear above your message, on the right. GG's and tools' images show on their own, rounded, with the file name as a tooltip; hover one for its save button. Click any image in the chat (yours, GG's or a tool's), or a link GG gives to a picture file, to see it full size inside the app over a dimmed, blurred window; it grows out of its spot. Screen captures load at full quality in the chat when the original is available. Images open fitted to the window, no larger than their original size. Click outside it, press Escape or click the x (**Close image**) to shrink it back.
 - Tool calls appear as compact rows as GG works. The status line in the deck says what GG is doing while a run is going.
 - Hook and review lines from Nolan and Autopilot appear as short notes, such as "Plan looks solid. Approved it — implementation is underway."
 - Shell commands you ran with `!` show their output with **Stop** while running and **Copy** after. **GG will see this with your next message** means the output is waiting to be sent; **Shared with GG** means GG has already received it.
 
 ## Images in the transcript
 
-- Images GG shows you appear as cards with the file name. Click a card to open the file; use **Save image** to save a full-size copy wherever you choose.
+- Images GG shows you appear as cards with the file name. Click a card to open the picture; use **Save image** to save a full-size copy wherever you choose.
+- Pinch on the trackpad, use ⌘/Ctrl+scroll or press + or − to zoom the open picture. Drag, scroll or use the arrow keys to pan. Click the percentage or press 0 to fit it again. Double-click a detail to zoom in; double-click again to fit.
 - While GG generates an image, a card reads **Creating image** (or **Creating GIF**). You can play a small snake game on it with the arrow keys while you wait; Escape stops it.
 
 ## Answering GG's questions
@@ -170,7 +168,7 @@ When GG needs a decision, a question card appears at the bottom of the transcrip
 ## Common questions
 
 Q: How do I start a new session?
-A: Open the **More** panel (the ⋯ key on the bottom bar) and click **New session** (**New chat** in a Chat window). Or click a mode on the icon rail, such as **Code**, choose the project and click **+ New session**.
+A: Click the **New** row at the top of the sidebar, or press Cmd/Ctrl+N. With the sidebar hidden, use the **+** on the icon rail.
 
 Q: Can I go back to an old conversation?
 A: Yes. Click it in the sidebar under its project, or click the + that appears when you point at the project to see all its sessions. It reopens with the full transcript.
@@ -200,7 +198,7 @@ Q: How do I save or share a conversation?
 A: Deck menu › **Export chat** saves it as a Markdown file.
 
 Q: How do I see how full the context is?
-A: Look at the ring in the deck, or click it to open **Usage** and read the **Context** meter.
+A: Look at the context ring at the right end of the bar under the message box. Hover it for the tokens used and left.
 
 Q: How do I compact the conversation?
 A: Send `/compact`, optionally with a focus such as `/compact keep the API decisions`. It also happens automatically when the context is nearly full.

@@ -1,5 +1,65 @@
 # @prestyj/core
 
+## 8.1.7
+
+### Patch Changes
+
+- @prestyj/ai@8.1.7
+
+## 8.1.6
+
+### Patch Changes
+
+- @prestyj/ai@8.1.6
+
+## 8.1.5
+
+### Patch Changes
+
+- @prestyj/ai@8.1.5
+
+## 8.1.4
+
+### Patch Changes
+
+- @prestyj/ai@8.1.4
+
+## 8.1.3
+
+### Patch Changes
+
+- @prestyj/ai@8.1.3
+
+## 8.1.2
+
+### Patch Changes
+
+- @prestyj/ai@8.1.2
+
+## 8.1.1
+
+### Patch Changes
+
+- @prestyj/ai@8.1.1
+
+## 8.1.0
+
+### Patch Changes
+
+- @prestyj/ai@8.1.0
+
+## 8.0.0
+
+### Patch Changes
+
+- @prestyj/ai@8.0.0
+
+## 7.16.1
+
+### Patch Changes
+
+- @prestyj/ai@7.16.1
+
 ## 7.16.0
 
 ### Patch Changes

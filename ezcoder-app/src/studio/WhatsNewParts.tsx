@@ -42,7 +42,6 @@ const HIGHLIGHT_TERMS = [
   "Sakana Fugu",
   "Fugu Ultra",
   "Radio Paradise",
-  "Steroids",
   "Prompt Enhancer",
   "Send to EZ Coder",
   "Grant Permissions",

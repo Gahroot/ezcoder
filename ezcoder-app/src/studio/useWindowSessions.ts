@@ -28,6 +28,7 @@ import {
   NO_MARKS,
   arrangeByMarks,
   goalPinKey,
+  sectionOf,
   sessionKey,
   useSessionMarks,
   type SessionMarks,
@@ -63,13 +64,22 @@ async function deliverAlerts(alerts: SessionAlert[]): Promise<void> {
 const onAlerts = (alerts: SessionAlert[]): void => void deliverAlerts(alerts);
 
 /** The row flags for a listed session's marks. */
-function markFlags(path: string, marks: SessionMarks): { pinned?: true; archived?: true } {
+function markFlags(
+  path: string,
+  marks: SessionMarks,
+): { pinned?: true; archived?: true; section?: string } {
   const key = sessionKey(path);
+  const section = sectionOf(marks, key)?.id;
   return {
     ...(marks.pinned.has(key) ? { pinned: true as const } : {}),
     ...(marks.archived.has(key) ? { archived: true as const } : {}),
+    ...(section ? { section } : {}),
   };
 }
+
+/** Kept past a list's cut, like a pin: it is placed in its own sidebar section. */
+const placedOut = (path: string, marks: SessionMarks): boolean =>
+  marks.pinned.has(sessionKey(path)) || sectionOf(marks, path) !== undefined;
 
 /** One session row in the sidebar. */
 export interface SidebarSession {
@@ -87,11 +97,15 @@ export interface SidebarSession {
   when: string;
   /** Last activity (epoch ms) of a listed session; absent for live rows and older sidecars. */
   activeMs?: number;
+  /** When it was started (epoch ms); absent for unsaved rows and older sidecars. */
+  createdMs?: number;
   /** Where a listed session came from: Claude Code and Codex ones are imported first. */
   source?: RecentSession["source"];
   chatAgent?: RecentSession["chatAgent"];
   /** Kept at the top of its list. */
   pinned?: boolean;
+  /** The id of the user's section it was moved into. */
+  section?: string;
   /** Hidden from its list unless archived rows are shown. */
   archived?: boolean;
   /** A goal's row: pinned by the goal, not its session file, which isn't renamed or deleted here. */
@@ -288,7 +302,7 @@ export function sidebarProjectList(
   );
 }
 
-/** Pure: a list cut to `limit` rows, keeping every pinned row (they lead the Pinned section). */
+/** Pure: a list cut to `limit` rows, keeping every pinned or sectioned row (they show in their own sections). */
 function withPinned<T>(rows: readonly T[], isPinned: (row: T) => boolean, limit: number): T[] {
   let unpinned = 0;
   return rows.filter((r) => isPinned(r) || unpinned++ < limit);
@@ -390,8 +404,8 @@ export function mergeSidebar(
       activeMs: p.lastActiveMs,
     };
     const listed = arrangeByMarks(sessionsByPath.get(p.path) ?? [], (s) => s.path, marks);
-    const pinned = (s: RecentSession): boolean => marks.pinned.has(sessionKey(s.path));
-    for (const s of withPinned(listed, pinned, limitOf(p.path))) {
+    const kept = (s: RecentSession): boolean => placedOut(s.path, marks);
+    for (const s of withPinned(listed, kept, limitOf(p.path))) {
       project.sessions.push({
         ...markFlags(s.path, marks),
         key: s.path,
@@ -404,6 +418,7 @@ export function mergeSidebar(
         ...(s.branch ? { branch: s.branch } : {}),
         when: s.lastActiveDisplay,
         ...(s.lastActiveMs !== undefined ? { activeMs: s.lastActiveMs } : {}),
+        ...(s.createdMs ? { createdMs: s.createdMs } : {}),
         source: s.source,
         chatAgent: s.chatAgent,
       });
@@ -762,6 +777,7 @@ export function useBackgroundSessions(windows: readonly WindowSession[]): Backgr
   }, [resuming]);
   // Set once the daemon's list arrives, so a new window never clears the tray with its empty start.
   const heard = useRef(false);
+  const broadcasts = useRef(0);
   useEffect(
     () =>
       subscribe((e) => {
@@ -770,6 +786,7 @@ export function useBackgroundSessions(windows: readonly WindowSession[]): Backgr
         const sessions = data?.sessions;
         if (!Array.isArray(sessions)) return;
         const ended = Array.isArray(data?.ended) ? (data.ended as BackgroundSessionEnd[]) : [];
+        broadcasts.current++;
         noteBackgroundSessions(sessions as BackgroundSession[], ended);
         heard.current = true;
         const next = sessions as BackgroundSession[];
@@ -784,12 +801,15 @@ export function useBackgroundSessions(windows: readonly WindowSession[]): Backgr
   const key = windowsKey(windows);
   useEffect(() => {
     let alive = true;
+    const atRead = broadcasts.current;
     void listBackgroundSessions()
       .then((sessions) => {
         if (!alive) return;
+        setPending((prev) => (prev.length ? [] : prev));
+        // A newer broadcast may already have removed a finished run.
+        if (atRead !== broadcasts.current) return;
         heard.current = true;
         setList((prev) => (sameJson(prev, sessions) ? prev : sessions));
-        setPending([]);
       })
       .catch(() => alive && setPending([]));
     return () => {
@@ -820,11 +840,17 @@ export function useWindowSessions(): WindowSession[] {
     const take = (list: WindowSession[]): void => {
       if (alive) setWindows((prev) => (sameJson(prev, list) ? prev : list));
     };
-    void onWindowSessions(take).then((un) => {
+    let received = false;
+    void onWindowSessions((list) => {
+      received = true;
+      take(list);
+    }).then((un) => {
       if (alive) unlisten = un;
       else un();
     });
-    void listWindowSessions().then(take);
+    void listWindowSessions().then((list) => {
+      if (!received) take(list);
+    });
     return () => {
       alive = false;
       unlisten?.();
@@ -860,12 +886,7 @@ export function continuedSidebar(
       applyContinuations(rows, continued),
     ]),
   );
-  const latest = <T extends { sessionPath: string | null }>(x: T): T =>
-    x.sessionPath ? { ...x, sessionPath: latestFile(x.sessionPath, continued) } : x;
-  const live = continued.size === 0 ? windows : windows.map(latest);
-  const held = continued.size === 0 ? background : background.map(latest);
-  const done =
-    continued.size === 0 ? settled : settled.map((x) => ({ ...x, session: latest(x.session) }));
+  const { live, held, done } = continuedReports(windows, background, settled, continued);
   const out = mergeSidebar(lists?.projects ?? [], sessions, live, self, marks, held, limitOf, done);
   for (const project of out) if (lists?.more?.has(project.path)) project.more = true;
   if (continued.size > 0) {
@@ -873,6 +894,28 @@ export function continuedSidebar(
       for (const row of project.sessions) if (row.path) row.key = firstFile(row.path, continued);
   }
   return out;
+}
+
+function continuedReports(
+  windows: readonly WindowSession[],
+  background: readonly BackgroundSession[],
+  settled: readonly SettledSession[],
+  continued: ReadonlyMap<string, string>,
+) {
+  if (!continued.size) return { live: windows, held: background, done: settled };
+  const latest = <T extends { sessionPath: string | null }>(x: T): T =>
+    x.sessionPath ? { ...x, sessionPath: latestFile(x.sessionPath, continued) } : x;
+  return {
+    live: windows.map(latest),
+    held: background.map(latest),
+    done: settled.map((x) => ({ ...x, session: latest(x.session) })),
+  };
+}
+
+interface SidebarSessions {
+  windows: WindowSession[];
+  background: readonly BackgroundSession[];
+  settled: readonly SettledSession[];
 }
 
 /**
@@ -884,9 +927,9 @@ export function useSidebarProjects(
   refreshSignal = 0,
   /** The sidebar's search: matched against every saved session of each listed project. */
   query = "",
-): {
+): SidebarSessions & {
   projects: SidebarProject[];
-  windows: WindowSession[];
+  homeProjects: SidebarProject[];
   loading: boolean;
   reload: () => void;
 } {
@@ -979,7 +1022,10 @@ export function useSidebarProjects(
   const search = useProjectSearch(lists?.projects ?? null, pinnedProjects, query);
 
   // A window's session we haven't listed: fetch again so it gets its row.
-  const unlisted = lists ? unlistedKey(windows, lists.known, lists.sessions.keys()) : "";
+  const unlisted = useMemo(
+    () => (lists ? unlistedKey(windows, lists.known, lists.sessions.keys()) : ""),
+    [windows, lists],
+  );
   const prevUnlisted = useRef("");
   useEffect(() => {
     const prev = prevUnlisted.current;
@@ -998,25 +1044,26 @@ export function useSidebarProjects(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backgroundSignal]);
 
+  const homeProjects = useMemo(() => {
+    // More past what's shown: read ahead already, or the daemon says so.
+    const more = new Set(
+      [...(lists?.sessions ?? [])]
+        .filter(([p, rows]) => lists?.more.has(norm(p)) || rows.length > depthOf(depths, p))
+        .map(([p]) => norm(p)),
+    );
+    return continuedSidebar(
+      lists && { ...lists, more },
+      windows,
+      marks,
+      background,
+      continued,
+      windowLabel,
+      (p) => depthOf(depths, p),
+      settled,
+    );
+  }, [lists, windows, marks, background, settled, continued, depths]);
   const projects = useMemo(() => {
-    if (!search || !lists) {
-      // More past what's shown: read ahead already, or the daemon says so.
-      const more = new Set(
-        [...(lists?.sessions ?? [])]
-          .filter(([p, rows]) => lists?.more.has(norm(p)) || rows.length > depthOf(depths, p))
-          .map(([p]) => norm(p)),
-      );
-      return continuedSidebar(
-        lists && { ...lists, more },
-        windows,
-        marks,
-        background,
-        continued,
-        windowLabel,
-        (p) => depthOf(depths, p),
-        settled,
-      );
-    }
+    if (!search || !lists) return homeProjects;
     // A project whose name matches keeps its usual list; the rest show their matches.
     const sessions = new Map(lists.sessions);
     for (const [path, found] of search) sessions.set(path, found);
@@ -1030,8 +1077,8 @@ export function useSidebarProjects(
       (p) => (search.has(p) ? SEARCH_RESULTS : depthOf(depths, p)),
       settled,
     );
-  }, [lists, windows, marks, background, settled, continued, depths, search]);
-  return { projects, windows, loading: lists === null, reload };
+  }, [lists, windows, marks, background, settled, continued, depths, search, homeProjects]);
+  return { projects, homeProjects, windows, background, settled, loading: lists === null, reload };
 }
 
 /** Pure: how many of a project's sessions to read: what it shows, plus the next "Show more". */
@@ -1151,8 +1198,8 @@ export function mergeModeSessions(
     busy: false,
   };
   const listed = arrangeByMarks(sessions, (x) => x.path, marks);
-  const pinned = (x: RecentSession): boolean => marks.pinned.has(sessionKey(x.path));
-  for (const s of withPinned(listed, pinned, SIDEBAR_MODE_ROWS)) {
+  const kept = (x: RecentSession): boolean => placedOut(x.path, marks);
+  for (const s of withPinned(listed, kept, SIDEBAR_MODE_ROWS)) {
     project.sessions.push({
       ...markFlags(s.path, marks),
       key: s.path,
@@ -1163,6 +1210,8 @@ export function mergeModeSessions(
       here: false,
       mode,
       when: s.lastActiveDisplay,
+      ...(s.lastActiveMs !== undefined ? { activeMs: s.lastActiveMs } : {}),
+      ...(s.createdMs ? { createdMs: s.createdMs } : {}),
       chatAgent: s.chatAgent,
     });
   }
@@ -1183,6 +1232,7 @@ export function mergeModeSessions(
       mode,
       when: liveWhen(w, row, status),
       chatAgent: row?.chatAgent,
+      ...(w.sessionPath ? markFlags(w.sessionPath, marks) : {}),
     };
     if (row) Object.assign(row, live);
     else project.sessions.unshift(live);
@@ -1207,14 +1257,22 @@ export function mergeGoals(
   background: readonly BackgroundSession[] = [],
 ): ModeRow[] {
   const isPinned = (g: GoalSummary): boolean => marks.pinned.has(goalPinKey(g.id));
+  const sectionOfGoal = (g: GoalSummary): string | undefined =>
+    sectionOf(marks, goalPinKey(g.id))?.id;
+  const kept = (g: GoalSummary): boolean => isPinned(g) || sectionOfGoal(g) !== undefined;
   const ordered = [...goals.filter(isPinned), ...goals.filter((g) => !isPinned(g))];
   const working = new Set(
     background.filter((b) => b.mode === "code" && bgStatus(b) === "run").map((b) => norm(b.cwd)),
   );
-  return withPinned(ordered, isPinned, SIDEBAR_MODE_ROWS).map((g) => {
+  return withPinned(ordered, kept, SIDEBAR_MODE_ROWS).map((g) => {
     const w = windows.find((x) => x.mode === "goal" && x.cwd && norm(x.cwd) === norm(g.path));
+    const section = sectionOfGoal(g);
+    const created = Date.parse(g.createdAt);
     const session: SidebarSession = {
       ...(isPinned(g) ? { pinned: true } : {}),
+      ...(section ? { section } : {}),
+      ...(g.lastActiveMs ? { activeMs: g.lastActiveMs } : {}),
+      ...(created ? { createdMs: created } : {}),
       goal: true,
       key: g.id,
       title: g.name,
@@ -1242,21 +1300,22 @@ export function mergeGoals(
  */
 export function useModeList(
   view: SidebarView,
-  windows: readonly WindowSession[],
+  { windows, background, settled }: SidebarSessions,
   refreshSignal = 0,
-): { rows: ModeRow[]; loading: boolean; error: string | null } {
+  home = false,
+): { rows: ModeRow[]; homeRows: ModeRow[]; loading: boolean; error: string | null } {
   // Every mode's last list, so switching back to a mode shows its rows at once
   // and refreshes quietly, instead of a skeleton every time.
   const [lists, setLists] = useState<Partial<Record<SidebarView, ModeLists>>>({});
   const [error, setError] = useState<string | null>(null);
   const marks = useSessionMarks();
-  const background = useBackgroundSessions(windows);
-  const settled = useSettledSessions(background);
+  const active = useRef(view);
   // A goal's saved state, or a chat's or video's file, moves on when its
   // session goes to or stops in the background.
   const backgroundSignal = view === "code" ? "" : backgroundKey(background);
 
   useEffect(() => {
+    active.current = view;
     if (view === "code") return;
     let cancelled = false;
     setError(null);
@@ -1273,44 +1332,66 @@ export function useModeList(
     };
   }, [view, refreshSignal, backgroundSignal]);
 
-  // The other modes load once in the background, so even the first switch to
-  // one shows its rows straight away.
+  // Reuse the first prefetch on Home, then refresh quietly on each return.
+  const homeSignal = home ? `${refreshSignal}:${backgroundKey(background)}` : null;
+  const prefetched = useRef(false);
   useEffect(() => {
+    if (homeSignal === null && prefetched.current) return;
     let cancelled = false;
-    void (async () => {
-      for (const other of PREFETCH_VIEWS) {
-        if (cancelled) return;
-        try {
-          const loaded = await loadModeLists(other);
-          if (!cancelled) setLists((prev) => (prev[other] ? prev : { ...prev, [other]: loaded }));
-        } catch {
-          // Loaded for real (with its error shown) when the mode is opened.
-        }
-      }
-    })();
+    for (const other of PREFETCH_VIEWS) {
+      if (other === active.current) continue;
+      void loadModeLists(other).then(
+        (loaded) => {
+          if (!cancelled && other !== active.current) {
+            prefetched.current = true;
+            setLists((prev) =>
+              homeSignal === null && prev[other] ? prev : { ...prev, [other]: loaded },
+            );
+          }
+        },
+        () => {
+          // One unavailable mode must not hide the others or block Home.
+        },
+      );
+    }
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [homeSignal]);
 
+  const continued = useContinuations();
   const current = view === "code" ? undefined : lists[view];
-  const rows = useMemo(() => {
-    if (!current || view === "code") return NO_ROWS;
-    if (view === "goal") return mergeGoals(current.goals, windows, windowLabel, marks, background);
-    return mergeModeSessions(
-      view,
-      current.root,
-      current.sessions,
-      windows,
-      windowLabel,
-      marks,
-      background,
-      settled,
-    );
-  }, [current, view, windows, marks, background, settled]);
+  const rowsFor = useCallback(
+    (mode: SidebarView, list: ModeLists | undefined): ModeRow[] => {
+      if (!list || mode === "code") return NO_ROWS;
+      if (mode === "goal") return mergeGoals(list.goals, windows, windowLabel, marks, background);
+      const { live, held, done } = continuedReports(windows, background, settled, continued);
+      const rows = mergeModeSessions(
+        mode,
+        list.root,
+        applyContinuations(list.sessions, continued),
+        live,
+        windowLabel,
+        marks,
+        held,
+        done,
+      );
+      if (continued.size) {
+        for (const { session } of rows)
+          if (session.path) session.key = firstFile(session.path, continued);
+      }
+      return rows;
+    },
+    [windows, marks, background, settled, continued],
+  );
+  const rows = useMemo(() => rowsFor(view, current), [rowsFor, view, current]);
+  const homeRows = useMemo(
+    () => (home ? PREFETCH_VIEWS.flatMap((mode) => rowsFor(mode, lists[mode])) : NO_ROWS),
+    [home, lists, rowsFor],
+  );
   const loading = view !== "code" && error === null && !current;
   // One object while nothing in it changed: the sidebar re-renders on a new one.
-  return useMemo(() => ({ rows, loading, error }), [rows, loading, error]);
+  return useMemo(() => ({ rows, homeRows, loading, error }), [rows, homeRows, loading, error]);
 }
 
 const NO_ROWS: ModeRow[] = [];

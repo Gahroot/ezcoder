@@ -4,7 +4,6 @@
 // the page only through the postMessage protocol (../protocol.ts).
 import "../../src/App.css";
 import "../../src/Deck.css";
-import "../../src/Trophies.css";
 import "../../src/Studio.css";
 import "./live.css";
 import {
@@ -33,7 +32,7 @@ import { INITIAL_ACTIVITY, reduceTaskActivity, type TaskActivity } from "../../s
 import { usePromptEnhance } from "../../src/usePromptEnhance";
 import { glowPlacement, glowStateFor, glowVars } from "../../src/window-glow";
 import { StatusGlyph } from "../../src/StatusGlyph";
-import { SolarIcon } from "../../src/SolarIcon";
+import { Icon } from "../../src/Icon";
 import { formatWorkspaceTitle } from "../../src/workspace-title";
 import {
   cancel,
@@ -147,7 +146,6 @@ function LiveApp() {
     setStatus: noopSet,
     setPlanTotal: noopSet,
     setPlanDone: noopSet,
-    setPlanSteps: noopSet,
     setPlanReview: noopSet,
     setQueuedCount: noopSet,
     setQueuedMessages: noopSet,
@@ -468,10 +466,11 @@ function LiveApp() {
     [state?.cwd],
   );
 
-  const contextPct =
-    state?.contextWindow && contextTokens > 0
-      ? Math.min(100, Math.round((contextTokens / state.contextWindow) * 100))
-      : 0;
+  const contextWindow = state?.contextWindow ?? 0;
+  const context = useMemo(
+    () => (contextWindow > 0 ? { tokens: contextTokens, window: contextWindow } : null),
+    [contextTokens, contextWindow],
+  );
 
   const threadRef = useRef<HTMLDivElement>(null);
   const scrollToBottom = useCallback(() => {
@@ -533,7 +532,7 @@ function LiveApp() {
           {running ? (
             <span className="pill-live" aria-hidden />
           ) : (
-            <SolarIcon name="chat-dots" size={16} />
+            <Icon name="chat-dots" size={16} />
           )}
           <span>{running ? "EZ Coder is working" : "Ask EZ Coder"}</span>
         </button>
@@ -577,7 +576,7 @@ function LiveApp() {
               setOpen(false);
             }}
           >
-            <SolarIcon name="minus" size={16} />
+            <Icon name="minus" size={16} />
           </button>
         </div>
         {/* Always there, so the window keeps its size from the first message on. */}
@@ -693,14 +692,14 @@ function LiveApp() {
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={togglePicking}
                   >
-                    <SolarIcon name="cursor" size={15} />
+                    <Icon name="cursor" size={15} />
                   </button>
                 }
               />
             }
             menu={null}
             running={running}
-            contextPct={contextPct}
+            context={context}
             models={models}
             modelsFailed={modelsFailed}
             onSelectModel={onSelectModel}
@@ -708,9 +707,6 @@ function LiveApp() {
             tasks={[]}
             schedules={[]}
             onStopSchedule={noop}
-            usageExtras={null}
-            progress={null}
-            trophies={null}
             tools={{}}
           />
         </div>

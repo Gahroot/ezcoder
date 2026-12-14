@@ -132,6 +132,17 @@ const rowNames = (): (string | undefined)[] =>
     .map((b) => b.getAttribute("aria-label")?.split(",")[0]);
 
 describe("PlaySidebar", () => {
+  it("opens with New channel and Search, each with its shortcut", () => {
+    const onNewChannel = vi.fn();
+    sidebar({ onNewChannel });
+    const top = document.querySelector<HTMLElement>(".side-top")!;
+    const fresh = within(top).getByRole("button", { name: "New channel" });
+    expect(fresh.getAttribute("aria-keyshortcuts")).toMatch(/^(Meta|Control)\+N$/);
+    fireEvent.click(fresh);
+    expect(onNewChannel).toHaveBeenCalledOnce();
+    expect(within(top).getByRole("searchbox", { name: "Search channels and coders" })).toBeTruthy();
+  });
+
   it("lists each channel as a group: its captain, then its live coders", () => {
     const props = sidebar();
     expect(screen.getByRole("region", { name: "#crew" })).toBeTruthy();
@@ -545,7 +556,11 @@ describe("PlayView", () => {
     expect(retry).toHaveBeenCalled();
     cleanup();
     const onNewChannel = vi.fn();
-    render(<PlayView error={null} onRetry={retry} onNewChannel={onNewChannel} />);
+    const { container } = render(
+      <PlayView error={null} onRetry={retry} onNewChannel={onNewChannel} />,
+    );
+    expect(container.querySelector(".hero > .yaa + .hero-text .hero-words")).toBeTruthy();
+    expect(container.querySelector(".dot-critter")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New channel" }));
     expect(onNewChannel).toHaveBeenCalled();
   });

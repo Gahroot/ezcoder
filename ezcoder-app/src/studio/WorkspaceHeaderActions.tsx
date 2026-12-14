@@ -1,8 +1,10 @@
+import { useId } from "react";
 import type { ProjectTask, WorkspaceMode } from "./agent";
+import { PopCritter, critterById } from "./PopCritter";
 import { WindowLayoutButton } from "./WindowLayoutButton";
 import { describeTally, tallyParts, type GoalRunState, type GoalTally } from "./goal-progress";
 import { StatusGlyph, type SessionStatus } from "./StatusGlyph";
-import { SolarIcon } from "./SolarIcon";
+import { Icon } from "./Icon";
 import "./AppPreview.css";
 import "./FeatureMap.css";
 
@@ -41,11 +43,7 @@ export function LiveKey({
       title={action}
       onClick={onToggle}
     >
-      {state === "none" ? (
-        <SolarIcon name="panel" />
-      ) : (
-        <span className="lk-dot" aria-hidden="true" />
-      )}
+      {state === "none" ? <Icon name="panel" /> : <span className="lk-dot" aria-hidden="true" />}
       <span className="lk-label">{label}</span>
     </button>
   );
@@ -94,7 +92,6 @@ export function TitleBarActions({
   goalTally = null,
   goalState = "stopped",
   onGoalPauseChange,
-  xpChips,
   running,
   needsGitInit,
   onInitGit,
@@ -108,8 +105,6 @@ export function TitleBarActions({
   goalTally?: GoalTally | null;
   goalState?: GoalRunState;
   onGoalPauseChange?: (paused: boolean) => void;
-  /** XP gains float up from the title bar for a moment. */
-  xpChips: Array<{ id: string; label: string }>;
   running: boolean;
   needsGitInit: boolean;
   onInitGit: () => void;
@@ -131,13 +126,6 @@ export function TitleBarActions({
   const { inPanel: mapInPanel = false, ...mapKeyProps } = mapKey ?? {};
   return (
     <>
-      <div className="rank-xp-chip-layer" aria-hidden="true">
-        {xpChips.map((chip) => (
-          <span className="rank-xp-chip" key={chip.id}>
-            {chip.label}
-          </span>
-        ))}
-      </div>
       {isGoal && goalTally && (
         <GoalReadout tally={goalTally} state={goalState} onPauseChange={onGoalPauseChange} />
       )}
@@ -216,10 +204,111 @@ function GoalReadout({
           aria-label={GOAL_STATE_LABEL[state]}
           onClick={() => onPauseChange(state === "running")}
         >
-          <SolarIcon name={state === "running" ? "pause" : "play"} />
+          <Icon name={state === "running" ? "pause" : "play"} />
         </button>
       )}
     </div>
+  );
+}
+
+/** One of GG's own tools: its critter, what it does and its switch. */
+function ToolSwitch({
+  critter,
+  name,
+  detail,
+  title,
+  on,
+  disabled = false,
+  onChange,
+}: {
+  /** A critter id: each tool keeps its own. */
+  critter: string;
+  name: string;
+  detail: string;
+  title: string;
+  on: boolean;
+  disabled?: boolean;
+  onChange: (next: boolean) => void;
+}): React.ReactElement {
+  const id = useId();
+  return (
+    <button
+      type="button"
+      className="pop-item tool-switch"
+      role="switch"
+      aria-checked={on}
+      aria-labelledby={`${id}-name`}
+      aria-describedby={`${id}-detail`}
+      disabled={disabled}
+      title={title}
+      onClick={() => onChange(!on)}
+    >
+      {/* Up and about while its tool is on; resting, dimmed, while it is off. */}
+      <PopCritter critter={critterById(critter)} pose={on ? "busy" : "waiting"} size={22} />
+      <span className="pop-item-text">
+        <span id={`${id}-name`} className="pop-item-main">
+          {name}
+        </span>
+        <span id={`${id}-detail`} className="pop-item-meta">
+          {detail}
+        </span>
+      </span>
+      <span className="key-switch" aria-hidden="true" />
+    </button>
+  );
+}
+
+/** The deck's Tools popover: GG's own switches, in a Code window. */
+export function DeckSwitches({
+  running,
+  autopilot,
+  autopilotReviewing,
+  onAutopilotChange,
+  tldr,
+  onTldrChange,
+  doubleCheck,
+  onDoubleCheckChange,
+}: {
+  running: boolean;
+  autopilot: boolean;
+  autopilotReviewing: boolean;
+  onAutopilotChange: (next: boolean) => void;
+  /** TLDR mode: app-wide, so every Code window's switch follows it. */
+  tldr: boolean;
+  onTldrChange: (next: boolean) => void;
+  /** Double-check: app-wide too; it never reaches the agent until it sends. */
+  doubleCheck: boolean;
+  onDoubleCheckChange: (next: boolean) => void;
+}): React.ReactElement {
+  return (
+    <>
+      <ToolSwitch
+        critter="robot"
+        name="Autopilot"
+        detail="Nolan reviews the work after each run"
+        title="Autopilot: after each run, Nolan reviews the work and GG continues if it needs changes"
+        on={autopilot}
+        disabled={running || autopilotReviewing}
+        onChange={onAutopilotChange}
+      />
+      <ToolSwitch
+        critter="fox"
+        name="TLDR"
+        detail="Replies say only what you need to know"
+        title="TLDR: GG's replies say only what you need to know, in every Code session"
+        on={tldr}
+        disabled={running}
+        onChange={onTldrChange}
+      />
+      <ToolSwitch
+        critter="owl"
+        name="Double-check"
+        detail="Empty Enter asks if everything is done"
+        title="Double-check: press Enter in an empty message box to ask GG if everything is clear and done, in every Code session"
+        on={doubleCheck}
+        onChange={onDoubleCheckChange}
+      />
+    </>
   );
 }
 
@@ -230,13 +319,6 @@ function GoalReadout({
 export function DeckMenu({
   workspaceMode,
   isGoal = false,
-  running,
-  autopilot,
-  autopilotReviewing,
-  onAutopilotChange,
-  tldr,
-  onTldrChange,
-  onNewSession,
   onOpenNotes,
   onOpenMemories,
   projectTasks,
@@ -255,14 +337,6 @@ export function DeckMenu({
 }: {
   workspaceMode: WorkspaceMode;
   isGoal?: boolean;
-  running: boolean;
-  autopilot: boolean;
-  autopilotReviewing: boolean;
-  onAutopilotChange: (next: boolean) => void;
-  /** TLDR mode: app-wide, so every Code window's switch follows it. */
-  tldr: boolean;
-  onTldrChange: (next: boolean) => void;
-  onNewSession: () => void;
   onOpenNotes: () => void;
   onOpenMemories: () => void;
   projectTasks: ProjectTask[];
@@ -287,51 +361,6 @@ export function DeckMenu({
   const code = workspaceMode === "code" && !isGoal;
   return (
     <>
-      {!isGoal && (
-        <button
-          type="button"
-          className="key"
-          disabled={running}
-          title={
-            workspaceMode === "chat"
-              ? "Start a new chat"
-              : workspaceMode === "motion"
-                ? "Start a new video session"
-                : "Start a new session for this project"
-          }
-          onClick={onNewSession}
-        >
-          {workspaceMode === "chat" ? "New chat" : "New session"}
-        </button>
-      )}
-      {code && (
-        <button
-          type="button"
-          className="key"
-          role="switch"
-          aria-checked={autopilot}
-          disabled={running || autopilotReviewing}
-          title="Autopilot: after each run, Nolan reviews the work and GG continues if it needs changes"
-          onClick={() => onAutopilotChange(!autopilot)}
-        >
-          Autopilot
-          <span className="key-switch" aria-hidden="true" />
-        </button>
-      )}
-      {code && (
-        <button
-          type="button"
-          className="key"
-          role="switch"
-          aria-checked={tldr}
-          disabled={running}
-          title="TLDR: GG's replies say only what you need to know, in every Code session"
-          onClick={() => onTldrChange(!tldr)}
-        >
-          TLDR
-          <span className="key-switch" aria-hidden="true" />
-        </button>
-      )}
       {code && (
         <button
           type="button"

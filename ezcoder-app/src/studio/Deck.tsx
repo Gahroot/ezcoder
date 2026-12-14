@@ -1,19 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import {
-  killTask,
-  type AgentState,
-  type BackgroundTask,
-  type ModelOption,
-  type ProgressSnapshot,
-  type TrophySnapshot,
-} from "./agent";
+import { killTask, type AgentState, type BackgroundTask, type ModelOption } from "./agent";
 import type { ActiveSchedule } from "./RunningSchedulesButton";
 import { RunningSchedulesButton } from "./RunningSchedulesButton";
 import { PanelHead } from "./DeckPanelHead";
 import { useDeckEscape } from "./deck-escape";
 import { EmbeddedModal } from "./modal-embed";
-import { SolarIcon } from "./SolarIcon";
+import { Icon } from "./Icon";
 import { ProviderMark } from "./ProviderMark";
 import { modelDisplayName, modelShortName } from "./model-name";
 import { ModelPanel, type SecondAgent } from "./ModelPanel";
@@ -22,38 +15,37 @@ import { useAnchoredPopover } from "./popover";
 import { thinkingLabel } from "./thinking-display";
 import { levelPosition, miniField, thinkingKey } from "./reasoning-field";
 import { useSubscriptionUsage } from "./TitleUsageMeter";
-import { compactResetLabel, fullResetLabel } from "./usage-display";
+import { ContextRing, PlanRing } from "./UsageRings";
 import { toast } from "./toast";
-import { TrophiesPanel } from "./TrophiesPanel";
 import { useRadio, type Radio } from "./useRadio";
 import { pluralize } from "./workspace-title";
 import { formatRunFor, useNow } from "./run-clock";
 import { RowsSkeleton } from "./Skeleton";
 import { StatusGlyph } from "./StatusGlyph";
+import { FileIcon } from "./FileIcon";
+import { taskIconFile } from "./task-icon";
 import type { FixAllBadge } from "./fix-all";
 import { basename } from "./tool-format";
 
 /**
  * What can take the message box's place. One at a time. "bg" is background
  * processes; "todo" is the project's task list; "brain" is chat memory.
- * "model" is the exception: it floats over the chat from its key, and the
- * message box stays live under it.
+ * "model" and "switches" (the Tools popover) are the exceptions: each floats
+ * over the chat from its key, and the message box stays live under it.
  */
 export type DeckPanelId =
   | "model"
-  | "usage"
   | "bg"
   | "radio"
   | "more"
+  | "switches"
   | "notes"
   | "todo"
   | "brain"
   | "checklist"
-  | "scorecard"
   | "goal"
   | "folders"
-  | "preview"
-  | "trophies";
+  | "preview";
 
 /** A tool that used to be a pop-up dialog, now shown in the deck. */
 export interface DeckTool {
@@ -63,8 +55,7 @@ export interface DeckTool {
   /** A short tool: the panel hugs its content instead of taking the full tool height. */
   fit?: boolean;
 }
-export type DeckToolId =
-  "notes" | "todo" | "brain" | "checklist" | "scorecard" | "goal" | "folders" | "preview";
+export type DeckToolId = "notes" | "todo" | "brain" | "checklist" | "goal" | "folders" | "preview";
 
 export interface DeckProps {
   state: AgentState | null;
@@ -81,8 +72,11 @@ export interface DeckProps {
   frozen?: boolean;
   /** The ⋯ keypad's keys; null leaves the ⋯ key off the rail. */
   menu: ReactNode | null;
+  /** The Tools popover's switches (Autopilot, TLDR, Double-check); none leaves the Tools key off the rail. */
+  switches?: ReactNode | null;
   running: boolean;
-  contextPct: number;
+  /** Tokens in the conversation against the model's window; null while the window is unknown. */
+  context: { tokens: number; window: number } | null;
   models: readonly ModelOption[];
   modelsFailed: boolean;
   onSelectModel: (modelId: string) => void;
@@ -91,12 +85,6 @@ export interface DeckProps {
   tasks: BackgroundTask[];
   schedules: readonly ActiveSchedule[];
   onStopSchedule: (id: string) => void;
-  /** The window number, shown in the usage panel. */
-  usageExtras: ReactNode;
-  /** Level and rank, for the usage panel's level row (it opens Scorecard). */
-  progress: ProgressSnapshot | null;
-  /** Every trophy, for the trophies key and its panel; null until loaded. */
-  trophies: TrophySnapshot | null;
   /** Notes, Tasks and Brain: undefined where the workspace has no such tool. */
   tools: Partial<Record<DeckToolId, DeckTool>>;
   /** The branch key: opens (or closes) the side panel's Git tab. */
@@ -169,8 +157,9 @@ export function Deck(props: DeckProps): React.ReactElement {
 
   const planMode = state?.planMode === true;
   const modelOpen = panel === "model";
-  // Only the panels that take the field; the model picker floats instead.
-  const fieldPanel = modelOpen ? null : panel;
+  const toolsOpen = panel === "switches";
+  // Only the panels that take the field; the model picker and Tools float instead.
+  const fieldPanel = modelOpen || toolsOpen ? null : panel;
   const {
     anchorRef: modelKeyRef,
     popoverRef: modelPopRef,
@@ -181,6 +170,16 @@ export function Deck(props: DeckProps): React.ReactElement {
     () => onPanelChange(null),
     "auto",
     { align: "end" },
+  );
+  const {
+    anchorRef: toolsKeyRef,
+    popoverRef: toolsPopRef,
+    style: toolsPopStyle,
+    side: toolsPopSide,
+  } = useAnchoredPopover<HTMLButtonElement, HTMLDivElement>(
+    toolsOpen,
+    () => onPanelChange(null),
+    "auto",
   );
 
   return (
@@ -217,7 +216,13 @@ export function Deck(props: DeckProps): React.ReactElement {
           <div className="deck-compose">{props.composer}</div>
         </div>
       </div>
-      <Rail {...props} radio={radio} toggle={toggle} modelKeyRef={modelKeyRef} />
+      <Rail
+        {...props}
+        radio={radio}
+        toggle={toggle}
+        modelKeyRef={modelKeyRef}
+        toolsKeyRef={toolsKeyRef}
+      />
       {createPortal(
         <FloatingSurface>
           {modelOpen && (
@@ -244,25 +249,45 @@ export function Deck(props: DeckProps): React.ReactElement {
         </FloatingSurface>,
         document.body,
       )}
+      {createPortal(
+        <FloatingSurface>
+          {toolsOpen && (
+            <div
+              ref={toolsPopRef}
+              className="studio pop-panel tools-pop"
+              data-side={toolsPopSide}
+              role="dialog"
+              aria-label={PANEL_NAMES.switches}
+              style={toolsPopStyle}
+            >
+              <header className="pop-head">
+                <h2 className="pop-title">Tools</h2>
+              </header>
+              <div className="tools-list" tabIndex={-1} data-pop-focus>
+                {props.switches}
+              </div>
+            </div>
+          )}
+        </FloatingSurface>,
+        document.body,
+      )}
     </div>
   );
 }
 
 const PANEL_NAMES: Readonly<Record<DeckPanelId, string>> = {
   model: "Model and thinking",
-  usage: "Usage",
   bg: "Background tasks",
   radio: "Radio",
   more: "More",
+  switches: "Tools",
   notes: "Notes",
   todo: "Tasks",
   brain: "Brain",
   checklist: "Checklist",
-  scorecard: "Scorecard",
   goal: "Goal settings",
   folders: "Added folders",
   preview: "Live preview",
-  trophies: "Trophies",
 };
 
 function Rail({
@@ -271,15 +296,18 @@ function Rail({
   frozen,
   showGit,
   panel,
-  contextPct,
+  context,
   models,
   second,
+  tasks,
   schedules,
   onStopSchedule,
   radio,
   toggle,
   modelKeyRef,
+  toolsKeyRef,
   menu,
+  switches = null,
   fixes,
   fixesOpen = false,
   onOpenFixes,
@@ -289,6 +317,7 @@ function Rail({
   radio: Radio;
   toggle: (id: DeckPanelId, event: React.MouseEvent<HTMLElement>) => void;
   modelKeyRef: RefObject<HTMLButtonElement | null>;
+  toolsKeyRef: RefObject<HTMLButtonElement | null>;
 }): React.ReactElement {
   const key = (id: DeckPanelId) => ({
     "aria-expanded": panel === id,
@@ -297,6 +326,7 @@ function Rail({
   const branch = state?.gitBranch ?? null;
   const project = state?.cwd ? basename(state.cwd) : null;
   const dirty = state?.gitDirtyFileCount ?? 0;
+  const runningTasks = tasks.filter((t) => t.exitCode === null).length;
   const levels = state?.supportedThinkingLevels ?? [];
   const modelName = modelDisplayName(models, state?.model);
   // A model that spends real money (Claude fast mode) says so on the rail, not
@@ -304,7 +334,7 @@ function Rail({
   const currentModel = models.find((model) => model.id === state?.model);
   const modelBilling = currentModel?.billing;
   const paid = modelBilling?.paid === true;
-  const hot = contextPct >= 80;
+  const usage = useSubscriptionUsage(state?.provider ?? "");
 
   return (
     <div className="deck-rail" aria-label="Readouts" inert={frozen || undefined}>
@@ -335,27 +365,24 @@ function Rail({
           Plan mode
         </span>
       )}
-      {schedules.length > 0 && (
-        <RunningSchedulesButton schedules={schedules} onStop={onStopSchedule} />
-      )}
-      {hydrated && (
+      {runningTasks > 0 && (
         <button
           type="button"
-          className="key rail-key ctx-key"
-          // Trophies live in the panel this key opens, so an unlock files in here.
-          data-trophy-key=""
-          data-hot={hot || undefined}
-          title={`Context used: ${contextPct}%`}
-          aria-label={`Context ${contextPct}% used. Usage`}
-          {...key("usage")}
+          className="key rail-key"
+          title={pluralize(runningTasks, "background task running", "background tasks running")}
+          aria-label={pluralize(
+            runningTasks,
+            "background task running",
+            "background tasks running",
+          )}
+          {...key("bg")}
         >
-          <span
-            className="cbar"
-            aria-hidden="true"
-            style={{ "--p": contextPct } as React.CSSProperties}
-          />
-          <span className="well">{contextPct}%</span>
+          <Icon name="tasks" size={16} />
+          <span className="well">{runningTasks}</span>
         </button>
+      )}
+      {schedules.length > 0 && (
+        <RunningSchedulesButton schedules={schedules} onStop={onStopSchedule} />
       )}
       {radio.current !== null && (
         <button
@@ -374,15 +401,27 @@ function Rail({
         </button>
       )}
       {fixes && <FixesKey badge={fixes} open={fixesOpen} onOpen={onOpenFixes} />}
+      {switches !== null && (
+        <button
+          ref={toolsKeyRef}
+          type="button"
+          className="key rail-key tools-key"
+          aria-haspopup="dialog"
+          title="Tools: Autopilot, TLDR and Double-check"
+          {...key("switches")}
+        >
+          <span className="rail-label">Tools</span>
+        </button>
+      )}
       {menu !== null && (
         <button
           type="button"
           className="key rail-key more-key"
-          title="More: new session, notes, tasks, radio and more"
+          title="More: notes, tasks, radio and more"
           aria-label="More"
           {...key("more")}
         >
-          <SolarIcon name="more" size={16} />
+          <Icon name="more" size={16} />
         </button>
       )}
       <span className="deck-spacer" />
@@ -428,6 +467,12 @@ function Rail({
           </span>
         )}
       </button>
+      {hydrated && (
+        <>
+          <PlanRing snapshot={usage.snapshot} now={usage.now} />
+          {context && <ContextRing tokens={context.tokens} window={context.window} />}
+        </>
+      )}
     </div>
   );
 }
@@ -487,21 +532,6 @@ function PanelBody(
     case "model":
       // Floats from its key instead (see Deck).
       return null;
-    case "usage":
-      return (
-        <UsagePanel
-          state={props.state}
-          contextPct={props.contextPct}
-          progress={props.progress}
-          onOpenScorecard={() => props.onPanelChange("scorecard")}
-          trophies={props.trophies}
-          onOpenTrophies={() => props.onPanelChange("trophies")}
-          extras={props.usageExtras}
-          onClose={close}
-        />
-      );
-    case "trophies":
-      return <TrophiesPanel snapshot={props.trophies} onClose={close} />;
     case "bg":
       return <TasksPanel tasks={props.tasks} onEmpty={close} onClose={close} />;
     case "radio":
@@ -515,11 +545,13 @@ function PanelBody(
           </div>
         </div>
       );
+    case "switches":
+      // Floats from its key too.
+      return null;
     case "notes":
     case "todo":
     case "brain":
     case "checklist":
-    case "scorecard":
     case "goal":
     case "folders":
     case "preview": {
@@ -535,7 +567,6 @@ function isTool(panel: DeckPanelId): panel is DeckToolId {
     panel === "todo" ||
     panel === "brain" ||
     panel === "checklist" ||
-    panel === "scorecard" ||
     panel === "goal" ||
     panel === "folders" ||
     panel === "preview"
@@ -568,147 +599,9 @@ function ToolPanel({ tool, onClose }: { tool: DeckTool; onClose: () => void }): 
   );
 }
 
-/** A labelled bar with its value beside it, never on top of it. */
-function Meter({
-  label,
-  percent,
-  value,
-  detail,
-  title,
-  split = false,
-  hot = false,
-}: {
-  label: string;
-  percent: number;
-  value: string;
-  detail?: string;
-  title?: string;
-  /** The title is a headline over detail lines (TooltipLayer's split hint). */
-  split?: boolean;
-  hot?: boolean;
-}): React.ReactElement {
-  const p = Math.min(100, Math.max(0, percent));
-  return (
-    <div
-      className="meter"
-      data-hot={hot || undefined}
-      title={title}
-      data-tip={split ? "split" : undefined}
-    >
-      <span className="meter-k">{label}</span>
-      <span
-        className="cbar wide"
-        role="meter"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(p)}
-        aria-valuetext={`${value}${detail ? `, ${detail}` : ""}`}
-        style={{ "--p": p } as React.CSSProperties}
-      />
-      <span className="meter-v">{value}</span>
-      {detail && <span className="meter-d">{detail}</span>}
-    </div>
-  );
-}
-
-function UsagePanel({
-  state,
-  contextPct,
-  progress,
-  onOpenScorecard,
-  trophies,
-  onOpenTrophies,
-  extras,
-  onClose,
-}: {
-  state: AgentState | null;
-  contextPct: number;
-  progress: ProgressSnapshot | null;
-  onOpenScorecard: () => void;
-  trophies: TrophySnapshot | null;
-  onOpenTrophies: () => void;
-  extras: ReactNode;
-  onClose: () => void;
-}): React.ReactElement {
-  const { snapshot, now } = useSubscriptionUsage(state?.provider ?? "");
-  const five = snapshot?.windows.find((w) => w.kind === "current");
-  const week = snapshot?.windows.find((w) => w.kind === "weekly");
-  const stale = snapshot?.stale ? " · last known" : "";
-  return (
-    <div className="deck-panel">
-      <PanelHead title="Usage" onClose={onClose} />
-      <div className="deck-prow usage-row">
-        <Meter
-          label="Context"
-          percent={contextPct}
-          value={`${contextPct}%`}
-          hot={contextPct >= 80}
-          title={`Context window: ${contextPct}% used`}
-        />
-        {five && (
-          <Meter
-            label={five.label.replace(/-hour$/i, "h")}
-            percent={five.usedPercent}
-            value={`${Math.round(five.usedPercent)}%`}
-            detail={compactResetLabel(five.resetsAt, now)}
-            hot={five.usedPercent >= 80}
-            title={`${five.label} usage · ${Math.round(five.usedPercent)}% used\n${snapshot?.displayName} · ${fullResetLabel(five.resetsAt, now)}${stale}`}
-            split
-          />
-        )}
-        {week && (
-          <Meter
-            label="Week"
-            percent={week.usedPercent}
-            value={`${Math.round(week.usedPercent)}%`}
-            detail={compactResetLabel(week.resetsAt, now)}
-            hot={week.usedPercent >= 80}
-            title={`Weekly usage · ${Math.round(week.usedPercent)}% used\n${snapshot?.displayName} · ${fullResetLabel(week.resetsAt, now)}${stale}`}
-            split
-          />
-        )}
-      </div>
-      {progress && (
-        <div className="deck-prow level-row">
-          {trophies && (
-            <button
-              type="button"
-              className="key key-sm trophy-key"
-              aria-label={`Trophies, ${trophies.earned} of ${trophies.total} earned`}
-              title={`Trophies: ${trophies.earned} of ${trophies.total} earned`}
-              onClick={onOpenTrophies}
-            >
-              <SolarIcon name="trophy" />
-              <span className="well">{trophies.earned}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="key key-sm level-key"
-            aria-label={`Level ${progress.level}, ${progress.rankName}. Open your scorecard`}
-            title={`${progress.rankName} · Level ${progress.level}\n${progress.xpIntoLevel}/${progress.xpForLevel} XP to the next level\nClick to open your scorecard`}
-            data-tip="split"
-            onClick={onOpenScorecard}
-          >
-            <span className="well">{progress.level}</span>
-            <span className="level-name">{progress.rankName}</span>
-          </button>
-          <Meter
-            label="Next level"
-            percent={
-              progress.xpForLevel > 0 ? (progress.xpIntoLevel / progress.xpForLevel) * 100 : 0
-            }
-            value={`${progress.xpIntoLevel}/${progress.xpForLevel} XP`}
-          />
-          <span className="deck-spacer" />
-          {extras}
-        </div>
-      )}
-      {!progress && extras && <div className="deck-prow">{extras}</div>}
-    </div>
-  );
-}
+// Tasks stopped from the panel: they exit non-zero, but they didn't fail.
+const stoppedByUser = new Set<string>();
+const TASK_MARK = { running: "run", finished: "ok", stopped: "stop", failed: "bad" } as const;
 
 function TasksPanel({
   tasks,
@@ -719,14 +612,33 @@ function TasksPanel({
   onEmpty: () => void;
   onClose: () => void;
 }): React.ReactElement {
+  // What is still going leads; what ended sits quietly under it.
   const running = tasks.filter((t) => t.exitCode === null);
-  const finished = tasks.length - running.length;
+  const ended = tasks.filter((t) => t.exitCode !== null);
+  const wasStopped = (t: BackgroundTask): boolean => t.exitCode !== 0 && stoppedByUser.has(t.id);
+  const stopped = ended.filter(wasStopped).length;
+  const failed = ended.filter((t) => t.exitCode !== 0).length - stopped;
+  const finished = ended.length - failed - stopped;
+  // Nothing to list, or a Stop here just ended the last one going: back to the
+  // message box. One that ends by itself leaves its result on show.
+  const stopping = useRef(new Set<string>());
   useEffect(() => {
-    if (tasks.length === 0) onEmpty();
-  }, [tasks.length, onEmpty]);
+    let landed = false;
+    for (const id of [...stopping.current]) {
+      if (tasks.some((t) => t.id === id && t.exitCode === null)) continue;
+      stopping.current.delete(id);
+      landed = true;
+    }
+    if (tasks.length === 0 || (landed && tasks.every((t) => t.exitCode !== null))) onEmpty();
+  }, [tasks, onEmpty]);
   const stop = (task: BackgroundTask): void => {
+    stopping.current.add(task.id);
+    stoppedByUser.add(task.id);
     void killTask(task.id).then((res) => {
-      if (!res.ok) toast(`Couldn't stop the task: ${res.error}`, "error");
+      if (res.ok) return;
+      stopping.current.delete(task.id);
+      stoppedByUser.delete(task.id);
+      toast(`Couldn't stop the task: ${res.error}`, "error");
     });
   };
   const now = useNow(running.length > 0);
@@ -734,32 +646,53 @@ function TasksPanel({
     <div className="deck-panel">
       <PanelHead
         title="Background tasks"
-        meta={`${running.length} running${finished > 0 ? ` \u00b7 ${finished} finished` : ""}`}
+        meta={[
+          `${running.length} running`,
+          finished > 0 ? `${finished} finished` : "",
+          stopped > 0 ? `${stopped} stopped` : "",
+          failed > 0 ? `${failed} failed` : "",
+        ]
+          .filter(Boolean)
+          .join(" \u00b7 ")}
+        actions={
+          running.length > 1 ? (
+            <button type="button" className="key key-sm" onClick={() => running.forEach(stop)}>
+              Stop all
+            </button>
+          ) : undefined
+        }
         onClose={onClose}
       />
-      {running.length > 1 && (
-        <div className="deck-prow deck-actions">
-          <span className="deck-spacer" />
-          <button type="button" className="key key-sm" onClick={() => running.forEach(stop)}>
-            Stop all
-          </button>
-        </div>
-      )}
       <ul className="deck-list deck-rows bg-tasks">
-        {tasks.map((task) => {
-          const live = task.exitCode === null;
+        {[...running, ...ended].map((task) => {
+          const state =
+            task.exitCode === null
+              ? "running"
+              : task.exitCode === 0
+                ? "finished"
+                : wasStopped(task)
+                  ? "stopped"
+                  : "failed";
+          const live = state === "running";
           const first = task.command.split("\n")[0] ?? task.command;
+          const file = taskIconFile(task.command);
           return (
-            <li key={task.id} className="deck-row">
-              <span className="row-main code" title={task.command}>
+            <li key={task.id} className="deck-row" data-state={state}>
+              <span className="row-icon" aria-hidden="true">
+                {file ? <FileIcon name={file} /> : <Icon name="term" size={14} />}
+              </span>
+              <span className="row-main" title={task.command}>
                 {first}
               </span>
-              <span className={`row-end${!live && task.exitCode !== 0 ? " bad" : ""}`}>
+              <span className={`row-end${state === "failed" ? " bad" : ""}`}>
+                <StatusGlyph status={TASK_MARK[state]} size={12} />
                 {live
                   ? formatRunFor(now - task.startedAt)
-                  : task.exitCode === 0
+                  : state === "finished"
                     ? "Finished"
-                    : `Exit ${task.exitCode}`}
+                    : state === "stopped"
+                      ? "Stopped"
+                      : `Exit ${task.exitCode}`}
               </span>
               {live ? (
                 <button
@@ -824,7 +757,7 @@ function RadioPanel({ radio, onClose }: { radio: Radio; onClose: () => void }): 
           aria-label={current === null ? "Play" : "Pause"}
           onClick={radio.togglePlayback}
         >
-          <SolarIcon name={current === null ? "play" : "pause"} />
+          <Icon name={current === null ? "play" : "pause"} />
         </button>
         <div className="now">
           <b className="trunc">{point?.name ?? "Radio"}</b>
@@ -836,7 +769,7 @@ function RadioPanel({ radio, onClose }: { radio: Radio; onClose: () => void }): 
           aria-label="Previous station"
           onClick={() => step(-1)}
         >
-          <SolarIcon name="prev" />
+          <Icon name="prev" />
         </button>
         <button
           type="button"
@@ -844,10 +777,10 @@ function RadioPanel({ radio, onClose }: { radio: Radio; onClose: () => void }): 
           aria-label="Next station"
           onClick={() => step(1)}
         >
-          <SolarIcon name="next" />
+          <Icon name="next" />
         </button>
         <label className="vol">
-          <SolarIcon name={volume === 0 ? "mute" : "sound"} />
+          <Icon name={volume === 0 ? "mute" : "sound"} />
           <input
             type="range"
             min={0}

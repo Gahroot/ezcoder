@@ -14,9 +14,6 @@ export const NOLAN_ALLOWED_TOOLS = [
   "web_fetch",
   "web_search",
   "browser",
-  // Local corpus of real repos: lets Nolan verify against code that ships
-  // instead of assuming — core to how he's meant to work. Read-only.
-  "steroids",
 ];
 
 /** Extract the plain text of the most recent assistant message (Nolan's reply).

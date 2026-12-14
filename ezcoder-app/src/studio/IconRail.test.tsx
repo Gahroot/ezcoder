@@ -6,40 +6,50 @@ import { IconRail } from "./IconRail";
 afterEach(cleanup);
 
 const noop = () => {};
-const base = { current: null, onNewSession: noop, onMode: noop, onSettings: noop };
-
-describe("IconRail usage ring", () => {
-  it("fills to the usage and keeps the full readout in its tooltip", () => {
-    render(
-      <IconRail
-        {...base}
-        usage={{ label: "Weekly usage", percent: 57.6, title: "Claude Weekly usage: 58% used" }}
-      />,
-    );
-    const ring = screen.getByRole("meter", { name: "Weekly usage" });
-    expect(ring.getAttribute("aria-valuenow")).toBe("58");
-    expect(ring.getAttribute("title")).toBe("Claude Weekly usage: 58% used");
-    expect(ring.hasAttribute("data-hot")).toBe(false);
-    expect(ring.textContent).toBe("58%");
-    const bar = ring.querySelector<HTMLElement>(".rusage-bar");
-    expect(bar?.style.getPropertyValue("--p")).toBe("58");
-  });
-
-  it("reads hot when nearly full, and isn't there without usage", () => {
-    const { rerender } = render(
-      <IconRail {...base} usage={{ label: "5-hour usage", percent: 92, title: "t" }} />,
-    );
-    expect(screen.getByRole("meter").hasAttribute("data-hot")).toBe(true);
-    rerender(<IconRail {...base} usage={null} />);
-    expect(screen.queryByRole("meter")).toBeNull();
-  });
-});
+const base = { current: null, onHome: noop, onNewSession: noop, onMode: noop, onSettings: noop };
 
 describe("IconRail keys", () => {
-  it("offers New, Play first, the four modes and Settings, but no search", () => {
+  it("offers Home, New, Play first, the four modes and Settings, but no search or usage meter", () => {
     render(<IconRail {...base} />);
     const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
-    expect(names).toEqual(["New session", "Play", "Code", "Chat", "Goal", "Motion", "Settings"]);
+    expect(names).toEqual([
+      "GG Home",
+      "New session",
+      "Play",
+      "Code",
+      "Chat",
+      "Goal",
+      "Motion",
+      "Settings",
+    ]);
+    expect(screen.queryByRole("meter")).toBeNull();
+  });
+
+  it("leaves New to the session list beside it", () => {
+    render(<IconRail {...base} showNew={false} />);
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(names).toEqual(["GG Home", "Play", "Code", "Chat", "Goal", "Motion", "Settings"]);
+    expect(document.querySelector(".rsep")).toBeNull();
+  });
+
+  it("keeps Home distinct from New and the session modes", () => {
+    let visits = 0;
+    render(<IconRail {...base} current="home" onHome={() => visits++} />);
+    const key = screen.getByRole("button", { name: "GG Home", current: true });
+    expect(key.title).toBe("GG Home");
+    expect(key.querySelector(".app-brand-mark")).toBeTruthy();
+    expect(screen.getAllByRole("button", { current: true })).toEqual([key]);
+    key.click();
+    expect(visits).toBe(1);
+  });
+
+  it("puts What's new just above Settings", () => {
+    let opened = 0;
+    render(<IconRail {...base} onPhoneApp={noop} onWhatsNew={() => opened++} />);
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(names.slice(-3)).toEqual(["EZ Coder for iPhone", "What's new", "Settings"]);
+    screen.getByRole("button", { name: "What's new" }).click();
+    expect(opened).toBe(1);
   });
 
   it("marks Play as the current place while the room is open", () => {

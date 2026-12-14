@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentState, PlayChannelState } from "./agent";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { AgentState, PlayChannelState, WindowSession } from "./agent";
 
 mockWindows("main");
 mockIPC(() => new Promise(() => {}));
@@ -34,12 +34,13 @@ function openCodeSession(
   folderPickerOpened = 0;
   vi.spyOn(agent, "subscribe").mockImplementation(() => () => {});
   // Set up: a projects folder and a provider, so the modes aren't gated.
-  vi.spyOn(agent, "hasModelSource").mockResolvedValue(true);
+  vi.spyOn(agent, "modelSources").mockResolvedValue({ providers: [], local: true });
   const state: AgentState = {
     cwd: "/workspaces/app",
     mode,
     provider: "anthropic",
     model: "claude-sonnet-4-6",
+    contextWindow: 200_000,
     running: false,
     ...(sessionPath ? { sessionPath } : {}),
   };
@@ -76,18 +77,59 @@ function openCodeSession(
 
 const rail = (name: string): HTMLElement =>
   within(screen.getByRole("navigation", { name: "Sections" })).getByRole("button", { name });
-// The session has finished opening (its state and Usage key are in), so the rail remembers it.
+// The session has finished opening (its state and context ring are in), so the rail remembers it.
 const sessionLoaded = (): Promise<void> =>
   waitFor(
     () => {
-      expect(screen.getByRole("button", { name: /^Context \d+% used/ })).toBeTruthy();
+      expect(screen.getByRole("meter", { name: "Context" })).toBeTruthy();
       expect(document.querySelector(".transcript-skeleton")).toBeNull();
     },
     { timeout: 5_000 },
   );
+// Mode switches under a loaded machine (the whole workspace's tests at once) outlast the 1s default.
+const slow = { timeout: 5_000 };
+// jsdom has no matchMedia; the message box's beam reads it once the box has been up 2s.
+const stubMatchMedia = (): void => {
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    matches: false,
+    media,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+};
+
+/** Every name the logo shows from now on, in order, including ones a later commit replaced. */
+const watchLogo = (): (() => string[]) => {
+  const seen: string[] = [];
+  const visible = (root: ParentNode) =>
+    root.querySelector(".brand .app-brand-name > span:not(.app-brand-hold)");
+  const note = (name: string | null | undefined) => {
+    if (name && seen[seen.length - 1] !== name) seen.push(name);
+  };
+  note(visible(document)?.textContent);
+  const watch = new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === "characterData") {
+        if (record.target.parentElement === visible(document)) note(record.oldValue);
+      } else
+        for (const node of record.addedNodes)
+          if (node instanceof Element) note(visible(node)?.textContent);
+    }
+    note(visible(document)?.textContent);
+  });
+  watch.observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    characterDataOldValue: true,
+  });
+  onTestFinished(() => watch.disconnect());
+  return () => [...seen];
+};
+
 const pickerShown = (): boolean =>
   screen.queryByRole("region", { name: "Choose a session" }) !== null ||
-  screen.queryByRole("region", { name: "New goal" }) !== null;
+  screen.queryByRole("region", { name: "Goals" }) !== null;
 
 describe("switching modes over an open session", () => {
   // Regression: only Play stayed lit; an open Code or Chat session lit nothing.
@@ -111,7 +153,7 @@ describe("switching modes over an open session", () => {
     expect(pickerShown()).toBe(false);
 
     fireEvent.click(rail("Goal"));
-    expect(await screen.findByRole("region", { name: "New goal" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Goals" })).toBeTruthy();
 
     // Regression: this used to open the project list, losing the session.
     fireEvent.click(rail("Code"));
@@ -145,8 +187,8 @@ describe("switching modes over an open session", () => {
     fireEvent.click(rail("Code"));
     await screen.findByRole("region", { name: "New session" });
 
-    const sections = screen.getByRole("navigation", { name: "Sections" });
-    fireEvent.click(within(sections).getByRole("button", { name: "New session" }));
+    const list = screen.getByRole("navigation", { name: "Sessions" });
+    fireEvent.click(within(list).getByRole("button", { name: "New session" }));
     expect(await screen.findByRole("region", { name: "New session" })).toBeTruthy();
     expect(select).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
@@ -227,6 +269,50 @@ describe("switching modes over an open session", () => {
   });
 });
 
+describe("the sidebar's background feed", () => {
+  it("reads once per switch and ignores a late window snapshot", async () => {
+    openCodeSession();
+    let report!: (windows: WindowSession[]) => void;
+    let snapshot!: (windows: WindowSession[]) => void;
+    vi.spyOn(agent, "onWindowSessions").mockImplementation(async (cb) => {
+      report = cb;
+      return () => {};
+    });
+    vi.spyOn(agent, "listWindowSessions").mockReturnValue(new Promise((r) => (snapshot = r)));
+    const read = vi.spyOn(agent, "listBackgroundSessions").mockResolvedValue([]);
+    const tray = vi.spyOn(agent, "setTrayBackground").mockResolvedValue(undefined);
+    const row: WindowSession = {
+      label: "main",
+      cwd: "/workspaces/app",
+      mode: "code",
+      status: "run",
+      title: null,
+      sessionPath: "/s/a.jsonl",
+    };
+    render(<App />);
+    await screen.findByRole("button", { name: "More" });
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => report([row]));
+    expect(read).toHaveBeenCalledTimes(2);
+    const left = {
+      title: null,
+      sessionId: "a",
+      sessionPath: row.sessionPath,
+      cwd: "/workspaces/app",
+      mode: "code",
+      chatAgent: "general",
+    } as const;
+    read.mockResolvedValue([left]);
+    const next = { ...row, sessionPath: "/s/b.jsonl", status: "idle" } as const;
+    await act(async () => report([next]));
+    await act(async () => report([{ ...next, status: "run" }]));
+    await act(async () => snapshot([row]));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(tray).toHaveBeenCalledTimes(1);
+    expect(tray).toHaveBeenCalledWith([left]);
+  });
+});
+
 describe("going back to a mode", () => {
   // Regression: Chat on the rail started a new chat instead of the one left for Code.
   it("reopens the chat this window was last in, not a new one", async () => {
@@ -282,6 +368,9 @@ describe("an empty video", () => {
     render(<App />);
     const card = await screen.findByRole("button", { name: "Make a product launch" });
     expect(card.closest(".sugg")).toBeTruthy();
+    expect(
+      within(screen.getByRole("list", { name: "Suggestions" })).getAllByRole("listitem"),
+    ).toHaveLength(3);
     expect(card.getAttribute("title")).toBe("Announce something new and make people want it");
     expect(screen.getByRole("heading", { name: "Let's make a video" })).toBeTruthy();
     expect(document.querySelector(".motion-starters")).toBeNull();
@@ -295,18 +384,43 @@ describe("an empty video", () => {
   });
 });
 
-describe("the rail's New goal key", () => {
-  it("opens the New goal page instead of a new session", async () => {
+describe("Cmd/Ctrl+N", () => {
+  it("starts New in the sidebar's mode, and Shift opens a new window", async () => {
+    openCodeSession("chat");
+    const select = vi.spyOn(agent, "selectWorkspace").mockResolvedValue(undefined);
+    const win = vi.spyOn(agent, "newWindow").mockResolvedValue(undefined);
+    render(<App />);
+    await screen.findByRole("button", { name: "More" });
+    fireEvent.click(rail("Code"));
+    await screen.findByRole("region", { name: "New session" });
+
+    fireEvent.keyDown(window, { key: "n", metaKey: true });
+    expect(await screen.findByRole("region", { name: "New session" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    expect(select).not.toHaveBeenCalled();
+    expect(win).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "N", metaKey: true, shiftKey: true });
+    expect(win).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the list's New goal row", () => {
+  it("opens New goal as a dialog instead of starting a session", async () => {
     openCodeSession();
     const select = vi.spyOn(agent, "selectWorkspace").mockResolvedValue(undefined);
     render(<App />);
     await screen.findByRole("button", { name: "More" });
     fireEvent.click(rail("Goal"));
-    await screen.findByRole("region", { name: "New goal" });
+    await screen.findByRole("region", { name: "Goals" });
 
-    const sections = screen.getByRole("navigation", { name: "Sections" });
-    fireEvent.click(await within(sections).findByRole("button", { name: "New goal" }));
-    expect(await screen.findByRole("region", { name: "New goal" })).toBeTruthy();
+    const list = screen.getByRole("navigation", { name: "Sessions" });
+    expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull();
+    fireEvent.click(await within(list).findByRole("button", { name: "New goal" }));
+    expect(await screen.findByRole("dialog", { name: "New goal" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("region", { name: "Goals" })).toBeTruthy();
     expect(select).not.toHaveBeenCalled();
   });
 });
@@ -333,11 +447,14 @@ describe("creating a goal", () => {
     render(<App />);
     await screen.findByRole("button", { name: "More" });
     fireEvent.click(rail("Goal"));
-    await screen.findByRole("region", { name: "New goal" });
+    await screen.findByRole("region", { name: "Goals" });
     await vi.waitFor(() => expect(list).toHaveBeenCalled());
     const before = list.mock.calls.length;
 
     list.mockResolvedValue([GOAL]);
+    const page = screen.getByRole("region", { name: "Goals" });
+    fireEvent.click(within(page).getByRole("button", { name: "New goal" }));
+    await screen.findByRole("dialog", { name: "New goal" });
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: GOAL.name },
     });
@@ -370,13 +487,13 @@ describe("the rail's Settings key", () => {
     render(<App />);
     await screen.findByRole("button", { name: "More" });
     fireEvent.click(rail("Goal"));
-    await screen.findByRole("region", { name: "New goal" });
+    await screen.findByRole("region", { name: "Goals" });
 
     fireEvent.click(rail("Settings"));
     expect(await screen.findByRole("region", { name: "Settings" })).toBeTruthy();
 
     fireEvent.click(rail("Settings"));
-    expect(await screen.findByRole("region", { name: "New goal" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Goals" })).toBeTruthy();
     expect(settingsShown()).toBe(false);
   });
 });
@@ -500,6 +617,33 @@ describe("the rail's Play key", () => {
     leadSessionPath: `/s/${id}.jsonl`,
     status: "idle",
     reading: [],
+  });
+
+  it("continues a specific Play channel from Home instead of the last one", async () => {
+    openCodeSession();
+    vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
+    vi.spyOn(agent, "getPlayState").mockResolvedValue({
+      channels: [
+        { ...channel("new", "2026-02-01"), status: "working" },
+        { ...channel("older", "2026-01-01"), status: "working" },
+      ],
+      requests: [],
+    });
+    const select = vi.spyOn(agent, "selectWorkspace").mockResolvedValue(undefined);
+    render(<App />);
+    await screen.findByRole("region", { name: "GG Home" });
+    const side = within(screen.getByRole("navigation", { name: "Sessions" }));
+    fireEvent.click(await side.findByRole("button", { name: /^#older/ }));
+    expect(select).toHaveBeenCalledWith(
+      "code",
+      "/home/me/.ezcoder/play/channels/older",
+      "/s/older.jsonl",
+    );
+    // Still in Home: its list stays beside the channel instead of Play's own.
+    await waitFor(() => expect(screen.queryByRole("region", { name: "GG Home" })).toBeNull(), slow);
+    expect(rail("GG Home").getAttribute("aria-current")).toBe("true");
+    expect(screen.queryByRole("navigation", { name: "Play" })).toBeNull();
+    expect(side.getByRole("button", { name: /^#older/ }).getAttribute("aria-current")).toBe("true");
   });
 
   it("opens the channel you were last in, and leaves it for another mode", async () => {
@@ -637,5 +781,593 @@ describe("the rail's Play key", () => {
     expect(screen.queryByRole("menuitem")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("form", { name: "New channel" })).toBeNull());
+  });
+
+  // Regression: Play's key lit while Home was still up, so the logo read Home's
+  // sidebar (EZ Coder) between GG Home and GG Play.
+  it.each([
+    ["GG Home", "GG Home", null],
+    ["Code", "EZ Coder", vi.fn()],
+  ] as const)("changes the logo once from %s to Play and back", async (from, name, restore) => {
+    openCodeSession();
+    stubMatchMedia();
+    if (!restore) vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
+    localStorage.setItem("gg.play.last", "older");
+    vi.spyOn(agent, "getPlayState").mockResolvedValue({
+      channels: [channel("older", "2026-12-01")],
+      requests: [],
+    });
+    vi.spyOn(agent, "selectWorkspace").mockResolvedValue(undefined);
+    render(<App />);
+    if (restore) await screen.findByRole("button", { name: "More" }, slow);
+    else await screen.findByRole("region", { name: "GG Home" }, slow);
+    await waitFor(
+      () => expect(document.querySelector(".brand")?.textContent).toContain(name),
+      slow,
+    );
+
+    const logo = watchLogo();
+    fireEvent.click(rail("Play"));
+    expect(await screen.findByRole("navigation", { name: "Play" }, slow)).toBeTruthy();
+    fireEvent.click(rail(from));
+    await waitFor(
+      () => expect(screen.queryByRole("navigation", { name: "Play" })).toBeNull(),
+      slow,
+    );
+    await waitFor(() => expect(rail(from).getAttribute("aria-current")).toBe("true"), slow);
+    expect(logo()).toEqual([name, "GG Play", name]);
+    localStorage.removeItem("gg.play.last");
+  });
+
+  it("changes the logo once from Play to a fresh chat or video", async () => {
+    const state = openCodeSession();
+    stubMatchMedia();
+    localStorage.setItem("gg.play.last", "older");
+    vi.spyOn(agent, "getPlayState").mockResolvedValue({
+      channels: [channel("older", "2026-12-01")],
+      requests: [],
+    });
+    vi.spyOn(agent, "selectWorkspace").mockImplementation(async (mode, cwd) => {
+      state.mode = mode;
+      state.cwd = cwd;
+    });
+    render(<App />);
+    await screen.findByRole("button", { name: "More" }, slow);
+    const logo = watchLogo();
+    for (const [key, name] of [
+      ["Play", "GG Play"],
+      ["Chat", "EZ Chat"],
+      ["Play", "GG Play"],
+      ["Motion", "EZ Motion"],
+    ] as const) {
+      fireEvent.click(rail(key));
+      if (key === "Play") await screen.findByRole("navigation", { name: "Play" }, slow);
+      else
+        await waitFor(
+          () => expect(screen.queryByRole("navigation", { name: "Play" })).toBeNull(),
+          slow,
+        );
+      await sessionLoaded();
+      await waitFor(() => expect(logo().slice(-1)).toEqual([name]), slow);
+    }
+    expect(logo()).toEqual(["EZ Coder", "GG Play", "EZ Chat", "GG Play", "EZ Motion"]);
+    localStorage.removeItem("gg.play.last");
+  });
+});
+
+describe("deleting a session", () => {
+  // Regression: Delete waited on the trash with its dialog up, and the row
+  // stayed until the lists reloaded.
+  it("closes the dialog and drops the row at once, and brings it back if the delete fails", async () => {
+    openCodeSession();
+    vi.spyOn(agent, "listProjects").mockResolvedValue([
+      {
+        name: "other",
+        path: "/workspaces/other",
+        lastActiveMs: Date.now(),
+        lastActiveDisplay: "1m",
+        sources: ["ezcoder"],
+      },
+    ]);
+    vi.spyOn(agent, "listSessions").mockResolvedValue([]);
+    vi.spyOn(agent, "listSessionPage").mockResolvedValue({
+      sessions: [
+        {
+          id: "old",
+          path: "/s/old.jsonl",
+          preview: "Old work",
+          lastActiveMs: Date.now(),
+          lastActiveDisplay: "1m ago",
+          messageCount: 3,
+        },
+      ],
+      hasMore: false,
+    });
+    let fail: (e: Error) => void = () => {};
+    const trash = vi
+      .spyOn(agent, "trashSession")
+      .mockImplementation(() => new Promise((_, reject) => (fail = reject)));
+    render(<App />);
+    await sessionLoaded();
+    const side = () => within(screen.getByRole("navigation", { name: "Sessions" }));
+    fireEvent.contextMenu(await side().findByRole("button", { name: /^Old work/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete session?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(screen.queryByRole("dialog", { name: "Delete session?" })).toBeNull();
+    expect(side().queryByRole("button", { name: /^Old work/ })).toBeNull();
+    await waitFor(() => expect(trash).toHaveBeenCalledWith("/s/old.jsonl"));
+    act(() => fail(new Error("busy")));
+    expect(await side().findByRole("button", { name: /^Old work/ })).toBeTruthy();
+    expect((await screen.findAllByText("Couldn't delete it: busy")).length).toBeGreaterThan(0);
+  });
+
+  // Deleting the open session used to drop the window on Home, and Code's key
+  // then reopened the deleted session, which came back blank.
+  it.each([
+    ["the newest other session in its project", true, "/s/older.jsonl"],
+    ["a new session in its project", false, undefined],
+  ] as const)("goes on to %s after deleting the open one", async (_, older, next) => {
+    const state = openCodeSession("code", "/s/mine.jsonl");
+    const row = (id: string, preview: string, ago: number) => ({
+      id,
+      path: `/s/${id}.jsonl`,
+      preview,
+      lastActiveMs: Date.now() - ago,
+      lastActiveDisplay: "1m ago",
+      messageCount: 3,
+    });
+    vi.spyOn(agent, "listProjects").mockResolvedValue([
+      {
+        name: "app",
+        path: "/workspaces/app",
+        lastActiveMs: Date.now(),
+        lastActiveDisplay: "1m",
+        sources: ["ezcoder"],
+      },
+    ]);
+    vi.spyOn(agent, "listSessions").mockResolvedValue([]);
+    vi.spyOn(agent, "listSessionPage").mockResolvedValue({
+      sessions: [row("mine", "Mine", 0), ...(older ? [row("older", "Older work", 60_000)] : [])],
+      hasMore: false,
+    });
+    vi.spyOn(agent, "listWindowSessions").mockResolvedValue([
+      {
+        label: "main",
+        mode: "code",
+        cwd: "/workspaces/app",
+        sessionPath: "/s/mine.jsonl",
+        title: "Mine",
+        status: "ok",
+      },
+    ]);
+    const select = vi.spyOn(agent, "selectWorkspace").mockImplementation(async (_m, _c, path) => {
+      state.sessionPath = path ?? "/s/blank.jsonl";
+    });
+    const trash = vi.spyOn(agent, "trashSession").mockResolvedValue("/trash");
+    render(<App />);
+    await sessionLoaded();
+    const side = () => within(screen.getByRole("navigation", { name: "Sessions" }));
+    fireEvent.contextMenu(await side().findByRole("button", { name: /^Mine/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete session?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(trash).toHaveBeenCalledWith("/s/mine.jsonl"));
+    expect(select).toHaveBeenCalledWith("code", "/workspaces/app", next, "general");
+    expect(select.mock.invocationCallOrder[0]!).toBeLessThan(trash.mock.invocationCallOrder[0]!);
+    await sessionLoaded();
+    expect(screen.queryByRole("region", { name: "GG Home" })).toBeNull();
+    fireEvent.click(rail("GG Home"));
+    await screen.findByRole("region", { name: "GG Home" });
+    fireEvent.click(rail("Code"));
+    await sessionLoaded();
+    expect(select.mock.calls.some(([, , path]) => path === "/s/mine.jsonl")).toBe(false);
+  });
+});
+
+describe("Home", () => {
+  const home = () => screen.findByRole("region", { name: "GG Home" });
+  const choose = async (name: string) => {
+    await home();
+    fireEvent.click(rail(name));
+  };
+
+  const side = () => within(screen.getByRole("navigation", { name: "Sessions" }));
+
+  it("lists each mode's latest three in the sidebar, with no activity or usage cards", async () => {
+    openCodeSession();
+    vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
+    vi.spyOn(agent, "getPlayState").mockResolvedValue({
+      channels: [
+        {
+          id: "room",
+          name: "room",
+          lead: {
+            name: "Kapitan",
+            critter: { body: "round", ears: "cat", eyes: "big", tint: "sky" },
+          },
+          folders: ["/work/app"],
+          about: { "/work/app": "An app." },
+          coders: [],
+          watch: { ci: true, pr: true },
+          projectWatch: {},
+          allowSteps: [],
+          createdAt: "2026-01-01",
+          dir: "/home/me/.ezcoder/play/channels/room",
+          leadSessionPath: "/s/room.jsonl",
+          status: "idle",
+          reading: [],
+        },
+      ],
+      requests: [],
+    });
+    vi.spyOn(agent, "listProjects").mockResolvedValue([]);
+    vi.spyOn(agent, "listSessions").mockImplementation(async (_, agentId) =>
+      agentId === "all"
+        ? [1, 2, 3, 4, 5].map((n) => ({
+            id: `chat-${n}`,
+            path: `/s/chat-${n}.jsonl`,
+            preview: `Chat ${n}`,
+            lastActiveMs: Date.now() - (10 - n) * 60_000,
+            lastActiveDisplay: `${10 - n}m ago`,
+            messageCount: 2,
+          }))
+        : [],
+    );
+    render(<App />);
+    const panel = within(await home());
+    const chats = within(await side().findByRole("group", { name: "Chat" }));
+    expect(chats.getAllByRole("button").map((b) => b.title)).toEqual([
+      "Chat 5",
+      "Chat 4",
+      "Chat 3",
+    ]);
+    await side().findByRole("group", { name: "Play" });
+    // Play comes first, as on the rail; modes with nothing to continue stay out.
+    expect(
+      side()
+        .getAllByRole("group")
+        .map((g) => g.getAttribute("aria-label")),
+    ).toEqual(["Play", "Chat"]);
+    expect(panel.queryByText("Recent activity")).toBeNull();
+    expect(panel.queryByText("Plan usage")).toBeNull();
+    expect(panel.queryByRole("meter")).toBeNull();
+  });
+
+  it("changes the logo once per mode switch, straight from one name to the next", async () => {
+    const state = openCodeSession();
+    stubMatchMedia();
+    vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
+    vi.spyOn(agent, "selectWorkspace").mockImplementation(async (mode, cwd) => {
+      state.mode = mode;
+      state.cwd = cwd;
+    });
+    render(<App />);
+    await home();
+    const logo = watchLogo();
+    for (const [key, name] of [
+      ["Chat", "EZ Chat"],
+      ["GG Home", "GG Home"],
+      ["Code", "EZ Coder"],
+      ["Motion", "EZ Motion"],
+      ["GG Home", "GG Home"],
+      ["Goal", "EZ Goals"],
+      ["GG Home", "GG Home"],
+    ] as const) {
+      fireEvent.click(rail(key));
+      if (key === "GG Home") await screen.findByRole("region", { name: "GG Home" }, slow);
+      else if (key === "Goal") await screen.findByRole("region", { name: "Goals" }, slow);
+      else if (key === "Code") await screen.findByRole("region", { name: "New session" }, slow);
+      else await sessionLoaded();
+      await waitFor(() => expect(logo().slice(-1)).toEqual([name]), slow);
+    }
+    expect(logo()).toEqual([
+      "GG Home",
+      "EZ Chat",
+      "GG Home",
+      "EZ Coder",
+      "EZ Motion",
+      "GG Home",
+      "EZ Goals",
+      "GG Home",
+    ]);
+  });
+
+  it("mounts Home directly after setup without a workspace recovery screen", async () => {
+    openCodeSession();
+    const restore = vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
+    render(<App afterSetup />);
+    expect(screen.queryByText("Restoring workspace…")).toBeNull();
+    expect(screen.getByRole("region", { name: "GG Home" })).toBeTruthy();
+    expect(screen.getByText("GG Home").closest(".app-brand")).toBeTruthy();
+    expect(restore).not.toHaveBeenCalled();
+    await screen.findByRole("heading", { name: "Welcome home" });
+  });
+
+  it("starts on Home without a restore, offers Connect after Skip and keeps Code separate", async () => {
+    openCodeSession();
+    vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
+    vi.mocked(agent.modelSources).mockResolvedValue({ providers: [], local: false });
+    render(<App />);
+    const panel = await home();
+    expect(panel.closest("[data-overlay-head]")).not.toBeNull();
+    expect(within(panel).getByRole("heading", { name: "Welcome home" })).toBeTruthy();
+    expect(panel.querySelector(".hero .yaa + .hero-text .hero-words")).toBeTruthy();
+    // What's new lives on the rail, above Settings, not on Home.
+    expect(within(panel).queryByRole("button", { name: "What's new" })).toBeNull();
+    const notes = vi.spyOn(agent, "openWhatsNewWindow").mockResolvedValue(undefined);
+    fireEvent.click(rail("What's new"));
+    expect(notes).toHaveBeenCalledWith("calm");
+    expect(within(panel).queryByRole("group", { name: "Start" })).toBeNull();
+    expect(within(panel).queryByRole("region", { name: "Continue" })).toBeNull();
+    expect(rail("GG Home").getAttribute("aria-current")).toBe("true");
+    fireEvent.click(await within(panel).findByRole("button", { name: "Connect AI" }));
+    expect(await screen.findByRole("region", { name: "Settings" })).toBeTruthy();
+    fireEvent.click(rail("Settings"));
+    await choose("Code");
+    const code = await screen.findByRole("region", { name: "New session" });
+    expect(code.closest("[data-overlay-head]")).not.toBeNull();
+    expect(within(code).queryByRole("button", { name: "What's new" })).toBeNull();
+    expect(code.querySelector(".home-version")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open a project to start a session" })).toBeTruthy();
+    expect(rail("GG Home").getAttribute("aria-current")).toBeNull();
+  });
+
+  it.each([
+    ["Chat", "chat", "EZ Chat"],
+    ["Motion", "motion", "EZ Motion"],
+  ] as const)("opens %s after Skip without forcing provider setup", async (label, mode, folder) => {
+    const state = openCodeSession();
+    vi.mocked(agent.modelSources).mockResolvedValue({ providers: [], local: false });
+    const select = vi.spyOn(agent, "selectWorkspace").mockImplementation(async () => {
+      state.mode = mode;
+      state.cwd = `/workspaces/${folder}`;
+    });
+    render(<App afterSetup />);
+    await screen.findByRole("button", { name: "Connect AI" });
+    await choose(label);
+    await sessionLoaded();
+    expect(select).toHaveBeenCalledWith(mode, `/workspaces/${folder}`, undefined, "general");
+    expect(rail(label).getAttribute("aria-current")).toBe("true");
+    expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+  });
+
+  it("lets people browse Play and draft a goal before connecting AI", async () => {
+    openCodeSession();
+    vi.mocked(agent.modelSources).mockResolvedValue({ providers: [], local: false });
+    vi.spyOn(agent, "getPlayState").mockResolvedValue({ channels: [], requests: [] });
+    render(<App afterSetup />);
+    await screen.findByRole("button", { name: "Connect AI" });
+    await choose("Play");
+    await screen.findByText(/No channels yet\. Each channel gets a captain/);
+    const page = screen.getByRole("region", { name: "Play" });
+    expect(page.querySelector(".hero .yaa")).toBeTruthy();
+    fireEvent.click(within(page).getByRole("button", { name: "New channel" }));
+    await screen.findByRole("dialog", { name: "New channel" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(rail("Goal"));
+    expect(await screen.findByRole("region", { name: "Goals" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+  });
+
+  it("continues another window's work there, and a saved chat here without waiting for Play", async () => {
+    openCodeSession();
+    vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
+    vi.spyOn(agent, "listWindowSessions").mockResolvedValue([
+      {
+        label: "other",
+        mode: "code",
+        cwd: "/workspaces/app",
+        sessionPath: "/s/open.jsonl",
+        title: "Open work",
+        status: "run",
+      },
+    ]);
+    vi.spyOn(agent, "listProjects").mockResolvedValue([]);
+    vi.spyOn(agent, "listSessions").mockImplementation(async (_, agentId) =>
+      agentId === "all"
+        ? [
+            {
+              id: "chat",
+              path: "/s/chat.jsonl",
+              preview: "Saved chat",
+              lastActiveMs: Date.now(),
+              lastActiveDisplay: "1h",
+              messageCount: 2,
+            },
+          ]
+        : [],
+    );
+    const focus = vi.spyOn(agent, "focusWindow").mockResolvedValue(undefined);
+    const select = vi.spyOn(agent, "selectWorkspace").mockResolvedValue(undefined);
+    render(<App />);
+    await home();
+    const code = within(await side().findByRole("group", { name: "Code" }));
+    fireEvent.click(await code.findByRole("button", { name: /^Open work/ }));
+    expect(focus).toHaveBeenCalledWith("other");
+    expect(select).not.toHaveBeenCalled();
+    const chat = within(await side().findByRole("group", { name: "Chat" }));
+    fireEvent.click(chat.getByRole("button", { name: /^Saved chat/ }));
+    await vi.waitFor(() =>
+      expect(select).toHaveBeenCalledWith("chat", expect.any(String), "/s/chat.jsonl", "general"),
+    );
+  });
+
+  // Regression: a row on Home's list switched the window to that mode's own list.
+  it("opens a session from Home's list while staying in Home, until a rail mode leaves", async () => {
+    const state = openCodeSession();
+    vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
+    vi.spyOn(agent, "listProjects").mockResolvedValue([]);
+    vi.spyOn(agent, "listSessions").mockImplementation(async (_, agentId) =>
+      agentId === "all"
+        ? [
+            {
+              id: "chat",
+              path: "/s/chat.jsonl",
+              preview: "Saved chat",
+              lastActiveMs: Date.now(),
+              lastActiveDisplay: "1h",
+              messageCount: 2,
+            },
+          ]
+        : [],
+    );
+    vi.spyOn(agent, "selectWorkspace").mockImplementation(async (mode, cwd) => {
+      state.mode = mode;
+      state.cwd = cwd;
+    });
+    render(<App />);
+    await home();
+    const chat = within(await side().findByRole("group", { name: "Chat" }));
+    fireEvent.click(chat.getByRole("button", { name: /^Saved chat/ }));
+    await sessionLoaded();
+    expect(screen.queryByRole("region", { name: "GG Home" })).toBeNull();
+    expect(rail("GG Home").getAttribute("aria-current")).toBe("true");
+    expect(side().getByRole("group", { name: "Chat" })).toBeTruthy();
+    expect(side().queryByRole("group", { name: "Chats" })).toBeNull();
+    fireEvent.click(rail("Chat"));
+    await side().findByRole("group", { name: "Chats" });
+    expect(side().queryByRole("group", { name: "Chat" })).toBeNull();
+    expect(rail("Chat").getAttribute("aria-current")).toBe("true");
+    expect(rail("GG Home").getAttribute("aria-current")).toBeNull();
+  });
+
+  // Regression: a chat opened from Home's list over a Play channel kept Play's look.
+  it("leaves Play's look when Home's list opens a session over a channel", async () => {
+    const state = openCodeSession();
+    vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
+    vi.spyOn(agent, "getPlayState").mockResolvedValue({
+      channels: [
+        {
+          id: "room",
+          name: "room",
+          lead: {
+            name: "Kapitan",
+            critter: { body: "round", ears: "cat", eyes: "big", tint: "sky" },
+          },
+          folders: ["/work/app"],
+          about: { "/work/app": "An app." },
+          coders: [],
+          watch: { ci: true, pr: true },
+          projectWatch: {},
+          allowSteps: [],
+          createdAt: "2026-01-01",
+          dir: "/home/me/.ezcoder/play/channels/room",
+          leadSessionPath: "/s/room.jsonl",
+          status: "idle",
+          reading: [],
+        },
+      ],
+      requests: [],
+    });
+    vi.spyOn(agent, "listProjects").mockResolvedValue([]);
+    vi.spyOn(agent, "listSessions").mockImplementation(async (_, agentId) =>
+      agentId === "all"
+        ? [
+            {
+              id: "chat",
+              path: "/s/chat.jsonl",
+              preview: "Saved chat",
+              lastActiveMs: Date.now(),
+              lastActiveDisplay: "1h",
+              messageCount: 2,
+            },
+          ]
+        : [],
+    );
+    vi.spyOn(agent, "selectWorkspace").mockImplementation(async (mode, cwd) => {
+      state.mode = mode;
+      state.cwd = cwd;
+    });
+    render(<App />);
+    await home();
+    fireEvent.click(await side().findByRole("button", { name: /^#room/ }));
+    await waitFor(() => expect(document.querySelector(".studio-win.play")).not.toBeNull(), slow);
+    // Under a loaded machine Chat's rows can land after the channel opens.
+    const chats = await side().findByRole("group", { name: "Chat" }, slow);
+    fireEvent.click(within(chats).getByRole("button"));
+    await waitFor(() => expect(state.mode).toBe("chat"), slow);
+    // The channel's own session already shows a loaded box, so wait for the swap itself.
+    await waitFor(() => expect(document.querySelector(".studio-win.play")).toBeNull(), slow);
+    await sessionLoaded();
+    expect(rail("GG Home").getAttribute("aria-current")).toBe("true");
+  });
+
+  // Regression: the box came back one line tall around a long kept draft.
+  it("sizes a kept draft's message box when the session comes back from Home", async () => {
+    openCodeSession();
+    const proto = HTMLTextAreaElement.prototype;
+    Object.defineProperty(proto, "scrollHeight", {
+      configurable: true,
+      get(this: HTMLTextAreaElement) {
+        return this.value.split("\n").length * 20;
+      },
+    });
+    Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => 400 });
+    try {
+      render(<App />);
+      await sessionLoaded();
+      const draft = "first\nsecond\nthird\nfourth";
+      fireEvent.change(document.querySelector("textarea")!, { target: { value: draft } });
+      expect(document.querySelector("textarea")!.style.height).toBe("80px");
+      fireEvent.click(rail("GG Home"));
+      await home();
+      expect(document.querySelector("textarea")).toBeNull();
+      fireEvent.click(rail("Code"));
+      await sessionLoaded();
+      const box = document.querySelector("textarea")!;
+      expect(box.value).toBe(draft);
+      expect(box.style.height).toBe("80px");
+    } finally {
+      Reflect.deleteProperty(proto, "scrollHeight");
+      Reflect.deleteProperty(proto, "clientWidth");
+    }
+  });
+
+  it("preserves a live chat under Home and Settings, and keeps Code's start action", async () => {
+    openCodeSession("chat");
+    const select = vi.spyOn(agent, "selectWorkspace").mockResolvedValue(undefined);
+    render(<App />);
+    await sessionLoaded();
+    fireEvent.click(rail("GG Home"));
+    await home();
+    fireEvent.click(rail("Settings"));
+    await screen.findByRole("region", { name: "Settings" });
+    fireEvent.click(rail("Settings"));
+    await choose("Code");
+    await screen.findByRole("region", { name: "New session" });
+    fireEvent.click(rail("GG Home"));
+    await home();
+    fireEvent.click(rail("Chat"));
+    await sessionLoaded();
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Chat", "chat", "EZ Chat"],
+    ["Motion", "motion", "EZ Motion"],
+  ])("starts a fresh %s workspace", async (label, mode, folder) => {
+    openCodeSession();
+    const select = vi.spyOn(agent, "selectWorkspace").mockResolvedValue(undefined);
+    render(<App />);
+    await sessionLoaded();
+    fireEvent.click(rail("GG Home"));
+    await choose(label);
+    await vi.waitFor(() =>
+      expect(select).toHaveBeenCalledWith(mode, `/workspaces/${folder}`, undefined, "general"),
+    );
+  });
+
+  it("starts Play and opens New goal from Home over a workspace", async () => {
+    openCodeSession();
+    vi.spyOn(agent, "getPlayState").mockResolvedValue({ channels: [], requests: [] });
+    render(<App />);
+    await sessionLoaded();
+    fireEvent.click(rail("GG Home"));
+    await choose("Play");
+    await screen.findByText(/No channels yet\. Each channel gets a captain/);
+    fireEvent.click(rail("GG Home"));
+    await choose("Goal");
+    expect(await screen.findByRole("region", { name: "Goals" })).toBeTruthy();
   });
 });

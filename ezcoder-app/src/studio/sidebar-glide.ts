@@ -1,12 +1,13 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { FOLD_END } from "./sidebar-fold";
 import { prefersReducedMotion } from "./transcript-motion";
 
 // Mirrored by scripts/motion-tokens.test.mjs: rows glide like the chat's, and
 // arrive in the app's dissolve.
 const DURATION_MS = 220;
 const DISSOLVE_MS = 340;
-/** How long a row that left takes to fade from where it was. */
-const EXIT_MS = 160;
+/** How long a row that left takes to fade from where it was; the rows under it wait this long to close the gap. */
+const EXIT_MS = 90;
 /** How long a whole new list (another mode's) takes to fade in. */
 export const LIST_FADE_MS = 140;
 const EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
@@ -95,6 +96,11 @@ function fadeOut(box: HTMLElement, node: HTMLElement, spot: GlideSpot): void {
   const ghost = node.cloneNode(true) as HTMLElement;
   for (const el of [ghost, ...ghost.querySelectorAll<HTMLElement>("[data-glide]")])
     el.removeAttribute("data-glide");
+  // Not a drag peer of the list it fades over (usePinDrag reads its box's children).
+  for (const el of [ghost, ...ghost.querySelectorAll<HTMLElement>("[data-pin-key]")]) {
+    el.removeAttribute("data-pin-key");
+    el.removeAttribute("data-pin-group");
+  }
   ghost.setAttribute("data-ghost", node.dataset.glide ?? "");
   ghost.setAttribute("aria-hidden", "true");
   ghost.inert = true;
@@ -107,13 +113,10 @@ function fadeOut(box: HTMLElement, node: HTMLElement, spot: GlideSpot): void {
     pointerEvents: "none",
   });
   box.appendChild(ghost);
-  const exit = ghost.animate(
-    [
-      { opacity: 1, filter: "blur(0px)" },
-      { opacity: 0, filter: "blur(4px)" },
-    ],
-    { duration: EXIT_MS, easing: EASING },
-  );
+  const exit = ghost.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration: EXIT_MS,
+    easing: EASING,
+  });
   exit.onfinish = () => ghost.remove();
   exit.oncancel = () => ghost.remove();
 }
@@ -127,12 +130,56 @@ const offsetY = (node: HTMLElement): number => {
   return new DOMMatrixReadOnly(transform).m42;
 };
 
+/** Where every item is now (where it rests, under any glide in flight), without moving anything. */
+function measure(
+  box: HTMLElement,
+  flights: ReadonlyMap<string, Animation>,
+): { nodes: Map<string, HTMLElement>; next: Map<string, GlideSpot>; shown: Map<string, number> } {
+  const nodes = new Map<string, HTMLElement>();
+  const next = new Map<string, GlideSpot>();
+  const shown = new Map<string, number>();
+  // In-flight offsets of each item and the items around it, so `abs` is where it rests.
+  const lift = new Map<string, number>();
+  const boxTop = box.getBoundingClientRect().top - box.scrollTop;
+  for (const node of box.querySelectorAll<HTMLElement>("[data-glide]")) {
+    const key = node.dataset.glide!;
+    if (nodes.has(key)) continue;
+    if (node.closest("[data-folding]")) continue;
+    const scope = node.parentElement?.closest<HTMLElement>("[data-glide-scope]") ?? box;
+    const parent = node.parentElement?.closest<HTMLElement>("[data-glide]")?.dataset.glide;
+    const oy = flights.has(key) ? offsetY(node) : 0;
+    const up = oy + (parent !== undefined ? (lift.get(parent) ?? 0) : 0);
+    lift.set(key, up);
+    const rect = node.getBoundingClientRect();
+    const top = rect.top - scope.getBoundingClientRect().top + scope.scrollTop - oy;
+    nodes.set(key, node);
+    next.set(key, {
+      scope: scope.dataset.glideScope || "root",
+      top,
+      abs: rect.top - boxTop - up,
+      left: rect.left - box.getBoundingClientRect().left + box.scrollLeft,
+      width: rect.width,
+      ...(parent !== undefined && nodes.has(parent) ? { parent } : {}),
+    });
+    if (oy) shown.set(key, oy);
+  }
+  return { nodes, next, shown };
+}
+
+// The box itself too: dragged sections are its own children, so it carries their drag's marks.
+const holds = (box: HTMLElement, selector: string): boolean =>
+  box.matches(selector) || box.querySelector(selector) !== null;
+
 /**
  * Glides the sidebar's items (`data-glide="<key>"`) to their new places when
  * the list reorders, and dissolves new ones in. Positions are read inside the
  * nearest `data-glide-scope`, so a row moves with its project and only glides
- * on its own when it moves within it. Pinned items dragged into place
- * (`data-pin-key`) are left to the drag.
+ * on its own when it moves within it. While an item is dragged
+ * (`data-pin-sorting`, usePinDrag.ts) the layout from before it is kept, and
+ * the drop (`data-pin-instant`) is only measured: the drag moved it. A group folding
+ * (`data-folding`, sidebar-fold.ts) moves its own rows: while one folds the
+ * list is only measured, and again once it ends (`ez-fold-end`). A row that
+ * leaves fades first, and the rows under it close the gap after.
  */
 export function useSidebarGlide(
   root: RefObject<HTMLElement | null>,
@@ -148,33 +195,9 @@ export function useSidebarGlide(
   useLayoutEffect(() => {
     const box = root.current;
     if (!box) return;
-    const nodes = new Map<string, HTMLElement>();
-    const next = new Map<string, GlideSpot>();
-    const shown = new Map<string, number>();
-    // In-flight offsets of each item and the items around it, so `abs` is where it rests.
-    const lift = new Map<string, number>();
-    const boxTop = box.getBoundingClientRect().top - box.scrollTop;
-    for (const node of box.querySelectorAll<HTMLElement>("[data-glide]")) {
-      const key = node.dataset.glide!;
-      if (node.hasAttribute("data-pin-key") || nodes.has(key)) continue;
-      const scope = node.parentElement?.closest<HTMLElement>("[data-glide-scope]") ?? box;
-      const parent = node.parentElement?.closest<HTMLElement>("[data-glide]")?.dataset.glide;
-      const oy = flights.current.has(key) ? offsetY(node) : 0;
-      const up = oy + (parent !== undefined ? (lift.get(parent) ?? 0) : 0);
-      lift.set(key, up);
-      const rect = node.getBoundingClientRect();
-      const top = rect.top - scope.getBoundingClientRect().top + scope.scrollTop - oy;
-      nodes.set(key, node);
-      next.set(key, {
-        scope: scope.dataset.glideScope || "root",
-        top,
-        abs: rect.top - boxTop - up,
-        left: rect.left - box.getBoundingClientRect().left + box.scrollLeft,
-        width: rect.width,
-        ...(parent !== undefined && nodes.has(parent) ? { parent } : {}),
-      });
-      if (oy) shown.set(key, oy);
-    }
+    // Mid-drag the items sit under the drag's own transforms: keep the layout from before it.
+    if (holds(box, "[data-pin-sorting]")) return;
+    const { nodes, next, shown } = measure(box, flights.current);
     const listChanged = !Object.is(lastList.current, list);
     lastList.current = list;
     const prev = listChanged ? new Map<string, GlideSpot>() : spots.current;
@@ -183,25 +206,33 @@ export function useSidebarGlide(
     lastNodes.current = nodes;
     for (const key of flights.current.keys()) if (!nodes.has(key)) flights.current.delete(key);
     if (!enabled || prefersReducedMotion()) return;
+    // A fold moves its own rows (and the ones under it), as a drop does: only take the new layout.
+    if (holds(box, "[data-folding], [data-pin-instant]")) return;
     if (listChanged) {
       // Another mode's list: it fades in whole, quickly, instead of swapping in one frame.
       if (typeof box.animate === "function")
         box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: LIST_FADE_MS, easing: EASING });
       return;
     }
+    let left = 0;
     for (const key of planExits(prev, next)) {
       const was = prevNodes.get(key);
       const spot = prev.get(key);
-      if (was && spot) fadeOut(box, was, spot);
+      if (was && spot) {
+        fadeOut(box, was, spot);
+        left++;
+      }
     }
     const { moves, enters } = planGlides(prev, next, shown);
     for (const { key, dy } of moves) {
       const node = nodes.get(key)!;
       if (typeof node.animate !== "function") continue;
       flights.current.get(key)?.cancel();
+      // A row left: it is gone before the rows close the gap, so none slide over it.
       const flight = node.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], {
         duration: DURATION_MS,
         easing: EASING,
+        ...(left > 0 ? { delay: EXIT_MS, fill: "backwards" as const } : {}),
       });
       flights.current.set(key, flight);
       flight.onfinish = () => flights.current.get(key) === flight && flights.current.delete(key);
@@ -219,4 +250,16 @@ export function useSidebarGlide(
       );
     }
   });
+  // A fold ended: its rows (and the ones it moved) are where they now rest.
+  useEffect(() => {
+    const box = root.current;
+    if (!box) return;
+    const onEnd = (): void => {
+      const { nodes, next } = measure(box, flights.current);
+      spots.current = next;
+      lastNodes.current = nodes;
+    };
+    box.addEventListener(FOLD_END, onEnd);
+    return () => box.removeEventListener(FOLD_END, onEnd);
+  }, [root]);
 }

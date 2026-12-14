@@ -188,8 +188,6 @@ pub fn run() {
             commands::agent::agent_delete_memory,
             commands::agent::agent_jiwa,
             commands::agent::agent_delete_jiwa,
-            commands::agent::agent_progress,
-            commands::agent::agent_trophies,
             commands::agent::agent_background_sessions,
             commands::agent::agent_pr_status,
             commands::agent::agent_keep_awake_get,
@@ -234,6 +232,7 @@ pub fn run() {
             commands::agent::agent_fix_all_start,
             commands::agent::agent_fix_all_control,
             commands::agent::agent_git_overview,
+            commands::agent::agent_git_github_page,
             commands::agent::agent_git_branches,
             commands::agent::agent_git_switch_branch,
             commands::agent::agent_git_ship_state,
@@ -258,6 +257,7 @@ pub fn run() {
             windows::open_whatsnew_window,
             windows::reveal_whatsnew_window,
             windows::reveal_window,
+            windows::finish_onboarding,
             windows::select_project,
             commands::agent_admin::agent_projects,
             commands::agent_admin::agent_goals,
@@ -319,8 +319,6 @@ pub fn run() {
             commands::live_preview::live_preview_stop,
             commands::live_preview::live_preview_status,
             commands::live_preview::live_preview_pages,
-            commands::agent_admin::agent_steroids_status,
-            commands::agent_admin::agent_steroids_install,
             commands::agent_admin::agent_mcp_list,
             commands::agent_admin::agent_mcp_add,
             commands::agent_admin::agent_mcp_import_sources,
@@ -342,7 +340,6 @@ pub fn run() {
             close_guard::quit_app,
             close_guard::running_agent_count,
             tray::set_update_available,
-            tray::set_remote_active,
             tray::set_tray_background
         ])
         .setup(|app| {

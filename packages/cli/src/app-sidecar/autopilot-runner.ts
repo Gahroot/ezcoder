@@ -281,7 +281,7 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
         // Auto-accept: the inlined POST /plan/accept body. Returns false when
         // the plan generation moved since the review (user acted) — the cycle
         // exits silently and the user's action stands.
-        acceptPlan: async (reason) => {
+        acceptPlan: async () => {
           if (ctx.pendingPlanPath === null || ctx.planGeneration !== planGenAtReview) return false;
           const planPath = ctx.pendingPlanPath;
           let planTotal: number;
@@ -296,7 +296,7 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
           ctx.clearPendingPlan();
           // Keep the approval marker ahead of the reset, then seed the reset
           // with the sidecar's canonical count from the actual plan file.
-          ctx.broadcast("autopilot_plan_accepted", reason ? { reason } : {});
+          ctx.broadcast("autopilot_plan_accepted", {});
           // The build continues the planning conversation, so it keeps its title.
           ctx.broadcast("session_reset", {
             planTotal,
@@ -305,7 +305,7 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
           });
           ctx.broadcast("plan_progress", ctx.planProgressPayload());
           // Persisted into the NEW session so a resume shows the marker.
-          void ctx.session.persistAutopilotMarker("plan_approved", { reason });
+          void ctx.session.persistAutopilotMarker("plan_approved");
           return true;
         },
         runImplement: () => {
@@ -416,10 +416,11 @@ export function createAutopilotRunner(ctx: AutopilotRunnerContext): AutopilotRun
         await ctx.runAgent(
           next.text,
           async () => {
+            const options = { fromPhone: next.fromPhone };
             if (next.attachments.length > 0) {
-              await ctx.session.promptWithAttachments(next.text, next.attachments);
+              await ctx.session.promptWithAttachments(next.text, next.attachments, options);
             } else {
-              await ctx.session.prompt(next.text);
+              await ctx.session.prompt(next.text, undefined, options);
             }
           },
           () => ctx.autopilot,

@@ -45,7 +45,10 @@ afterEach(() => {
 // What this window last told the others it's doing (report_window_session).
 const reports: Array<{ status: string }> = [];
 
-function harness(history: HistoryEntry[] = []): { emit: (event: SidecarEvent) => void } {
+function harness(
+  history: HistoryEntry[] = [],
+  queued?: AgentState["queued"],
+): { emit: (event: SidecarEvent) => void } {
   reports.length = 0;
   const listeners = new Set<(event: SidecarEvent) => void>();
   vi.spyOn(agent, "subscribe").mockImplementation((listener) => {
@@ -54,13 +57,15 @@ function harness(history: HistoryEntry[] = []): { emit: (event: SidecarEvent) =>
       listeners.delete(listener);
     };
   });
-  vi.spyOn(agent, "hasModelSource").mockResolvedValue(true);
+  vi.spyOn(agent, "modelSources").mockResolvedValue({ providers: [], local: true });
   const state: AgentState = {
     cwd: "/workspaces/activity",
     mode: "code",
     provider: "anthropic",
     model: "claude-sonnet-4-6",
+    contextWindow: 200_000,
     running: false,
+    queued,
   };
   mockWindows("main");
   mockIPC((command, args) => {
@@ -102,8 +107,75 @@ const TEST_MS = 4 * APP_BOOT_MS;
 const ev = (type: string, data: Record<string, unknown> = {}): SidecarEvent =>
   ({ type, data }) as SidecarEvent;
 const word = () => document.querySelector(".working-word")?.textContent ?? null;
+// The session's state has landed (its context ring is in): an event sent before that is overwritten by it.
+const sessionOpen = () => screen.findByRole("meter", { name: "Context" }, { timeout: APP_BOOT_MS });
 
 describe("GG's activity in the chat", { timeout: TEST_MS }, () => {
+  it("skips the list on draft edits while the live row and unread marker still update", async () => {
+    const { emit } = harness([{ role: "user", text: "Existing question" }]);
+    const lists = vi.spyOn(await import("./TimeMarker"), "useTimeMarkers");
+    render(<App />);
+    const old = await screen.findByText(
+      "Existing question",
+      { selector: ".user-msg" },
+      { timeout: APP_BOOT_MS },
+    );
+    const chat = document.querySelector<HTMLElement>(".transcript")!;
+    const input = document.querySelector<HTMLTextAreaElement>(".inputrow textarea")!;
+    Object.defineProperties(chat, { scrollHeight: { value: 2000 }, clientHeight: { value: 500 } });
+    chat.scrollTop = 600;
+    fireEvent.wheel(chat, { deltaY: -100 });
+    fireEvent.scroll(chat);
+    act(() => emit(ev("run_start")));
+    act(() => emit(ev("text_delta", { text: "First words" })));
+    await waitFor(() => expect(chat.textContent).toContain("First words"));
+    const marker = chat.querySelector(".transcript-new-marker")!;
+    const live = marker.nextElementSibling;
+    expect(live?.textContent).toContain("First words");
+    expect(lists).toHaveBeenCalled();
+    lists.mockClear();
+    for (const value of ["d", "dr", "dra", "draft"]) fireEvent.change(input, { target: { value } });
+    expect(lists).not.toHaveBeenCalled();
+    act(() => emit(ev("text_delta", { text: " and more" })));
+    await waitFor(() => expect(live?.textContent).toContain("First words and more"));
+    expect(input.value).toBe("draft");
+    expect(chat.scrollTop).toBe(600);
+    expect(chat.querySelector(".transcript-new-marker")).toBe(marker);
+    fireEvent.click(screen.getByRole("button", { name: "You have new chats" }));
+    expect(chat.querySelector(".transcript-new-marker")).toBeNull();
+    expect(chat.contains(live)).toBe(true);
+    expect(screen.getByText("Existing question", { selector: ".user-msg" })).toBe(old);
+  });
+
+  it("targets the latest queue entry and restores its text into the edited draft only after confirmation", async () => {
+    const text = "queued note";
+    const { emit } = harness([], { count: 1, messages: [{ id: "first", text }] });
+    const mode = vi.spyOn(agent, "setQueuedMode").mockResolvedValue(true);
+    let confirm!: (ok: boolean) => void;
+    const cancel = vi.spyOn(agent, "cancelQueued").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          confirm = resolve;
+        }),
+    );
+    render(<App />);
+    fireEvent.click(await screen.findByText("Send next", {}, { timeout: APP_BOOT_MS }));
+    expect(mode).toHaveBeenCalledExactlyOnceWith("first", "next");
+    act(() =>
+      emit(ev("queued", { count: 1, messages: [{ id: "replacement", text, next: true }] })),
+    );
+    expect(screen.getByText("Steer")).toBeTruthy();
+    fireEvent.click(screen.getByText("Edit"));
+    expect(cancel).toHaveBeenCalledExactlyOnceWith("replacement");
+    const input = document.querySelector<HTMLTextAreaElement>(".inputrow textarea")!;
+    fireEvent.change(input, { target: { value: "draft" } });
+    act(() => emit(ev("queued", { count: 0, messages: [], cancelledId: "replacement" })));
+    expect(screen.queryByText("Steer")).toBeNull();
+    expect(input.value).toBe("draft");
+    await act(async () => confirm(true));
+    expect(input.value).toBe(`draft\n\n${text}`);
+  });
+
   it("reopens a session's tool calls as a folded block that opens to its rows", async () => {
     harness([
       { role: "user", text: "fix the build", at: 1_000 },
@@ -139,7 +211,7 @@ describe("GG's activity in the chat", { timeout: TEST_MS }, () => {
   it("keeps one word for the turn while it writes and runs tools, and folds the block when it ends", async () => {
     const { emit } = harness();
     render(<App />);
-    await screen.findByRole("combobox", undefined, { timeout: APP_BOOT_MS });
+    await sessionOpen();
     act(() => emit(ev("run_start")));
     await waitFor(() => expect(word()).not.toBeNull(), { timeout: APP_BOOT_MS });
     const first = word();
@@ -165,7 +237,7 @@ describe("GG's activity in the chat", { timeout: TEST_MS }, () => {
   it("gives Nolan's turn the same words in his colour", async () => {
     const { emit } = harness();
     render(<App />);
-    await screen.findByRole("combobox", undefined, { timeout: APP_BOOT_MS });
+    await sessionOpen();
     act(() => emit(ev("nolan_run_start")));
     await waitFor(() => expect(WORKING_WORDS).toContain(word()), { timeout: APP_BOOT_MS });
     expect(document.querySelector(".working-line")?.getAttribute("data-who")).toBe("ken");
@@ -178,7 +250,7 @@ describe("GG's activity in the chat", { timeout: TEST_MS }, () => {
   it("reports a usage or rate limit as Hit a limit, and any other error as failed", async () => {
     const { emit } = harness();
     render(<App />);
-    await screen.findByRole("combobox", undefined, { timeout: APP_BOOT_MS });
+    await sessionOpen();
     const lastStatus = () => reports[reports.length - 1]?.status;
     act(() => emit(ev("run_start")));
     act(() => emit(ev("error", { headline: "Usage limit reached", reason: "usage_limit" })));
@@ -193,7 +265,7 @@ describe("GG's activity in the chat", { timeout: TEST_MS }, () => {
   it("says in the chat when a read-only turn leaves earlier work unchecked", async () => {
     const { emit } = harness();
     render(<App />);
-    await screen.findByRole("combobox", undefined, { timeout: APP_BOOT_MS });
+    await sessionOpen();
     act(() => emit(ev("run_start")));
     act(() =>
       emit(

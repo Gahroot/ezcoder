@@ -100,11 +100,6 @@ export function handleSessionRoutes(
     return true;
   }
 
-  if (method === "GET" && url === "/progress") {
-    json(res, 200, ctx.progress.snapshot());
-    return true;
-  }
-
   if (method === "GET" && url === "/memories") {
     void ctx.memoryStore
       .snapshot()
@@ -173,6 +168,7 @@ export function handleSessionRoutes(
           ...st,
           mode: ctx.mode,
           chatAgent: ctx.chatAgent,
+          sessionTitle: ctx.session.getSessionPreview() || undefined,
           // The app replaces its state with this on every (re)connect: a goal
           // window must stay a goal (live bug: after a daemon restart it fell
           // back to a plain project screen).

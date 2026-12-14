@@ -1,7 +1,5 @@
 import type { UserAwayReason } from "@prestyj/engine/internal/system-prompt.js";
 import type http from "node:http";
-import fs from "node:fs/promises";
-import path from "node:path";
 import {
   isWorkflowCommandText,
   countAssistantMessages,
@@ -20,72 +18,21 @@ import { keepAwake } from "./keep-awake.js";
 import type { SessionRouteContext } from "./route-context.js";
 import { parsePrAnswer } from "./pr-card.js";
 import {
-  mentionedPaths,
-  slashCommandName,
-} from "@prestyj/engine/internal/core/trophies/engine.js";
-import {
   buildLivePreviewPrompt,
   livePreviewChip,
   parseLivePreviewMeta,
 } from "@prestyj/engine/internal/core/live-preview.js";
 import type { SkillInfo, SlashCommandInfo } from "@prestyj/protocol";
 
-/**
- * Count a sent prompt toward trophies: a slash command (and whether it's the
- * user's own), Enhance, images, `@file` mentions that point at real files,
- * and steering. Best-effort and off the request path.
- */
-async function recordPromptTrophies(
-  ctx: SessionRouteContext,
-  input: { text: string; attachments: number; enhanced: boolean; steer: boolean; expands: boolean },
-): Promise<void> {
-  try {
-    const name = input.attachments === 0 ? slashCommandName(input.text) : null;
-    const command = name && (input.expands || name === "add-dir") ? name : null;
-    const customCommand =
-      command !== null &&
-      !PROMPT_COMMANDS.some((c) => c.name === command || c.aliases.includes(command)) &&
-      (await ctx.session.loadCustomCommands()).some((c) => c.name.toLowerCase() === command);
-    const root = path.resolve(ctx.cwd);
-    let fileMentions = 0;
-    for (const rel of mentionedPaths(input.text)) {
-      const abs = path.resolve(root, rel);
-      // Only paths inside the project count; the check is a stat, nothing is read.
-      if (abs !== root && !abs.startsWith(root + path.sep)) continue;
-      if (
-        await fs.stat(abs).then(
-          () => true,
-          () => false,
-        )
-      )
-        fileMentions++;
-    }
-    await ctx.trophies.recordPrompt(
-      {
-        command,
-        customCommand,
-        enhanced: input.enhanced,
-        attachments: input.attachments,
-        fileMentions,
-        steer: input.steer,
-      },
-      ctx.sessionId,
-    );
-  } catch (err) {
-    log("DEBUG", "app-sidecar", "prompt trophies failed", {
-      message: err instanceof Error ? err.message : String(err),
-    });
-  }
-}
-
-/** Why nobody watches a prompt's run: scheduled, sent from the phone, or the session's own reason. */
-export function awayReasonFor(
+export function promptContextFor(
   meta: { scheduled?: boolean; origin?: unknown } | undefined,
   base: UserAwayReason | null,
-): UserAwayReason | null {
-  if (meta?.scheduled === true) return "scheduled";
-  if (meta?.origin === "phone") return "phone";
-  return base;
+): { userAway: UserAwayReason | null; fromPhone: boolean } {
+  const scheduled = meta?.scheduled === true;
+  return {
+    userAway: scheduled ? "scheduled" : base,
+    fromPhone: !scheduled && meta?.origin === "phone",
+  };
 }
 
 export function handlePromptRoutes(
@@ -170,7 +117,7 @@ export function handlePromptRoutes(
               planRevision?: boolean;
               livePreview?: unknown;
               prAnswer?: unknown;
-              /** "phone": sent from a paired phone, so the user is away. */
+              // "phone": sent from a paired phone.
               origin?: unknown;
             };
           };
@@ -270,6 +217,7 @@ export function handlePromptRoutes(
         // prompt arriving in that window must queue, not start a second run.
         // Sent from a PR card: that card moves after this run's reply.
         if (prAnswer) ctx.prCards.note(prAnswer.url, prAnswer.answer);
+        const { userAway, fromPhone } = promptContextFor(meta, ctx.awayReason());
         if (ctx.running || ctx.runClaim.active || ctx.autopilotActive) {
           // Queue prompts as mid-run steering (mirrors the CLI). Also queue while
           // an autopilot cycle is active but between injected runs (build idle,
@@ -280,18 +228,13 @@ export function handlePromptRoutes(
           const prepared =
             preparedForAsk ??
             (attachments.length > 0 ? await prepareAttachments(ctx.cwd, attachments) : []);
-          const count = ctx.session.queueMessage(text, prepared, { answeredAsk: answersAsk });
+          const count = ctx.session.queueMessage(text, prepared, {
+            answeredAsk: answersAsk,
+            fromPhone,
+          });
           announcePrompt(true);
           ctx.broadcast("queued", { count, messages: ctx.session.listQueuedMessages() });
           json(res, 202, { queued: true, count });
-          void recordPromptTrophies(ctx, {
-            text: typed,
-            attachments: attachments.length,
-            enhanced: Array.isArray(meta?.enhancements) && meta.enhancements.length > 0,
-            // A scheduled prompt that queued behind a run isn't the user steering.
-            steer: meta?.scheduled !== true,
-            expands: false,
-          });
           return;
         }
         // Claim the run NOW, synchronously. Everything below this line may
@@ -300,7 +243,7 @@ export function handlePromptRoutes(
         // A scheduled prompt has nobody watching: short ask deadline.
         ctx.scheduledRunActive = meta?.scheduled === true;
         // The model hears this as an env-delta note at its first turn.
-        ctx.session.setUserAway(awayReasonFor(meta, ctx.awayReason()));
+        ctx.session.setUserAway(userAway);
         json(res, 202, { accepted: true });
         // Gate inputs captured around the run: whether this turn is a workflow
         // slash command (attachment prompts skip slash expansion entirely), and
@@ -318,17 +261,6 @@ export function handlePromptRoutes(
         // later bubble with the wrong `/name`.
         const expandsToTemplate =
           attachments.length === 0 && (await ctx.session.willExpandPromptTemplate(text));
-        if (meta?.scheduled === true) {
-          void ctx.trophies.count("scheduledRuns", ctx.sessionId);
-        } else {
-          void recordPromptTrophies(ctx, {
-            text: typed,
-            attachments: attachments.length,
-            enhanced: Array.isArray(meta?.enhancements) && meta.enhancements.length > 0,
-            steer: false,
-            expands: expandsToTemplate,
-          });
-        }
         // Webview display hint for this prompt's user bubble (nolanSent shimmer
         // label / enhancer highlight segments / the `/name` a command was typed
         // as). Anchored +1 so it attaches to the user message the prompt below
@@ -378,13 +310,13 @@ export function handlePromptRoutes(
               // Persist each attachment under .ezcoder/uploads so files are inspectable
               // by the agent's tools, then prompt with the media as native blocks.
               const prepared = await prepareAttachments(ctx.cwd, attachments);
-              await ctx.session.promptWithAttachments(text, prepared);
+              await ctx.session.promptWithAttachments(text, prepared, { fromPhone });
             } else {
               // Pass the raw text straight through. AgentSession.prompt() is the
               // single source of truth for slash-command expansion (built-in +
               // `.ezcoder/commands/*.md` custom), so the agent gets the right body
               // while the webview keeps showing the short `/name`.
-              await ctx.session.prompt(text);
+              await ctx.session.prompt(text, undefined, { fromPhone });
             }
           },
           () => ctx.autopilot,
@@ -419,7 +351,6 @@ export function handlePromptRoutes(
         if (decision.start) {
           log("INFO", "app-sidecar", "autopilot cycle starting", { kind: decision.kind });
           await ctx.runAutopilotCycle(text);
-          if (!ctx.autopilotCancelled) void ctx.trophies.count("autopilotReviews", ctx.sessionId);
         } else {
           ctx.broadcast("autopilot_ignored", { reason: decision.reason });
           // Autopilot off is the normal case, not an event worth a line per turn.
@@ -491,7 +422,6 @@ export function handlePromptRoutes(
         const reply = lastAssistantText(nolanAgent.getMessages());
         if (reply.trim()) {
           await ctx.session.persistNolanTurn(text, reply);
-          void ctx.trophies.count("nolanQuestions", ctx.sessionId);
         }
       } catch (err) {
         ctx.broadcastError("nolan_error", "ken run failed", err);
@@ -535,7 +465,6 @@ export function handlePromptRoutes(
       }
       ctx.autopilot = enabled;
       await saveAutopilot(ctx.cwd, enabled);
-      if (enabled) void ctx.trophies.count("autopilotOn", ctx.sessionId);
       log("INFO", "app-sidecar", "autopilot toggled", { enabled: String(enabled) });
       ctx.broadcast("autopilot", { autopilot: enabled });
       json(res, 200, { autopilot: enabled });
