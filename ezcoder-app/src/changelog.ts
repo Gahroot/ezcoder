@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.149.3",
+    date: "2026-12-16",
+    items: [
+      "The Mac download (`.dmg`) is now notarized by Apple too, not just the app inside it, so opening it shows no warning on any Mac.",
+    ],
+  },
+  {
     version: "0.149.2",
     date: "2026-12-16",
     items: [
