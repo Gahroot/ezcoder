@@ -109,4 +109,17 @@ describe("release macOS signing", () => {
     );
     expect(workflow).toMatch(/publish:\r?\n {4}needs: \[create-release, release\]/);
   });
+
+  it("notarizes and staples the downloadable DMG, not just the app inside it", () => {
+    const name = "Notarize and staple the DMG, then replace it on the draft (macOS)";
+    const dmg = step(name);
+    expect(dmg).toContain("if: runner.os == 'macOS'");
+    expect(dmg).toContain('xcrun notarytool submit "$dmg"');
+    expect(dmg).toContain('xcrun stapler staple "$dmg"');
+    expect(dmg).toContain("spctl --assess --type open --context context:primary-signature");
+    expect(dmg).toContain("releases/$RELEASE_ID/assets?name=$asset_name");
+    expect(workflow.indexOf("uses: tauri-apps/tauri-action")).toBeLessThan(
+      workflow.indexOf(`- name: ${name}`),
+    );
+  });
 });

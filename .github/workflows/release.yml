@@ -363,6 +363,43 @@ jobs:
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
 
+      # Tauri notarizes only the .app inside; the .dmg people download needs its
+      # own ticket, or Gatekeeper rejects it as "Unnotarized Developer ID".
+      - name: Notarize and staple the DMG, then replace it on the draft (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.id }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dmgs=(ezcoder-app/src-tauri/target/*/release/bundle/dmg/*.dmg)
+          [[ ${#dmgs[@]} -eq 1 ]] || {
+            echo "Expected one built .dmg, found ${#dmgs[@]}" >&2
+            exit 1
+          }
+          dmg=${dmgs[0]}
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          asset=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate \
+            --jq '.[] | select(.name | endswith(".dmg")) | [.id, .name] | @tsv')
+          [[ -n "$asset" && $(wc -l <<< "$asset") -eq 1 ]] || {
+            echo "Expected one .dmg on the draft release" >&2
+            exit 1
+          }
+          IFS=$'\t' read -r asset_id asset_name <<< "$asset"
+          # If the upload fails the draft has no .dmg, and publish refuses to run.
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
+          curl --fail --silent --show-error -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/x-apple-diskimage" \
+            --data-binary "@$dmg" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$asset_name" \
+            >/dev/null
+
   publish:
     needs: [create-release, release]
     runs-on: ubuntu-latest
