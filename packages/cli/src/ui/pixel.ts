@@ -1,26 +1,12 @@
 import chalk from "chalk";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { DEFAULT_INGEST_URL } from "@prestyj/pixel";
-import { fetchPixelEntries, type PixelEntry, type PixelFetchResult } from "../core/pixel.js";
+import { deletePixelError } from "@prestyj/engine/internal/core/pixel-projects.js";
+import {
+  fetchPixelEntries,
+  type PixelEntry,
+  type PixelFetchResult,
+} from "@prestyj/engine/internal/core/pixel.js";
+import { renderLogoBlock } from "../cli/shared.js";
 
-const LOGO_LINES = [" ▄▀▀▀ ▄▀▀▀", " █ ▀█ █ ▀█", " ▀▄▄▀ ▀▄▄▀"];
-const GRADIENT = [
-  "#60a5fa",
-  "#6da1f9",
-  "#7a9df7",
-  "#8799f5",
-  "#9495f3",
-  "#a18ff1",
-  "#a78bfa",
-  "#a18ff1",
-  "#9495f3",
-  "#8799f5",
-  "#7a9df7",
-  "#6da1f9",
-];
-const GAP = "   ";
 const PRIMARY = "#a78bfa";
 const TEXT = "#e2e8f0";
 const TEXT_DIM = "#94a3b8";
@@ -58,12 +44,20 @@ export async function renderPixelSelector(
 
   return new Promise((resolve) => {
     let selectedIndex = 0;
+    let active = true;
+    let deleting = false;
+    let status = "";
 
     const draw = () => {
       // Clear scrollback + home cursor + clear below — keeps the rendered frame
       // anchored at the top of the terminal so the selection never scrolls
       // off-screen.
-      process.stdout.write("\x1b[2J\x1b[3J\x1b[H" + renderScreen(data, selectedIndex) + "\n");
+      process.stdout.write(
+        "\x1b[2J\x1b[3J\x1b[H" +
+          renderScreen(data, selectedIndex) +
+          (status ? `\n  ${status}` : "") +
+          "\n",
+      );
     };
 
     draw();
@@ -72,6 +66,7 @@ export async function renderPixelSelector(
     process.stdin.resume();
 
     const cleanup = () => {
+      active = false;
       process.stdin.removeListener("data", onData);
       process.stdin.setRawMode(false);
       process.stdin.pause();
@@ -129,23 +124,25 @@ export async function renderPixelSelector(
         if (data.entries.length === 0) return;
         const entry = data.entries[selectedIndex];
         if (!entry) return;
-        // Optimistic local removal; fire-and-forget to backend.
-        data.entries.splice(selectedIndex, 1);
-        if (selectedIndex >= data.entries.length) {
-          selectedIndex = Math.max(0, data.entries.length - 1);
-        }
-        const ingest = (opts.ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
-        const fetchFn = opts.fetchFn ?? fetch;
-        const secret = readProjectSecret(opts.homeDir, entry.projectId);
-        if (secret) {
-          void fetchFn(`${ingest}/api/errors/${entry.errorId}`, {
-            method: "DELETE",
-            headers: { authorization: `Bearer ${secret}` },
-          }).catch(() => {
-            // Backend may be unreachable; the row will reappear on next fetch.
-          });
-        }
+        if (deleting) return;
+        deleting = true;
+        status = "Deleting error…";
         draw();
+        void deletePixelError(entry, opts)
+          .then(() => {
+            data.entries = data.entries.filter(
+              (row) => row.projectId !== entry.projectId || row.errorId !== entry.errorId,
+            );
+            selectedIndex = Math.max(0, Math.min(selectedIndex, data.entries.length - 1));
+            status = "Error deleted";
+          })
+          .catch((err: unknown) => {
+            status = `Couldn't delete error: ${err instanceof Error ? err.message : String(err)}`;
+          })
+          .finally(() => {
+            deleting = false;
+            if (active) draw();
+          });
         return;
       }
       if (key === "q") {
@@ -159,6 +156,15 @@ export async function renderPixelSelector(
   });
 }
 
+function isIncomplete(data: PixelFetchResult): boolean {
+  return Boolean(
+    data.registryError ||
+    data.unreachable.length ||
+    data.unmanaged.length ||
+    data.backendUnknown?.length,
+  );
+}
+
 export function renderScreen(
   data: PixelFetchResult,
   selectedIndex: number,
@@ -167,20 +173,22 @@ export function renderScreen(
   const lines: string[] = [];
   const version = opts.version ?? _version;
 
-  lines.push(
-    gradientLine(LOGO_LINES[0]!) +
-      GAP +
-      chalk.hex("#60a5fa").bold("EZ Coder") +
+  for (const row of renderLogoBlock([
+    chalk.hex("#60a5fa").bold("EZ Coder") +
       (version ? chalk.hex(TEXT_DIM)(` v${version}`) : "") +
       chalk.hex(TEXT_DIM)(" · By ") +
-      chalk.hex(TEXT).bold("Nolan G"),
-  );
-  lines.push(gradientLine(LOGO_LINES[1]!) + GAP + chalk.hex(PRIMARY)("Pixel"));
-  lines.push(gradientLine(LOGO_LINES[2]!) + GAP + chalk.hex(TEXT_DIM)(summarize(data)));
+      chalk.hex(TEXT).bold("Nolan Grout"),
+    chalk.hex(PRIMARY)("Pixel"),
+    chalk.hex(TEXT_DIM)(summarize(data)),
+  ])) {
+    lines.push(row);
+  }
   lines.push("");
   lines.push("");
 
-  if (!data.hasProjects) {
+  if (data.registryError) {
+    lines.push(chalk.red(`  ✗ ${data.registryError}`));
+  } else if (!data.hasProjects) {
     lines.push(chalk.hex(TEXT_DIM)("  No projects registered yet."));
     lines.push("");
     lines.push(
@@ -189,7 +197,11 @@ export function renderScreen(
         chalk.hex(TEXT_DIM)(" inside any project to wire it up."),
     );
   } else if (data.entries.length === 0) {
-    lines.push(chalk.hex("#4ade80")("  ✓ No open errors. Queue is clean."));
+    lines.push(
+      isIncomplete(data)
+        ? chalk.yellow("  No known open errors; some projects could not be checked.")
+        : chalk.hex("#4ade80")("  ✓ No open errors. Queue is clean."),
+    );
   } else {
     const { visible, startIdx, hiddenAbove, hiddenBelow } = windowEntries(
       data.entries,
@@ -205,6 +217,17 @@ export function renderScreen(
     lines.push("");
     for (const name of data.unreachable) {
       lines.push(chalk.hex("#ef4444")(`  ✗ ${name}: backend unreachable`));
+    }
+  }
+
+  if (data.backendUnknown?.length) {
+    lines.push("");
+    for (const name of data.backendUnknown) {
+      lines.push(
+        chalk.yellow(
+          `  ⚠ ${name}: backend not saved — confirm its URL and set ingestUrl in ~/.ezcoder/projects.json`,
+        ),
+      );
     }
   }
 
@@ -395,8 +418,9 @@ function formatAge(ms?: number): string {
 }
 
 function summarize(data: PixelFetchResult): string {
+  if (data.registryError) return "Status unknown";
   if (!data.hasProjects) return "Nothing registered yet";
-  if (data.entries.length === 0) return "All clean";
+  if (data.entries.length === 0) return isIncomplete(data) ? "Status unknown" : "All clean";
   const counts: Record<string, number> = {};
   for (const e of data.entries) counts[e.status] = (counts[e.status] ?? 0) + 1;
   const parts: string[] = [];
@@ -445,30 +469,4 @@ function windowEntries(entries: PixelEntry[], selectedIndex: number, maxVisible:
     hiddenAbove: startIdx,
     hiddenBelow: total - (startIdx + maxVisible),
   };
-}
-
-function readProjectSecret(homeDir: string | undefined, projectId: string): string | null {
-  const path = join(homeDir ?? homedir(), ".ezcoder", "projects.json");
-  if (!existsSync(path)) return null;
-  try {
-    const map = JSON.parse(readFileSync(path, "utf8")) as Record<string, { secret?: string }>;
-    return map[projectId]?.secret ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function gradientLine(text: string): string {
-  let result = "";
-  let colorIdx = 0;
-  for (const ch of text) {
-    if (ch === " ") {
-      result += ch;
-    } else {
-      const color = GRADIENT[Math.min(colorIdx, GRADIENT.length - 1)];
-      result += chalk.hex(color!)(ch);
-      colorIdx++;
-    }
-  }
-  return result;
 }

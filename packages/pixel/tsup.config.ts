@@ -4,9 +4,14 @@ export default defineConfig([
   {
     entry: ["src/index.ts"],
     format: ["esm", "cjs"],
-    dts: true,
+    // tsup injects baseUrl; scope TypeScript 6's deprecation allowance to declarations.
+    dts: { compilerOptions: { ignoreDeprecations: "6.0" } },
     clean: true,
     sourcemap: true,
+    // Inject `import.meta.url` shim into CJS output — local-sqlite.ts and
+    // install.ts both call `createRequire(import.meta.url)`, which is empty
+    // under CJS without this.
+    shims: true,
   },
   {
     entry: ["src/cli.ts"],
@@ -18,26 +23,17 @@ export default defineConfig([
   {
     entry: ["src/browser.ts"],
     format: ["esm"],
-    dts: true,
+    // tsup injects baseUrl; scope TypeScript 6's deprecation allowance to declarations.
+    dts: { compilerOptions: { ignoreDeprecations: "6.0" } },
     sourcemap: true,
     clean: false,
     platform: "browser",
     target: "es2020",
-  },
-  {
-    entry: ["src/react.tsx"],
-    format: ["esm"],
-    dts: true,
-    sourcemap: true,
-    clean: false,
-    platform: "browser",
-    target: "es2020",
-    external: ["react", "@prestyj/pixel/browser"],
   },
   {
     entry: { "browser.iife": "src/browser.iife.ts" },
     format: ["iife"],
-    globalName: "GGPixel",
+    globalName: "EZPixel",
     sourcemap: true,
     clean: false,
     platform: "browser",
@@ -47,7 +43,8 @@ export default defineConfig([
   {
     entry: ["src/deno.ts"],
     format: ["esm"],
-    dts: true,
+    // tsup injects baseUrl; scope TypeScript 6's deprecation allowance to declarations.
+    dts: { compilerOptions: { ignoreDeprecations: "6.0" } },
     sourcemap: true,
     clean: false,
     platform: "neutral",
@@ -56,7 +53,8 @@ export default defineConfig([
   {
     entry: ["src/workers.ts"],
     format: ["esm"],
-    dts: true,
+    // tsup injects baseUrl; scope TypeScript 6's deprecation allowance to declarations.
+    dts: { compilerOptions: { ignoreDeprecations: "6.0" } },
     sourcemap: true,
     clean: false,
     platform: "neutral",

@@ -1,12 +1,12 @@
 /**
- * Shared chalk banner used by every non-TUI ggeditor screen
+ * Shared chalk banner used by every non-TUI ezeditor screen
  * (auth, login, doctor, onboarding). Mirrors the Ink-rendered banner
  * from src/ui/components/Banner.tsx and the chalk login screen in
  * @prestyj/cli/ui/login so all surfaces feel like one product.
  *
  * Layout (side-by-side, 3 lines):
  *
- *      ▄▀▀▀ ▄▀▀▀    GG Editor v0.3.0 · By Nolan G
+ *      ▄▀▀▀ ▄▀▀▀    EZ Editor v0.3.0 · By Nolan Grout
  *      █ ▀█ █ ▀█    <screen>
  *      ▀▄▄▀ ▀▄▄▀    <subtitle>
  *
@@ -17,9 +17,9 @@
 import chalk from "chalk";
 
 const LOGO_LINES = [
-  " \u2584\u2580\u2580\u2580 \u2584\u2580\u2580\u2580",
-  " \u2588 \u2580\u2588 \u2588 \u2580\u2588",
-  " \u2580\u2584\u2584\u2580 \u2580\u2584\u2584\u2580",
+  " \u2588\u2580\u2580\u2580 \u2580\u2580\u2580\u2588",
+  " \u2588\u2580\u2580   \u2584\u2580 ",
+  " \u2588\u2584\u2584\u2584 \u2588\u2584\u2584\u2584",
 ];
 
 const GRADIENT = [
@@ -45,7 +45,7 @@ const TEXT_DIM = "#64748b";
 const GAP = "   ";
 
 export interface CliBannerOptions {
-  /** Brand label shown next to logo line 1. Default "GG Editor". */
+  /** Brand label shown next to logo line 1. Default "EZ Editor". */
   brand?: string;
   /** Version shown after the brand. */
   version: string;
@@ -60,7 +60,7 @@ export interface CliBannerOptions {
  * line so subsequent content has air. Print with process.stdout.write.
  */
 export function renderCliBanner(opts: CliBannerOptions): string {
-  const brand = opts.brand ?? "GG Editor";
+  const brand = opts.brand ?? "EZ Editor";
   const lines: string[] = [];
 
   lines.push(
@@ -69,7 +69,7 @@ export function renderCliBanner(opts: CliBannerOptions): string {
       chalk.hex(PRIMARY).bold(brand) +
       chalk.hex(TEXT_DIM)(` v${opts.version}`) +
       chalk.hex(TEXT_DIM)(" \u00b7 By ") +
-      chalk.hex(TEXT).bold("Nolan G"),
+      chalk.hex(TEXT).bold("Nolan Grout"),
   );
   lines.push(gradient(LOGO_LINES[1]) + GAP + chalk.hex(ACCENT)(opts.screen));
   lines.push(

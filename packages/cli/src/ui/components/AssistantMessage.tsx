@@ -11,33 +11,72 @@ interface AssistantMessageProps {
   thinking?: string;
   thinkingMs?: number;
   showThinking?: boolean;
-  planMode?: boolean;
+  streaming?: boolean;
+  renderMarkdown?: boolean;
+  availableTerminalHeight?: number;
+  marginTop?: number;
+  continuation?: boolean;
 }
 
-// BLACK_CIRCLE + " " = 2 chars
+const RESPONSE_LEFT_PADDING = 1;
+const RESPONSE_RIGHT_GUARD = 1;
+// BLACK_CIRCLE + " " = 2 chars.
 const PREFIX_WIDTH = 2;
 
 export const AssistantMessage = React.memo(function AssistantMessage({
   text,
   thinking,
   thinkingMs,
-  showThinking = true,
-  planMode,
+  showThinking = false,
+  streaming = false,
+  renderMarkdown = true,
+  availableTerminalHeight,
+  marginTop = 0,
+  continuation = false,
 }: AssistantMessageProps) {
   const theme = useTheme();
   const { columns } = useTerminalSize();
-  const contentWidth = Math.max(10, columns - PREFIX_WIDTH);
+  const contentWidth = Math.max(
+    10,
+    columns - RESPONSE_LEFT_PADDING - PREFIX_WIDTH - RESPONSE_RIGHT_GUARD,
+  );
+
+  // Trim because stripDoneMarkers leaves a single space when an assistant
+  // turn was JUST a [DONE:N] marker — we don't want a lone "⏺" rendered
+  // for that. Skip the entire block (incl. the marginTop spacer) when
+  // there's nothing visible to show.
+  const trimmedText = text.trim();
+  const hasThinking = showThinking && !!thinking;
+  if (!trimmedText && !hasThinking) return null;
+
+  const constrainedHeight = availableTerminalHeight
+    ? Math.max(1, availableTerminalHeight - marginTop)
+    : undefined;
 
   return (
-    <Box flexDirection="column" marginTop={1}>
-      {showThinking && thinking && <ThinkingBlock text={thinking} durationMs={thinkingMs} />}
-      {text && (
-        <Box flexDirection="row">
+    <Box
+      flexDirection="column"
+      marginTop={marginTop}
+      overflowY={constrainedHeight ? "hidden" : undefined}
+    >
+      {hasThinking && (
+        <ThinkingBlock text={thinking!} streaming={streaming} durationMs={thinkingMs} />
+      )}
+      {trimmedText && (
+        <Box flexDirection="row" paddingLeft={RESPONSE_LEFT_PADDING} flexShrink={1}>
           <Box width={PREFIX_WIDTH} flexShrink={0}>
-            <Text color={planMode ? theme.planPrimary : theme.primary}>{BLACK_CIRCLE + " "}</Text>
+            <Text color={theme.primary}>{continuation ? "  " : BLACK_CIRCLE + " "}</Text>
           </Box>
-          <Box flexDirection="column" flexGrow={1} width={contentWidth}>
-            <Markdown>{text.trimStart()}</Markdown>
+          <Box flexDirection="column" width={contentWidth} flexShrink={1}>
+            <Markdown
+              width={contentWidth}
+              compact
+              renderMarkdown={renderMarkdown}
+              isPending={streaming}
+              availableTerminalHeight={constrainedHeight}
+            >
+              {trimmedText}
+            </Markdown>
           </Box>
         </Box>
       )}

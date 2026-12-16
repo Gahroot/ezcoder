@@ -297,7 +297,7 @@ export function buildFcpxml(opts: FcpxmlOptions): string {
     ...effects,
     `  </resources>`,
     `  <library>`,
-    `    <event name="${xmlEscape("GG Editor")}">`,
+    `    <event name="${xmlEscape("EZ Editor")}">`,
     `      <project name="${xmlEscape(title)}">`,
     `        <sequence format="${formatId}" duration="${seqDuration}" tcStart="0s" tcFormat="NDF">`,
     `          <spine>`,

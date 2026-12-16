@@ -1,20 +1,13 @@
 import { createInterface } from "node:readline/promises";
-import { spawn } from "node:child_process";
-import { platform } from "node:os";
 import chalk from "chalk";
 import { renderLoginSelector } from "@prestyj/cli/ui/login";
-import { loginAnthropic } from "./anthropic.js";
-import { loginOpenAI } from "./openai.js";
-import { AuthStorage } from "./storage.js";
-import {
-  STATIC_KEY_PROVIDERS,
-  type OAuthCredentials,
-  type SupportedAuthProvider,
-} from "./types.js";
+import { AuthStorage, loginAnthropic, loginOpenAI, type OAuthCredentials } from "@prestyj/cli/auth";
+import { openBrowser } from "@prestyj/cli/utils/open-browser";
+import { STATIC_KEY_PROVIDERS, type SupportedAuthProvider } from "./types.js";
 
 /**
  * Editor brand palette — same warm sunset used by the main TUI. Applied to
- * every screen ggeditor renders (login selector, status output, login flow
+ * every screen ezeditor renders (login selector, status output, login flow
  * messages) so the look is consistent and clearly distinct from ezcoder.
  */
 const EDITOR_PRIMARY = "#f97316"; // orange-500
@@ -38,14 +31,14 @@ const orange = chalk.hex(EDITOR_PRIMARY);
 const pink = chalk.hex(EDITOR_ACCENT);
 
 /**
- * Interactive `ggeditor login` flow. Uses the shared Ink-based provider
+ * Interactive `ezeditor login` flow. Uses the shared Ink-based provider
  * selector with the editor's warm palette + brand. Credentials saved to
  * ~/.ezcoder/auth.json — same file ezcoder uses, so logging in via either CLI
  * works for both.
  */
 export async function runLogin(opts: { provider?: SupportedAuthProvider } = {}): Promise<void> {
   if (!process.stdin.isTTY) {
-    throw new Error("ggeditor login requires an interactive terminal");
+    throw new Error("ezeditor login requires an interactive terminal");
   }
   process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
 
@@ -55,7 +48,7 @@ export async function runLogin(opts: { provider?: SupportedAuthProvider } = {}):
   } else {
     const { getPackageVersion } = await import("../version.js");
     const picked = await renderLoginSelector({
-      brand: "GG Editor",
+      brand: "EZ Editor",
       version: getPackageVersion(),
       gradient: EDITOR_GRADIENT,
       primary: EDITOR_PRIMARY,
@@ -131,7 +124,7 @@ function makeCallbacks() {
   return {
     onOpenUrl: (url: string) => {
       process.stdout.write(chalk.dim("\nOpening browser:\n  ") + url + "\n\n");
-      tryOpenBrowser(url);
+      openBrowser(url);
     },
     onPromptCode: async (message: string): Promise<string> => {
       const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -145,21 +138,6 @@ function makeCallbacks() {
       process.stdout.write(chalk.dim(`  ${msg}\n`));
     },
   };
-}
-
-function tryOpenBrowser(url: string): void {
-  const cmd = platform() === "darwin" ? "open" : platform() === "win32" ? "start" : "xdg-open";
-  try {
-    const child = spawn(cmd, [url], {
-      detached: true,
-      stdio: "ignore",
-      shell: platform() === "win32",
-      windowsHide: true,
-    });
-    child.unref();
-  } catch {
-    /* user pastes URL manually */
-  }
 }
 
 export async function runLogout(provider?: SupportedAuthProvider): Promise<void> {
@@ -191,7 +169,7 @@ export async function runStatus(): Promise<void> {
   );
 
   if (providers.length === 0) {
-    process.stdout.write(chalk.yellow("  No credentials stored. Run `ggeditor login`.\n"));
+    process.stdout.write(chalk.yellow("  No credentials stored. Run `ezeditor login`.\n"));
     return;
   }
 

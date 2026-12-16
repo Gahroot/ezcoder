@@ -4,7 +4,7 @@
  * Modelled directly on `@prestyj/cli/ui/login.tsx`'s
  * `renderLoginSelector` so the look matches:
  *
- *   ▄▀▀▀ ▄▀▀▀   GG Editor v0.6.0 · By Nolan G
+ *   ▄▀▀▀ ▄▀▀▀   EZ Editor v0.6.0 · By Nolan Grout
  *   █ ▀█ █ ▀█   Doctor
  *   ▀▄▄▀ ▀▄▄▀   Environment check
  *
@@ -35,9 +35,9 @@ import { renderDoctorReport } from "./doctor-render.js";
 import { getPackageVersion } from "./version.js";
 
 const LOGO_LINES = [
-  " \u2584\u2580\u2580\u2580 \u2584\u2580\u2580\u2580",
-  " \u2588 \u2580\u2588 \u2588 \u2580\u2588",
-  " \u2580\u2584\u2584\u2580 \u2580\u2584\u2584\u2580",
+  " \u2588\u2580\u2580\u2580 \u2580\u2580\u2580\u2588",
+  " \u2588\u2580\u2580   \u2584\u2580 ",
+  " \u2588\u2584\u2584\u2584 \u2588\u2584\u2584\u2584",
 ];
 const GRADIENT = [
   "#fbbf24",
@@ -111,10 +111,10 @@ function bannerLines(onboarding: boolean): string[] {
   return [
     gradientLine(LOGO_LINES[0]) +
       GAP +
-      chalk.hex(PRIMARY).bold("GG Editor") +
+      chalk.hex(PRIMARY).bold("EZ Editor") +
       chalk.hex(TEXT_DIM)(` v${getPackageVersion()}`) +
       chalk.hex(TEXT_DIM)(" \u00b7 By ") +
-      chalk.hex(TEXT).bold("Nolan G"),
+      chalk.hex(TEXT).bold("Nolan Grout"),
     gradientLine(LOGO_LINES[1]) + GAP + chalk.hex(ACCENT)(screen),
     gradientLine(LOGO_LINES[2]) + GAP + chalk.hex(TEXT_DIM)(subtitle),
   ];
@@ -171,7 +171,7 @@ function renderScreen(
   lines.push("");
   if (note) lines.push("  " + chalk.hex(ACCENT)(note));
 
-  // Footer mirrors ggeditor's main-TUI abort pattern: first Esc / Ctrl+C
+  // Footer mirrors ezeditor's main-TUI abort pattern: first Esc / Ctrl+C
   // shows "Press again to exit"; the second press within 800ms quits.
   // Avoids accidental quits and matches the look users learned from the
   // main TUI footer.
@@ -200,7 +200,7 @@ async function mountSelector(onboarding: boolean): Promise<void> {
   let note: string | undefined;
   let noteTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Double-press exit (mirrors ggeditor's main TUI). First Esc / Ctrl+C
+  // Double-press exit (mirrors ezeditor's main TUI). First Esc / Ctrl+C
   // arms exitPending; second within DOUBLE_PRESS_TIMEOUT_MS confirms.
   let exitPending = false;
   let exitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -251,12 +251,12 @@ async function mountSelector(onboarding: boolean): Promise<void> {
       if (ok === total) {
         stdout.write(
           chalk.green("\u2713 Nothing to fix. You're all good.") +
-            chalk.hex(TEXT_DIM)(" Run `ggeditor` to start.\n"),
+            chalk.hex(TEXT_DIM)(" Run `ezeditor` to start.\n"),
         );
       } else {
         stdout.write(
           chalk.hex(TEXT_DIM)(
-            `Doctor closed. ${ok}/${total} ready. Re-run \`ggeditor doctor\` any time.\n`,
+            `Doctor closed. ${ok}/${total} ready. Re-run \`ezeditor doctor\` any time.\n`,
           ),
         );
       }
@@ -456,7 +456,9 @@ async function promptForSecret(p: PromptHint): Promise<{ ok: boolean }> {
         process.stdout.write(chalk.red(`  \u2717 Failed to save: ${(e as Error).message}\n`));
         return { ok: false };
       }
-      process.stdout.write(chalk.green("  \u2713 Saved to ~/.ezcoder/api-keys.json (chmod 600).\n"));
+      process.stdout.write(
+        chalk.green("  \u2713 Saved to ~/.ezcoder/api-keys.json (chmod 600).\n"),
+      );
       return { ok: true };
     }
     process.stdout.write(dim("  Too many invalid attempts. Cancelled.\n"));

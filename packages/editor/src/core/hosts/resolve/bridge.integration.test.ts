@@ -27,7 +27,7 @@ describe.skipIf(skipReason)("ResolveBridge (integration with fake Resolve)", () 
   beforeAll(() => {
     // Create a fake DaVinciResolveScript module that mimics just enough of
     // the real API for the bridge methods to succeed.
-    fakeModulesDir = mkdtempSync(join(tmpdir(), "ez-editor-fakeres-"));
+    fakeModulesDir = mkdtempSync(join(tmpdir(), "ezeditor-fakeres-"));
     writeFileSync(
       join(fakeModulesDir, "DaVinciResolveScript.py"),
       String.raw`
@@ -433,7 +433,7 @@ def scriptapp(name): return _Resolve()
   });
 
   it("applies a LUT", async () => {
-    const lutDir = mkdtempSync(join(tmpdir(), "gg-lut-"));
+    const lutDir = mkdtempSync(join(tmpdir(), "ez-lut-"));
     const lutPath = join(lutDir, "x.cube");
     writeFileSync(lutPath, "# LUT\n");
     const b = new ResolveBridge();

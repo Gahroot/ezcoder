@@ -1,0 +1,7 @@
+{
+  // The runtime, actions, Next and Hono templates must not depend on Node types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": [] },
+  "include": [],
+  "files": ["runtime.ts", "actions.ts", "next-route.ts", "hono.ts", "next.ts"]
+}

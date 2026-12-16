@@ -1,9 +1,20 @@
 import chalk from "chalk";
 
+import { CliStartupError } from "@prestyj/engine/internal/core/resolve-start.js";
+
+/**
+ * An actionable startup error: keep its details rather than guessing from
+ * keywords. One class for both packages: the engine's resolve-start throws it,
+ * and the `instanceof` check below must match it (a second class never would).
+ */
+export { CliStartupError };
+
 /**
  * Convert raw errors into clean, user-friendly one-liners.
  */
 export function formatUserError(err: unknown): string {
+  if (err instanceof CliStartupError) return chalk.red(`Error: ${err.message}`);
+
   if (err instanceof Error && err.name === "AbortError") {
     return chalk.red("Interrupted.");
   }
@@ -26,6 +37,8 @@ export function formatUserError(err: unknown): string {
   if (
     statusCode === 401 ||
     lowerMsg.includes("unauthorized") ||
+    lowerMsg.includes("token refresh failed") ||
+    lowerMsg.includes("invalid_grant") ||
     /invalid.*key/.test(lowerMsg) ||
     /invalid.*token/.test(lowerMsg)
   ) {
@@ -175,4 +188,16 @@ function extractPath(message: string): string | undefined {
   // Match common ENOENT/EACCES patterns: "... 'path'" or "... \"path\""
   const match = message.match(/['"]([^'"]+)['"]/);
   return match?.[1];
+}
+
+/**
+ * Errors from the fleet-style commands (fleet, node, goals, validate, cloud).
+ * Their messages already say what went wrong and how to fix it; the model
+ * provider rewrites above (5xx -> "provider server error", 401 -> "ezcoder
+ * login") would hide a machine's real answer, so the message is kept as is.
+ */
+export function formatCommandError(err: unknown): string {
+  if (err instanceof Error && err.name === "AbortError") return chalk.red("Interrupted.");
+  const message = err instanceof Error ? err.message : String(err);
+  return chalk.red(message.trim() || "Failed.");
 }

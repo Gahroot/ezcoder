@@ -7,8 +7,8 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@prestyj/editor"><img src="https://img.shields.io/npm/v/@prestyj/editor?style=for-the-badge" alt="npm version"></a>
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge" alt="MIT License"></a>
-  <a href="https://youtube.com/@kenkaidoesai"><img src="https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="YouTube"></a>
-  <a href="https://skool.com/kenkai"><img src="https://img.shields.io/badge/Skool-Community-7C3AED?style=for-the-badge" alt="Skool"></a>
+  <a href="https://prestyj.com"><img src="https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="YouTube"></a>
+  <a href="https://prestyj.com"><img src="https://img.shields.io/badge/Skool-Community-7C3AED?style=for-the-badge" alt="Skool"></a>
 </p>
 
 Built on the [EZCoder Framework](../../README.md). Same agent loop ([`@prestyj/agent`](../agent/README.md)) as ezcoder, completely different tool surface — no `bash`, no `read/write/edit`, no general-purpose coder behaviour. Just video.
@@ -19,13 +19,13 @@ Built on the [EZCoder Framework](../../README.md). Same agent loop ([`@prestyj/a
 
 ```bash
 npm i -g @prestyj/editor
-ggeditor login    # if you don't already use ezcoder
-ggeditor
+ezeditor login    # if you don't already use ezcoder
+ezeditor
 ```
 
-Auth lives in `~/.ezcoder/auth.json` — the **same file ezcoder uses**. If you've already logged into ezcoder, ggeditor uses those credentials automatically. No env vars, no API key flags.
+Auth lives in `~/.ezcoder/auth.json` — the **same file ezcoder uses**. If you've already logged into ezcoder, ezeditor uses those credentials automatically. No env vars, no API key flags.
 
-It auto-detects whether you have DaVinci Resolve or Premiere Pro open. If neither, it runs in file-only mode (ffmpeg + transcribe + score). All three modes use the same tools and the same agent.
+Type editing requests in the `ezeditor` session. It auto-detects whether you have DaVinci Resolve or Premiere Pro open. If neither, it runs in file-only mode (ffmpeg + transcribe + score). All three modes use the same tools and the same agent.
 
 ---
 
@@ -35,14 +35,16 @@ Every "AI video editor" SaaS does the same thing: paste a transcript, watch it p
 
 The actual problem isn't AI editing. It's **AI editing inside the tool you already use**.
 
-GG Editor doesn't replace Resolve or Premiere. It drives them. The agent reads your timeline, makes decisions, leaves markers explaining each cut, and hands the project back to you for finishing. Every editorial decision is auditable — the markers ARE the explanation.
+EZ Editor doesn't replace Resolve or Premiere. It drives them. The agent reads your timeline, makes decisions, leaves markers explaining each cut, and hands the project back to you for finishing. Every editorial decision is auditable — the markers ARE the explanation.
 
 ---
 
 ## What it can actually do
 
-```bash
-ggeditor "cut all silences from podcast.mp4"
+Run `ezeditor` in your terminal, then type a request like this in the session:
+
+```text
+cut all silences from podcast.mp4
 ```
 
 Real workflow that runs autonomously:
@@ -54,8 +56,8 @@ Real workflow that runs autonomously:
 
 Total LLM context cost for a 1-hour podcast cleanup: **~600 tokens**. Total wall time: as fast as ffmpeg can read the audio plus one timeline import.
 
-```bash
-ggeditor "from this 2-hour interview, keep only the strongest takes about authentication"
+```text
+from this 2-hour interview, keep only the strongest takes about authentication
 ```
 
 Goes deeper:
@@ -75,7 +77,7 @@ The full transcript stays on disk. The agent only ever pulls slices it actually 
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│  ggeditor (Ink TUI)                                     │
+│  ezeditor (Ink TUI)                                     │
 │       │                                                 │
 │       ├─ Auto-detect: Resolve / Premiere / none         │
 │       │                                                 │
@@ -167,8 +169,8 @@ Token economics for a 50-tool-call edit session: **~3K tokens of tool output**, 
 
 ### For Premiere (Windows or macOS)
 - Install the companion panel package: `npm i -g @prestyj/editor-premiere-panel && ez-editor-premiere-panel install`
-- Restart Premiere; open `Window → Extensions → GG Editor`
-- The bridge auto-probes the panel — once it's running, ez-editor uses HTTP transport (faster than osascript)
+- Follow the [panel setup steps](../editor-premiere-panel/README.md#install-uxp--recommended), then open a project and sequence in Premiere
+- Run `ezeditor` in your terminal, then type your editing request in the session once the panel is connected
 - macOS without the panel still works via the built-in osascript fallback
 
 ### For transcription
@@ -182,7 +184,7 @@ Token economics for a 50-tool-call edit session: **~3K tokens of tool output**, 
 
 ## What it's for (and what it isn't)
 
-GG Editor is built around two video-content workflows:
+EZ Editor is built around two video-content workflows:
 
 - **Long-form** — podcasts, interviews, vlogs, courses, talking-head. The work is silence cuts, take selection, filler removal, chapter markers, captions.
 - **Short-form** — TikTok / Reels / Shorts. The work is finding the moment, reformatting to 9:16, hooking the first 2 seconds, burning captions, rendering.
@@ -292,58 +294,62 @@ The genuine gaps are documented honestly in [ROADMAP.md](./ROADMAP.md). Resolve'
 
 ## Workflows
 
+Run `ezeditor` first, then type one of these prompts in the session.
+
 ### Silence cut
 
-```
-ggeditor "cut all silences from /path/to/podcast.mp4"
+```text
+cut all silences from /path/to/podcast.mp4
 ```
 
 The agent will: probe → detect_silence → write_edl → import_edl → add_marker.
+For long recordings, `detect_silence` previews the cuts and returns a
+`keepRangesPath` that `write_edl` uses to include every kept segment.
 
 ### Take selection (the "extra mile")
 
-```
-ggeditor "from /path/to/interview.mp4, find every place I retook a line and pick the best version"
+```text
+from /path/to/interview.mp4, find every place I retook a line and pick the best version
 ```
 
 The agent will: extract_audio → transcribe → cluster_takes → for each cluster, score_shot at midpoints → pick winners → write_edl → import_edl → add_marker per decision.
 
 ### Hero frame finder
 
-```
-ggeditor "find me the 5 best frames in /path/to/video.mp4 for thumbnails"
+```text
+find me the 5 best frames in /path/to/video.mp4 for thumbnails
 ```
 
 The agent will: probe → score_shot at coarse interval → refine on top region → return timestamps + scores.
 
 ### Filter markers
 
-```
-ggeditor "show me only the red 'PAUSE' markers between 02:00 and 04:00"
+```text
+show me only the red 'PAUSE' markers between 02:00 and 04:00
 ```
 
 `get_markers(color="red", contains="PAUSE", startFrame=..., endFrame=...)` — filters server-side so the agent doesn't load every marker into context.
 
 ### Real speaker diarization
 
-```
-ggeditor "transcribe interview.mp4 with speaker labels"
+```text
+transcribe interview.mp4 with speaker labels
 ```
 
 With [whisperx](https://github.com/m-bain/whisperx) installed (`pip install whisperx`) and an `HF_TOKEN` env var (free Hugging Face account, accept the pyannote license), `transcribe(diarize=true)` produces real speaker labels. `read_transcript(speaker="SPEAKER_00")` filters by them. Without whisperx, `detect_speaker_changes` provides a silence-gap fallback (clearly-marked candidates, not assignments).
 
 ### Music ducking
 
-```
-ggeditor "mix podcast.wav with intro_music.mp3 ducked under the voice"
+```text
+mix podcast.wav with intro_music.mp3 ducked under the voice
 ```
 
 `duck_audio` runs ffmpeg sidechaincompress (defaults tuned for spoken voice). Standard podcast/YouTube technique.
 
 ### Captions (long-form or short-form)
 
-```
-ggeditor "caption this podcast and attach the SRT to the timeline"
+```text
+caption this podcast and attach the SRT to the timeline
 ```
 
 Long-form: probe → extract_audio → transcribe → write_srt(cues=...) → import_subtitles. Sidecar SRT.
@@ -354,64 +360,64 @@ Styled burned captions (font / color / outline / position): use `write_ass` inst
 
 ### Loudness normalization (every long-form deliverable)
 
-```
-ggeditor "normalize this podcast for Spotify"
+```text
+normalize this podcast for Spotify
 ```
 
 The agent will: measure_loudness → (optionally) clean_audio → normalize_loudness(platform=spotify). Two-pass loudnorm hits -14 LUFS / -1 dBTP exactly. Skip this and Spotify / YouTube / Apple Podcasts will compress your audio in their own way — you lose dynamic range you didn't choose to give up.
 
 ### Chapter markers from a transcript
 
-```
-ggeditor "add YouTube chapters to this 45-min interview"
+```text
+add YouTube chapters to this 45-min interview
 ```
 
 The agent reads the `chapter-markers` skill and: transcribes → reads transcript in 90s windows looking for topic shifts → places purple markers → emits a YouTube-formatted description block. 5–15 chapters, first at 00:00, ≥30s apart.
 
 ### B-roll over filler
 
-```
-ggeditor "cover up the worst three 'um's with cutaways from broll/"
+```text
+cover up the worst three 'um's with cutaways from broll/
 ```
 
 The agent finds the moments with `read_transcript(contains="um", includeWords=true)`, picks the worst 3, and `insert_broll`s them on V2 over the main A-roll.
 
 ### Hero thumbnail (with text)
 
-```
-ggeditor "find the best frame in this podcast and make a thumbnail with the headline 'Why most edits fail'"
+```text
+find the best frame in this podcast and make a thumbnail with the headline 'Why most edits fail'
 ```
 
 score_shot at coarse intervals → pick top → compose_thumbnail at that timestamp with the headline. White text + black outline at the bottom by default — readable at thumbnail scale.
 
 ### File-only deliverable from a directory of clips
 
-```
-ggeditor "stitch intro.mp4 + main.mp4 + outro.mp4, normalize for YouTube, burn captions.srt, fade in/out 1s, output final.mp4"
+```text
+stitch intro.mp4 + main.mp4 + outro.mp4, normalize for YouTube, burn captions.srt, fade in/out 1s, output final.mp4
 ```
 
 concat_videos → normalize_loudness → burn_subtitles → add_fades. Pure ffmpeg pipeline, no NLE needed.
 
 ### Reformat for shorts (9:16 / 1:1 / 4:5)
 
-```
-ggeditor "make a 9:16 vertical version of this 5-minute talk"
+```text
+make a 9:16 vertical version of this 5-minute talk
 ```
 
 The agent will: probe → reformat_timeline (9:16 FCPXML) → import_edl → (Resolve) open_page("color") → add_marker prompting Smart Reframe / Auto Reframe per clip → captions. Default short-form aspect is 9:16; ask for 1:1 or 4:5 explicitly.
 
 ### Rough cut from a script
 
-```
-ggeditor "build a rough cut from script.txt using these 8 source files"
+```text
+build a rough cut from script.txt using these 8 source files
 ```
 
 The agent will: probe each source → transcribe → fuzzy-match each script line against transcripts → create_timeline → import_to_media_pool → write_edl → import_edl → add_marker per segment with the script line.
 
 ### File-only batch (no NLE)
 
-```
-ggeditor "transcribe these 12 mp4s in this folder and emit one EDL per file with silences removed"
+```text
+transcribe these 12 mp4s in this folder and emit one EDL per file with silences removed
 ```
 
 ---
@@ -419,10 +425,10 @@ ggeditor "transcribe these 12 mp4s in this folder and emit one EDL per file with
 ## Subcommands
 
 ```
-ggeditor login                   Authenticate (OAuth for Anthropic / OpenAI; API key for GLM / Moonshot)
-ggeditor login --provider <p>    Skip the picker and login to a specific provider
-ggeditor logout [provider]       Clear stored credentials (one provider or all)
-ggeditor auth                    Show stored credentials + expiry
+ezeditor login                   Authenticate (OAuth for Anthropic / OpenAI; API key for GLM / Moonshot)
+ezeditor login --provider <p>    Skip the picker and login to a specific provider
+ezeditor logout [provider]       Clear stored credentials (one provider or all)
+ezeditor auth                    Show stored credentials + expiry
 ```
 
 ## Slash commands (in TUI)
@@ -447,8 +453,8 @@ See [ROADMAP.md](./ROADMAP.md) for everything that's done, partial, stubbed, or 
 
 ## Community
 
-- [YouTube @kenkaidoesai](https://youtube.com/@kenkaidoesai) — tutorials and demos
-- [Skool community](https://skool.com/kenkai) — come hang out
+- [YouTube @kenkaidoesai](https://prestyj.com) — tutorials and demos
+- [Skool community](https://prestyj.com) — come hang out
 
 ---
 

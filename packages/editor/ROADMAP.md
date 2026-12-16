@@ -1,4 +1,4 @@
-# ez-editor — Roadmap & Outstanding Work
+# ezeditor — Roadmap & Outstanding Work
 
 Living tracking doc. Updated each time something ships.
 
@@ -14,7 +14,7 @@ Legend: `[x]` done · `[~]` partial / stubbed honestly · `[ ]` not started
 - **Bundled skills** (recipes): `long-form-content-edit`, `short-form-content-edit` — fetched on demand via `read_skill`
 - **TUI footer** with running token + tool counts
 - **Slash command autocomplete** with menu and Tab completion
-- **OAuth login** (`ggeditor login`) — PKCE flow for Anthropic + OpenAI, shared `~/.ezcoder/auth.json` with ezcoder
+- **OAuth login** (`ezeditor login`) — PKCE flow for Anthropic + OpenAI, shared `~/.ezcoder/auth.json` with ezcoder
 - **Ink TUI** with header, streaming text, animated spinner, tool-call lines, slash commands
 - **3 host adapters**: Resolve (live bridge), Premiere (live bridge on macOS), None (file-only)
 - **Cross-platform**: macOS ✓, Linux ✓ (Resolve only), Windows ✓ (Resolve only)
@@ -31,7 +31,7 @@ Legend: `[x]` done · `[~]` partial / stubbed honestly · `[ ]` not started
 - [x] `VideoHost` interface — NLE-agnostic contract
 - [x] `HostUnsupportedError` / `HostUnreachableError` — clean fallback signal
 - [x] Cross-platform host detection via process scan (`detectHost()`)
-- [x] CLI: `ggeditor`, interactive TUI, SIGINT cleanup
+- [x] CLI: `ezeditor`, interactive TUI, SIGINT cleanup
 - [x] System prompt: capability-aware, embeds host caps + workflows
 - [x] Output format contract (`compact`, `err`, `summarizeList`, `framesToTimecode`)
 - [x] CMX 3600 EDL writer + tests
@@ -178,7 +178,7 @@ Legend: `[x]` done · `[~]` partial / stubbed honestly · `[ ]` not started
 - [x] JSX runtime mirroring the macOS bridge methods
 - [x] Cross-platform installer CLI (install/uninstall/status/debug-on/debug-off)
 - [x] Auto-toggles PlayerDebugMode for CSXS 9-12
-- [x] Dual-transport bridge in ez-editor: HTTP (preferred) + osascript (mac fallback)
+- [x] Dual-transport bridge in ezeditor: HTTP (preferred) + osascript (mac fallback)
 - [x] HTTP bridge end-to-end tested with stub server
 - [ ] (v1) ZXP signing for production unsigned-panel-free install
 
@@ -276,7 +276,7 @@ Legend: `[x]` done · `[~]` partial / stubbed honestly · `[ ]` not started
 - [ ] Remotion bridge — generate compositions from agent decisions, render outside any NLE
 - [ ] Frame.io upload after render
 - [ ] Cloudinary / S3 upload + URL return for rendered files
-- [ ] Telegram / Slack notification on render complete (the existing `gg-coder` has telegram already; reusable)
+- [ ] Telegram / Slack notification on render complete (the existing `ezcoder` has telegram already; reusable)
 
 ### Infrastructure
 - [ ] Session persistence (current state, decisions journal) like ezcoder has
@@ -300,7 +300,7 @@ Legend: `[x]` done · `[~]` partial / stubbed honestly · `[ ]` not started
 - [ ] Architecture diagram
 - [ ] Tool reference page (each tool's contract, examples)
 - [ ] Recipe book: silence cut, take selection, color batch, B-roll insertion
-- [ ] Comparison matrix: Resolve API vs Premiere API vs ez-editor abstraction
+- [ ] Comparison matrix: Resolve API vs Premiere API vs ezeditor abstraction
 
 ---
 

@@ -1,0 +1,412 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Cancel the superseded run when a branch gets rapid successive pushes/PR
+# updates. Keyed on head_ref for PRs, run_id (never collides) for main pushes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+# Cross-platform smoke matrix. Every push to main and every PR runs build +
+# typecheck + test + bin-smoke on macOS, Linux, and Windows so we catch
+# platform-specific regressions before they hit npm.
+#
+# The framework release spine is @prestyj/ai, @prestyj/agent, @prestyj/core, @prestyj/protocol,
+# @prestyj/engine and ezcoder. Keep the editor package out of the framework
+# matrix. Pixel must be built: the CLI imports its workspace declarations,
+# which do not exist on a clean checkout until the Pixel build finishes.
+
+jobs:
+  test:
+    name: ${{ matrix.os }} · node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    # Windows runs the full CLI suite in ~14 min; leave headroom for slow runners.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [24.x]
+    steps:
+      - uses: actions/checkout@v7
+
+      # pnpm version comes from package.json's packageManager field.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # ripgrep is optional at runtime, but grep-parity.test.ts only compares
+      # the rg path against the in-process scanner when `rg` is on PATH. None of
+      # the runner images ship it, so without this the parity suite skipped on
+      # every OS and proved nothing.
+      - name: Install ripgrep (grep parity test)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              if ! command -v rg >/dev/null 2>&1; then
+                sudo apt-get -o Acquire::Retries=3 update
+                sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ripgrep
+              fi
+              ;;
+            macOS) HOMEBREW_NO_AUTO_UPDATE=1 brew install ripgrep ;;
+            Windows)
+              # The Chocolatey community feed intermittently 504s (or is
+              # unreachable for a while), and choco can exit 0 after installing
+              # nothing ("installed 0/0"). Try it twice, then fall back to the
+              # official ripgrep release on GitHub; fail if that fails too.
+              for attempt in 1 2; do
+                choco install ripgrep -y --no-progress || true
+                if command -v rg >/dev/null 2>&1; then
+                  break
+                fi
+                echo "choco install ripgrep failed (attempt $attempt)" >&2
+                [ "$attempt" -eq 1 ] && sleep 30
+              done
+              if ! command -v rg >/dev/null 2>&1; then
+                echo "falling back to the BurntSushi/ripgrep GitHub release" >&2
+                dir="$RUNNER_TEMP/ripgrep"
+                gh release download --repo BurntSushi/ripgrep \
+                  --pattern '*-x86_64-pc-windows-msvc.zip' --dir "$dir" --clobber
+                unzip -q -o "$dir"/*.zip -d "$dir"
+                bin="$(dirname "$(find "$dir" -name rg.exe | head -1)")"
+                cygpath -w "$bin" >> "$GITHUB_PATH"
+                export PATH="$bin:$PATH"
+              fi
+              ;;
+          esac
+          rg --version
+
+      # `shell: bash` on EVERY multi-line step is load-bearing, not cosmetic.
+      # On Windows the default shell is PowerShell, which does not abort a
+      # multi-line script when an intermediate command exits non-zero — only the
+      # LAST line decides the step's outcome. So `ezcoder test` failing was
+      # silently swallowed by `ezboss test` succeeding right after it, and the
+      # Windows leg reported SUCCESS while 72 ezcoder tests were failing. Every
+      # Windows bug this suite was supposed to catch shipped through that gap.
+      # bash's `-e` (set by the runner) makes each line fail the step.
+      - name: Build framework packages
+        shell: bash
+        run: |
+          pnpm --filter @prestyj/ai build
+          pnpm --filter @prestyj/agent build
+          pnpm --filter @prestyj/core build
+          pnpm --filter @prestyj/pixel build
+          pnpm --filter @prestyj/protocol build
+          pnpm --filter @prestyj/engine build
+          pnpm --filter @prestyj/cli build
+          pnpm --filter @prestyj/boss build
+
+      # Bundle growth is informational; measured CLI startup remains blocking.
+      # Reference sizes live in .github/ci/baseline/sizes.json.
+      - name: Size report + startup gate
+        shell: bash
+        run: |
+          # --only: a positional arg is ignored by the script, which then checks
+          # every artifact — including the sidecar this job never builds (that
+          # one is reported in the `app` job, which bundles it).
+          node .github/ci/size-gate.mjs --only dist:@prestyj/engine
+          node .github/ci/size-gate.mjs --only dist:ezcoder
+          # Fixed cost of every request: the cached system-prompt prefix.
+          node .github/ci/size-gate.mjs --only prompt:prefix
+          node .github/ci/startup-gate.mjs
+          node .github/ci/sidecar-startup-gate.mjs
+
+      # Lint and formatting are OS-independent, so one leg is enough.
+      - name: Lint + format check
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          pnpm lint
+          pnpm format:check
+          # The on-demand Claude Code download must match the pinned Agent SDK.
+          node .github/ci/claude-code-manifest.mjs --check
+
+      - name: Typecheck
+        shell: bash
+        run: |
+          pnpm --filter @prestyj/ai check
+          pnpm --filter @prestyj/agent check
+          pnpm --filter @prestyj/core check
+          pnpm --filter @prestyj/protocol check
+          pnpm --filter @prestyj/engine check
+          pnpm --filter @prestyj/cli check
+          pnpm --filter @prestyj/boss check
+
+      # Motion's media regressions decode real clips on every OS, and they live in
+      # the CLI suite below, so this MUST stay above the test step. Without it
+      # every leg dies on `spawn ffmpeg ENOENT`. CI-only provisioning is intentional;
+      # never skip these tests when a tool is absent.
+      - name: Ensure FFmpeg and ffprobe for Motion and Astra media tests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            case "$RUNNER_OS" in
+              Linux)
+                # The runner's Azure apt mirror sometimes crawls (9 MB took 6
+                # minutes, where this normally takes under 30 seconds) and ran
+                # the job into its time limit. Bound each attempt; after a slow
+                # one, drop that mirror so apt uses the main archive.
+                for attempt in 1 2 3; do
+                  if sudo timeout 60 apt-get update &&
+                    sudo timeout 120 apt-get install -y --no-install-recommends ffmpeg; then
+                    break
+                  fi
+                  if [ "$attempt" -eq 3 ]; then
+                    echo "apt-get install ffmpeg failed after $attempt attempts" >&2
+                    exit 1
+                  fi
+                  echo "apt was too slow or failed (attempt $attempt); retrying off the Azure mirror" >&2
+                  mirrors=/etc/apt/apt-mirrors.txt
+                  # Only when another mirror is listed, so the list is never left empty.
+                  if [ -f "$mirrors" ] && grep -v 'azure\.archive\.ubuntu\.com' "$mirrors" | grep -q .; then
+                    sudo sed -i '/azure\.archive\.ubuntu\.com/d' "$mirrors"
+                  fi
+                  # An install stopped mid-unpack leaves packages half set up.
+                  sudo dpkg --configure -a || true
+                done
+                ;;
+              macOS) HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg ;;
+              Windows)
+                # The Chocolatey community feed intermittently 504s (or is
+                # unreachable for a while). Try it twice, then fall back to the
+                # BtbN FFmpeg 8.x GitHub build; fail if that fails too.
+                ok=0
+                for attempt in 1 2; do
+                  if choco install ffmpeg --version=8.0.1 -y --no-progress; then
+                    ok=1
+                    break
+                  fi
+                  echo "choco install ffmpeg failed (attempt $attempt)" >&2
+                  [ "$attempt" -eq 1 ] && sleep 30
+                done
+                if [ "$ok" -eq 0 ]; then
+                  echo "falling back to the BtbN/FFmpeg-Builds GitHub release" >&2
+                  dir="$RUNNER_TEMP/ffmpeg"
+                  gh release download latest --repo BtbN/FFmpeg-Builds \
+                    --pattern 'ffmpeg-n8.*-latest-win64-gpl-8.*.zip' --dir "$dir" --clobber
+                  unzip -q -o "$dir"/*.zip -d "$dir"
+                  bin="$(dirname "$(find "$dir" -name ffmpeg.exe | head -1)")"
+                  cygpath -w "$bin" >> "$GITHUB_PATH"
+                  export PATH="$bin:$PATH"
+                fi
+                ;;
+              *) echo "Unsupported media-test runner: $RUNNER_OS" >&2; exit 1 ;;
+            esac
+          fi
+          ffmpeg -version
+          ffprobe -version
+
+      # Motion's render and cue tests launch HyperFrames' browser. Without its
+      # pinned chrome-headless-shell they fall back to the runner's system
+      # Chrome, which moves with every image update (Windows Chrome 158 never
+      # started headless on the 23 Nov 2026 image). `browser ensure` downloads
+      # the pinned build even when a system Chrome exists (`--force` hangs
+      # after downloading in hyperframes 0.8.82); fail if it is not what we get.
+      - name: Ensure HyperFrames' pinned Chrome for Motion tests
+        shell: bash
+        run: |
+          hf="packages/cli/assets/motion/bin/hyperframes.mjs"
+          node "$hf" browser ensure
+          chrome="$(node "$hf" browser path | tail -n 1)"
+          echo "HyperFrames browser: $chrome"
+          case "$(basename "$chrome")" in
+            chrome-headless-shell|chrome-headless-shell.exe) ;;
+            *) echo "Expected HyperFrames' pinned chrome-headless-shell, got: $chrome" >&2; exit 1 ;;
+          esac
+
+      - name: Test framework packages
+        shell: bash
+        run: |
+          pnpm --filter @prestyj/ai test
+          pnpm --filter @prestyj/agent test
+          pnpm --filter @prestyj/core test
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            pnpm --filter @prestyj/engine exec vitest run --maxWorkers=2
+          else
+            pnpm --filter @prestyj/engine test
+          fi
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            pnpm --filter @prestyj/cli exec vitest run --maxWorkers=2
+          else
+            pnpm --filter @prestyj/cli test
+          fi
+          pnpm --filter @prestyj/boss test
+
+      # Blocking on every OS, Windows included. This started as a 72-failure
+      # Windows backlog hidden by PowerShell swallowing intermediate failures;
+      # keep the full framework suite as a real cross-platform gate.
+      - name: ezboss CLI smoke (extra belt-and-braces)
+        run: node packages/boss/dist/cli.js --help
+        shell: bash
+
+  # Distribution-critical cross-OS job: stages the per-platform Node runtime,
+  # bundles the sidecar, boots it with the bundled runtime (smoke), and runs the
+  # Rust unit tests that gate path/window-chrome resolution. The full
+  # `tauri build` lives in release.yml; this keeps CI fast while still
+  # exercising the per-OS spawn path that breaks installed bundles.
+  app:
+    name: app · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    # 30 not 15: the Windows and Linux legs compile the Tauri tree and
+    # build/launch an MSI or .deb (~12 min warm; much slower cold-cache).
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      # pnpm version comes from package.json's packageManager field.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      # Both `cargo test` and the Windows packaged build compile the same large
+      # Tauri dependency tree; without a cache the packaged smoke would rebuild
+      # it from scratch on every run.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ezcoder-app/src-tauri
+
+      - name: Linux system deps (tauri)
+        if: runner.os == 'Linux'
+        run: |
+          # The runner's Azure apt mirror sometimes crawls and has hung this step
+          # for 20+ minutes. Bound each attempt; after a slow one, drop that
+          # mirror so apt uses the main archive (as the FFmpeg step does).
+          for attempt in 1 2 3; do
+            if sudo timeout 90 apt-get update &&
+              sudo timeout 300 apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf libayatana-appindicator3-dev; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get install of the Tauri deps failed after $attempt attempts" >&2
+              exit 1
+            fi
+            echo "apt was too slow or failed (attempt $attempt); retrying off the Azure mirror" >&2
+            mirrors=/etc/apt/apt-mirrors.txt
+            # Only when another mirror is listed, so the list is never left empty.
+            if [ -f "$mirrors" ] && grep -v 'azure\.archive\.ubuntu\.com' "$mirrors" | grep -q .; then
+              sudo sed -i '/azure\.archive\.ubuntu\.com/d' "$mirrors"
+            fi
+            # An install stopped mid-unpack leaves packages half set up.
+            sudo dpkg --configure -a || true
+          done
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # shell: bash for the same reason as the `test` job — on Windows a
+      # PowerShell multi-line step only reports the LAST line's exit code, so a
+      # failing build here would pass silently.
+      - name: Build framework packages
+        shell: bash
+        run: |
+          pnpm --filter @prestyj/ai build
+          pnpm --filter @prestyj/agent build
+          pnpm --filter @prestyj/core build
+          pnpm --filter @prestyj/pixel build
+          pnpm --filter @prestyj/protocol build
+          pnpm --filter @prestyj/engine build
+          pnpm --filter @prestyj/cli build
+
+      - name: Stage node runtime + bundle sidecar
+        run: |
+          pnpm --filter ezcoder-app stage:node
+          pnpm --filter ezcoder-app bundle:sidecar
+        shell: bash
+
+      - name: Sidecar smoke (bundled runtime + bundle, per-OS)
+        run: node ezcoder-app/scripts/smoke-sidecar.mjs
+        shell: bash
+
+      # app-sidecar.mjs + skills share one baseline; the copied node_modules
+      # carries native binaries, so size-gate baselines it per OS/arch.
+      - name: Sidecar size report
+        run: |
+          node .github/ci/size-gate.mjs --only sidecar
+          node .github/ci/size-gate.mjs --only sidecar:deps
+        shell: bash
+
+      # Blocking: the initial JavaScript is what every window loads before it
+      # can render. Past baseline + max(2%, 10KB) the step fails; re-baseline
+      # with `--update --only frontend:initial` only for intended growth.
+      - name: Frontend build + initial JavaScript size gate
+        shell: bash
+        run: |
+          pnpm --filter ezcoder-app build
+          node .github/ci/size-gate.mjs --only frontend:initial
+
+      - name: Frontend platform-class test
+        run: pnpm --filter ezcoder-app test
+
+      - name: Rust format check
+        if: runner.os == 'Linux'
+        working-directory: ezcoder-app/src-tauri
+        shell: bash
+        run: cargo fmt --check
+
+      # Every OS: lib.rs has Windows- and macOS-only code paths.
+      - name: Rust lint (clippy)
+        working-directory: ezcoder-app/src-tauri
+        shell: bash
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Rust unit tests (path + window-chrome resolution)
+        working-directory: ezcoder-app/src-tauri
+        run: cargo test
+
+      # Windows-only, and the ONLY job that exercises real installer output.
+      # `smoke-sidecar` above proves the bundled runtime loads, but it launches
+      # the sidecar directly — it cannot catch what actually breaks for a
+      # Windows user who installed the app: the shell failing to find
+      # `eznode.exe` beside the exe, the sidecar resource missing from the MSI,
+      # or the app starting with no visible window. This builds an MSI,
+      # administratively extracts it (installs nothing), launches it with a
+      # throwaway user profile, and requires a visible window plus a packaged
+      # eznode child running the packaged bundle.
+      #
+      # The macOS leg skips the release build; it runs in parallel and stays fast.
+      - name: Packaged app smoke (MSI build + launch)
+        if: runner.os == 'Windows'
+        working-directory: ezcoder-app
+        run: pnpm smoke:packaged
+
+      # Linux twin of the step above: builds a .deb, unpacks it with
+      # `dpkg-deb -x` (installs nothing), launches it on a virtual X display
+      # with a throwaway profile, and requires a visible window plus the
+      # packaged eznode child running the packaged bundle.
+      - name: Packaged app smoke (deb build + launch, Linux)
+        if: runner.os == 'Linux'
+        working-directory: ezcoder-app
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xdotool dbus
+          xvfb-run -a dbus-run-session -- pnpm smoke:packaged:linux

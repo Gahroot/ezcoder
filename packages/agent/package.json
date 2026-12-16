@@ -1,16 +1,34 @@
 {
   "name": "@prestyj/agent",
-  "version": "4.3.85",
+  "version": "6.8.1",
   "type": "module",
-  "description": "Agentic loop system with tool execution for LLMs",
-  "license": "MIT",
+  "description": "Agent loop for LLMs: runs your tools, feeds results back and loops until done, with retries, steering and cancellation. Works with every @prestyj/ai provider.",
+  "author": "Nolan Grout",
+  "keywords": [
+    "llm",
+    "ai",
+    "agent",
+    "agent-loop",
+    "tool-calling",
+    "anthropic",
+    "openai"
+  ],
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=24"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Gahroot/ezcoder.git",
     "directory": "packages/agent"
   },
+  "homepage": "https://github.com/Gahroot/ezcoder/tree/main/packages/agent#readme",
+  "bugs": {
+    "url": "https://github.com/Gahroot/ezcoder/issues"
+  },
   "exports": {
     ".": {
+      "@kenkaiiii/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
@@ -29,11 +47,11 @@
   },
   "dependencies": {
     "@prestyj/ai": "workspace:*",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.4"
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public"

@@ -62,12 +62,10 @@ describe("install (end-to-end, mocked backend)", () => {
 
       const initContent = readFileSync(result.initFilePath, "utf8");
       expect(initContent).toContain('import { initPixel } from "@prestyj/pixel"');
-      expect(initContent).toContain("process.env.GG_PIXEL_KEY");
-      expect(initContent).toContain(
-        '"https://ez-pixel-server.buzzbeamaustralia.workers.dev/ingest"',
-      );
+      expect(initContent).toContain("process.env.EZCODER_PIXEL_KEY");
+      expect(initContent).toContain('"https://pixel-server.ngrout70.workers.dev/ingest"');
 
-      expect(readFileSync(result.envFilePath, "utf8")).toContain("GG_PIXEL_KEY=pk_live_abc");
+      expect(readFileSync(result.envFilePath, "utf8")).toContain("EZCODER_PIXEL_KEY=pk_live_abc");
 
       const map = JSON.parse(readFileSync(result.projectsJsonPath, "utf8")) as Record<
         string,
@@ -206,14 +204,12 @@ describe("writeProjectsMapping", () => {
       proj_b: { name: "beta", path: "/b" },
     });
   });
-  it("recovers from corrupt JSON by overwriting", () => {
+  it("does not overwrite a corrupt registry", () => {
     const path = join(dir, ".ezcoder", "projects.json");
     writeProjectsMapping(path, "proj_a", "alpha", "/a");
     writeFileSync(path, "{ not json", "utf8");
-    writeProjectsMapping(path, "proj_b", "beta", "/b");
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
-      proj_b: { name: "beta", path: "/b" },
-    });
+    expect(() => writeProjectsMapping(path, "proj_b", "beta", "/b")).toThrow(/not overwritten/);
+    expect(readFileSync(path, "utf8")).toBe("{ not json");
   });
 });
 
@@ -307,15 +303,15 @@ describe("install — project-kind dispatch", () => {
         fetchFn: fakeFetch({ id: "p", key: "k_py" }),
       });
       expect(result.projectKind).toBe("python");
-      expect(result.initFilePath.endsWith("gg_pixel_init.py")).toBe(true);
+      expect(result.initFilePath.endsWith("ez_pixel_init.py")).toBe(true);
       const initContent = readFileSync(result.initFilePath, "utf8");
-      expect(initContent).toContain("import gg_pixel");
+      expect(initContent).toContain("import ez_pixel");
       expect(initContent).toContain('"k_py"');
 
       // Entry should have been wired
       expect(result.entryWiring.kind).toBe("injected");
       const main = readFileSync(join(dir, "main.py"), "utf8");
-      expect(main).toContain("import gg_pixel_init");
+      expect(main).toContain("import ez_pixel_init");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -390,7 +386,7 @@ describe("install — hybrid framework wiring", () => {
       expect(clientFile).toContain('"use client"');
       expect(clientFile).toContain("@prestyj/pixel/browser");
       const layout = readFileSync(join(dir, "app/layout.tsx"), "utf8");
-      expect(layout).toContain("GGPixelClient");
+      expect(layout).toContain("EZPixelClient");
       expect(result.secondaryInit?.description).toContain("server instrumentation");
     } finally {
       cleanup();
@@ -632,7 +628,7 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { initPixel } = await import("@prestyj/pixel");
     initPixel({
-      projectKey: process.env.GG_PIXEL_KEY ?? "pk_live_OLD",
+      projectKey: process.env.EZCODER_PIXEL_KEY ?? "pk_live_OLD",
       sink: { kind: "http", ingestUrl: "https://x/ingest" },
     });
   }
@@ -718,14 +714,14 @@ export async function register() {
     }
   });
 
-  it("Next.js layout: AST-injects <GGPixelClient /> as a sibling of <body> children, not inside wrappers", async () => {
+  it("Next.js layout: AST-injects <EZPixelClient /> as a sibling of <body> children, not inside wrappers", async () => {
     writeFileSync(
       join(dir, "package.json"),
       JSON.stringify({ name: "wrapped-layout", dependencies: { next: "^15", react: "^19" } }),
     );
     mkdirSync(join(dir, "app"), { recursive: true });
     // The drjones-style scenario: children are wrapped in an auth-gating
-    // provider tree. The OLD regex would put <GGPixelClient /> inside the
+    // provider tree. The OLD regex would put <EZPixelClient /> inside the
     // wrapper (so the pixel only inits after auth resolves). AST should
     // place it as the first child of <body>, BEFORE any wrappers.
     writeFileSync(
@@ -756,12 +752,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       });
       const after = readFileSync(join(dir, "app/layout.tsx"), "utf8");
       // Import landed at the top.
-      expect(after).toContain('import GGPixelClient from "../ez-pixel.client"');
-      // <GGPixelClient /> is rendered.
-      expect(after).toContain("<GGPixelClient />");
-      // Crucially: it appears BEFORE the auth provider opens. (`<GGPixelClient />`
+      expect(after).toContain('import EZPixelClient from "../ez-pixel.client"');
+      // <EZPixelClient /> is rendered.
+      expect(after).toContain("<EZPixelClient />");
+      // Crucially: it appears BEFORE the auth provider opens. (`<EZPixelClient />`
       // index < `<AuthProvider>` index — both inside <body>.)
-      const pixelIdx = after.indexOf("<GGPixelClient />");
+      const pixelIdx = after.indexOf("<EZPixelClient />");
       const authIdx = after.indexOf("<AuthProvider>");
       expect(pixelIdx).toBeGreaterThan(after.indexOf("<body"));
       expect(pixelIdx).toBeLessThan(authIdx);
@@ -819,7 +815,7 @@ export default function RootLayout({
       // The template literal in className survived recast intact.
       expect(after).toContain("`${geistMono.variable} h-full antialiased`");
       // Pixel landed where it should — first child of body.
-      const pixelIdx = after.indexOf("<GGPixelClient />");
+      const pixelIdx = after.indexOf("<EZPixelClient />");
       const childrenIdx = after.indexOf("{children}");
       expect(pixelIdx).toBeGreaterThan(0);
       expect(pixelIdx).toBeLessThan(childrenIdx);
@@ -986,6 +982,35 @@ export default function RootLayout({
     }
   });
 
+  it("registers a custom backend and keeps using it for future installs", async () => {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "custom-backend" }));
+    const { home, cleanup } = setupHome();
+    try {
+      const ingestUrl = "https://pixel.example.test";
+      const calls: string[] = [];
+      const fetchFn: typeof fetch = async (url) => {
+        calls.push(String(url));
+        return Response.json(
+          { id: "proj_custom", key: "pk_custom", secret: "fixture" },
+          { status: 201 },
+        );
+      };
+      const opts = { cwd: dir, homeDir: home, skipPackageInstall: true, fetchFn };
+      const first = await install({ ...opts, ingestUrl: ingestUrl + "/" });
+      expect(JSON.parse(readFileSync(first.projectsJsonPath, "utf8"))).toMatchObject({
+        proj_custom: { ingestUrl, path: dir },
+      });
+      const next = await install(opts);
+      expect(next).toMatchObject({ ingestUrl, projectId: "proj_custom", reused: true });
+      await expect(install({ ...opts, ingestUrl: "https://wrong.test" })).rejects.toThrow(
+        /registration was not changed/,
+      );
+      expect(calls).toEqual([`${ingestUrl}/api/projects`]);
+    } finally {
+      cleanup();
+    }
+  });
+
   it("findMappingByPath prefers an entry with a secret over a legacy entry at the same path", async () => {
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "myapp" }));
     const { home, cleanup } = setupHome();
@@ -1001,11 +1026,12 @@ export default function RootLayout({
             name: "myapp",
             path: dir,
             secret: "sk_live_existing_secret_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ingestUrl: "https://pixel.example.test",
           },
         }),
       );
       // Also need an env file so the reuse path validates.
-      writeFileSync(join(dir, ".env"), "GG_PIXEL_KEY=pk_live_existing\n");
+      writeFileSync(join(dir, ".env"), "EZCODER_PIXEL_KEY=pk_live_existing\n");
 
       let createCalls = 0;
       const fetchFn: typeof fetch = (async () => {
@@ -1020,6 +1046,7 @@ export default function RootLayout({
       expect(createCalls).toBe(0); // No new project minted.
       expect(result.reused).toBe(true);
       expect(result.projectId).toBe("proj_real");
+      expect(result.ingestUrl).toBe("https://pixel.example.test");
       expect(result.projectSecret).toContain("existing_secret");
     } finally {
       cleanup();
@@ -1336,4 +1363,22 @@ describe("findFirstJsxElementByName", () => {
     const ast = parseLayout(layout);
     expect(findFirstJsxElementByName(ast, "body")).toBeNull();
   });
+});
+
+it("leaves an unknown Node entry untouched and explains relative imports", async () => {
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+  mkdirSync(join(dir, "src"));
+  const entry = join(dir, "src/bootstrap.mjs");
+  writeFileSync(entry, "export {};\n");
+  const result = await install({
+    cwd: dir,
+    homeDir: dir,
+    skipPackageInstall: true,
+    fetchFn: fakeFetch({ id: "proj_test", key: "pk_test" }),
+  });
+  expect(result.entryWiring.kind).toBe("no_entry_found");
+  expect(readFileSync(entry, "utf8")).toBe("export {};\n");
+  expect(result.warnings.join(" ")).toContain(
+    'from `src/bootstrap.mjs` use `import "../ez-pixel.init.mjs";`',
+  );
 });

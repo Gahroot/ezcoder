@@ -5,10 +5,10 @@ import path from "node:path";
 import type { Message } from "@prestyj/ai";
 
 /**
- * Minimal session persistence for `ggeditor continue`.
+ * Minimal session persistence for `ezeditor continue`.
  *
  * Each TUI run writes its rolling message buffer to ~/.ezcoder/editor/last.json
- * after every turn. `ggeditor continue` reads this file and hydrates a new
+ * after every turn. `ezeditor continue` reads this file and hydrates a new
  * Agent with the prior messages.
  *
  * No multi-session support yet — just "the most recent conversation". Pairs

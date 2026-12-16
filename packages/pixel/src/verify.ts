@@ -1,17 +1,6 @@
 /**
- * Post-install verification.
- *
- * Mature SDKs (Sentry, PostHog, Datadog) all skip this — the wizard ends with
- * "looks good!" if file writes succeeded, even when the wired code never ran
- * a single byte. That's how every silent-failure bug we've debugged this
- * session got past the installer (stale project keys, orphaned init files,
- * sandboxed Electron renderers, missing dotenv, broken bundler copy steps).
- *
- * verifyInstall fires a synthetic event end-to-end after wiring completes:
- * spawn a Node child in the user's project, import the SDK, report a probe,
- * then poll the project's error list with the bearer secret. If the probe
- * doesn't round-trip, we know the install is broken NOW instead of weeks
- * later when an end-user finally hits a real error.
+ * Send an installer-generated event and look it up with the project secret.
+ * Neither delivery method loads the app entry or the generated init file.
  */
 
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
@@ -26,7 +15,7 @@ export interface VerifyOptions {
   projectKey: string;
   /** Per-project bearer secret used to query the error list. */
   projectSecret: string;
-  /** Backend root, e.g. "https://ez-pixel-server.buzzbeamaustralia.workers.dev" (no trailing /ingest). */
+  /** Backend root, e.g. "https://pixel-server.ngrout70.workers.dev" (no trailing /ingest). */
   ingestUrl: string;
   /** User's project root — the cwd we spawn the probe from for `node_modules` resolution. */
   projectRoot: string;
@@ -41,7 +30,7 @@ export interface VerifyOptions {
 export type VerifyOutcome =
   | {
       kind: "ok";
-      /** Which path delivered the probe successfully. */
+      /** Which installer path delivered the backend probe (not an app event). */
       method: "child_process" | "direct_ingest";
       latencyMs: number;
     }

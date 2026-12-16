@@ -1,16 +1,37 @@
 {
   "name": "@prestyj/ai",
-  "version": "4.3.85",
+  "version": "6.8.1",
   "type": "module",
-  "description": "Unified LLM streaming API for Anthropic and OpenAI",
-  "license": "MIT",
+  "description": "One streaming API for 12 LLM providers and local models: Anthropic, OpenAI, Gemini, xAI, Moonshot, GLM, DeepSeek, OpenRouter and more. Tool calls, reasoning, embeddings and reranking.",
+  "author": "Nolan Grout",
+  "keywords": [
+    "llm",
+    "ai",
+    "streaming",
+    "anthropic",
+    "openai",
+    "gemini",
+    "openrouter",
+    "ollama",
+    "tool-calling",
+    "embeddings"
+  ],
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=24"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Gahroot/ezcoder.git",
     "directory": "packages/ai"
   },
+  "homepage": "https://github.com/Gahroot/ezcoder/tree/main/packages/ai#readme",
+  "bugs": {
+    "url": "https://github.com/Gahroot/ezcoder/issues"
+  },
   "exports": {
     ".": {
+      "@kenkaiiii/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
@@ -28,13 +49,16 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.90.0",
-    "openai": "^6.34.0",
-    "zod": "^4.3.6"
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@bokuweb/zstd-wasm": "^0.0.27",
+    "openai": "^7.71.0",
+    "undici": "8.14.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.4"
+    "@types/node": "^26.6.11",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public"

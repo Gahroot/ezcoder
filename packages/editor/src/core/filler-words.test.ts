@@ -4,6 +4,7 @@ import {
   detectFillerRanges,
   keepRangesFromFillers,
   keepRangesToFrameRanges,
+  keepRangesToTimelineCuts,
   summarizeFillers,
 } from "./filler-words.js";
 
@@ -82,18 +83,25 @@ describe("detectFillerRanges", () => {
 
   it("respects custom vocabulary", () => {
     const t = makeTranscript("hello banana world");
-    const fillers = detectFillerRanges(t, { fillers: ["banana"] });
+    // aggressiveSingleWords=true so custom non-safe-list words are not filtered out.
+    const fillers = detectFillerRanges(t, { fillers: ["banana"], aggressiveSingleWords: true });
     expect(fillers).toHaveLength(1);
     expect(fillers[0].text).toBe("banana");
   });
 
-  it("aggressiveSingleWords=false skips 'like' / 'so' / 'actually'", () => {
+  it("aggressiveSingleWords=false (default) skips 'like' / 'so' / 'actually'", () => {
     const t = makeTranscript("i like the so called actually working idea");
-    // Default: aggressive=true → these match.
-    expect(detectFillerRanges(t).length).toBeGreaterThan(0);
-    // Off: only the safe-list filler vocabulary applies.
-    const safe = detectFillerRanges(t, { aggressiveSingleWords: false });
-    expect(safe).toHaveLength(0);
+    // Default (false): only the safe-list filler vocabulary applies.
+    expect(detectFillerRanges(t)).toHaveLength(0);
+    // Explicit false: same result.
+    expect(detectFillerRanges(t, { aggressiveSingleWords: false })).toHaveLength(0);
+  });
+
+  it("aggressiveSingleWords=true includes 'like' / 'so' / 'actually'", () => {
+    const t = makeTranscript("i like the so called actually working idea");
+    // Explicit true: aggressive words match.
+    const aggressive = detectFillerRanges(t, { aggressiveSingleWords: true });
+    expect(aggressive.length).toBeGreaterThan(0);
   });
 
   it("returns empty when transcript has no word timings", () => {
@@ -105,18 +113,34 @@ describe("detectFillerRanges", () => {
     expect(detectFillerRanges(t)).toEqual([]);
   });
 
-  it("applies start/end padding to cut ranges", () => {
+  it("padding SHRINKS the cut range (preserves speech around the filler)", () => {
     const t = makeTranscript("hello um world");
     const um = t.segments[0].words![1];
     const fillers = detectFillerRanges(t, { paddingStartMs: 50, paddingEndMs: 50 });
-    expect(fillers[0].startSec).toBeCloseTo(um.start - 0.05, 3);
-    expect(fillers[0].endSec).toBeCloseTo(um.end + 0.05, 3);
+    // padStart=50ms means cut starts 50ms LATER than the word boundary —
+    // i.e. we keep MORE of the previous word's tail.
+    expect(fillers[0].startSec).toBeCloseTo(um.start + 0.05, 3);
+    expect(fillers[0].endSec).toBeCloseTo(um.end - 0.05, 3);
   });
 
-  it("clamps the start padding so it never goes negative", () => {
+  it("default padding is 0 — trust whisper's word boundaries", () => {
+    const t = makeTranscript("hello um world");
+    const um = t.segments[0].words![1];
+    const fillers = detectFillerRanges(t);
+    // No padding by default: cut spans exactly the word's reported timing.
+    expect(fillers[0].startSec).toBeCloseTo(um.start, 3);
+    expect(fillers[0].endSec).toBeCloseTo(um.end, 3);
+  });
+
+  it("falls back to unpadded boundaries when padding would invert the range", () => {
+    // 200ms of padding on a 100ms word would produce a negative duration.
+    // We clamp by reverting to the unpadded word boundaries rather than
+    // emitting a degenerate range.
     const t = makeTranscript("um hello world");
-    const fillers = detectFillerRanges(t, { paddingStartMs: 9999 });
-    expect(fillers[0].startSec).toBe(0);
+    const um = t.segments[0].words![0];
+    const fillers = detectFillerRanges(t, { paddingStartMs: 200, paddingEndMs: 200 });
+    expect(fillers[0].startSec).toBeCloseTo(um.start, 3);
+    expect(fillers[0].endSec).toBeCloseTo(um.end, 3);
   });
 });
 
@@ -162,15 +186,25 @@ describe("keepRangesFromFillers", () => {
 });
 
 describe("keepRangesToFrameRanges", () => {
-  it("rounds inward (ceil start, floor end)", () => {
+  it("rounds OUTWARD (floor start, ceil end) to preserve speech in partial frames", () => {
     const keeps = [{ startSec: 0.4, endSec: 1.6 }];
     const frames = keepRangesToFrameRanges(keeps, 30);
+    // floor(0.4 * 30) = 12 ; ceil(1.6 * 30) = 48
     expect(frames).toEqual([{ startFrame: 12, endFrame: 48 }]);
   });
 
-  it("drops zero-frame ranges after rounding", () => {
-    // ceil(0.97 * 30) = 30; floor(1.0 * 30) = 30 — zero-frame range, dropped.
+  it("keeps tiny ranges intact (used to drop them with inward rounding)", () => {
+    // floor(0.97 * 30) = 29 ; ceil(1.0 * 30) = 30 — 1-frame keep, valid.
+    // (Was zero-frame and dropped under inward rounding — the bug that ate 5+ s
+    //  of speech across 73 cuts.)
     const keeps = [{ startSec: 0.97, endSec: 1.0 }];
+    const frames = keepRangesToFrameRanges(keeps, 30);
+    expect(frames).toEqual([{ startFrame: 29, endFrame: 30 }]);
+  });
+
+  it("drops zero-frame ranges (start equals end after rounding)", () => {
+    // floor(1.0 * 30) = 30 ; ceil(1.0 * 30) = 30 — same frame, dropped.
+    const keeps = [{ startSec: 1.0, endSec: 1.0 }];
     const frames = keepRangesToFrameRanges(keeps, 30);
     expect(frames).toEqual([]);
   });
@@ -197,5 +231,53 @@ describe("summarizeFillers", () => {
     const stats = summarizeFillers(fillers);
     const counts = Object.fromEntries(stats.topFillers.map((f) => [f.text, f.count]));
     expect(counts).toEqual({ um: 1, uh: 1 });
+  });
+});
+
+describe("keepRangesToTimelineCuts", () => {
+  it("emits one cut per junction in TIMELINE space (cumulative keep durations)", () => {
+    // Source: keep [0,10] + filler [10,12] + keep [12,25] + filler [25,28] + keep [28,40]
+    // After import_edl, the timeline = 10s + 13s + 12s = 35s with cuts at 10s and 23s
+    const keeps = [
+      { startSec: 0, endSec: 10 },
+      { startSec: 12, endSec: 25 },
+      { startSec: 28, endSec: 40 },
+    ];
+    expect(keepRangesToTimelineCuts(keeps)).toEqual([10, 23]);
+  });
+
+  it("returns empty when there are zero or one keep ranges", () => {
+    expect(keepRangesToTimelineCuts([])).toEqual([]);
+    expect(keepRangesToTimelineCuts([{ startSec: 0, endSec: 10 }])).toEqual([]);
+  });
+
+  it("compounds the cumulative offset correctly across many small keeps", () => {
+    // Each keep is 5s with 1s of filler between them.
+    // Timeline cuts land at 5, 10, 15, 20.
+    const keeps = [
+      { startSec: 0, endSec: 5 },
+      { startSec: 6, endSec: 11 },
+      { startSec: 12, endSec: 17 },
+      { startSec: 18, endSec: 23 },
+      { startSec: 24, endSec: 29 },
+    ];
+    expect(keepRangesToTimelineCuts(keeps)).toEqual([5, 10, 15, 20]);
+  });
+
+  it("the SOURCE-vs-TIMELINE drift bug — cuts diverge linearly with cumulative removed time", () => {
+    // The bug we're protecting against: agent passes source timestamps to a
+    // timeline tool. After 24s of total filler removed, a source-space cut at
+    // 60s is at timeline 60s - 24s = 36s. By 100s+ the drift is the full 24s.
+    // This test documents the math we're encoding for the agent.
+    const keeps = [
+      { startSec: 0, endSec: 30 }, // 30s kept
+      { startSec: 32, endSec: 60 }, // 28s kept (source 30-32 = 2s filler removed)
+      { startSec: 65, endSec: 100 }, // 35s kept (5s filler removed)
+    ];
+    const timelineCuts = keepRangesToTimelineCuts(keeps);
+    expect(timelineCuts).toEqual([30, 58]); // junction 1 at 30s timeline, junction 2 at 30+28=58s
+    // If the agent had passed SOURCE timestamps (32s and 65s), the second
+    // SFX would have landed at timeline=65s — 7s LATE relative to the actual
+    // junction at 58s. That's the bug.
   });
 });

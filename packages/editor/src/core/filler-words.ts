@@ -66,13 +66,23 @@ export interface DetectFillersOptions {
   /** Filler vocabulary; defaults to DEFAULT_FILLERS. Case-insensitive. */
   fillers?: readonly string[];
   /**
-   * Pad the cut start by this many ms so the trailing audio of the
-   * preceding word isn't clipped. Default 20ms.
+   * Trim the filler-cut start by this many ms so the trailing audio of
+   * the PREVIOUS word isn't clipped. Positive = keep more of the previous
+   * word (cut starts later than whisper's word boundary). Default 0 ms.
+   *
+   * Note: this used to default to 20 ms with the OPPOSITE sign — the cut
+   * would EXPAND outward by 20 ms on each side, eating ~5 s of speech
+   * across a typical podcast cut. Reverted to a 0 default in commit
+   * `keep more of the speaker's actual audio` (May 2026); set to a small
+   * positive value (e.g. 15 ms) only if whisper is over-reporting word
+   * end times in your specific dataset.
    */
   paddingStartMs?: number;
   /**
-   * Pad the cut end by this many ms so the leading audio of the next
-   * word isn't clipped. Default 20ms.
+   * Trim the filler-cut end by this many ms so the leading audio of the
+   * NEXT word isn't clipped. Positive = keep more of the next word (cut
+   * ends earlier than whisper's word boundary). Default 0 ms. See note on
+   * paddingStartMs above for the bug-fix history.
    */
   paddingEndMs?: number;
   /**
@@ -84,9 +94,17 @@ export interface DetectFillersOptions {
    * Aggressive single words like "like" / "so" / "actually" / "right" /
    * "honestly" / "literally" / "basically" are filler ONLY when they
    * appear as standalone disfluencies. When `aggressiveSingleWords` is
-   * false (default true), these are excluded from matching even if
-   * present in `fillers`. Toggle on for ruthless cuts; off when the
-   * speaker uses them substantively (a chef saying "literally" = real).
+   * true, these are included; when false (the default), only the safe-list
+   * (um/uh/er/hmm/you know/i mean/kind of/sort of) is applied.
+   *
+   * Default is **false** — the conservative path — because the tool
+   * permanently removes audio and words like "like"/"so" are frequently
+   * substantive. Pass `true` for ruthless cuts on monologue-style content
+   * where the speaker's verbal tics are clearly fillers.
+   *
+   * Changed from `true` default (May 2026): the old default caused
+   * unintended removal of substantive speech for callers who didn't
+   * explicitly configure this option.
    */
   aggressiveSingleWords?: boolean;
 }
@@ -117,10 +135,13 @@ export function detectFillerRanges(
   transcript: Transcript,
   opts: DetectFillersOptions = {},
 ): FillerRange[] {
-  const padStart = (opts.paddingStartMs ?? 20) / 1000;
-  const padEnd = (opts.paddingEndMs ?? 20) / 1000;
+  // Default 0 ms — trust whisper's word timings. Previously defaulted to
+  // 20 ms with the wrong sign, producing 5+ s of unintended speech loss
+  // across a 73-cut podcast. See DetectFillersOptions docs.
+  const padStart = (opts.paddingStartMs ?? 0) / 1000;
+  const padEnd = (opts.paddingEndMs ?? 0) / 1000;
   const mergeGap = (opts.mergeGapMs ?? 150) / 1000;
-  const aggressive = opts.aggressiveSingleWords ?? true;
+  const aggressive = opts.aggressiveSingleWords ?? false;
 
   const vocab = (opts.fillers ?? DEFAULT_FILLERS)
     .map((f) => f.trim().toLowerCase())
@@ -147,8 +168,17 @@ export function detectFillerRanges(
       }
       const startWord = words[i];
       const endWord = words[i + match.length - 1];
-      const startSec = Math.max(0, startWord.start - padStart);
-      const endSec = endWord.end + padEnd;
+      // Padding now SHRINKS the filler range — positive padStart means
+      // the cut starts LATER (preserves more of the previous word's tail);
+      // positive padEnd means the cut ends EARLIER (preserves more of the
+      // next word's head). Old code used `- padStart` / `+ padEnd` which
+      // EXPANDED the cut outward, eating ~40 ms per filler.
+      const rawStart = startWord.start + padStart;
+      const rawEnd = endWord.end - padEnd;
+      // Clamp: padding can't make the filler range negative-duration; if
+      // it would, keep the original word boundaries unpadded.
+      const startSec = rawEnd > rawStart ? Math.max(0, rawStart) : Math.max(0, startWord.start);
+      const endSec = rawEnd > rawStart ? rawEnd : endWord.end;
       out.push({
         startSec,
         endSec,
@@ -200,8 +230,48 @@ export function keepRangesFromFillers(
 }
 
 /**
- * Frame-align keep ranges. Rounds INWARD (start ceils, end floors) so
- * cuts never extend into a filler.
+ * From a sorted keep-range list, compute the TIMELINE-space cut points.
+ *
+ * After `import_edl` lands the keep ranges concatenated onto the timeline,
+ * each junction between adjacent keeps becomes a visible cut at the
+ * timeline-relative timestamp = sum of all earlier keep durations.
+ *
+ * Example: keeps = [[0,10], [12,25], [28,40]]
+ *   timeline = [0..10] + [10..23] + [23..35]
+ *   cuts at  =        10s,         23s   (two junctions)
+ *
+ * Why this matters: tools like `add_sfx_to_timeline` and `add_sfx_at_cuts`
+ * place SFX at TIMELINE timestamps. If callers pass SOURCE timestamps from
+ * the transcript, the drift compounds with every cut and the SFX lands
+ * progressively further out of sync (fine for the first ~30s, off by 20+s
+ * by the end of a typical podcast). This helper exists to remove that
+ * footgun.
+ */
+export function keepRangesToTimelineCuts(keeps: KeepRange[]): number[] {
+  if (keeps.length <= 1) return [];
+  const cuts: number[] = [];
+  let acc = 0;
+  for (let i = 0; i < keeps.length - 1; i++) {
+    acc += keeps[i].endSec - keeps[i].startSec;
+    cuts.push(+acc.toFixed(3));
+  }
+  return cuts;
+}
+
+/**
+ * Frame-align keep ranges. Rounds OUTWARD (start floors, end ceils) so
+ * we never DROP speech that lives in a partial frame at the keep's edge.
+ *
+ * Was: rounds inward (start ceils, end floors). Inward rounding never
+ * extends INTO an adjacent filler, but it ALSO loses up to one frame at
+ * each end of every keep — ~33 ms at 30 fps, ~17 ms at 60 fps. Across
+ * a 73-cut podcast that's 5+ seconds of speech disappearing into
+ * sub-frame rounding error.
+ *
+ * Trade-off: outward rounding can include up to one frame of an adjacent
+ * filler at each junction. That's ~33 ms at 30 fps — well within whisper
+ * timing noise (typically ±50 ms) and inaudible compared to losing 5 s
+ * of actual speech. Worth it.
  */
 export function keepRangesToFrameRanges(
   keeps: KeepRange[],
@@ -209,8 +279,8 @@ export function keepRangesToFrameRanges(
 ): Array<{ startFrame: number; endFrame: number }> {
   const out: Array<{ startFrame: number; endFrame: number }> = [];
   for (const k of keeps) {
-    const sf = Math.ceil(k.startSec * fps);
-    const ef = Math.floor(k.endSec * fps);
+    const sf = Math.floor(k.startSec * fps);
+    const ef = Math.ceil(k.endSec * fps);
     if (ef > sf) out.push({ startFrame: sf, endFrame: ef });
   }
   return out;

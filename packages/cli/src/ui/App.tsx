@@ -1,6 +1,12 @@
-import React, { useState, useRef, useCallback, useEffect, useMemo } from "react";
-import { Box, Text, Static, useStdout } from "ink";
+import { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import { Box, useStdout } from "ink";
 import { useTerminalSize } from "./hooks/useTerminalSize.js";
+import { useChatLayoutMeasurements } from "./hooks/useChatLayoutMeasurements.js";
+import { useTaskPickerController } from "./hooks/useTaskPickerController.js";
+import { useModeState } from "./hooks/useModeState.js";
+import { useSessionPersistence } from "./hooks/useSessionPersistence.js";
+import { useContextCompaction } from "./hooks/useContextCompaction.js";
+import { usePixelFixFlow } from "./hooks/usePixelFixFlow.js";
 import { useDoublePress } from "./hooks/useDoublePress.js";
 import {
   useTaskBarStore,
@@ -12,488 +18,409 @@ import {
   navigateTaskBar,
   killTask,
 } from "./stores/taskbar-store.js";
-import crypto, { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { playNotificationSound } from "../utils/sound.js";
-import type { Message, Provider, ThinkingLevel, TextContent, ImageContent } from "@prestyj/ai";
-import { extractImagePaths, type ImageAttachment } from "../utils/image.js";
-import type { AgentTool } from "@prestyj/agent";
-import { useAgentLoop, type UserContent } from "./hooks/useAgentLoop.js";
-import { isEyesActive, journalCount } from "@prestyj/ezcoder-eyes";
-import { UserMessage } from "./components/UserMessage.js";
-import type { PasteInfo } from "./components/InputArea.js";
-import { AssistantMessage } from "./components/AssistantMessage.js";
-import { ToolExecution } from "./components/ToolExecution.js";
-import { ToolGroupExecution } from "./components/ToolGroupExecution.js";
-import { ServerToolExecution } from "./components/ServerToolExecution.js";
-import { SubAgentPanel, type SubAgentInfo } from "./components/SubAgentPanel.js";
-import { CompactionSpinner, CompactionDone } from "./components/CompactionNotice.js";
-import type { SubAgentUpdate, SubAgentDetails } from "../tools/subagent.js";
-import { createWebSearchTool } from "../tools/web-search.js";
-import { StreamingArea } from "./components/StreamingArea.js";
-import { ActivityIndicator } from "./components/ActivityIndicator.js";
-import { InputArea } from "./components/InputArea.js";
-import { Footer } from "./components/Footer.js";
-import { Banner } from "./components/Banner.js";
-import { PlanOverlay } from "./components/PlanOverlay.js";
-import { ModelSelector } from "./components/ModelSelector.js";
-import { TaskOverlay } from "./components/TaskOverlay.js";
-import { PixelOverlay } from "./components/PixelOverlay.js";
-import type { PreparedPixelFix } from "../core/pixel-fix.js";
-import { SkillsOverlay } from "./components/SkillsOverlay.js";
-import { EyesOverlay } from "./components/EyesOverlay.js";
-import { ThemeSelector } from "./components/ThemeSelector.js";
-import { BackgroundTasksBar } from "./components/BackgroundTasksBar.js";
-import type { SlashCommandInfo } from "./components/SlashCommandMenu.js";
-import type { ProcessManager } from "../core/process-manager.js";
-import { useTheme, useSetTheme, type ThemeName } from "./theme/theme.js";
+import { type Message, type Provider, type ThinkingLevel, type TextContent } from "@prestyj/ai";
 import {
-  useAnimationTick,
-  useAnimationActive,
-  deriveFrame,
-} from "./components/AnimationContext.js";
+  downscaleForPreview,
+  extractMediaPaths,
+  type ImageAttachment,
+} from "@prestyj/engine/internal/utils/image.js";
+import type { AgentTool, AgentTurnTiming } from "@prestyj/agent";
+import {
+  buildSubAgentCompletionFollowUp,
+  type SubAgentManager,
+  type SubAgentSnapshot,
+} from "@prestyj/engine/internal/core/subagent-manager.js";
+import {
+  budgetGateTurn,
+  buildHostCompletionGateFollowUp,
+  newGateTurnBudget,
+} from "@prestyj/engine/internal/core/process-gate.js";
+import {
+  VerificationGate,
+  isCodeFilePath,
+  isVerificationCommand,
+} from "@prestyj/engine/internal/core/verification-gate.js";
+import { useAgentLoop, type StreamSnapshot, type UserContent } from "./hooks/useAgentLoop.js";
+import { useTranscriptHistory } from "./hooks/useTranscriptHistory.js";
+import type { PasteInfo } from "./components/InputArea.js";
+import type { SubAgentInfo } from "./components/SubAgentPanel.js";
+import type { SubAgentUpdate, SubAgentDetails } from "@prestyj/engine/internal/tools/subagent.js";
+import { createWebSearchTool } from "@prestyj/engine/internal/tools/web-search.js";
+import { editTargetPaths } from "@prestyj/engine/internal/tools/edit-targets.js";
+import { ChatScreen } from "./components/ChatScreen.js";
+import type { LiveToolEntry } from "./components/LiveToolPanel.js";
+import { LIVE_TOOL_PANEL_ROWS } from "./components/LiveToolPanel.js";
+import { FullScreenOverlayRouter } from "./components/FullScreenOverlayRouter.js";
+import { SessionSummaryDisplay } from "./components/SessionSummary.js";
+import type { PreparedPixelFix } from "@prestyj/engine/internal/core/pixel-fix.js";
+import type { SlashCommandInfo } from "./components/SlashCommandMenu.js";
+import type { ProcessManager } from "@prestyj/engine/internal/core/process-manager.js";
+import { useTheme, useSetTheme, type ThemeName } from "./theme/theme.js";
 import { useTerminalTitle } from "./hooks/useTerminalTitle.js";
-import { useTerminalProgress } from "./hooks/useTerminalProgress.js";
-import { getGitBranch } from "../utils/git.js";
-import { getModel, getContextWindow } from "../core/model-registry.js";
-import { SessionManager, type MessageEntry } from "../core/session-manager.js";
-import { log } from "../core/logger.js";
+import { getGitBranch } from "@prestyj/engine/internal/utils/git.js";
+import { getAuthStorageKeys, getModel, getVideoByteLimit, log } from "@prestyj/core";
+import {
+  SessionManager,
+  type TurnMetricPayload,
+} from "@prestyj/engine/internal/core/session-manager.js";
+import { describeUserInput } from "@prestyj/engine/internal/core/logger.js";
 import {
   getPendingUpdate,
   startPeriodicUpdateCheck,
   stopPeriodicUpdateCheck,
-} from "../core/auto-update.js";
-import { generateSessionTitle } from "../utils/session-title.js";
-import { SettingsManager, type Settings } from "../core/settings-manager.js";
-import { shouldCompact, compact } from "../core/compaction/compactor.js";
-import { estimateConversationTokens } from "../core/compaction/token-estimator.js";
-import { PROMPT_COMMANDS, getPromptCommand } from "../core/prompt-commands.js";
-import { loadCustomCommands, type CustomCommand } from "../core/custom-commands.js";
-import { buildSystemPrompt } from "../system-prompt.js";
-import type { Skill } from "../core/skills.js";
+} from "@prestyj/engine/internal/core/auto-update.js";
+import { SettingsManager, type Settings } from "@prestyj/engine/internal/core/settings-manager.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import {
+  loadCustomCommands,
+  type CustomCommand,
+} from "@prestyj/engine/internal/core/custom-commands.js";
+import {
+  detectLanguages,
+  type LanguageId,
+} from "@prestyj/engine/internal/core/language-detector.js";
+import { planLanguagePackUpdate } from "./language-pack-update.js";
+import { detectVerifyCommands } from "@prestyj/engine/internal/core/verify-commands.js";
+import type { Skill } from "@prestyj/engine/internal/core/skills.js";
+import type {
+  CheckpointInfo,
+  CheckpointStore,
+  RestoreMode,
+} from "@prestyj/engine/internal/core/checkpoint-store.js";
+import { RewindOverlay } from "./components/RewindOverlay.js";
+import {
+  reconcileGoalStatusEntriesWithRuns,
+  removeGoalStatusEntry,
+  syncGoalStatusEntries,
+  type GoalStatusEntry,
+} from "./components/GoalStatusBar.js";
 import {
   extractPlanSteps,
   findCompletedMarkers,
   markStepsCompleted,
+  rebasePlanSteps,
+  segmentDisplayText,
   stripDoneMarkers,
   type PlanStep,
-} from "../utils/plan-steps.js";
-import type { MCPClientManager } from "../core/mcp/index.js";
-import { getMCPServers } from "../core/mcp/index.js";
-import type { AuthStorage } from "../core/auth-storage.js";
+} from "@prestyj/engine/internal/utils/plan-steps.js";
+import type { MCPClientManager } from "@prestyj/engine/internal/core/mcp/index.js";
+import { getAllMcpServers, usesZaiMcpServers } from "@prestyj/engine/internal/core/mcp/index.js";
+import type { AuthStorage } from "@prestyj/core";
+import { resolveClaudeCodeProcess } from "@prestyj/engine/internal/core/claude-code/complete.js";
 import {
   trimFlushedItems,
   flushOnTurnText,
   flushOnTurnEnd,
   flushOverflow,
+  splitOversizedPinnedItems,
 } from "./live-item-flush.js";
-import { Buddy } from "./buddy/Buddy.js";
+import {
+  splitAssistantStreamingText,
+  estimateRenderedRows,
+} from "./utils/assistant-stream-split.js";
+import {
+  getNextPendingTask,
+  markTaskInProgress,
+} from "@prestyj/engine/internal/core/task-store.js";
+import type { TerminalHistoryPrinter } from "./terminal-history.js";
+import { buildUserContentWithAttachments } from "./prompt-routing.js";
+import { submitPromptCommand } from "./submit-prompt-command.js";
+import { handleUiSlashCommand } from "./submit-slash-commands.js";
+import {
+  buildLoopBreakMessage,
+  evaluateLoopBreak,
+} from "@prestyj/engine/internal/core/loop-breaker.js";
+import { buildRegroundingMessage } from "@prestyj/engine/internal/core/regrounding.js";
+import { getNextThinkingLevel, isThinkingLevelSupported } from "./thinking-level.js";
+import {
+  getDoneFlushDecision,
+  shouldTopSpaceAfterPrintedAgentBoundary,
+  shouldTopSpaceStreamingAssistant,
+  type DoneStatus,
+} from "./layout-decisions.js";
+import { isTranscriptSpacingItem } from "./transcript/spacing.js";
+import { buildTranscriptLines } from "./transcript/transcript-lines.js";
+import { useTranscriptScroll } from "./hooks/useTranscriptScroll.js";
+import { scrollTranscriptByLines } from "./stores/transcript-scroll-store.js";
+import { renderTranscriptItem } from "./transcript/TranscriptRenderer.js";
+import { formatDuration } from "./duration-format.js";
+import { pickDurationVerb } from "./duration-summary.js";
+import { toErrorItem } from "./error-item.js";
+import type { GoalMode } from "@prestyj/engine/internal/core/runtime-mode.js";
+import type { GoalRun } from "@prestyj/engine/internal/core/goal-store.js";
+import {
+  appendGoalDecision,
+  appendGoalEvidence,
+  createGoalTask,
+  formatGoalBlockingPrerequisites,
+  goalHasBlockingPrerequisites,
+  loadGoalRuns,
+  reconcileActiveGoalRuns,
+  recordGoalVerifierResult,
+  updateGoalTask,
+  upsertGoalRun,
+} from "@prestyj/engine/internal/core/goal-store.js";
+import {
+  canCompleteGoalRun,
+  decideGoalNextAction,
+  type GoalCompletionCheck,
+  type GoalControllerDecision,
+} from "@prestyj/engine/internal/core/goal-controller.js";
+import { runGoalPrerequisiteChecks } from "@prestyj/engine/internal/core/goal-prerequisites.js";
+import { runGoalVerifierCommand } from "@prestyj/engine/internal/core/goal-verifier.js";
+import {
+  listGoalWorkers,
+  startGoalWorker,
+  stopGoalWorker,
+  subscribeGoalWorkerCompletions,
+  type GoalWorkerCompletion,
+} from "@prestyj/engine/internal/core/goal-worker.js";
+import {
+  formatGoalVerifierCompletionEvent,
+  formatGoalWorkerCompletionEvent,
+} from "./goal-events.js";
+import {
+  buildGoalFinalSummarySections,
+  buildGoalSummaryRows,
+  goalPassedDetail,
+} from "./goal-summary.js";
+import {
+  addLinesChanged,
+  buildSessionSummary,
+  createSessionStats,
+  recordServerToolCall,
+  recordToolEnd,
+  recordTurnEnd,
+  type SessionStats,
+} from "./session-summary.js";
+import {
+  compactHistory,
+  getNextGeneratedItemId,
+  isActiveItem,
+  isSameAssistantText,
+  normalizeAssistantText,
+  partitionCompleted,
+  pinStreamingTextBeforeToolBoundary,
+  removeItemsWithIds,
+  uniqueItemsById,
+} from "./item-helpers.js";
+import type {
+  CompletedItem,
+  GoalProgressDraft,
+  GoalProgressItem,
+  ImagePreview,
+  QueuedItem,
+  SessionSummaryItem,
+  ServerToolDoneItem,
+  ServerToolStartItem,
+  SubAgentGroupItem,
+  TaskItem,
+  ToolDoneItem,
+  ToolGroupItem,
+  ToolStartItem,
+  UserItem,
+} from "./app-items.js";
 
-// ── Provider Error Hints ──────────────────────────────────
+export type {
+  CompletedItem,
+  GoalProgressDraft,
+  GoalProgressItem,
+  ToolGroupItem,
+} from "./app-items.js";
+import {
+  LOOP_BREAK_NOTICE_TEXT,
+  REGROUNDING_NOTICE_TEXT,
+  VERIFICATION_HOOK_NOTICE_TEXT,
+  TRUNCATED_CONTINUING_NOTICE_TEXT,
+  TRUNCATED_INCOMPLETE_NOTICE_TEXT,
+  TRUNCATED_EMPTY_RESPONSE_NOTICE_TEXT,
+  TRUNCATED_PROVIDER_ERROR_NOTICE_TEXT,
+  TRUNCATED_REFUSAL_NOTICE_TEXT,
+  lastVisibleTranscriptItem,
+} from "./app-items.js";
+export type { DoneStatus } from "./layout-decisions.js";
+export { buildUserContentWithAttachments, routePromptCommandInput } from "./prompt-routing.js";
+export { getNextThinkingLevel } from "./thinking-level.js";
+export {
+  getChatControlsLayoutDecision,
+  getDoneFlushDecision,
+  getScrollStabilizationDecision,
+  getStaticHistoryKey,
+  hasParagraphBreakLiveUserMessage,
+  isTallLiveUserMessage,
+  shouldHideHistoryForOverlayView,
+  shouldHideStaticItemsForOverlayView,
+  shouldStabilizeOverlayPaneRerender,
+  shouldTopSpaceAfterPrintedAgentBoundary,
+  shouldTopSpaceAssistantAfterToolBoundary,
+  shouldTopSpaceStreamingAssistant,
+} from "./layout-decisions.js";
+export {
+  getNextGeneratedItemId,
+  isActiveItem,
+  partitionCompleted,
+  pinStreamingTextBeforeToolBoundary,
+} from "./item-helpers.js";
 
-/** Detect provider-side errors and return a user-facing hint. */
-function getProviderErrorHint(message: string): string | null {
-  const lower = message.toLowerCase();
-  if (lower.includes("overloaded") || lower.includes("engine_overloaded")) {
-    return "This is a provider-side issue — their servers are under heavy load. Try again in a moment.";
-  }
-  if (
-    lower.includes("insufficient balance") ||
-    lower.includes("no resource package") ||
-    lower.includes("quota exceeded") ||
-    lower.includes("recharge")
-  ) {
-    return "The provider reports a billing or quota issue. Check your account balance or resource package.";
-  }
-  if (
-    lower.includes("rate limit") ||
-    lower.includes("too many requests") ||
-    lower.includes("429")
-  ) {
-    return "You've hit the provider's rate limit. Wait a moment before retrying.";
-  }
-  if (lower.includes("502") || lower.includes("bad gateway")) {
-    return "The provider returned a server error. This is not a ezcoder issue — try again shortly.";
-  }
-  if (lower.includes("503") || lower.includes("service unavailable")) {
-    return "The provider's service is temporarily unavailable. Try again in a moment.";
-  }
-  if (lower.includes("timeout") || lower.includes("timed out")) {
-    return "The request to the provider timed out. Their servers may be slow — try again.";
-  }
-  if (lower.includes("500") && lower.includes("internal server error")) {
-    return "The provider experienced an internal error. This is not a ezcoder issue.";
-  }
-  if (
-    lower.includes("does not recognize the requested model") ||
-    (lower.includes("model") &&
-      (lower.includes("not exist") || lower.includes("not found") || lower.includes("no access")))
-  ) {
-    return "Use /model to switch to a different model, or check that your account has access to the requested model.";
-  }
-  return null;
+/** Tools that get aggregated into a single compact group when possible. */
+const AGGREGATABLE_TOOLS = new Set(["read", "grep", "find", "ls", "steroids"]);
+
+const RUNNING_INDICATOR_ANIMATION_MS = 1_200;
+
+function summarizeGoalCompletion(summary: string): string | undefined {
+  const trimmed = summary.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > 400 ? `${trimmed.slice(0, 397)}...` : trimmed;
 }
 
-// ── Completed Item Types ───────────────────────────────────
-
-interface UserItem {
-  kind: "user";
-  text: string;
-  imageCount?: number;
-  pasteInfo?: PasteInfo;
-  id: string;
+function formatGoalWorkerFinishedTitle(
+  taskTitle: string,
+  status: GoalWorkerCompletion["status"],
+): string {
+  return status === "done" ? `Worker finished: ${taskTitle}` : `Worker failed: ${taskTitle}`;
 }
 
-interface TaskItem {
-  kind: "task";
-  title: string;
-  id: string;
+function goalCompletionReason(check: GoalCompletionCheck): string {
+  return check.reason;
 }
 
-interface AssistantItem {
-  kind: "assistant";
-  text: string;
-  thinking?: string;
-  thinkingMs?: number;
-  planMode?: boolean;
-  id: string;
-}
-
-interface ToolStartItem {
-  kind: "tool_start";
-  toolCallId: string;
-  name: string;
-  args: Record<string, unknown>;
-  id: string;
-  /** Live progress output (e.g., bash streaming stdout). */
-  progressOutput?: string;
-}
-
-interface ToolDoneItem {
-  kind: "tool_done";
-  name: string;
-  args: Record<string, unknown>;
-  result: string;
-  isError: boolean;
-  durationMs: number;
-  details?: unknown;
-  id: string;
-}
-
-interface ErrorItem {
-  kind: "error";
-  message: string;
-  id: string;
-}
-
-interface InfoItem {
-  kind: "info";
-  text: string;
-  id: string;
-}
-
-interface UpdateNoticeItem {
-  kind: "update_notice";
-  text: string;
-  id: string;
-}
-
-interface QueuedItem {
-  kind: "queued";
-  text: string;
-  imageCount?: number;
-  id: string;
-}
-
-interface CompactingItem {
-  kind: "compacting";
-  id: string;
-}
-
-interface CompactedItem {
-  kind: "compacted";
-  originalCount: number;
-  newCount: number;
-  tokensBefore: number;
-  tokensAfter: number;
-  id: string;
-}
-
-interface DurationItem {
-  kind: "duration";
-  durationMs: number;
-  toolsUsed: string[];
-  verb: string;
-  id: string;
-}
-
-interface BannerItem {
-  kind: "banner";
-  id: string;
-}
-
-interface SubAgentGroupItem {
-  kind: "subagent_group";
-  agents: SubAgentInfo[];
-  aborted?: boolean;
-  id: string;
-}
-
-interface ServerToolStartItem {
-  kind: "server_tool_start";
-  serverToolCallId: string;
-  name: string;
-  input: unknown;
-  startedAt: number;
-  id: string;
-}
-
-interface ServerToolDoneItem {
-  kind: "server_tool_done";
-  name: string;
-  input: unknown;
-  resultType: string;
-  data: unknown;
-  durationMs: number;
-  id: string;
-}
-
-interface PlanTransitionItem {
-  kind: "plan_transition";
-  text: string;
-  active: boolean;
-  id: string;
-}
-
-interface TombstoneItem {
-  kind: "tombstone";
-  id: string;
-}
-
-/** Tools that get aggregated into a single compact group when concurrent. */
-const AGGREGATABLE_TOOLS = new Set(["read", "grep", "find", "ls"]);
-
-interface ToolGroupTool {
-  toolCallId: string;
-  name: string;
-  args: Record<string, unknown>;
-  status: "running" | "done";
-  result?: string;
-  isError?: boolean;
-}
-
-export interface ToolGroupItem {
-  kind: "tool_group";
-  tools: ToolGroupTool[];
-  id: string;
-}
-
-export type CompletedItem =
-  | UserItem
-  | TaskItem
-  | AssistantItem
-  | ToolStartItem
-  | ToolDoneItem
-  | ServerToolStartItem
-  | ServerToolDoneItem
-  | ErrorItem
-  | InfoItem
-  | UpdateNoticeItem
-  | QueuedItem
-  | CompactingItem
-  | CompactedItem
-  | DurationItem
-  | BannerItem
-  | SubAgentGroupItem
-  | ToolGroupItem
-  | PlanTransitionItem
-  | TombstoneItem;
-
-/**
- * Cap memory by replacing old items with tiny tombstones. Ink's <Static>
- * tracks rendered items by array length — the array must never shrink, but
- * we can swap out heavy objects for lightweight `{ kind: "tombstone", id }`
- * entries so GC can reclaim the original data.
- */
-const MAX_LIVE_HISTORY = 150;
-function compactHistory(items: CompletedItem[]): CompletedItem[] {
-  if (items.length <= MAX_LIVE_HISTORY) return items;
-  const cutoff = items.length - MAX_LIVE_HISTORY;
-  const compacted = new Array<CompletedItem>(items.length);
-  for (let i = 0; i < cutoff; i++) {
-    const it = items[i];
-    compacted[i] = it.kind === "tombstone" ? it : { kind: "tombstone", id: it.id };
-  }
-  for (let i = cutoff; i < items.length; i++) {
-    compacted[i] = items[i];
-  }
-  return compacted;
-}
-
-// flushOnTurnText, flushOnTurnEnd are imported from ./live-item-flush.ts
-
-/** Check whether an item is still active (running spinner, pending result). */
-function isActiveItem(item: CompletedItem): boolean {
-  switch (item.kind) {
-    case "tool_start":
-    case "server_tool_start":
-    case "compacting":
-      return true;
-    case "tool_group":
-      return (item as ToolGroupItem).tools.some((t) => t.status === "running");
-    case "subagent_group":
-      return (item as SubAgentGroupItem).agents.some((a) => a.status === "running");
-    default:
-      return false;
+function getGoalContinuationChoiceKey({
+  runId,
+  decision,
+}: {
+  runId: string;
+  decision: GoalControllerDecision;
+}): string {
+  switch (decision.kind) {
+    case "create_task":
+      return `${runId}:create_task:${decision.title}`;
+    case "start_worker":
+    case "pause":
+      return `${runId}:${decision.kind}:${decision.task.id}:${decision.attempts}`;
+    case "run_verifier":
+      return `${runId}:run_verifier:${decision.command}`;
+    case "terminal":
+      return `${runId}:terminal:${decision.status}`;
+    case "blocked":
+    case "wait":
+    case "complete":
+      return `${runId}:${decision.kind}:${decision.reason}`;
   }
 }
 
-/**
- * Partition live items into completed (flushable to Static) and still-active.
- * Completed items precede active ones — we flush the longest contiguous prefix
- * of completed items to keep ordering stable.
- */
-function partitionCompleted(items: CompletedItem[]): {
-  flushed: CompletedItem[];
-  remaining: CompletedItem[];
-} {
-  // Find the first active item — everything before it is safe to flush
-  const firstActiveIdx = items.findIndex(isActiveItem);
-  if (firstActiveIdx === -1) {
-    // All items are completed
-    return { flushed: items, remaining: [] };
-  }
-  if (firstActiveIdx === 0) {
-    return { flushed: [], remaining: items };
-  }
-  return {
-    flushed: items.slice(0, firstActiveIdx),
-    remaining: items.slice(firstActiveIdx),
-  };
+function goalTerminalRunIdFromItem(item: CompletedItem): string | undefined {
+  if (item.kind !== "goal_progress" || item.phase !== "terminal") return undefined;
+  if (!item.id.startsWith("goal-terminal-")) return undefined;
+  return item.id.slice("goal-terminal-".length);
 }
 
-// ── Duration summary ─────────────────────────────────────
-
-function formatDuration(ms: number): string {
-  const totalSec = Math.round(ms / 1000);
-  if (totalSec < 60) return `${totalSec}s`;
-  const min = Math.floor(totalSec / 60);
-  const sec = totalSec % 60;
-  return sec > 0 ? `${min}m ${sec}s` : `${min}m`;
+function goalProgressMatchesDraft(item: GoalProgressItem, draft: GoalProgressDraft): boolean {
+  return (
+    item.title === draft.title &&
+    item.detail === draft.detail &&
+    item.status === draft.status &&
+    JSON.stringify(item.summaryRows ?? []) === JSON.stringify(draft.summaryRows ?? []) &&
+    JSON.stringify(item.summarySections ?? []) === JSON.stringify(draft.summarySections ?? [])
+  );
 }
 
-function pickDurationVerb(toolsUsed: string[]): string {
-  const has = (name: string) => toolsUsed.includes(name);
-  const hasAny = (...names: string[]) => names.some(has);
-  const writing = has("edit") || has("write");
-  const reading = has("read") || has("grep") || has("find") || has("ls");
+export function completedItemsWithDurableGoalTerminalProgress(
+  items: readonly CompletedItem[],
+  runs: readonly GoalRun[],
+): CompletedItem[] {
+  const runIds = new Set(runs.map((run) => run.id));
+  const terminalByRun = new Map(
+    runs
+      .map((run) => [run.id, formatGoalTerminalProgress(run)] as const)
+      .filter((entry): entry is readonly [string, GoalProgressDraft] => entry[1] !== null),
+  );
+  if (runIds.size === 0) return items as CompletedItem[];
 
-  // Multi-tool combos (most specific first)
-  if (has("subagent") && writing) return "Orchestrated changes for";
-  if (has("subagent")) return "Delegated work for";
-  if (has("web-fetch") && writing) return "Researched & coded for";
-  if (has("web-fetch") && reading) return "Researched for";
-  if (has("web-fetch")) return "Fetched the web for";
-  if (has("bash") && writing) return "Built & ran for";
-  if (has("edit") && has("write")) return "Crafted code for";
-  if (has("edit") && has("bash")) return "Refactored & tested for";
-  if (has("edit") && reading) return "Refactored for";
-  if (has("edit")) return "Refactored for";
-  if (has("write") && has("bash")) return "Wrote & ran for";
-  if (has("write") && reading) return "Wrote code for";
-  if (has("write")) return "Wrote code for";
-  if (has("bash") && has("grep")) return "Hacked away for";
-  if (has("bash") && reading) return "Ran & investigated for";
-  if (has("bash")) return "Executed commands for";
-  if (hasAny("tasks", "task-output", "task-stop")) return "Managed tasks for";
-  if (has("grep") && has("read")) return "Investigated for";
-  if (has("grep") && has("find")) return "Scoured the codebase for";
-  if (has("grep")) return "Searched for";
-  if (has("read") && has("find")) return "Explored for";
-  if (has("read")) return "Studied the code for";
-  if (has("find") || has("ls")) return "Browsed files for";
+  let changed = false;
+  const reconciled = items.map((item, index): CompletedItem => {
+    const runId = goalTerminalRunIdFromItem(item);
+    if (!runId || !runIds.has(runId)) return item;
 
-  // No tools used — pure text response
-  const phrases = [
-    "Pondered for",
-    "Thought for",
-    "Reasoned for",
-    "Mulled it over for",
-    "Noodled on it for",
-    "Brewed up a response in",
-    "Cooked up an answer in",
-    "Worked out a reply in",
-    "Channeled wisdom for",
-    "Conjured a response in",
-  ];
-  return phrases[Math.floor(Math.random() * phrases.length)];
+    const draft = terminalByRun.get(runId);
+    if (item.kind === "goal_progress" && draft && goalProgressMatchesDraft(item, draft))
+      return item;
+
+    changed = true;
+    return { kind: "tombstone", id: `tombstone-${item.id}-${index}` };
+  });
+
+  return changed ? reconciled : (items as CompletedItem[]);
 }
 
-// ── Animated thinking border ────────────────────────────────
-
-const THINKING_BORDER_COLORS = ["#60a5fa", "#818cf8", "#a78bfa", "#818cf8", "#60a5fa"];
-
-// ── Task count helper ───────────────────────────────────────
-
-function getTaskCount(cwd: string): number {
-  try {
-    const hash = createHash("sha256").update(cwd).digest("hex").slice(0, 16);
-    const data = readFileSync(
-      join(homedir(), ".ezcoder-tasks", "projects", hash, "tasks.json"),
-      "utf-8",
-    );
-    const tasks = JSON.parse(data) as { status: string }[];
-    return tasks.filter((t) => t.status !== "done").length;
-  } catch {
-    return 0;
+export function formatGoalTerminalProgress(run: GoalRun): GoalProgressDraft | null {
+  switch (run.status) {
+    case "passed":
+      return {
+        kind: "goal_progress",
+        phase: "terminal",
+        title: `Goal passed: ${run.title}`,
+        detail: goalPassedDetail(run),
+        summaryRows: buildGoalSummaryRows(run),
+        summarySections: buildGoalFinalSummarySections(run),
+        status: run.status,
+      };
+    case "failed":
+      return {
+        kind: "goal_progress",
+        phase: "terminal",
+        title: `Goal failed: ${run.title}`,
+        detail: "Auto-continuation stopped. Check Goal tasks for the failing step.",
+        summaryRows: buildGoalSummaryRows(run),
+        status: run.status,
+      };
+    case "blocked":
+      return {
+        kind: "goal_progress",
+        phase: "terminal",
+        title: `Goal blocked: ${run.title}`,
+        detail: goalHasBlockingPrerequisites(run)
+          ? formatGoalBlockingPrerequisites(run)
+          : (run.blockers[0] ?? "A prerequisite or missing verifier blocked progress."),
+        summaryRows: buildGoalSummaryRows(run),
+        status: run.status,
+      };
+    case "paused":
+      return {
+        kind: "goal_progress",
+        phase: "terminal",
+        title: `Goal paused: ${run.title}`,
+        detail: run.blockers[0] ?? "Auto-continuation paused.",
+        summaryRows: buildGoalSummaryRows(run),
+        status: run.status,
+      };
+    case "draft":
+    case "ready":
+    case "running":
+    case "verifying":
+      return null;
   }
 }
 
-interface PendingTaskInfo {
-  id: string;
-  title: string;
-  prompt: string;
-}
-
-function getNextPendingTask(cwd: string): PendingTaskInfo | null {
-  try {
-    const hash = createHash("sha256").update(cwd).digest("hex").slice(0, 16);
-    const data = readFileSync(
-      join(homedir(), ".ezcoder-tasks", "projects", hash, "tasks.json"),
-      "utf-8",
-    );
-    const tasks = JSON.parse(data) as {
-      id: string;
-      title: string;
-      prompt: string;
-      text?: string;
-      status: string;
-    }[];
-    const pending = tasks.find((t) => t.status === "pending");
-    if (!pending) return null;
-    return {
-      id: pending.id,
-      title: pending.title,
-      prompt: pending.prompt || pending.text || pending.title,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function markTaskInProgress(cwd: string, taskId: string): void {
-  try {
-    const hash = createHash("sha256").update(cwd).digest("hex").slice(0, 16);
-    const filePath = join(homedir(), ".ezcoder-tasks", "projects", hash, "tasks.json");
-    const data = readFileSync(filePath, "utf-8");
-    const tasks = JSON.parse(data) as { id: string; status: string }[];
-    const updated = tasks.map((t) => (t.id === taskId ? { ...t, status: "in-progress" } : t));
-    writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf-8");
-  } catch {
-    // ignore
-  }
+export function nextGoalModeAfterAgentDone({
+  currentMode,
+  runningGoalIds,
+  queuedSyntheticEvents,
+  activeContinuationFlights = 0,
+  wasGoalSetupTurn,
+}: {
+  currentMode: GoalMode;
+  runningGoalIds: number;
+  queuedSyntheticEvents: number;
+  activeContinuationFlights?: number;
+  wasGoalSetupTurn?: boolean;
+}): GoalMode {
+  if (wasGoalSetupTurn) return "off";
+  if (currentMode === "planner" || currentMode === "setup") return currentMode;
+  if (queuedSyntheticEvents > 0) return "coordinator";
+  if (activeContinuationFlights > 0) return "coordinator";
+  if (currentMode === "coordinator" && runningGoalIds > 0) return "coordinator";
+  return "off";
 }
 
 // ── App Props ──────────────────────────────────────────────
@@ -509,143 +436,641 @@ export interface AppProps {
   apiKey?: string;
   baseUrl?: string;
   accountId?: string;
+  projectId?: string;
   cwd: string;
   version: string;
-  showThinking?: boolean;
   showTokenUsage?: boolean;
+  idealReviewEnabled?: boolean;
+  autoApprovePlans?: boolean;
+  /** Kill switch for the pre-stop verification gate (default on). */
+  verificationGateEnabled?: boolean;
   onSlashCommand?: (input: string) => Promise<string | null>;
   loggedInProviders?: Provider[];
   credentialsByProvider?: Record<
     string,
-    { accessToken: string; accountId?: string; baseUrl?: string }
+    { accessToken: string; accountId?: string; projectId?: string; baseUrl?: string }
   >;
   initialHistory?: CompletedItem[];
   sessionsDir?: string;
   sessionPath?: string;
+  sessionId?: string;
   processManager?: ProcessManager;
+  subAgentManager?: SubAgentManager;
   settingsFile?: string;
   mcpManager?: MCPClientManager;
   authStorage?: AuthStorage;
   planModeRef?: { current: boolean };
-  onEnterPlanRef?: { current: (reason?: string) => void };
-  onExitPlanRef?: { current: (planPath: string) => Promise<string> };
+  goalModeRef?: { current: GoalMode };
   skills?: Skill[];
+  /** Per-session file checkpoint store backing the /rewind command. */
+  onNewSession?: (id: string, cwd: string) => void;
+  checkpointStore?: CheckpointStore;
   initialOverlay?: "pixel";
-  rebuildToolsForCwd?: (cwd: string) => AgentTool[];
+  rebuildToolsForCwd?: (cwd: string) => Promise<AgentTool[]>;
+  /** Rebuild the `read` tool for a model (reuses the read tracker). Used on
+   *  model switch so the tool's video capability tracks the active model. */
+  rebuildReadTool?: (model: string) => AgentTool;
+  connectInitialMcpTools?: () => Promise<AgentTool[]>;
+  planCallbacks?: {
+    onEnterPlan?: (reason?: string) => boolean | void | Promise<boolean | void>;
+    onExitPlan?: (planPath: string) => Promise<string>;
+  };
+  terminalHistoryPrinter?: TerminalHistoryPrinter;
+  /**
+   * Wired by `renderApp`. Queues raw bytes through the patched Ink
+   * `insertBeforeFrame` so finalized transcript rows are folded atomically
+   * into the next frame write (erase old frame + scrollback bytes + new frame
+   * in one synchronized write). This is what keeps the footer pinned when
+   * flushed rows leave the live frame. Falls back to a raw stdout write when
+   * the patched API is unavailable.
+   */
+  enqueueHistoryWrite?: (data: string) => void;
+  /**
+   * Wired by `renderApp`. Enables/disables the patched Ink bottom-anchor pad
+   * creation. On while the agent runs (footer must not jump as the tool panel
+   * and status rows churn); off at idle so symmetric UI shrink (slash menu
+   * close, input collapse) lets the footer return up without leaving pads.
+   */
+  setFrameAnchorActive?: (active: boolean) => void;
+  /**
+   * When true, the UI runs in the alternate-screen fullscreen viewport: the
+   * transcript is rendered inside Ink as a bounded, app-scrolled region above a
+   * pinned controls region, and nothing is written to native scrollback. This
+   * is what keeps the footer a truly fixed bottom region. Defaults off (legacy
+   * scrollback path) for non-TTY / CI / print modes.
+   */
+  fullscreen?: boolean;
+  /**
+   * Wired by `renderApp`. Tears down the current Ink instance and renders
+   * a fresh one. Patching Ink's internal frame tracking in place is
+   * unreliable (the live area drifts on subsequent streaming responses);
+   * a full unmount/remount is the only consistent reset.
+   *
+   * Used by every path that previously did a bare ANSI screen clear:
+   * `/clear`, plan accept/reject, overlay open/close, pixel fix.
+   *
+   * Runtime state (model, provider, thinking) survives via
+   * `onRuntimeStateChange`; conversation/session state survives via
+   * `sessionStore` (which App mirrors React state into).
+   */
+  resetUI?: (options?: {
+    messages?: Message[];
+    wipeSession?: boolean;
+    history?: CompletedItem[];
+    approvedPlanPath?: string;
+    planSteps?: PlanStep[];
+    sessionPath?: string;
+    pendingAction?: {
+      prompt: string;
+      infoText?: string;
+      planEvent?: { event: "approved" | "rejected" | "dismissed"; detail?: string };
+    };
+  }) => void;
+  /**
+   * Wired by `renderApp`. App calls this when the user changes
+   * model/provider/thinking at runtime so those choices survive the
+   * unmount/remount triggered by resetUI.
+   */
+  onRuntimeStateChange?: (updates: {
+    model?: string;
+    provider?: Provider;
+    thinking?: ThinkingLevel;
+  }) => void;
+  /**
+   * Wired by `renderApp`. App syncs its React state (messages, history,
+   * plan steps, session metadata) to this object via useEffects so a
+   * subsequent resetUI() can re-seed the conversation. Without this, every
+   * overlay close would lose the chat.
+   */
+  sessionStore?: {
+    initialPrompt?: string;
+    messages: Message[];
+    history: CompletedItem[];
+    turnMetrics?: TurnMetricPayload[];
+    liveItems?: CompletedItem[];
+    doneStatus?: DoneStatus | null;
+    approvedPlanPath?: string;
+    planSteps: PlanStep[];
+    sessionPath?: string;
+    sessionId?: string;
+    overlay?: "model" | "skills" | "plan" | "theme" | "pixel" | "goal" | null;
+    planAutoExpand?: boolean;
+    goalAutoExpand?: boolean;
+    pendingAction?: {
+      prompt: string;
+      infoText?: string;
+      planEvent?: { event: "approved" | "rejected" | "dismissed"; detail?: string };
+    };
+    pendingGoalRun?: GoalRun;
+    isAgentRunning?: boolean;
+    pendingResetUI?: boolean;
+    runAllTasks?: boolean;
+    runAllPixel?: boolean;
+    planMode?: boolean;
+    goalMode?: GoalMode;
+    goalStatusEntries?: GoalStatusEntry[];
+    sessionStats?: SessionStats;
+    idealReviewEnabled?: boolean;
+    autoApprovePlans?: boolean;
+    taskRunning?: boolean;
+    verificationGateEnabled?: boolean;
+  };
 }
 
 // ── App Component ──────────────────────────────────────────
 
+/**
+ * Extract inline image previews carried on a tool result's `details` payload.
+ * Image-producing tools (e.g. screenshot) attach `{ imagePreviews: [...] }` so
+ * the terminal-history printer can render the captured pixels inline.
+ */
+function extractToolImagePreviews(details: unknown): ImagePreview[] | undefined {
+  if (!details || typeof details !== "object") return undefined;
+  const previews = (details as { imagePreviews?: unknown }).imagePreviews;
+  if (!Array.isArray(previews)) return undefined;
+  const valid = previews.filter(
+    (p): p is ImagePreview =>
+      typeof p === "object" &&
+      p !== null &&
+      typeof (p as ImagePreview).base64 === "string" &&
+      typeof (p as ImagePreview).mediaType === "string",
+  );
+  return valid.length > 0 ? valid : undefined;
+}
+
 export function App(props: AppProps) {
   const theme = useTheme();
   const switchTheme = useSetTheme();
-  const { stdout } = useStdout();
-  const { columns, resizeKey } = useTerminalSize();
+  const { write: writeStdout } = useStdout();
+  const { columns, rows } = useTerminalSize();
+  // Layout snapshot readable from agent-event callbacks (whose deps must stay
+  // stable). `liveAreaRows` is filled in by an effect after the chat layout is
+  // measured further down; 0 means "not measured yet" and disables the
+  // oversized-item flush below.
+  const liveLayoutRef = useRef({ columns, liveAreaRows: 0 });
 
-  // Hoisted before terminal title hook so it can reference them
   const [lastUserMessage, setLastUserMessage] = useState("");
+  // Bumped on every prompt submit; the fullscreen transcript scroll controller
+  // watches this to snap back to the bottom so the newest output is visible.
+  const [scrollResetToken, setScrollResetToken] = useState(0);
   const [exitPending, setExitPending] = useState(false);
-  const [planMode, setPlanMode] = useState(false);
-  const planModeLocalRef = useRef(false);
-  planModeLocalRef.current = planMode;
-
-  // Terminal title — updated later after agentLoop is created
-  // (hoisted here so the hook is always called in the same order)
+  const [quittingSummary, setQuittingSummary] = useState<SessionSummaryItem["summary"] | null>(
+    null,
+  );
+  // Native terminal title keeps the active project visible outside the app frame.
   const [titleRunning, setTitleRunning] = useState(false);
-  const [sessionTitle, setSessionTitle] = useState<string | undefined>(undefined);
-  const sessionTitleGeneratedRef = useRef(false);
-  useTerminalTitle({
-    isRunning: titleRunning,
-    sessionTitle,
-  });
 
-  // Items scrolled into Static (history). For restored sessions, seed the
-  // initial array directly — matches how every other Ink chat agent passes
-  // messages to <Static> (cat-code, harness, p90-cli, openai-chatgpt, lms,
-  // gatsby). Ink's Static (build/components/Static.js) starts with index=0
-  // so slice(0) returns the full array regardless of length.
+  // Completed transcript rows are kept as durable session data but are no longer
+  // rendered through Ink history. They are serialized once into real terminal
+  // scrollback via terminalHistoryPrinter, while Ink owns only live rows and
+  // controls. This avoids Static/log-update replay drift on resize/remount.
   const [history, setHistory] = useState<CompletedItem[]>(() => {
+    const stored = props.sessionStore?.history;
+    if (stored && stored.length > 0) return stored;
     if (props.initialHistory && props.initialHistory.length > 0) {
       return compactHistory(trimFlushedItems(props.initialHistory));
     }
     return [{ kind: "banner", id: "banner" }];
   });
-  // Items from the current/last turn — rendered in the live area so they stay visible
-  const [liveItems, setLiveItems] = useState<CompletedItem[]>([]);
+  // Items from the current/last turn — rendered in the live area so they stay visible.
+  // Seed from sessionStore so live output
+  // survives pane/overlay/resize remounts before it is finalized.
+  const [liveItems, setLiveItems] = useState<CompletedItem[]>(() => {
+    const restoredLiveItems = uniqueItemsById(props.sessionStore?.liveItems ?? []);
+    const restoredHistoryIds = new Set(history.map((item) => item.id));
+    return removeItemsWithIds(restoredLiveItems, restoredHistoryIds);
+  });
+  useEffect(() => {
+    if (!props.subAgentManager) return;
+    return props.subAgentManager.subscribe((snapshot: SubAgentSnapshot) => {
+      const status: SubAgentInfo["status"] =
+        snapshot.state === "starting" || snapshot.state === "running"
+          ? "running"
+          : snapshot.state === "completed" || (snapshot.state === "closed" && !snapshot.error)
+            ? "done"
+            : snapshot.state === "interrupted"
+              ? "aborted"
+              : "error";
+      const agent: SubAgentInfo = {
+        toolCallId: snapshot.agent_id,
+        task: snapshot.task_name,
+        agentName: "async",
+        status,
+        toolUseCount: snapshot.tool_use_count,
+        tokenUsage: { ...snapshot.token_usage },
+        currentActivity: snapshot.current_activity,
+        result: snapshot.output ?? snapshot.error,
+        durationMs: snapshot.elapsed_ms,
+      };
+      setLiveItems((previous) => {
+        const containingGroupIndex = previous.findIndex(
+          (item) =>
+            item.kind === "subagent_group" &&
+            item.agents.some((existing) => existing.toolCallId === snapshot.agent_id),
+        );
+        const activeAsyncGroupIndex = previous.findIndex(
+          (item) =>
+            item.kind === "subagent_group" &&
+            item.agents.some(
+              (existing) => existing.agentName === "async" && existing.status === "running",
+            ),
+        );
+        const groupIndex = containingGroupIndex >= 0 ? containingGroupIndex : activeAsyncGroupIndex;
+        if (groupIndex === -1) {
+          return [...previous, { kind: "subagent_group", agents: [agent], id: getId() }];
+        }
+        const group = previous[groupIndex] as SubAgentGroupItem;
+        const agentIndex = group.agents.findIndex((item) => item.toolCallId === snapshot.agent_id);
+        const agents = [...group.agents];
+        if (agentIndex === -1) agents.push(agent);
+        else agents[agentIndex] = agent;
+        const next = [...previous];
+        next[groupIndex] = { ...group, agents };
+        return next;
+      });
+    });
+  }, [props.subAgentManager]);
+  // Rolling feed of recent tool actions for the pinned LiveToolPanel. Kept
+  // separate from `liveItems` (the scrollback record) so tool calls mutate in
+  // place above the activity bar instead of spamming the transcript.
+  const [liveToolFeed, setLiveToolFeed] = useState<LiveToolEntry[]>([]);
+  // overlay seeded from sessionStore (lives across remount). Falls back to
+  // props.initialOverlay (CLI launched with one), then null.
   const [overlay, setOverlay] = useState<
-    "model" | "tasks" | "skills" | "plan" | "theme" | "eyes" | "pixel" | null
-  >(props.initialOverlay ?? null);
-  const [taskCount, setTaskCount] = useState(() => getTaskCount(props.cwd));
-  const [eyesCount, setEyesCount] = useState<number | undefined>(() =>
-    isEyesActive(props.cwd) ? journalCount({ status: "open" }, props.cwd) : undefined,
-  );
+    "model" | "skills" | "plan" | "theme" | "pixel" | "goal" | null
+  >(props.sessionStore?.overlay ?? props.initialOverlay ?? null);
   const [updatePending, setUpdatePending] = useState<boolean>(
     () => getPendingUpdate(props.version) !== null,
   );
-  const [runAllTasks, setRunAllTasks] = useState(false);
-  const runAllTasksRef = useRef(false);
+  // Signal that pushes text into the InputArea composer (e.g. restoring queued
+  // messages after an interrupt). Bumping `nonce` triggers the injection even
+  // when the text is identical to a prior restore.
+  const [composerInject, setComposerInject] = useState<{ text: string; nonce: number } | null>(
+    null,
+  );
+  const agentRunningRef = useRef(false);
+  const [runAllTasks, setRunAllTasks] = useState(props.sessionStore?.runAllTasks ?? false);
+  const runAllTasksRef = useRef(props.sessionStore?.runAllTasks ?? false);
   const startTaskRef = useRef<(title: string, prompt: string, taskId: string) => void>(() => {});
-  const runAllPixelRef = useRef(false);
+  // True while a task-pane task (single or run-all) is executing. Used to
+  // suppress the interactive plan-mode approval pane, which would otherwise
+  // stall an unattended task run waiting for the user to approve a plan.
+  const taskRunningRef = useRef(props.sessionStore?.taskRunning ?? false);
+  const runAllPixelRef = useRef(props.sessionStore?.runAllPixel ?? false);
   const currentPixelFixRef = useRef<PreparedPixelFix | null>(null);
-  const startPixelFixRef = useRef<(errorId: string) => void>(() => {});
+  const startPixelFixRef = useRef<(errorId: string, projectId?: string) => void>(() => {});
   const cwdRef = useRef(props.cwd);
   const [displayedCwd, setDisplayedCwd] = useState(props.cwd);
-  const [staticKey, setStaticKey] = useState(0);
-  const [doneStatus, setDoneStatus] = useState<{
-    durationMs: number;
-    toolsUsed: string[];
-    verb: string;
-  } | null>(null);
+  // /rewind overlay: holds the checkpoint list while the picker is open.
+  const [rewindCheckpoints, setRewindCheckpoints] = useState<CheckpointInfo[] | null>(null);
+  // Monotonic user-turn counter keying per-turn checkpoints.
+  const rewindTurnRef = useRef(0);
+  const taskPicker = useTaskPickerController({
+    displayedCwd,
+    onStartTask: (title, prompt, taskId) => startTaskRef.current(title, prompt, taskId),
+    onRunAllTasksChange: setRunAllTasks,
+  });
+  const [doneStatus, setDoneStatus] = useState<DoneStatus | null>(
+    props.sessionStore?.doneStatus ?? null,
+  );
   // Suppress "done" status when a plan overlay is about to open
   const planOverlayPendingRef = useRef(false);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
+  useTerminalTitle({ isRunning: titleRunning, cwd: displayedCwd, gitBranch });
   const [currentModel, setCurrentModel] = useState(props.model);
+  const currentModelRef = useRef(props.model);
   const [currentProvider, setCurrentProvider] = useState(props.provider);
+  const currentProviderRef = useRef(props.provider);
   const [currentTools, setCurrentTools] = useState(props.tools);
-  const [thinkingEnabled, setThinkingEnabled] = useState(!!props.thinking);
-  const messagesRef = useRef<Message[]>(props.messages);
-  const [planAutoExpand, setPlanAutoExpand] = useState(false);
-  const approvedPlanPathRef = useRef<string | undefined>(undefined);
-  const planStepsRef = useRef<PlanStep[]>([]);
-  const [planSteps, setPlanSteps] = useState<PlanStep[]>([]);
-  const nextIdRef = useRef(0);
+  const currentToolsRef = useRef(props.tools);
+  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel | undefined>(props.thinking);
+  const thinkingLevelRef = useRef<ThinkingLevel | undefined>(props.thinking);
+  currentProviderRef.current = currentProvider;
+  currentModelRef.current = currentModel;
+  thinkingLevelRef.current = thinkingLevel;
+  const [renderMarkdown, setRenderMarkdown] = useState(true);
+  const messagesRef = useRef<Message[]>(props.sessionStore?.messages ?? props.messages);
+  const [planAutoExpand, setPlanAutoExpand] = useState(props.sessionStore?.planAutoExpand ?? false);
+  const [goalAutoExpand, setGoalAutoExpand] = useState(props.sessionStore?.goalAutoExpand ?? false);
+  const goalAutoExpandRef = useRef(props.sessionStore?.goalAutoExpand ?? false);
+  const [goalStatusEntries, setGoalStatusEntries] = useState<GoalStatusEntry[]>(
+    props.sessionStore?.goalStatusEntries ?? [],
+  );
+  const runningGoalIdsRef = useRef<Set<string>>(new Set());
+  const activeVerifierRunIdsRef = useRef<Set<string>>(new Set());
+  const manualVerifierRunIdsRef = useRef<Set<string>>(new Set());
+  const goalContinuationFlightsRef = useRef<Set<string>>(new Set());
+  const goalContinuationRecentChoicesRef = useRef<Map<string, number>>(new Map());
+  const startGoalRunRef = useRef<(run: GoalRun) => void>(() => {});
+  const approvedPlanPathRef = useRef<string | undefined>(props.sessionStore?.approvedPlanPath);
+  const planStepsRef = useRef<PlanStep[]>(props.sessionStore?.planSteps ?? []);
+  const [planSteps, setPlanSteps] = useState<PlanStep[]>(props.sessionStore?.planSteps ?? []);
+  // Stuck-guard for the plan-continuation follow-up nudge. Tracks how many
+  // times we've nudged the agent to continue the same step. Reset whenever a
+  // new [DONE:n] marker advances progress (see onTurnText). Caps at 2 nudges
+  // so a genuinely stuck agent surfaces instead of looping forever.
+  const followUpNudgesRef = useRef<{ step: number; count: number }>({ step: 0, count: 0 });
+  // Background-process completion gate bookkeeping. Keyed by the loop's run
+  // start timestamp so the injection budget resets itself on each new run
+  // without needing a run-start callback.
+  const processGateRef = useRef<{ runStartedAt: number; injected: number }>({
+    runStartedAt: 0,
+    injected: 0,
+  });
+  // Forced pre-stop turns this run, and the tool calls that show the model acting on them.
+  const gateTurnsRef = useRef(newGateTurnBudget());
+  const toolCallsRef = useRef(0);
+  // Seed the per-item ID counter so it doesn't collide with IDs already in
+  // sessionStore.history (which survives remount). Without this, a remount
+  // (resize, overlay toggle, task pane open, etc.) starts the counter at 0
+  // and new items generate ids "ui-0", "ui-1", "ui-2"… that collide with
+  // the same ids from the previous mount, triggering React's duplicate-key
+  // warning and causing duplicate/omitted renders.
+  const nextIdRef = useRef(
+    getNextGeneratedItemId([
+      ...(props.sessionStore?.history ?? props.initialHistory ?? []),
+      ...(props.sessionStore?.liveItems ?? []),
+    ]),
+  );
   const sessionManagerRef = useRef(
     props.sessionsDir ? new SessionManager(props.sessionsDir) : null,
   );
-  const sessionPathRef = useRef(props.sessionPath);
+  const sessionPathRef = useRef(props.sessionStore?.sessionPath ?? props.sessionPath);
   const persistedIndexRef = useRef(messagesRef.current.length);
-  /** Last actual API-reported input token count (from turn_end). */
-  const lastActualTokensRef = useRef(0);
-  /** Timestamp (ms) when lastActualTokensRef was last updated by turn_end. */
-  const lastActualTokensTimestampRef = useRef(0);
-  /** Timestamp of last compaction — used for time-based cooldown and staleness detection. */
-  const lastCompactionTimeRef = useRef(0);
+  const turnMetricsRef = useRef<TurnMetricPayload[]>(props.sessionStore?.turnMetrics ?? []);
+  const sessionStatsRef = useRef(
+    props.sessionStore?.sessionStats ??
+      createSessionStats({ sessionId: props.sessionStore?.sessionId ?? props.sessionId }),
+  );
+  const [idealReviewEnabled, setIdealReviewEnabled] = useState(
+    props.sessionStore?.idealReviewEnabled ?? props.idealReviewEnabled ?? true,
+  );
+  const idealReviewEnabledRef = useRef(idealReviewEnabled);
+  const [autoApprovePlansEnabled, setAutoApprovePlansEnabled] = useState(
+    props.sessionStore?.autoApprovePlans ?? props.autoApprovePlans ?? true,
+  );
+  const autoApprovePlansEnabledRef = useRef(autoApprovePlansEnabled);
+  /** Pre-stop verification gate: code edited this run, nothing proved it since. */
+  const verificationGateRef = useRef(new VerificationGate());
+  const verificationGateEnabledRef = useRef(
+    props.sessionStore?.verificationGateEnabled ?? props.verificationGateEnabled ?? true,
+  );
+  /**
+   * Languages whose verify commands are currently in the system prompt.
+   * Grown by `maybeInjectLanguagePacks` after `write`/`bash` tool results when
+   * the language detector sees new marker files. Reset on `chdir` (pixel-fix).
+   * Only grows within a session; we never strip packs once injected (cheaper
+   * than invalidating prompt caching, and stale guidance is harmless).
+   */
+  const injectedLanguagesRef = useRef<Set<LanguageId>>(new Set());
+  const getId = () => `ui-${nextIdRef.current++}`;
 
-  const getId = () => String(nextIdRef.current++);
-
-  // Two-phase flush: items waiting to be moved to Static history after the
-  // live area has been cleared and Ink has committed the smaller output.
-  const pendingFlushRef = useRef<CompletedItem[]>([]);
-  const [flushGeneration, setFlushGeneration] = useState(0);
-
-  /** Queue items for two-phase flush and signal the drain effect. */
-  const queueFlush = useCallback((items: CompletedItem[]) => {
-    if (items.length === 0) return;
-    pendingFlushRef.current = [...pendingFlushRef.current, ...items];
-    setFlushGeneration((g) => g + 1);
+  // Single predicate for "no human is present to approve a plan": task-list
+  // runs (single + run-all, via taskRunningRef) and pixel-fix runs (single +
+  // run-all-pixel, via currentPixelFixRef). Every autonomous context routes
+  // through here so future ones only update one place.
+  const isUnattendedRun = (): boolean =>
+    taskRunningRef.current || currentPixelFixRef.current !== null;
+  // Session persistence failures (e.g. ENOSPC disk-full) must not crash the
+  // live session — SessionManager swallows them and reports here once per
+  // error code so the user gets a visible warning instead of a process crash.
+  useEffect(() => {
+    const manager = sessionManagerRef.current;
+    if (!manager) return;
+    manager.onPersistError = (error) => {
+      const detail =
+        error?.code === "ENOSPC"
+          ? "Disk is full — session transcript can no longer be saved. Free up space to resume saving."
+          : `Session transcript could not be saved (${error?.code ?? "unknown error"}). The session continues, but new messages won't persist.`;
+      setLiveItems((prev) => [...prev, { kind: "info", text: `⚠ ${detail}`, id: getId() }]);
+    };
+    return () => {
+      manager.onPersistError = undefined;
+    };
   }, []);
 
-  // Derive credentials for the current provider
-  const currentCreds = props.credentialsByProvider?.[currentProvider];
+  useEffect(() => {
+    idealReviewEnabledRef.current = idealReviewEnabled;
+    if (props.sessionStore) props.sessionStore.idealReviewEnabled = idealReviewEnabled;
+  }, [idealReviewEnabled, props.sessionStore]);
+
+  useEffect(() => {
+    autoApprovePlansEnabledRef.current = autoApprovePlansEnabled;
+    if (props.sessionStore) props.sessionStore.autoApprovePlans = autoApprovePlansEnabled;
+  }, [autoApprovePlansEnabled, props.sessionStore]);
+
+  const sessionStore = props.sessionStore;
+
+  const {
+    planMode,
+    goalMode,
+    rebuildSystemPrompt,
+    replaceSystemPrompt,
+    setPlanModeAndPrompt,
+    setGoalModeAndPrompt,
+  } = useModeState({
+    initialPlanMode: props.sessionStore?.planMode ?? props.planModeRef?.current ?? false,
+    initialGoalMode: props.sessionStore?.goalMode ?? props.goalModeRef?.current ?? "off",
+    skills: props.skills,
+    planModeRef: props.planModeRef,
+    goalModeRef: props.goalModeRef,
+    sessionStore: props.sessionStore,
+    cwdRef,
+    currentToolsRef,
+    providerRef: currentProviderRef,
+    modelRef: currentModelRef,
+    thinkingLevelRef,
+    approvedPlanPathRef,
+    injectedLanguagesRef,
+    messagesRef,
+  });
+
+  const appendGoalAgentTransition = useCallback((text: string) => {
+    setLiveItems((prev) => [...prev, { kind: "goal_agent_transition", text, id: getId() }]);
+  }, []);
+  const appendGoalProgress = useCallback((item: GoalProgressDraft) => {
+    setLiveItems((prev) => [...prev, { ...item, id: getId() }]);
+  }, []);
+  const goalNumberForRun = useCallback(
+    (runId: string) =>
+      Math.max(1, goalStatusEntries.findIndex((entry) => entry.runId === runId) + 1),
+    [goalStatusEntries],
+  );
+  const clearGoalStatusEntry = useCallback(
+    (runId: string) => {
+      setGoalStatusEntries((prev) => {
+        const next = removeGoalStatusEntry(prev, runId);
+        if (props.sessionStore) props.sessionStore.goalStatusEntries = next;
+        return next;
+      });
+    },
+    [props.sessionStore],
+  );
+  const upsertGoalStatusEntry = useCallback(
+    (entry: GoalStatusEntry) => {
+      setGoalStatusEntries((prev) => {
+        const next = syncGoalStatusEntries(prev, entry);
+        if (props.sessionStore) props.sessionStore.goalStatusEntries = next;
+        return next;
+      });
+    },
+    [props.sessionStore],
+  );
+
+  const {
+    pendingHistoryFlushRef,
+    streamedAssistantFlushRef,
+    queueFlush,
+    finalizeSubmittedUserItem,
+    clearPendingHistory,
+  } = useTranscriptHistory({
+    // In fullscreen alt-screen mode the transcript renders inside Ink (the
+    // viewport), so we must NOT write completed rows to native scrollback —
+    // doing so would scroll the live frame. Dropping the printer keeps history
+    // accumulating in React state (still flushed + persisted) without any
+    // stdout writes. The legacy scrollback path keeps the printer.
+    terminalHistoryPrinter: props.fullscreen ? undefined : props.terminalHistoryPrinter,
+    // Atomic scrollback enqueue — only meaningful on the legacy scrollback
+    // path (fullscreen drops the printer entirely, so nothing is written).
+    enqueueStdout: props.fullscreen ? undefined : props.enqueueHistoryWrite,
+    terminalHistoryContext: {
+      theme,
+      columns,
+      version: props.version,
+      model: currentModel,
+      provider: currentProvider,
+      cwd: displayedCwd,
+    },
+    writeStdout,
+    sessionStore,
+    history,
+    setHistory,
+    setLiveItems,
+  });
+
+  // Mirror runtime state choices (model/provider/thinking) into renderApp's
+  // closure so unmount/remount preserves them.
+  const onRuntimeStateChange = props.onRuntimeStateChange;
+  useEffect(() => {
+    currentModelRef.current = currentModel;
+    onRuntimeStateChange?.({ model: currentModel });
+  }, [currentModel, onRuntimeStateChange]);
+  useEffect(() => {
+    onRuntimeStateChange?.({ provider: currentProvider });
+  }, [currentProvider, onRuntimeStateChange]);
+  useEffect(() => {
+    if (thinkingLevel && !isThinkingLevelSupported(currentProvider, currentModel, thinkingLevel)) {
+      setThinkingLevel(getNextThinkingLevel(currentProvider, currentModel, undefined));
+    }
+  }, [currentProvider, currentModel, thinkingLevel]);
+
+  useEffect(() => {
+    onRuntimeStateChange?.({
+      thinking: thinkingLevel,
+    });
+  }, [thinkingLevel, onRuntimeStateChange]);
+
+  // Mirror session state into renderApp's closure so resetUI() can re-seed
+  // the conversation on remount. Each panel that previously did a bare ANSI
+  // screen clear (overlay open/close, plan accept/reject, /clear)
+  // now goes through resetUI; without these mirrors, the chat would vanish.
+  const historyRef = useRef(history);
+  useEffect(() => {
+    historyRef.current = history;
+    if (sessionStore) sessionStore.history = history;
+  }, [history, sessionStore]);
+  useEffect(() => {
+    if (!sessionStore) return;
+    const historyIds = new Set(historyRef.current.map((item) => item.id));
+    sessionStore.liveItems = removeItemsWithIds(uniqueItemsById(liveItems), historyIds);
+  }, [liveItems, sessionStore]);
+  useEffect(() => {
+    if (sessionStore) sessionStore.doneStatus = doneStatus;
+  }, [doneStatus, sessionStore]);
+  useEffect(() => {
+    if (sessionStore) sessionStore.planSteps = planSteps;
+  }, [planSteps, sessionStore]);
+  useEffect(() => {
+    if (sessionStore) sessionStore.overlay = overlay;
+  }, [overlay, sessionStore]);
+  useEffect(() => {
+    goalAutoExpandRef.current = goalAutoExpand;
+    if (sessionStore) sessionStore.goalAutoExpand = goalAutoExpand;
+  }, [goalAutoExpand, sessionStore]);
+  useEffect(() => {
+    if (sessionStore) sessionStore.goalStatusEntries = goalStatusEntries;
+  }, [goalStatusEntries, sessionStore]);
+  useEffect(() => {
+    if (sessionStore) sessionStore.planMode = planMode;
+  }, [planMode, sessionStore]);
+  useEffect(() => {
+    if (sessionStore) sessionStore.goalMode = goalMode;
+  }, [goalMode, sessionStore]);
+  useEffect(() => {
+    if (sessionStore) sessionStore.sessionStats = sessionStatsRef.current;
+  }, [sessionStore]);
+
+  // pendingAction is consumed via a useEffect AFTER agentLoop is created
+  // — see below where useAgentLoop is set up.
+  const pendingActionConsumedRef = useRef(false);
+
+  // Derive credentials for the current provider + model. Almost always keyed
+  // by provider id, but a model can prefer one storage key and fall back to
+  // another (e.g. Xiaomi's MiMo models prefer the Token Plan but fall back to
+  // API Credits when only that's configured) — see getAuthStorageKeys().
+  const currentCreds = getAuthStorageKeys(currentProvider, currentModel)
+    .map((key) => props.credentialsByProvider?.[key])
+    .find((c) => c !== undefined);
   const activeApiKey = currentCreds?.accessToken ?? props.apiKey;
-  const activeAccountId = currentCreds?.accountId ?? props.accountId;
-  const activeBaseUrl = currentCreds?.baseUrl ?? props.baseUrl;
+  const activeAccountId = currentCreds ? currentCreds.accountId : props.accountId;
+  const activeProjectId = currentCreds ? currentCreds.projectId : props.projectId;
+  const activeBaseUrl =
+    currentProvider === "gemini" ? undefined : currentCreds ? currentCreds.baseUrl : props.baseUrl;
+  const contextWindowOptions = useMemo(
+    () => ({ provider: currentProvider, accountId: activeAccountId }),
+    [currentProvider, activeAccountId],
+  );
 
   // Load git branch — re-runs whenever the displayed cwd changes (e.g. when
   // a pixel fix moves the agent into a different project root).
   useEffect(() => {
     getGitBranch(displayedCwd).then(setGitBranch);
   }, [displayedCwd]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refreshGoalState = () => {
+      void reconcileActiveGoalRuns(props.cwd, {
+        isWorkerActive: (workerId) =>
+          listGoalWorkers(props.cwd).some(
+            (worker) => worker.id === workerId && worker.status === "running",
+          ),
+      }).then(({ runs }) => {
+        if (cancelled) return;
+        setHistory((prev) => completedItemsWithDurableGoalTerminalProgress(prev, runs));
+        setGoalStatusEntries((prev) => {
+          const next = reconcileGoalStatusEntriesWithRuns(prev, runs, {
+            isWorkerActive: (workerId, run) =>
+              listGoalWorkers(props.cwd).some(
+                (worker) =>
+                  worker.id === workerId &&
+                  worker.goalRunId === run.id &&
+                  worker.status === "running",
+              ),
+            isVerifierActive: (run) => activeVerifierRunIdsRef.current.has(run.id),
+          });
+          if (props.sessionStore) props.sessionStore.goalStatusEntries = next;
+          return next;
+        });
+      });
+    };
+    refreshGoalState();
+    const interval = setInterval(refreshGoalState, 1_000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [props.cwd, props.sessionStore]);
 
   // Periodic update check during long sessions
   useEffect(() => {
@@ -665,243 +1090,173 @@ export function App(props: AppProps) {
     reloadCustomCommands();
   }, [reloadCustomCommands]);
 
-  // ── Plan mode wiring ─────────────────────────────────────
-  // Sync planModeRef with React state
   useEffect(() => {
-    if (props.planModeRef) {
-      props.planModeRef.current = planMode;
-    }
-  }, [planMode, props.planModeRef]);
+    currentToolsRef.current = currentTools;
+  }, [currentTools]);
 
-  // Rebuild system prompt when plan mode changes
   useEffect(() => {
-    void (async () => {
-      const newPrompt = await buildSystemPrompt(
-        props.cwd,
-        props.skills,
-        planMode,
-        approvedPlanPathRef.current,
-      );
-      if (messagesRef.current[0]?.role === "system") {
-        messagesRef.current[0] = {
-          role: "system" as const,
-          content: newPrompt,
-        };
-      }
-    })();
-  }, [planMode, props.cwd, props.skills]);
-
-  // Wire onEnterPlan callback ref
-  useEffect(() => {
-    if (props.onEnterPlanRef) {
-      props.onEnterPlanRef.current = (reason?: string) => {
-        setPlanMode(true);
-        const msg = reason ? `Plan Mode Activated — ${reason}` : "Plan Mode Activated";
-        setLiveItems((prev) => [
-          ...prev,
-          { kind: "plan_transition", text: msg, active: true, id: getId() },
-        ]);
-      };
-    }
-  }, [props.onEnterPlanRef]);
-
-  // Wire onExitPlan callback ref
-  useEffect(() => {
-    if (props.onExitPlanRef) {
-      props.onExitPlanRef.current = async (planPath: string) => {
-        // Deactivate plan mode, store approved plan path, open pane
-        setPlanMode(false);
-        approvedPlanPathRef.current = planPath;
-        // Use setTimeout to open pane after the current tool execution completes,
-        // so the turn can finish and the UI transitions cleanly
-        // Flag that the plan overlay is about to open — suppresses the
-        // premature "done" status that fires when the agent loop finishes
-        planOverlayPendingRef.current = true;
-        setTimeout(() => {
-          stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-          setPlanAutoExpand(true);
-          setOverlay("plan");
-          // Don't clear planOverlayPendingRef here — keep it true until
-          // the user actually approves/rejects the plan. Clearing it on a
-          // timer causes a race where agent_done fires after the 300ms
-          // timeout but before the user interacts, triggering a premature
-          // completion sound.
-        }, 300);
-        return (
-          "Plan submitted. Exiting plan mode.\n" +
-          "The plan pane is opening for user review.\n" +
-          "Plan saved at: " +
-          planPath
+    if (!props.connectInitialMcpTools) return;
+    let cancelled = false;
+    void props
+      .connectInitialMcpTools()
+      .then((mcpTools) => {
+        if (cancelled) return;
+        if (mcpTools.length === 0) return;
+        log("INFO", "mcp", `MCP tools ready: ${mcpTools.length} tool(s)`);
+        setCurrentTools((prev) => {
+          const next = [...prev.filter((tool) => !tool.name.startsWith("mcp__")), ...mcpTools];
+          currentToolsRef.current = next;
+          void replaceSystemPrompt({ tools: next });
+          return next;
+        });
+      })
+      .catch((err: unknown) => {
+        log(
+          "WARN",
+          "mcp",
+          `MCP initialization failed: ${err instanceof Error ? err.message : String(err)}`,
         );
-      };
-    }
-  }, [props.onExitPlanRef, stdout]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.connectInitialMcpTools, replaceSystemPrompt]);
 
-  const persistNewMessages = useCallback(async () => {
-    const sm = sessionManagerRef.current;
-    const sp = sessionPathRef.current;
-    if (!sm || !sp) return;
-    const allMsgs = messagesRef.current;
-    for (let i = persistedIndexRef.current; i < allMsgs.length; i++) {
-      const msg = allMsgs[i];
-      if (msg.role === "system") continue;
-      const entry: MessageEntry = {
-        type: "message",
-        id: crypto.randomUUID(),
-        parentId: null,
-        timestamp: new Date().toISOString(),
-        message: msg,
-      };
-      await sm.appendEntry(sp, entry);
+  /**
+   * Unified "apply detection result" pipeline. Called from three sites:
+   *   1. Initial mount (existing project at startup).
+   *   2. After every `write`/`bash` tool result (reactive to new manifests).
+   *   3. Before every user submit (catches external changes between turns,
+   *      and ensures non-writing prompts still surface the badge).
+   *
+   * No-op when no new languages were added vs `injectedLanguagesRef.current`.
+   * The set-growth gate keeps this safe to call from every hot path.
+   */
+  const applyLanguageDetectionRef = useRef<(source: "initial" | "tool" | "input") => Promise<void>>(
+    async () => {},
+  );
+  applyLanguageDetectionRef.current = async (source) => {
+    const cwd = cwdRef.current;
+    const detected = detectLanguages(cwd);
+    const added: LanguageId[] = [];
+    for (const id of detected) {
+      if (!injectedLanguagesRef.current.has(id)) added.push(id);
     }
-    persistedIndexRef.current = allMsgs.length;
+    if (added.length === 0) {
+      if (source === "initial" && injectedLanguagesRef.current.size === 0) {
+        log("INFO", "language", `No languages detected for ${cwd}`, { source });
+      }
+      return;
+    }
+    // Rewriting the system prompt after the first reply discards the whole
+    // prompt cache; append the update as a message between turns instead.
+    const plan = planLanguagePackUpdate({
+      added: new Set(added),
+      cwd,
+      hasReply: messagesRef.current.some((m) => m.role === "assistant"),
+      betweenTurns: source === "input" && !agentLoopRef.current?.isRunning,
+    });
+    if (plan.kind === "defer" || plan.kind === "none") return;
+    injectedLanguagesRef.current = detected;
+    try {
+      if (plan.kind === "append") {
+        messagesRef.current.push(plan.message);
+      } else {
+        await replaceSystemPrompt({ cwd, activeLanguages: detected });
+      }
+      const verifyCmds = detectVerifyCommands(cwd, detected);
+      const tag = source === "initial" ? "Initial languages" : "Language(s) detected";
+      log("INFO", "language", `${tag}: ${added.join(", ")}`, {
+        source,
+        active: [...detected].join(","),
+        verify_count: String(verifyCmds.length),
+        verify: verifyCmds.map((c) => `${c.language}:${c.label}=${c.command}`).join(" | "),
+      });
+    } catch (err) {
+      log("WARN", "language", `Detection apply failed (${source}): ${(err as Error).message}`);
+    }
+  };
+
+  // Initial language detection — runs once on mount so existing projects with
+  // marker files (package.json, Cargo.toml, etc.) get their verify commands
+  // from turn 1.
+  useEffect(() => {
+    void applyLanguageDetectionRef.current("initial");
   }, []);
+
+  const rebindSubagentsAfterCompaction = useCallback(
+    (sessionId: string) =>
+      props.subAgentManager?.rebindParentSession(sessionId) ?? Promise.resolve(),
+    [props.subAgentManager],
+  );
+  const { persistCompactedSession, persistNewMessages } = useSessionPersistence({
+    sessionManagerRef,
+    sessionPathRef,
+    sessionStatsRef,
+    persistedIndexRef,
+    messagesRef,
+    turnMetricsRef,
+    cwdRef,
+    currentProvider,
+    currentModel,
+    sessionStore,
+    onCompactedSession: rebindSubagentsAfterCompaction,
+  });
+
+  /**
+   * Run the language detector against the current cwd. If the detected set is a
+   * strict superset of what's already injected, rebuild the system prompt with
+   * the expanded set and swap `messagesRef.current[0]`.
+   *
+   * Called from `onToolEnd` after `write`/`bash` succeeds — these are the only
+   * tools that can introduce new marker files (package.json, Cargo.toml, etc.).
+   * Other tool kinds skip detection entirely to avoid wasted filesystem stats.
+   *
+   * No restart required: the system prompt is mutated in place, same mechanism
+   * used for pixel-fix chdir.
+   *
+   * Stored in a ref so `onToolEnd` (whose useCallback dep array is intentionally
+   * empty to keep agent-loop options stable) can call the freshest version.
+   */
+  const maybeInjectLanguagePacksRef = useRef<(toolName: string, isError: boolean) => Promise<void>>(
+    async () => {},
+  );
+  maybeInjectLanguagePacksRef.current = async (toolName, isError) => {
+    if (isError) return;
+    if (toolName !== "write" && toolName !== "bash") return;
+    await applyLanguageDetectionRef.current("tool");
+  };
 
   // ── Compaction ─────────────────────────────────────────
 
-  // Load settings for auto-compaction + buddy
+  // Load settings for auto-compaction
   const settingsRef = useRef<SettingsManager | null>(null);
-  const [buddyEnabled, setBuddyEnabled] = useState(false);
   useEffect(() => {
     if (props.settingsFile) {
       const sm = new SettingsManager(props.settingsFile);
       sm.load().then(() => {
         settingsRef.current = sm;
-        setBuddyEnabled(sm.get("buddyEnabled") ?? false);
       });
     }
   }, [props.settingsFile]);
 
-  const compactConversation = useCallback(
-    async (messages: Message[]): Promise<Message[]> => {
-      const contextWindow = getContextWindow(currentModel);
-      const tokensBefore = estimateConversationTokens(messages);
-      const spinId = getId();
-      log("INFO", "compaction", `Running compaction`, {
-        messages: String(messages.length),
-        estimatedTokens: String(tokensBefore),
-        contextWindow: String(contextWindow),
-      });
-
-      // Show animated spinner
-      setLiveItems((prev) => [...prev, { kind: "compacting", id: spinId }]);
-
-      try {
-        // Resolve fresh credentials for compaction too
-        let compactApiKey = activeApiKey;
-        if (props.authStorage) {
-          const creds = await props.authStorage.resolveCredentials(currentProvider);
-          compactApiKey = creds.accessToken;
-        }
-
-        const result = await compact(messages, {
-          provider: currentProvider,
-          model: currentModel,
-          apiKey: compactApiKey,
-          contextWindow,
-          signal: undefined,
-          approvedPlanPath: approvedPlanPathRef.current,
-        });
-
-        if (result.result.compacted) {
-          // Replace spinner with completed notice
-          setLiveItems((prev) =>
-            prev.map((item) =>
-              item.id === spinId
-                ? ({
-                    kind: "compacted",
-                    originalCount: result.result.originalCount,
-                    newCount: result.result.newCount,
-                    tokensBefore: result.result.tokensBeforeEstimate,
-                    tokensAfter: result.result.tokensAfterEstimate,
-                    id: spinId,
-                  } as CompactedItem)
-                : item,
-            ),
-          );
-        } else {
-          // Nothing was actually compacted — remove spinner silently
-          log("INFO", "compaction", `Compaction skipped: ${result.result.reason ?? "unknown"}`);
-          setLiveItems((prev) => prev.filter((item) => item.id !== spinId));
-        }
-
-        return result.messages;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        log("ERROR", "compaction", `Compaction failed: ${msg}`);
-        // Replace spinner with error
-        setLiveItems((prev) =>
-          prev.map((item) =>
-            item.id === spinId
-              ? ({ kind: "error", message: `Compaction failed: ${msg}`, id: spinId } as ErrorItem)
-              : item,
-          ),
-        );
-        return messages; // Return unchanged on failure
-      }
-    },
-    [currentModel, currentProvider, activeApiKey],
-  );
-
-  /**
-   * transformContext callback for the agent loop.
-   * Called before each LLM call and on context overflow.
-   * Checks if auto-compaction is needed and runs it.
-   *
-   * Uses actual API-reported token counts (from previous turn_end) when
-   * available, falling back to the character-based estimate. A 30-second
-   * cooldown prevents repeated compaction — matching the pattern used by
-   * Mysti, openclaw, and other real-world agent frameworks.
-   */
-  const transformContext = useCallback(
-    async (messages: Message[], options?: { force?: boolean }): Promise<Message[]> => {
-      const settings = settingsRef.current;
-      const autoCompact = settings?.get("autoCompact") ?? true;
-      const threshold = settings?.get("compactThreshold") ?? 0.8;
-
-      // Force-compact on context overflow regardless of settings
-      if (options?.force) {
-        const result = await compactConversation(messages);
-        lastCompactionTimeRef.current = Date.now();
-        return result;
-      }
-
-      if (!autoCompact) return messages;
-
-      // Time-based cooldown: skip if compaction ran within the last 30 seconds
-      if (Date.now() - lastCompactionTimeRef.current < 30_000) {
-        log("INFO", "compaction", `Skipping compaction — cooldown active`);
-        return messages;
-      }
-
-      const contextWindow = getContextWindow(currentModel);
-      // Reserve = max output budget + ~5K headroom for system prompt + tool
-      // schemas. Otherwise the API rejects requests where the prompt fits the
-      // window but leaves no room for the response (e.g. Codex Mini at 200K
-      // ctx / 100K out — pre-turn estimate may say 160K but a 100K reasoning
-      // response then overflows).
-      const modelInfo = getModel(currentModel);
-      const reserveTokens = (modelInfo?.maxOutputTokens ?? 0) + 5_000;
-      // Prefer actual API-reported tokens over char-based estimate, but only
-      // when the token count was recorded AFTER the most recent compaction.
-      // A count from before compaction is stale — it reflects the old context
-      // size and would trigger compaction again immediately for no reason.
-      const tokensFresh = lastActualTokensTimestampRef.current > lastCompactionTimeRef.current;
-      const actualTokens =
-        lastActualTokensRef.current > 0 && tokensFresh ? lastActualTokensRef.current : undefined;
-      if (shouldCompact(messages, contextWindow, threshold, actualTokens, reserveTokens)) {
-        const before = messages.length;
-        const result = await compactConversation(messages);
-        lastCompactionTimeRef.current = Date.now();
-        // If compaction was a no-op (e.g. too few middle messages to summarize),
-        // return the original reference so the agent loop doesn't replace messages.
-        if (result.length === before) return messages;
-        return result;
-      }
-      return messages;
-    },
-    [currentModel, compactConversation],
-  );
+  const { compactionAbortRef, compactConversation, transformContext, recordProviderUsage } =
+    useContextCompaction({
+      currentModel,
+      currentProvider,
+      authStorage: props.authStorage,
+      contextWindowOptions,
+      activeApiKey,
+      activeAccountId,
+      activeProjectId,
+      activeBaseUrl,
+      setLiveItems,
+      getId,
+      approvedPlanPathRef,
+      settingsRef,
+      messagesRef,
+      persistCompactedSession,
+    });
 
   // ── Background task bar state (external store) ──────────
   const {
@@ -924,19 +1279,28 @@ export function App(props: AppProps) {
   );
   const handleTaskNavigate = useCallback((index: number) => navigateTaskBar(index), []);
 
-  // Resolve fresh OAuth credentials before each agent loop run.
-  // Falls back to the static props when authStorage is not available.
+  // Resolve fresh OAuth credentials before each agent loop run. Only wired up
+  // when authStorage exists; without it the loop uses the static apiKey props.
+  const authStorage = props.authStorage;
   const resolveCredentials = useCallback(
-    async (opts?: { forceRefresh?: boolean }) => {
-      if (props.authStorage) {
-        const creds = await props.authStorage.resolveCredentials(currentProvider, opts);
-        return { apiKey: creds.accessToken, accountId: creds.accountId };
-      }
-      return { apiKey: activeApiKey!, accountId: activeAccountId };
+    async (opts?: { forceRefresh?: boolean; rejectedToken?: string }) => {
+      if (!authStorage) throw new Error("resolveCredentials called without authStorage");
+      const creds = await authStorage.resolveCredentials(currentProvider, {
+        ...opts,
+        storageKeys: getAuthStorageKeys(currentProvider, currentModel),
+      });
+      return {
+        apiKey: creds.accessToken,
+        accountId: creds.accountId,
+        projectId: creds.projectId,
+      };
     },
-    [props.authStorage, currentProvider, activeApiKey, activeAccountId],
+    [authStorage, currentProvider, currentModel],
   );
 
+  // Back-reference to the loop, so callbacks defined in its own options object
+  // (which run long after mount) can read loop-owned refs such as runStartRef.
+  const agentLoopRef = useRef<ReturnType<typeof useAgentLoop> | null>(null);
   const agentLoop = useAgentLoop(
     messagesRef,
     {
@@ -945,12 +1309,41 @@ export function App(props: AppProps) {
       tools: currentTools,
       webSearch: props.webSearch,
       maxTokens: props.maxTokens,
-      thinking: thinkingEnabled ? (props.thinking ?? "medium") : undefined,
+      supportsImages: getModel(currentModel)?.supportsImages ?? true,
+      supportsVideo: getModel(currentModel)?.supportsVideo ?? false,
+      thinking: thinkingLevel,
       apiKey: activeApiKey,
       baseUrl: activeBaseUrl,
       accountId: activeAccountId,
-      resolveCredentials,
+      projectId: activeProjectId,
+      resolveCredentials: authStorage ? resolveCredentials : undefined,
+      resolveClaudeCode: authStorage
+        ? () => resolveClaudeCodeProcess(authStorage, currentProvider, props.cwd)
+        : undefined,
       transformContext,
+      getLoopBreakMessage: (stats, stage) => {
+        if (!idealReviewEnabledRef.current) return null;
+        const decision = evaluateLoopBreak(stats);
+        if (!decision.shouldBreak) return null;
+        log("INFO", "loop-break", "Injecting loop-break nudge", {
+          stage: String(stage),
+          reasons: decision.reasons.join(", "),
+        });
+        setLiveItems((prev) => [
+          ...prev,
+          { kind: "ideal_hook", text: LOOP_BREAK_NOTICE_TEXT, tone: "warning", id: getId() },
+        ]);
+        return buildLoopBreakMessage(decision.reasons, stage === 2);
+      },
+      getRegroundingMessage: (originalRequest, decisions) => {
+        if (!idealReviewEnabledRef.current) return null;
+        log("INFO", "reground", "Injecting re-grounding after compaction", {});
+        setLiveItems((prev) => [
+          ...prev,
+          { kind: "ideal_hook", text: REGROUNDING_NOTICE_TEXT, tone: "info", id: getId() },
+        ]);
+        return buildRegroundingMessage(originalRequest, decisions);
+      },
     },
     {
       onComplete: useCallback(() => {
@@ -962,126 +1355,178 @@ export function App(props: AppProps) {
           setPlanSteps([]);
           approvedPlanPathRef.current = undefined;
           // Rebuild system prompt to remove the completed plan from context
-          void (async () => {
-            const newPrompt = await buildSystemPrompt(props.cwd, props.skills, planMode, undefined);
-            if (messagesRef.current[0]?.role === "system") {
-              messagesRef.current[0] = { role: "system" as const, content: newPrompt };
-            }
-          })();
+          void replaceSystemPrompt({ clearApprovedPlan: true });
         }
+      }, [persistNewMessages, props.cwd, props.skills]),
+      onTurnText: useCallback(
+        (text: string, thinking: string, thinkingMs: number) => {
+          const hadStreamedAssistantFlush = streamedAssistantFlushRef.current.flushedChars > 0;
+          const unflushedAssistantText = text.slice(streamedAssistantFlushRef.current.flushedChars);
 
-        // Generate session title after the first turn (background, best-effort)
-        if (!sessionTitleGeneratedRef.current) {
-          sessionTitleGeneratedRef.current = true;
-          const msgs = messagesRef.current;
-          // Find the first user message and first assistant text
-          const userMsg = msgs.find((m) => m.role === "user");
-          const assistantMsg = msgs.find((m) => m.role === "assistant");
-          const userText =
-            typeof userMsg?.content === "string"
-              ? userMsg.content
-              : Array.isArray(userMsg?.content)
-                ? userMsg.content
-                    .filter((c): c is { type: "text"; text: string } => c.type === "text")
-                    .map((c) => c.text)
-                    .join(" ")
-                : "";
-          const assistantText =
-            typeof assistantMsg?.content === "string"
-              ? assistantMsg.content
-              : Array.isArray(assistantMsg?.content)
-                ? assistantMsg.content
-                    .filter((c): c is { type: "text"; text: string } => c.type === "text")
-                    .map((c) => c.text)
-                    .join(" ")
-                : "";
-          if (userText) {
-            generateSessionTitle({
-              provider: currentProvider,
-              userMessage: userText,
-              assistantPreview: assistantText.slice(0, 200),
-              apiKey: activeApiKey,
-              baseUrl: activeBaseUrl,
-              accountId: activeAccountId,
-              resolveCredentials,
-            }).then(
-              (title) => {
-                setSessionTitle(title);
-                log("INFO", "title", `Session title generated: ${title}`);
-              },
-              () => {
-                // Best-effort — silently ignore failures
-              },
-            );
-          }
-        }
-      }, [
-        persistNewMessages,
-        planMode,
-        props.cwd,
-        props.skills,
-        currentProvider,
-        activeApiKey,
-        activeAccountId,
-        activeBaseUrl,
-        resolveCredentials,
-      ]),
-      onTurnText: useCallback((text: string, thinking: string, thinkingMs: number) => {
-        // Track [DONE:n] markers for plan step progress
-        if (planStepsRef.current.length > 0) {
-          const completed = findCompletedMarkers(text);
-          if (completed.size > 0) {
-            const updated = markStepsCompleted(planStepsRef.current, completed);
-            if (updated !== planStepsRef.current) {
-              planStepsRef.current = updated;
-              setPlanSteps(updated);
+          // Track [DONE:n] markers for plan step progress
+          if (planStepsRef.current.length > 0) {
+            const completed = findCompletedMarkers(text);
+            if (completed.size > 0) {
+              const planPath = approvedPlanPathRef.current;
+              // The agent can rewrite/expand the approved plan mid-run, so the
+              // snapshot captured at approval goes stale (wrong total, and new
+              // [DONE:n] markers match nothing). Re-extract from the live plan
+              // file and re-base onto it before applying markers. The file read
+              // is async; apply markers inside the same async step to avoid a
+              // race with the snapshot. Fall back to the in-memory snapshot if
+              // there is no plan path or the read fails.
+              const applyMarkers = (base: PlanStep[]): void => {
+                const updated = markStepsCompleted(base, completed);
+                if (updated !== planStepsRef.current) {
+                  planStepsRef.current = updated;
+                  setPlanSteps(updated);
+                }
+              };
+              if (planPath) {
+                void import("node:fs/promises")
+                  .then(({ readFile }) => readFile(planPath, "utf-8"))
+                  .then((planContent) => {
+                    const fresh = extractPlanSteps(planContent);
+                    applyMarkers(rebasePlanSteps(planStepsRef.current, fresh));
+                  })
+                  .catch(() => applyMarkers(planStepsRef.current));
+              } else {
+                applyMarkers(planStepsRef.current);
+              }
+              // Real progress happened — reset the stuck-guard so the next
+              // step gets its own fresh nudge budget.
+              followUpNudgesRef.current = { step: 0, count: 0 };
             }
           }
-        }
 
-        // Flush all completed items from the previous turn to Static history.
-        // This keeps liveItems bounded per-turn, preventing Ink's live area from
-        // growing unbounded, which makes Ink's live-area re-renders expensive.
-        //
-        // Items are queued in pendingFlushRef (not sent to setHistory directly)
-        // so the Static write happens in a SEPARATE render cycle from the
-        // live-area change — avoiding both Ink cursor-math clipping and the
-        // brief duplicate that occurred when setHistory was nested inside the
-        // setLiveItems updater.
-        setLiveItems((prev) => {
-          const flushed = flushOnTurnText(prev);
-          if (flushed.length > 0) {
-            queueFlush(flushed);
-          }
-          const displayText = planStepsRef.current.length > 0 ? stripDoneMarkers(text) : text;
-          return [
-            {
-              kind: "assistant",
-              text: displayText,
-              thinking,
-              thinkingMs,
-              planMode: planModeLocalRef.current,
-              id: getId(),
-            },
-          ];
-        });
-      }, []),
-      onToolStart: useCallback(
-        (toolCallId: string, name: string, args: Record<string, unknown>) => {
-          log("INFO", "tool", `Tool call started: ${name}`, { id: toolCallId });
-
-          // Flush completed items (assistant text, finished tools) to Static
-          // before adding tool UI. Keeping both in the live area makes it tall
-          // and causes Ink's cursor math to clip the top.
+          // Flush completed rows from the previous turn to finalized terminal
+          // history. Ink keeps only the active turn, preventing live-area growth
+          // and avoiding Static/log-update replay during resize/remount churn.
           setLiveItems((prev) => {
-            const { flushed, remaining } = partitionCompleted(prev);
+            const flushed = flushOnTurnText(prev);
+            if (flushed.length > 0) {
+              queueFlush(flushed);
+            }
+            // Split text on [DONE:N] markers so each marker renders inline as
+            // a styled "✓ Step N: <description>" item at the position the
+            // agent emitted it, instead of vanishing into stripped whitespace.
+            const segments = segmentDisplayText(unflushedAssistantText, planStepsRef.current);
+            const items: CompletedItem[] = [];
+            let thinkingAttached = false;
+            for (const seg of segments) {
+              if (seg.kind === "text") {
+                items.push({
+                  kind: "assistant",
+                  text: stripDoneMarkers(seg.text),
+                  // Attach thinking only to the first text segment so we
+                  // don't render duplicate ThinkingBlocks when a turn
+                  // contains multiple text chunks split by markers.
+                  thinking: thinkingAttached ? undefined : thinking,
+                  thinkingMs: thinkingAttached ? undefined : thinkingMs,
+                  continuation: hadStreamedAssistantFlush,
+                  id: getId(),
+                });
+                thinkingAttached = true;
+              } else {
+                items.push({
+                  kind: "step_done",
+                  stepNum: seg.stepNum,
+                  description: seg.description,
+                  id: getId(),
+                });
+              }
+            }
+            // No segments at all (text was empty/whitespace, no markers).
+            // Still persist an assistant item so a thinking block renders in
+            // terminal history if there was thinking content for this turn.
+            if (items.length === 0) {
+              items.push({
+                kind: "assistant",
+                text: "",
+                thinking,
+                thinkingMs,
+                id: getId(),
+              });
+            }
+            const assistantItems = prev.filter((item) => item.kind === "assistant");
+            const newAssistantText = normalizeAssistantText(unflushedAssistantText);
+            const duplicatePinnedText =
+              newAssistantText.length > 0 &&
+              [...assistantItems, ...pendingHistoryFlushRef.current, ...historyRef.current].some(
+                (item) => isSameAssistantText(item, newAssistantText),
+              );
+            const nextItems = duplicatePinnedText
+              ? items.filter((item) => !isSameAssistantText(item, newAssistantText))
+              : items;
+            const flushablePrev = prev.filter((item) => item.kind !== "assistant");
+            if (flushablePrev.length > 0) queueFlush(flushablePrev);
+            // Finalized items taller than the live area can't stay pinned:
+            // streaming-time clamping no longer applies, so Ink would only
+            // paint the frame's bottom rows and the top of the response (e.g.
+            // a table header) would be invisible until the next turn's flush.
+            // The check is cumulative over the WHOLE pinned set (previously
+            // pinned assistant items + this turn's, which [DONE:N]
+            // segmentation can split into several): flush the leading prefix
+            // so the remaining suffix fits, preserving transcript order. Return
+            // only that suffix immediately; otherwise the just-flushed prefix
+            // keeps the live-area clamp engaged for one stale frame, reserving
+            // blank rows above a short final response.
+            const pinned = [...assistantItems, ...nextItems];
+            const layout = liveLayoutRef.current;
+            const oversizedSplit = splitOversizedPinnedItems(
+              pinned,
+              (itemText) => estimateRenderedRows(itemText, layout.columns),
+              layout.liveAreaRows,
+            );
+            if (oversizedSplit.flushed.length > 0) {
+              queueFlush(oversizedSplit.flushed);
+            }
+            streamedAssistantFlushRef.current = { flushedChars: 0, text: "" };
+            return oversizedSplit.remaining;
+          });
+        },
+        [queueFlush],
+      ),
+      onToolStart: useCallback(
+        (
+          toolCallId: string,
+          name: string,
+          args: Record<string, unknown>,
+          stream: StreamSnapshot,
+        ) => {
+          log("INFO", "tool", `Tool call started: ${name}`, { id: toolCallId });
+          toolCallsRef.current += 1;
+          const startedAt = Date.now();
+          const animateUntil = startedAt + RUNNING_INDICATOR_ANIMATION_MS;
+
+          // Feed the pinned LiveToolPanel. Keep a small tail (panel shows the
+          // last few rows) so memory stays bounded across long sessions.
+          setLiveToolFeed((prev) =>
+            [...prev, { id: toolCallId, name, args, status: "running" as const }].slice(
+              -(LIVE_TOOL_PANEL_ROWS * 2),
+            ),
+          );
+
+          const appendToolStart = (prev: CompletedItem[]): CompletedItem[] => {
+            const visible = pinStreamingTextBeforeToolBoundary({
+              items: prev,
+              visibleStreamingText: stream.text,
+              thinking: stream.thinking,
+              thinkingMs: stream.thinkingMs,
+              makeId: getId,
+            });
+            const { flushed, remaining } = partitionCompleted(visible);
             if (flushed.length > 0) {
               queueFlush(flushed);
             }
             return remaining;
-          });
+          };
 
-          if (name === "subagent") {
+          if (name === "spawn_agent") {
+            // The manager lifecycle creates the keyed row; the spawn acknowledgement is not completion.
+            setLiveItems(appendToolStart);
+          } else if (name === "subagent") {
+            setLiveItems(appendToolStart);
             // Create or update the sub-agent group item
             const newAgent: SubAgentInfo = {
               toolCallId,
@@ -1105,40 +1550,51 @@ export function App(props: AppProps) {
               return [...prev, { kind: "subagent_group", agents: [newAgent], id: getId() }];
             });
           } else if (AGGREGATABLE_TOOLS.has(name)) {
-            // Group concurrent read-only tools into a single compact item
             setLiveItems((prev) => {
-              // Find an active tool group (has at least one running tool)
-              const groupIdx = prev.findIndex(
+              const reusableGroupIdx = prev.findIndex(
                 (item) =>
                   item.kind === "tool_group" &&
-                  (item as ToolGroupItem).tools.some((t) => t.status === "running"),
+                  (item as ToolGroupItem).tools.every(
+                    (tool) => tool.name === name && !tool.isError,
+                  ),
               );
-              if (groupIdx !== -1) {
-                const group = prev[groupIdx] as ToolGroupItem;
-                const next = [...prev];
-                next[groupIdx] = {
-                  ...group,
-                  tools: [...group.tools, { toolCallId, name, args, status: "running" }],
-                };
-                return next;
+              const prior = reusableGroupIdx === -1 ? [] : prev.slice(0, reusableGroupIdx);
+              if (reusableGroupIdx !== -1 && prior.every((item) => !isActiveItem(item))) {
+                const flushablePrior = prior.filter((item) => item.kind !== "assistant");
+                if (flushablePrior.length > 0) queueFlush(flushablePrior);
+                const pinnedPrior = prior.filter((item) => item.kind === "assistant");
+                const candidates = prev.slice(reusableGroupIdx);
+                const group = candidates[0] as ToolGroupItem;
+                return [
+                  ...pinnedPrior,
+                  {
+                    ...group,
+                    tools: [
+                      ...group.tools,
+                      { toolCallId, name, args, status: "running", animateUntil },
+                    ],
+                  },
+                  ...candidates.slice(1),
+                ];
               }
+              const remaining = appendToolStart(prev);
               return [
-                ...prev,
+                ...remaining,
                 {
                   kind: "tool_group",
-                  tools: [{ toolCallId, name, args, status: "running" }],
+                  tools: [{ toolCallId, name, args, status: "running", animateUntil }],
                   id: getId(),
                 },
               ];
             });
           } else {
             setLiveItems((prev) => [
-              ...prev,
-              { kind: "tool_start", toolCallId, name, args, id: getId() },
+              ...appendToolStart(prev),
+              { kind: "tool_start", toolCallId, name, args, id: getId(), startedAt, animateUntil },
             ]);
           }
         },
-        [],
+        [queueFlush],
       ),
       onToolUpdate: useCallback((toolCallId: string, update: unknown) => {
         const u = update as Record<string, unknown>;
@@ -1191,7 +1647,52 @@ export function App(props: AppProps) {
           isError: boolean,
           durationMs: number,
           details?: unknown,
+          args?: Record<string, unknown>,
         ) => {
+          // Verification-gate bookkeeping, mirroring AgentSession.trackHookEvent:
+          // successful code mutations vs completed foreground verification runs.
+          if (!isError && args) {
+            if (name === "edit" || name === "write") {
+              // A multi-file edit has no top-level file_path: record every target.
+              for (const filePath of editTargetPaths(args)) {
+                if (isCodeFilePath(filePath)) verificationGateRef.current.recordMutation(filePath);
+              }
+            }
+            if (
+              name === "bash" &&
+              !args.run_in_background &&
+              isVerificationCommand(String(args.command ?? ""))
+            ) {
+              verificationGateRef.current.recordVerification();
+            }
+            // Reading the final output of an EXITED background verification run
+            // counts as verification — mirrors AgentSession.trackHookEvent.
+            if (name === "task_output") {
+              const proc = props.processManager?.list().find((p) => p.id === args.id);
+              if (proc && proc.exitCode !== null && isVerificationCommand(proc.command)) {
+                verificationGateRef.current.recordVerification();
+              }
+            }
+          }
+          recordToolEnd(sessionStatsRef.current, name, isError, durationMs);
+          setLiveToolFeed((prev) =>
+            prev.map((entry) =>
+              entry.id === toolCallId
+                ? { ...entry, status: "done" as const, isError, result, details }
+                : entry,
+            ),
+          );
+          if (name === "edit" && !isError) {
+            const diff = (details as { diff?: string } | undefined)?.diff ?? result;
+            addLinesChanged(sessionStatsRef.current, {
+              added: (diff.match(/^\+[^+]/gm) ?? []).length,
+              removed: (diff.match(/^-[^-]/gm) ?? []).length,
+            });
+          }
+          // Language-pack detection — gated on `write`/`bash` inside the
+          // helper; cheap to call unconditionally. Fire-and-forget; the next
+          // LLM turn picks up the swapped system prompt automatically.
+          void maybeInjectLanguagePacksRef.current(name, isError);
           const level = isError ? "ERROR" : "INFO";
           log(level as "INFO" | "ERROR", "tool", `Tool call ended: ${name}`, {
             id: toolCallId,
@@ -1220,7 +1721,7 @@ export function App(props: AppProps) {
               const next = [...prev];
               next[groupIdx] = { ...group, agents: updatedAgents };
 
-              // Flush completed items to Static to keep the live area small
+              // Flush completed items to finalized history to keep the live area small
               const { flushed, remaining } = partitionCompleted(next);
               if (flushed.length > 0) {
                 queueFlush(flushed);
@@ -1229,6 +1730,21 @@ export function App(props: AppProps) {
             });
           } else {
             setLiveItems((prev) => {
+              if (name === "enter_plan") {
+                const updated = prev
+                  .filter((item) => !(item.kind === "tool_start" && item.toolCallId === toolCallId))
+                  .map((item) =>
+                    item.kind === "plan_transition" && item.active
+                      ? { ...item, active: false }
+                      : item,
+                  );
+                const { flushed, remaining } = partitionCompleted(updated);
+                if (flushed.length > 0) {
+                  queueFlush(flushed);
+                  return remaining;
+                }
+                return updated;
+              }
               // Check if this tool is in a tool_group
               const groupIdx = prev.findIndex(
                 (item) =>
@@ -1262,6 +1778,7 @@ export function App(props: AppProps) {
                     isError,
                     durationMs,
                     details,
+                    imagePreviews: extractToolImagePreviews(details),
                     id: startItem.id,
                   };
                   updated = [...prev];
@@ -1278,13 +1795,14 @@ export function App(props: AppProps) {
                       isError,
                       durationMs,
                       details,
+                      imagePreviews: extractToolImagePreviews(details),
                       id: getId(),
                     },
                   ];
                 }
               }
 
-              // Flush completed items to Static to keep the live area small
+              // Flush completed items to finalized history to keep the live area small
               const { flushed, remaining } = partitionCompleted(updated);
               if (flushed.length > 0) {
                 queueFlush(flushed);
@@ -1302,70 +1820,113 @@ export function App(props: AppProps) {
         },
         [],
       ),
-      onServerToolCall: useCallback((id: string, name: string, input: unknown) => {
-        log("INFO", "server_tool", `Server tool call: ${name}`, { id });
-        // Flush completed items (including assistant text) to Static before
-        // adding server tool UI — same rationale as onToolStart.
-        setLiveItems((prev) => {
-          const { flushed, remaining } = partitionCompleted(prev);
-          if (flushed.length > 0) {
-            queueFlush(flushed);
-          }
-          return [
-            ...remaining,
-            {
-              kind: "server_tool_start",
-              serverToolCallId: id,
-              name,
-              input,
-              startedAt: Date.now(),
-              id: getId(),
-            },
-          ];
-        });
-      }, []),
-      onServerToolResult: useCallback((toolUseId: string, resultType: string, data: unknown) => {
-        log("INFO", "server_tool", `Server tool result`, { toolUseId, resultType });
-        setLiveItems((prev) => {
-          let updated: CompletedItem[];
-          const startIdx = prev.findIndex(
-            (item) => item.kind === "server_tool_start" && item.serverToolCallId === toolUseId,
-          );
-          if (startIdx !== -1) {
-            const startItem = prev[startIdx] as ServerToolStartItem;
-            const doneItem: ServerToolDoneItem = {
-              kind: "server_tool_done",
-              name: startItem.name,
-              input: startItem.input,
-              resultType,
-              data,
-              durationMs: Date.now() - startItem.startedAt,
-              id: startItem.id,
-            };
-            updated = [...prev];
-            updated[startIdx] = doneItem;
-          } else {
-            updated = [
+      onServerToolCall: useCallback(
+        (id: string, name: string, input: unknown, stream: StreamSnapshot) => {
+          recordServerToolCall(sessionStatsRef.current);
+          log("INFO", "server_tool", `Server tool call: ${name}`, { id });
+          const startedAt = Date.now();
+          const animateUntil = startedAt + RUNNING_INDICATOR_ANIMATION_MS;
+          // Feed the pinned LiveToolPanel so provider-side tools (Anthropic's
+          // native web_search) appear in the same rolling window as client
+          // tools. `input` carries the tool args (e.g. { query }) the row reads.
+          setLiveToolFeed((prev) =>
+            [
               ...prev,
               {
-                kind: "server_tool_done",
-                name: "unknown",
-                input: {},
-                resultType,
-                data,
-                durationMs: 0,
+                id,
+                name,
+                args: (input ?? {}) as Record<string, unknown>,
+                status: "running" as const,
+              },
+            ].slice(-(LIVE_TOOL_PANEL_ROWS * 2)),
+          );
+          // Flush completed items (including assistant text) before adding server
+          // tool UI — same rationale as onToolStart.
+          setLiveItems((prev) => {
+            const visible = pinStreamingTextBeforeToolBoundary({
+              items: prev,
+              visibleStreamingText: stream.text,
+              thinking: stream.thinking,
+              thinkingMs: stream.thinkingMs,
+              makeId: getId,
+            });
+            const { flushed, remaining } = partitionCompleted(visible);
+            if (flushed.length > 0) {
+              queueFlush(flushed);
+            }
+            // The pre-tool text was just pinned; the hook resets its streaming
+            // buffer at this same boundary. Reset the progressive-flush offset
+            // so post-tool text is measured from zero (stale flushedChars would
+            // otherwise slice into the fresh, shorter buffer).
+            streamedAssistantFlushRef.current = { flushedChars: 0, text: "" };
+            return [
+              ...remaining,
+              {
+                kind: "server_tool_start",
+                serverToolCallId: id,
+                name,
+                input,
+                startedAt,
+                animateUntil,
                 id: getId(),
               },
             ];
-          }
-          // Flush completed items to Static
-          const { flushed, remaining } = partitionCompleted(updated);
-          if (flushed.length > 0) {
-            queueFlush(flushed);
-          }
-          return remaining;
-        });
-      }, []),
+          });
+        },
+        [queueFlush],
+      ),
+      onServerToolResult: useCallback(
+        (toolUseId: string, resultType: string, data: unknown) => {
+          log("INFO", "server_tool", `Server tool result`, { toolUseId, resultType });
+          // Mark the panel entry done. Aborts never reach here (handled in
+          // onAborted), so a result that arrives is always a normal completion.
+          setLiveToolFeed((prev) =>
+            prev.map((entry) =>
+              entry.id === toolUseId ? { ...entry, status: "done" as const } : entry,
+            ),
+          );
+          setLiveItems((prev) => {
+            let updated: CompletedItem[];
+            const startIdx = prev.findIndex(
+              (item) => item.kind === "server_tool_start" && item.serverToolCallId === toolUseId,
+            );
+            if (startIdx !== -1) {
+              const startItem = prev[startIdx] as ServerToolStartItem;
+              const doneItem: ServerToolDoneItem = {
+                kind: "server_tool_done",
+                name: startItem.name,
+                input: startItem.input,
+                resultType,
+                data,
+                durationMs: Date.now() - startItem.startedAt,
+                id: startItem.id,
+              };
+              updated = [...prev];
+              updated[startIdx] = doneItem;
+            } else {
+              updated = [
+                ...prev,
+                {
+                  kind: "server_tool_done",
+                  name: "unknown",
+                  input: {},
+                  resultType,
+                  data,
+                  durationMs: 0,
+                  id: getId(),
+                },
+              ];
+            }
+            // Flush completed items to finalized history
+            const { flushed, remaining } = partitionCompleted(updated);
+            if (flushed.length > 0) {
+              queueFlush(flushed);
+            }
+            return remaining;
+          });
+        },
+        [queueFlush],
+      ),
       onTurnEnd: useCallback(
         (
           turn: number,
@@ -1376,23 +1937,41 @@ export function App(props: AppProps) {
             cacheRead?: number;
             cacheWrite?: number;
           },
+          timing: AgentTurnTiming,
         ) => {
+          recordProviderUsage(usage, messagesRef.current);
+          recordTurnEnd(sessionStatsRef.current, usage);
+          const metric: TurnMetricPayload = {
+            version: 1,
+            turn,
+            provider: currentProvider,
+            model: currentModel,
+            stopReason,
+            usage: { ...usage },
+            timing: { ...timing },
+            cost: {
+              status: "unavailable",
+              reason: "No authoritative effective-dated provider pricing is available",
+            },
+          };
+          turnMetricsRef.current.push(metric);
+          if (sessionStore) sessionStore.turnMetrics = [...turnMetricsRef.current];
+          const metricSessionPath = sessionPathRef.current;
+          const metricManager = sessionManagerRef.current;
+          if (metricSessionPath && metricManager) {
+            void metricManager.appendTurnMetric(metricSessionPath, metric);
+          }
           log("INFO", "turn", `Turn ${turn} ended`, {
             stopReason,
             inputTokens: String(usage.inputTokens),
             outputTokens: String(usage.outputTokens),
             ...(usage.cacheRead != null && { cacheRead: String(usage.cacheRead) }),
             ...(usage.cacheWrite != null && { cacheWrite: String(usage.cacheWrite) }),
+            providerDurationMs: String(timing.providerDurationMs),
+            ...(timing.ttftMs != null && { ttftMs: String(timing.ttftMs) }),
           });
-          // Track actual token count for compaction decisions.
-          // Anthropic has separate input/output limits — only count input.
-          // All other providers share the context window — count both.
-          const inputContext = usage.inputTokens + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
-          lastActualTokensRef.current =
-            currentProvider === "anthropic" ? inputContext : inputContext + usage.outputTokens;
-          lastActualTokensTimestampRef.current = Date.now();
-          // For tool-only turns (no text), flush completed items to Static so
-          // liveItems doesn't grow unbounded across consecutive tool-only turns.
+          // For tool-only turns (no text), flush completed items to finalized
+          // history so liveItems doesn't grow unbounded across consecutive turns.
           setLiveItems((prev) => {
             const { flushed, remaining } = flushOnTurnEnd(prev, stopReason);
             if (flushed.length > 0) {
@@ -1401,80 +1980,107 @@ export function App(props: AppProps) {
             return remaining;
           });
         },
+        [currentModel, currentProvider, queueFlush, recordProviderUsage, sessionStore],
+      ),
+      onDone: useCallback(
+        (
+          durationMs: number,
+          toolsUsed: string[],
+          runStats?: { counts: Record<string, number>; tokens: number },
+        ) => {
+          log("INFO", "agent", `Agent done`, {
+            duration: `${durationMs}ms`,
+            toolsUsed: toolsUsed.join(",") || "none",
+          });
+          // The task run (if any) is finished. Run-all re-arms this below when it
+          // auto-starts the next task.
+          taskRunningRef.current = false;
+          if (props.sessionStore) props.sessionStore.taskRunning = false;
+          const doneDecision = getDoneFlushDecision({
+            planOverlayPending: planOverlayPendingRef.current,
+          });
+          // Don't show "done" status when the plan review pane is about to open —
+          // the agent loop finished but we're waiting for user approval/review.
+          // Still flush live transcript rows before the pane remounts; otherwise
+          // setup output remains in ephemeral liveItems and appears to vanish.
+          if (doneDecision.showDoneStatus) {
+            setDoneStatus({
+              durationMs,
+              toolsUsed,
+              verb: pickDurationVerb(toolsUsed),
+              counts: runStats?.counts,
+              tokens: runStats?.tokens,
+            });
+            playNotificationSound();
+          }
+          // Keep the final assistant response mounted in the live frame after a
+          // normal chat turn finishes. Moving a large final response to terminal
+          // history at this moment writes many scrollback rows while the footer is
+          // still mounted, which visibly pushes the input/footer upward. The final
+          // response is flushed on the next submit before the new prompt is shown.
+          // Non-chat overlay transitions still flush so setup/plan output
+          // does not vanish during remounts.
+          if (doneDecision.flushLiveItems && !doneDecision.showDoneStatus) {
+            setLiveItems((prev) => {
+              if (prev.length > 0) queueFlush(prev);
+              return prev;
+            });
+          }
+
+          // Run-all: auto-start next pending task after a short delay.
+          if (runAllTasksRef.current) {
+            setTimeout(() => {
+              const cwd = cwdRef.current;
+              const next = getNextPendingTask(cwd);
+              if (next) {
+                markTaskInProgress(cwd, next.id);
+                startTaskRef.current(next.title, next.prompt, next.id);
+              } else {
+                setRunAllTasks(false);
+                log("INFO", "tasks", "Run-all complete — no more pending tasks");
+              }
+            }, 500);
+          }
+
+          // Pixel fix: observe branch + commits, patch status, optionally pick
+          // up the next open error if run-all is active.
+          const pendingFix = currentPixelFixRef.current;
+          if (pendingFix) {
+            currentPixelFixRef.current = null;
+            void (async () => {
+              try {
+                const { finalizePixelFix } =
+                  await import("@prestyj/engine/internal/core/pixel-fix.js");
+                const result = await finalizePixelFix(pendingFix);
+                log("INFO", "pixel", `Pixel fix done: ${result.outcome}`, {
+                  errorId: pendingFix.errorId,
+                  reason: result.reason,
+                });
+              } catch (err) {
+                log("ERROR", "pixel", `Pixel finalize failed: ${(err as Error).message}`);
+              }
+
+              if (runAllPixelRef.current) {
+                setTimeout(() => {
+                  void (async () => {
+                    const { fetchPixelEntries } =
+                      await import("@prestyj/engine/internal/core/pixel.js");
+                    const data = await fetchPixelEntries();
+                    const next = data.entries.find((e) => e.status === "open");
+                    if (next) {
+                      startPixelFixRef.current(next.errorId, next.projectId);
+                    } else {
+                      setRunAllPixel(false);
+                      log("INFO", "pixel", "Run-all complete — no more open errors");
+                    }
+                  })();
+                }, 500);
+              }
+            })();
+          }
+        },
         [],
       ),
-      onDone: useCallback((durationMs: number, toolsUsed: string[]) => {
-        log("INFO", "agent", `Agent done`, {
-          duration: `${durationMs}ms`,
-          toolsUsed: toolsUsed.join(",") || "none",
-        });
-        // Don't show "done" status when plan overlay is about to open —
-        // the agent loop finished but we're waiting for user plan review
-        if (planOverlayPendingRef.current) return;
-        setDoneStatus({ durationMs, toolsUsed, verb: pickDurationVerb(toolsUsed) });
-        playNotificationSound();
-        // Two-phase flush to avoid Ink text clipping.
-        // Phase 1 (here): clear the live area so Ink commits a render with
-        // the smaller output and updates its internal line counter.
-        // Phase 2 (useEffect below): push items to Static history in a
-        // separate render cycle so the Static write never coincides with
-        // a live-area height change in the same frame.
-        setLiveItems((prev) => {
-          if (prev.length > 0) queueFlush(prev);
-          return [];
-        });
-
-        // Run-all: auto-start next pending task after a short delay
-        // (allow the two-phase flush to complete first)
-        if (runAllTasksRef.current) {
-          setTimeout(() => {
-            const cwd = cwdRef.current;
-            const next = getNextPendingTask(cwd);
-            if (next) {
-              markTaskInProgress(cwd, next.id);
-              startTaskRef.current(next.title, next.prompt, next.id);
-            } else {
-              setRunAllTasks(false);
-              log("INFO", "tasks", "Run-all complete — no more pending tasks");
-            }
-          }, 500);
-        }
-
-        // Pixel fix: observe branch + commits, patch status, optionally pick
-        // up the next open error if run-all is active.
-        const pendingFix = currentPixelFixRef.current;
-        if (pendingFix) {
-          currentPixelFixRef.current = null;
-          void (async () => {
-            try {
-              const { finalizePixelFix } = await import("../core/pixel-fix.js");
-              const result = await finalizePixelFix(pendingFix);
-              log("INFO", "pixel", `Pixel fix done: ${result.outcome}`, {
-                errorId: pendingFix.errorId,
-                reason: result.reason,
-              });
-            } catch (err) {
-              log("ERROR", "pixel", `Pixel finalize failed: ${(err as Error).message}`);
-            }
-
-            if (runAllPixelRef.current) {
-              setTimeout(() => {
-                void (async () => {
-                  const { fetchPixelEntries } = await import("../core/pixel.js");
-                  const data = await fetchPixelEntries();
-                  const next = data.entries.find((e) => e.status === "open");
-                  if (next) {
-                    startPixelFixRef.current(next.errorId);
-                  } else {
-                    setRunAllPixel(false);
-                    log("INFO", "pixel", "Run-all complete — no more open errors");
-                  }
-                })();
-              }, 500);
-            }
-          })();
-        }
-      }, []),
       onAborted: useCallback(() => {
         log("WARN", "agent", "Agent run aborted by user");
         setRunAllTasks(false);
@@ -1521,81 +2127,555 @@ export function App(props: AppProps) {
             }
             return item;
           });
-          return [...next, { kind: "info", text: "Request was stopped.", id: getId() }];
+          return [...next, { kind: "stopped", text: "Request was stopped.", id: getId() }];
         });
       }, []),
-      onQueuedStart: useCallback((content: UserContent) => {
-        // When a queued message starts processing, show it as a UserItem
-        // and flush prior items to history
-        const displayText =
-          typeof content === "string"
-            ? content
-            : content
-                .filter((c): c is TextContent => c.type === "text")
-                .map((c) => c.text)
-                .join("\n");
-        const imageCount =
-          typeof content === "string"
-            ? undefined
-            : content.filter((c) => c.type === "image").length || undefined;
-        setLiveItems((prev) => {
-          if (prev.length > 0) queueFlush(prev);
-          return [];
-        });
-        const userItem: UserItem = {
-          kind: "user",
-          text: displayText,
-          imageCount,
-          id: getId(),
-        };
-        setLastUserMessage(displayText);
-        setDoneStatus(null);
-        setLiveItems([userItem]);
+      onQueuedStart: useCallback(
+        (content: UserContent) => {
+          // When a queued message starts processing, show it as a UserItem
+          // and flush prior items to history.
+          const displayText =
+            typeof content === "string"
+              ? content
+              : content
+                  .filter((c): c is TextContent => c.type === "text")
+                  .map((c) => c.text)
+                  .join("\n");
+          const imageCount =
+            typeof content === "string"
+              ? undefined
+              : content.filter((c) => c.type === "image").length || undefined;
+          const videoCount =
+            typeof content === "string"
+              ? undefined
+              : content.filter((c) => c.type === "video").length || undefined;
+          const userItem: UserItem = {
+            kind: "user",
+            text: displayText,
+            imageCount,
+            videoCount,
+            id: getId(),
+          };
+          setLastUserMessage(displayText);
+          setDoneStatus(null);
+          finalizeSubmittedUserItem(userItem);
+        },
+        [finalizeSubmittedUserItem],
+      ),
+      // Inject a "continue with the next step" follow-up when the agent
+      // would otherwise stop mid-plan. The prompt-only instruction wasn't
+      // enough — some models (notably Opus) treat each [DONE:n] as a
+      // natural completion boundary regardless. The stuck-guard caps
+      // nudges per step so a genuinely blocked agent surfaces.
+      getFollowUpMessages: useCallback(() => {
+        const childCompletionFollowUp = buildSubAgentCompletionFollowUp(props.subAgentManager);
+
+        // Background processes started this run and never read block
+        // completion: their progress/exit checkpoints only reach the agent on
+        // the steering path, which a run about to stop never reaches. Sent in
+        // one follow-up with the child-agent gate: one forced turn, not two.
+        const runStartedAt = agentLoopRef.current?.runStartRef.current ?? 0;
+        // A new run starts the verification gate over too (the process gate
+        // resets its own counter inside buildHostCompletionGateFollowUp).
+        if (processGateRef.current.runStartedAt !== runStartedAt) {
+          verificationGateRef.current.reset();
+        }
+        const gateFollowUp = budgetGateTurn(
+          buildHostCompletionGateFollowUp(
+            childCompletionFollowUp,
+            props.processManager?.list() ?? [],
+            runStartedAt,
+            processGateRef.current,
+          ),
+          gateTurnsRef.current,
+          runStartedAt,
+          toolCallsRef.current,
+        );
+        if (gateFollowUp) return gateFollowUp;
+
+        // Verification gate: code was edited but no test/typecheck/lint/build
+        // completed since the last edit — demand it once, then let the run stop.
+        if (verificationGateEnabledRef.current) {
+          const verificationReason = verificationGateRef.current.pendingReason();
+          const verificationFollowUp = verificationGateRef.current.followUp();
+          if (verificationFollowUp) {
+            // Say why the run is continuing past its apparent end, or the extra
+            // answer reads as the agent talking to itself.
+            setLiveItems((prev) => [
+              ...prev,
+              {
+                kind: "ideal_hook",
+                text:
+                  verificationReason === "tamper"
+                    ? "Hook engaged — reviewing changes to tests and checks."
+                    : verificationReason === "recheck"
+                      ? "Hook engaged — re-checking the changes made after verification."
+                      : VERIFICATION_HOOK_NOTICE_TEXT,
+                tone: "review",
+                id: getId(),
+              },
+            ]);
+            return verificationFollowUp;
+          }
+        }
+
+        const steps = planStepsRef.current;
+        if (steps.length === 0 || !approvedPlanPathRef.current) return null;
+        const next = steps.find((s) => !s.completed);
+        if (!next) return null;
+        const r = followUpNudgesRef.current;
+        if (r.step !== next.step) {
+          r.step = next.step;
+          r.count = 0;
+        }
+        if (r.count >= 2) return null;
+        r.count++;
+        return [
+          {
+            role: "user" as const,
+            content:
+              `Continue with step ${next.step}: ${next.text}. ` +
+              `Emit [DONE:${next.step}] when done, then proceed to step ${next.step + 1} ` +
+              `in the same turn. Only stop when every step in \`## Steps\` is complete ` +
+              `or you genuinely need user input.`,
+          },
+        ];
+      }, [props.subAgentManager, props.processManager]),
+      onRetry: useCallback(() => {
+        // Roll back any pending progressive flushes from the aborted attempt.
+        // Without this, a stall retry regenerates the preamble and the old
+        // flushed paragraph + the new one both end up in terminal history.
+        pendingHistoryFlushRef.current = pendingHistoryFlushRef.current.filter(
+          (item) => item.kind !== "assistant",
+        );
+        streamedAssistantFlushRef.current = { flushedChars: 0, text: "" };
       }, []),
+      onTruncated: useCallback(
+        (
+          reason: "max_tokens" | "refusal" | "provider_error" | "empty_response",
+          continued: boolean,
+        ) => {
+          const text =
+            reason === "max_tokens"
+              ? continued
+                ? TRUNCATED_CONTINUING_NOTICE_TEXT
+                : TRUNCATED_INCOMPLETE_NOTICE_TEXT
+              : reason === "refusal"
+                ? TRUNCATED_REFUSAL_NOTICE_TEXT
+                : reason === "empty_response"
+                  ? TRUNCATED_EMPTY_RESPONSE_NOTICE_TEXT
+                  : TRUNCATED_PROVIDER_ERROR_NOTICE_TEXT;
+          setLiveItems((prev) => [
+            ...prev,
+            { kind: "ideal_hook", text, tone: "warning", id: getId() },
+          ]);
+        },
+        [],
+      ),
     },
   );
+  agentLoopRef.current = agentLoop;
 
-  // Phase 2 of the two-phase flush: after onDone clears liveItems (phase 1)
-  // and Ink renders the smaller live area (updating its internal line
-  // counter), this effect pushes the stashed items into Static history.
-  // Because the Static write happens in a SEPARATE render cycle from the
-  // live-area shrink, Ink's log-update never needs to erase the old tall
-  // live area AND write Static content in the same frame — avoiding the
-  // cursor-math mismatch that caused text clipping.
-  useEffect(() => {
-    if (pendingFlushRef.current.length > 0) {
-      const items = pendingFlushRef.current;
-      pendingFlushRef.current = [];
-      setHistory((h) => compactHistory([...h, ...trimFlushedItems(items)]));
-    }
-  }, [flushGeneration]);
+  const continueGoalRun = useCallback(
+    (run: GoalRun) => {
+      const cwd = cwdRef.current;
+      const decision = decideGoalNextAction(run);
+      const choiceKey = getGoalContinuationChoiceKey({ runId: run.id, decision });
+      const now = Date.now();
+      for (const [key, timestamp] of goalContinuationRecentChoicesRef.current.entries()) {
+        if (now - timestamp > 5_000) goalContinuationRecentChoicesRef.current.delete(key);
+      }
+      if (goalContinuationFlightsRef.current.has(choiceKey)) return;
+      const lastChosenAt = goalContinuationRecentChoicesRef.current.get(choiceKey);
+      if (lastChosenAt && now - lastChosenAt < 1_500) return;
+      goalContinuationFlightsRef.current.add(choiceKey);
+      goalContinuationRecentChoicesRef.current.set(choiceKey, now);
+
+      const releaseChoice = () => {
+        setTimeout(() => goalContinuationFlightsRef.current.delete(choiceKey), 250);
+      };
+
+      void (async () => {
+        try {
+          if (decision.kind === "create_task") {
+            const nextTask = createGoalTask({ title: decision.title, prompt: decision.prompt });
+            const updated = await upsertGoalRun(cwd, {
+              ...run,
+              status: "ready",
+              tasks: [...run.tasks, nextTask],
+            });
+            await appendGoalDecision(cwd, run.id, decision);
+            appendGoalProgress({
+              kind: "goal_progress",
+              phase: "orchestrator_working",
+              title: `Goal ${goalNumberForRun(run.id)} task queued`,
+              detail: decision.reason,
+              status: updated.status,
+            });
+            continueGoalRun(updated);
+            return;
+          }
+
+          if (decision.kind === "start_worker") {
+            const updatedRun = await updateGoalTask(cwd, run.id, decision.task.id, {
+              status: "running",
+              attempts: decision.attempts,
+              lastSummary: `Worker attempt ${decision.attempts} running.`,
+            });
+            const taskForPrompt = updatedRun?.tasks.find(
+              (task) => task.id === decision.task.id,
+            ) ?? {
+              ...decision.task,
+              attempts: decision.attempts,
+            };
+            const worker = await startGoalWorker({
+              cwd,
+              goalRunId: run.id,
+              goalTaskId: taskForPrompt.id,
+              taskTitle: taskForPrompt.title,
+              provider: currentProviderRef.current,
+              model: currentModelRef.current,
+              prompt: taskForPrompt.prompt,
+              ...(taskForPrompt.machine ? { machine: taskForPrompt.machine } : {}),
+            });
+            upsertGoalStatusEntry({
+              runId: run.id,
+              label: run.title,
+              phase: "worker",
+              detail: `Worker: ${decision.task.title}`,
+              workerId: worker.id,
+              startedAt: Date.now(),
+            });
+            appendGoalProgress({
+              kind: "goal_progress",
+              phase: "worker_started",
+              title: `Goal ${goalNumberForRun(run.id)} worker started`,
+              detail: decision.task.title,
+              workerId: worker.id,
+              status: "running",
+            });
+            return;
+          }
+
+          if (decision.kind === "run_verifier") {
+            if (activeVerifierRunIdsRef.current.has(run.id)) return;
+            activeVerifierRunIdsRef.current.add(run.id);
+            upsertGoalStatusEntry({
+              runId: run.id,
+              label: run.title,
+              phase: "verifier",
+              detail: "Verifier running",
+              startedAt: Date.now(),
+            });
+            appendGoalProgress({
+              kind: "goal_progress",
+              phase: "verifier_started",
+              title: `Goal ${goalNumberForRun(run.id)} verifier started`,
+              detail: decision.command,
+              status: "running",
+            });
+            try {
+              const completed = await runGoalVerifierCommand({
+                cwd,
+                runId: run.id,
+                command: decision.command,
+                ...(run.verifier?.machine ? { machine: run.verifier.machine } : {}),
+              });
+              const verification = completed.verification;
+              const verificationStatus = verification.status === "pass" ? "pass" : "fail";
+              const latestBeforeVerifier =
+                (await loadGoalRuns(cwd)).find((candidate) => candidate.id === run.id) ?? run;
+              const latest = await upsertGoalRun(cwd, {
+                ...latestBeforeVerifier,
+                status: verificationStatus === "pass" ? "passed" : "ready",
+                verifier: {
+                  ...(latestBeforeVerifier.verifier ?? { description: "Goal verifier" }),
+                  command: verification.command ?? decision.command,
+                  lastResult: verification,
+                },
+              });
+              await appendGoalEvidence(cwd, run.id, {
+                kind: "log",
+                label: "Verifier result",
+                content: formatGoalVerifierCompletionEvent(
+                  latest,
+                  verificationStatus,
+                  verification.command ?? decision.command,
+                  verification.exitCode ?? (verificationStatus === "pass" ? 0 : 1),
+                  verification.summary,
+                ),
+                ...(verification.outputPath ? { path: verification.outputPath } : {}),
+              });
+              appendGoalProgress({
+                kind: "goal_progress",
+                phase: "verifier_finished",
+                title: `Goal ${goalNumberForRun(run.id)} verifier ${verificationStatus}`,
+                detail: verification.summary,
+                status: verificationStatus,
+              });
+              upsertGoalStatusEntry({
+                runId: run.id,
+                label: latest.title,
+                phase: verificationStatus === "pass" ? "reviewing" : "failed",
+                detail: verificationStatus === "pass" ? "Verifier passed" : "Verifier failed",
+                startedAt: Date.now(),
+              });
+              continueGoalRun(latest);
+            } catch (error) {
+              appendGoalProgress({
+                kind: "goal_progress",
+                phase: "verifier_finished",
+                title: `Goal ${goalNumberForRun(run.id)} verifier failed`,
+                detail: error instanceof Error ? error.message : String(error),
+                status: "failed",
+              });
+            } finally {
+              activeVerifierRunIdsRef.current.delete(run.id);
+            }
+            return;
+          }
+
+          if (decision.kind === "complete") {
+            const completion = canCompleteGoalRun(run);
+            const updated = await upsertGoalRun(cwd, { ...run, status: "passed" });
+            const summary = completion.ok
+              ? "Verifier evidence proves the Goal success criteria."
+              : goalCompletionReason(completion);
+            await appendGoalDecision(cwd, run.id, {
+              kind: "summary",
+              content: summary,
+            });
+            appendGoalProgress({
+              kind: "goal_progress",
+              phase: "terminal",
+              title: `Goal passed: ${updated.title}`,
+              detail: summary,
+              status: updated.status,
+            });
+            clearGoalStatusEntry(run.id);
+            return;
+          }
+
+          if (decision.kind === "pause") {
+            const updated = await upsertGoalRun(cwd, {
+              ...run,
+              status: "paused",
+              blockers: [...run.blockers, decision.reason],
+            });
+            await appendGoalDecision(cwd, run.id, decision);
+            upsertGoalStatusEntry({
+              runId: updated.id,
+              label: updated.title,
+              phase: "failed",
+              detail: decision.reason,
+              startedAt: Date.now(),
+            });
+            appendGoalProgress({
+              kind: "goal_progress",
+              phase: "terminal",
+              title: `Goal paused: ${updated.title}`,
+              detail: decision.reason,
+              summaryRows: buildGoalSummaryRows(updated),
+              status: "paused",
+            });
+            return;
+          }
+
+          if (decision.kind === "terminal") {
+            const updated = await upsertGoalRun(cwd, { ...run, status: decision.status });
+            if (decision.status === "passed") clearGoalStatusEntry(run.id);
+            appendGoalProgress({
+              kind: "goal_progress",
+              phase: "terminal",
+              title: `Goal ${decision.status}: ${updated.title}`,
+              detail: decision.reason,
+              summaryRows: buildGoalSummaryRows(updated),
+              status: decision.status,
+            });
+            return;
+          }
+
+          if (decision.kind === "blocked") {
+            const updated = await upsertGoalRun(cwd, {
+              ...run,
+              status: "blocked",
+              blockers: [...run.blockers, decision.reason],
+            });
+            upsertGoalStatusEntry({
+              runId: updated.id,
+              label: updated.title,
+              phase: "failed",
+              detail: decision.reason,
+              startedAt: Date.now(),
+            });
+            appendGoalProgress({
+              kind: "goal_progress",
+              phase: "terminal",
+              title: `Goal ${goalNumberForRun(run.id)} blocked`,
+              detail: decision.reason,
+              status: "blocked",
+            });
+          }
+        } finally {
+          releaseChoice();
+        }
+      })();
+    },
+    [appendGoalProgress, clearGoalStatusEntry, goalNumberForRun, upsertGoalStatusEntry],
+  );
+
+  const handleGoalWorkerCompletion = useCallback(
+    (completion: GoalWorkerCompletion) => {
+      const cwd = cwdRef.current;
+      runningGoalIdsRef.current.delete(completion.worker.goalRunId);
+      void (async () => {
+        const run = (await loadGoalRuns(cwd)).find(
+          (candidate) => candidate.id === completion.worker.goalRunId,
+        );
+        const taskTitle =
+          run?.tasks.find((task) => task.id === completion.worker.goalTaskId)?.title ??
+          completion.worker.goalTaskId;
+        await appendGoalEvidence(cwd, completion.worker.goalRunId, {
+          kind: "log",
+          label: formatGoalWorkerFinishedTitle(taskTitle, completion.status),
+          content: run
+            ? formatGoalWorkerCompletionEvent(run, taskTitle, completion)
+            : completion.summary,
+          path: completion.worker.logFile,
+        });
+        appendGoalProgress({
+          kind: "goal_progress",
+          phase: "worker_finished",
+          status: completion.status === "done" ? "done" : "failed",
+          title: formatGoalWorkerFinishedTitle(taskTitle, completion.status),
+          detail: summarizeGoalCompletion(completion.summary),
+          workerId: completion.worker.id,
+        });
+        if (!run) {
+          clearGoalStatusEntry(completion.worker.goalRunId);
+          return;
+        }
+        upsertGoalStatusEntry({
+          runId: run.id,
+          label: run.title,
+          phase: completion.status === "done" ? "orchestrating" : "failed",
+          detail: completion.status === "done" ? "Worker finished" : "Worker failed",
+          startedAt: Date.now(),
+        });
+        continueGoalRun(run);
+      })();
+    },
+    [appendGoalProgress, clearGoalStatusEntry, continueGoalRun, upsertGoalStatusEntry],
+  );
+
+  useEffect(
+    () => subscribeGoalWorkerCompletions(handleGoalWorkerCompletion),
+    [handleGoalWorkerCompletion],
+  );
 
   // Sync terminal title with agent loop state
   useEffect(() => {
     setTitleRunning(agentLoop.isRunning);
   }, [agentLoop.isRunning]);
 
-  // Refresh eyes badge count when the agent settles (end of a turn) — a turn
-  // may have logged new rough/wish/blocked signals. Also covers the case where
-  // /eyes was run for the first time (manifest now exists).
+  // Mirror agent running state into sessionStore so renderApp's resize
+  // handler and overlay toggles can skip their unmount/remount while the
+  // agent is in flight (unmounting fires useAgentLoop's cleanup which
+  // aborts the in-flight request). On the running→idle transition,
+  // consume any pendingResetUI flag set during the run by scheduling a
+  // deferred resetUI to clean up accumulated log-update drift. The 100ms
+  // setTimeout lets onDone's two-phase flush commit to sessionStore.history
+  // first, so the chat isn't lost. The cleanup also bails if the user
+  // started a new run before the timer fires, to avoid aborting it.
   useEffect(() => {
-    if (!agentLoop.isRunning) {
-      setEyesCount(
-        isEyesActive(props.cwd) ? journalCount({ status: "open" }, props.cwd) : undefined,
-      );
+    if (!sessionStore) return;
+    sessionStore.isAgentRunning = agentLoop.isRunning;
+    if (!agentLoop.isRunning && sessionStore.pendingResetUI) {
+      sessionStore.pendingResetUI = false;
+      const timer = setTimeout(() => {
+        if (sessionStore.isAgentRunning) return;
+        props.resetUI?.();
+      }, 100);
+      return () => clearTimeout(timer);
     }
-  }, [agentLoop.isRunning, props.cwd]);
+  }, [agentLoop.isRunning, sessionStore, props.resetUI]);
 
-  // Terminal progress bar (OSC 9;4) — pulsing bar in supported terminals
-  useTerminalProgress(agentLoop.isRunning, agentLoop.activeToolCalls.length > 0);
+  // Bottom-anchor gating: pad creation on while the agent runs, off at idle.
+  // The idle transition is delayed 500ms so the finalization commits (done
+  // status swap, live-item clear, deferred flushes) all land while the anchor
+  // still protects them; only then does idle UI (slash menu open/close, input
+  // grow/shrink) regain natural symmetric footer movement.
+  const setFrameAnchorActive = props.setFrameAnchorActive;
+  useEffect(() => {
+    if (!setFrameAnchorActive) return;
+    if (agentLoop.isRunning) {
+      setFrameAnchorActive(true);
+      return;
+    }
+    const timer = setTimeout(() => setFrameAnchorActive(false), 500);
+    return () => clearTimeout(timer);
+  }, [agentLoop.isRunning, setFrameAnchorActive]);
 
-  // Animated thinking border — derived from global animation tick
-  useAnimationActive();
-  const animTick = useAnimationTick();
-  const thinkingBorderFrame =
-    agentLoop.activityPhase === "thinking"
-      ? deriveFrame(animTick, 1000, THINKING_BORDER_COLORS.length)
-      : 0;
+  const showSessionSummaryAndExit = useCallback(() => {
+    const summary = buildSessionSummary({
+      stats: sessionStatsRef.current,
+      provider: currentProvider,
+      model: currentModel,
+      cwd: displayedCwd,
+      footer: sessionStatsRef.current.sessionId
+        ? `To resume this session: ezcoder --resume ${sessionStatsRef.current.sessionId}`
+        : undefined,
+    });
+    setDoneStatus(null);
+    setExitPending(false);
+    setOverlay(null);
+    setLiveItems([]);
+    setQuittingSummary(summary);
+    writeStdout("\x1b[2J\x1b[3J\x1b[H");
+    setTimeout(() => process.exit(0), 150);
+  }, [currentModel, currentProvider, displayedCwd, writeStdout]);
+
+  // Consume pending post-remount work once on mount. Set by resetUI options
+  // for paths that remount AND immediately drive work (plan accept/reject,
+  // pixel fix, plan accept/reject). The work survives the unmount because
+  // it lives in renderApp's closure (sessionStore), not React state.
+  useEffect(() => {
+    if (pendingActionConsumedRef.current) return;
+    const action = sessionStore?.pendingAction;
+    if (!action) return;
+    pendingActionConsumedRef.current = true;
+    if (sessionStore) {
+      sessionStore.pendingAction = undefined;
+    }
+    // Re-arm the task-running flag after the remount: startTask sets it but the
+    // resetUI() remount drops the plain ref, so without this an unattended task
+    // run would look interactive (and stall on plan-mode approval).
+    if (sessionStore?.taskRunning) {
+      taskRunningRef.current = true;
+    }
+    setDoneStatus(null);
+    if (action.planEvent) {
+      const ev = action.planEvent;
+      setLiveItems((prev) => [
+        ...prev,
+        { kind: "plan_event", event: ev.event, detail: ev.detail, id: getId() },
+      ]);
+    } else if (action.infoText) {
+      setLiveItems((prev) => [
+        ...prev,
+        { kind: "info", text: action.infoText as string, id: getId() },
+      ]);
+    }
+    void agentLoop.run(action.prompt).catch((err: unknown) => {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      log("ERROR", "error", errMsg);
+      if (agentLoop.isRunning) {
+        agentLoop.reset();
+      }
+      setLiveItems((prev) => [...prev, toErrorItem(err, getId())]);
+    });
+    // Intentional one-shot: run once on mount, never re-fire on re-render.
+  }, []);
 
   const handleSubmit = useCallback(
     async (input: string, inputImages: ImageAttachment[] = [], pasteInfo?: PasteInfo) => {
@@ -1604,208 +2684,206 @@ export function App(props: AppProps) {
       if (trimmed.startsWith("/")) {
         log("INFO", "command", `Slash command: ${trimmed}`);
       } else {
-        const truncated = trimmed.length > 100 ? trimmed.slice(0, 100) + "..." : trimmed;
         log(
           "INFO",
           "input",
-          `User input: ${truncated}${inputImages.length > 0 ? ` (+${inputImages.length} image${inputImages.length > 1 ? "s" : ""})` : ""}`,
+          `User input: ${describeUserInput(trimmed)}${inputImages.length > 0 ? ` (+${inputImages.length} image${inputImages.length > 1 ? "s" : ""})` : ""}`,
         );
+        // Re-detect on every user submit — cheap (fs stats only). Catches
+        // external changes between turns and ensures non-writing prompts still
+        // surface the badge when packs are newly applicable. No-op if the set
+        // has not grown.
+        await applyLanguageDetectionRef.current("input");
       }
 
-      // Handle /model directly — open inline selector
-      if (trimmed === "/model" || trimmed === "/m") {
-        setOverlay("model");
-        return;
-      }
-
-      // Handle /compact — compact conversation
-      if (trimmed === "/compact" || trimmed === "/c") {
-        const compacted = await compactConversation(messagesRef.current);
-        if (compacted !== messagesRef.current) {
-          messagesRef.current = compacted;
-          persistedIndexRef.current = 0; // Re-persist after compaction
+      if (trimmed === "/ideal-on" || trimmed === "/ideal-off") {
+        const next = trimmed === "/ideal-on";
+        setIdealReviewEnabled(next);
+        if (props.settingsFile) {
+          const sm = new SettingsManager(props.settingsFile);
+          await sm.load();
+          await sm.set("idealReviewEnabled", next);
         }
+        setLiveItems((prev) => [
+          ...prev,
+          {
+            kind: "info",
+            text: next
+              ? "Loop-break and re-grounding nudges enabled. Use /ideal-off to disable them."
+              : "Loop-break and re-grounding nudges disabled. Use /ideal-on to enable them.",
+            id: getId(),
+          },
+        ]);
         return;
       }
 
-      // Handle /quit — exit the agent
-      if (trimmed === "/quit" || trimmed === "/q" || trimmed === "/exit") {
-        process.exit(0);
-      }
-
-      // Handle /clear — reset session and clear terminal
-      if (trimmed === "/clear") {
-        // Clear terminal screen + scrollback — needed because Ink's <Static>
-        // writes directly to stdout and can't be removed by clearing React state
-        stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-        // Discard any items queued for two-phase flush so they don't leak
-        // into the new session after the Static remount.
-        pendingFlushRef.current = [];
-        setHistory([{ kind: "banner", id: "banner" }]);
-        setLiveItems([]);
-        setDoneStatus(null);
-        approvedPlanPathRef.current = undefined;
-        planStepsRef.current = [];
-        setPlanSteps([]);
-        // Rebuild system prompt without the approved plan
-        void (async () => {
-          const newPrompt = await buildSystemPrompt(props.cwd, props.skills, planMode, undefined);
-          messagesRef.current = [{ role: "system" as const, content: newPrompt }];
-          persistedIndexRef.current = messagesRef.current.length;
-        })();
-        agentLoop.reset();
-        setSessionTitle(undefined);
-        sessionTitleGeneratedRef.current = false;
-        // Bump staticKey to force Ink's <Static> to remount, discarding its
-        // internal record of previously rendered items so they don't reappear.
-        setStaticKey((k) => k + 1);
-        setLiveItems([{ kind: "info", text: "Session cleared.", id: getId() }]);
+      if (trimmed === "/autoplan-on" || trimmed === "/autoplan-off") {
+        const next = trimmed === "/autoplan-on";
+        setAutoApprovePlansEnabled(next);
+        if (props.settingsFile) {
+          const sm = new SettingsManager(props.settingsFile);
+          await sm.load();
+          await sm.set("autoApprovePlans", next);
+        }
+        setLiveItems((prev) => [
+          ...prev,
+          {
+            kind: "info",
+            text: next
+              ? "Auto-approve plans enabled — unattended runs approve plans and keep going. Use /autoplan-off to disable."
+              : "Auto-approve plans disabled — unattended runs decline plan mode instead. Use /autoplan-on to enable.",
+            id: getId(),
+          },
+        ]);
         return;
       }
 
-      // Handle /theme — open theme selector overlay
-      if (trimmed === "/theme" || trimmed === "/t") {
-        setOverlay("theme");
-        return;
-      }
-
-      // Open the Eyes pane — read-only review of installed probes + open signals.
-      // Gated by the ezcoder-eyes manifest: in projects without /eyes set up,
-      // there's nothing useful to show.
-      if (trimmed === "/eyes-view" || trimmed === "/ev") {
-        if (!isEyesActive(props.cwd)) {
+      // /rewind — open the checkpoint picker (needs React state + the store).
+      if (trimmed === "/rewind") {
+        const store = props.checkpointStore;
+        if (!store) {
+          setLiveItems((prev) => [
+            ...prev,
+            { kind: "info", text: "Checkpoints are not available in this session.", id: getId() },
+          ]);
+          return;
+        }
+        const cps = await store.listCheckpoints();
+        if (cps.length === 0) {
           setLiveItems((prev) => [
             ...prev,
             {
               kind: "info",
-              text: "Eyes not set up in this project. Run /setup-eyes to get started.",
+              text: "No checkpoints yet \u2014 edit a file through ezcoder first.",
               id: getId(),
             },
           ]);
           return;
         }
-        setOverlay("eyes");
+        setRewindCheckpoints(cps);
         return;
       }
 
-      // Handle /plan — toggle plan mode
-      if (trimmed === "/plan" || trimmed === "/plan on") {
-        setPlanMode(true);
-        setLiveItems((prev) => [
-          ...prev,
-          { kind: "plan_transition", text: "Plan Mode Activated", active: true, id: getId() },
-        ]);
-        return;
-      }
-      if (trimmed === "/plan off") {
-        setPlanMode(false);
-        setLiveItems((prev) => [
-          ...prev,
-          {
-            kind: "plan_transition",
-            text: "Plan Mode Deactivated",
-            active: false,
-            id: getId(),
-          },
-        ]);
-        return;
-      }
-
-      // Handle /clearplan — dismiss the approved plan
-      if (trimmed === "/clearplan") {
-        approvedPlanPathRef.current = undefined;
-        planStepsRef.current = [];
-        setPlanSteps([]);
-        // Rebuild system prompt without the plan
-        void (async () => {
-          const newPrompt = await buildSystemPrompt(props.cwd, props.skills, planMode, undefined);
-          if (messagesRef.current[0]?.role === "system") {
-            messagesRef.current[0] = { role: "system" as const, content: newPrompt };
-          }
-        })();
-        setLiveItems([{ kind: "info", text: "Approved plan dismissed.", id: getId() }]);
-        return;
-      }
-
-      // Handle /buddy — toggle companion
-      if (trimmed === "/buddy") {
-        const next = !buddyEnabled;
-        setBuddyEnabled(next);
-        if (settingsRef.current) {
-          settingsRef.current.set("buddyEnabled", next);
-        }
-        setLiveItems((items) => [
-          ...items,
-          {
-            kind: "info" as const,
-            text: next
-              ? "Buddy enabled! Your companion will appear near the prompt."
-              : "Buddy disabled.",
-            id: getId(),
-          },
-        ]);
-        return;
-      }
-
-      // Handle /plans — open plan pane
-      if (trimmed === "/plans") {
-        stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-        setPlanAutoExpand(false);
-        setOverlay("plan");
-        return;
-      }
-
-      // Handle prompt-template commands (built-in + custom from .ezcoder/commands/)
-      if (trimmed.startsWith("/")) {
-        const parts = trimmed.slice(1).split(" ");
-        const cmdName = parts[0];
-        const cmdArgs = parts.slice(1).join(" ").trim();
-        const builtinCmd = getPromptCommand(cmdName);
-        const customCmd = !builtinCmd ? customCommands.find((c) => c.name === cmdName) : undefined;
-        const promptText = builtinCmd?.prompt ?? customCmd?.prompt;
-
-        if (promptText) {
-          log(
-            "INFO",
-            "command",
-            `Prompt command: /${cmdName}${cmdArgs ? ` (args: ${cmdArgs})` : ""}`,
-          );
-
-          // Move live items into history before starting
-          setLiveItems((prev) => {
-            if (prev.length > 0) {
-              pendingFlushRef.current = [...pendingFlushRef.current, ...prev];
+      if (
+        await handleUiSlashCommand(trimmed, {
+          openModelSelector: () => setOverlay("model"),
+          compactConversation: async () => {
+            const ac = new AbortController();
+            compactionAbortRef.current = ac;
+            const compacted = await compactConversation(messagesRef.current, ac.signal);
+            if (!ac.signal.aborted && compacted !== messagesRef.current) {
+              messagesRef.current = compacted;
+              await persistCompactedSession(compacted);
             }
-            return [];
-          });
+            if (compactionAbortRef.current === ac) compactionAbortRef.current = null;
+          },
+          quit: showSessionSummaryAndExit,
+          newSession: async () => {
+            try {
+              if (agentLoop.isRunning)
+                throw new Error("Stop the current turn before starting a new session.");
+              const sm = sessionManagerRef.current;
+              if (!sm || !sessionStore || !props.resetUI)
+                throw new Error("Session storage unavailable.");
+              const cwd = cwdRef.current;
+              const prompt = await rebuildSystemPrompt({ clearApprovedPlan: true });
+              const session = await sm.create(cwd, currentProvider, currentModel);
+              await props.subAgentManager?.resetParentSession(session.id);
+              sessionStore.sessionId = session.id;
+              sessionStore.sessionStats = createSessionStats({ sessionId: session.id });
+              props.onNewSession?.(session.id, cwd);
+              props.resetUI({
+                wipeSession: true,
+                sessionPath: session.path,
+                messages: [{ role: "system", content: prompt }],
+                history: [
+                  { kind: "banner", id: "banner" },
+                  { kind: "info", text: "New session created.", id: getId() },
+                ],
+              });
+            } catch (err) {
+              setLiveItems((prev) => [...prev, toErrorItem(err, getId())]);
+            }
+          },
+          clearSession: () => {
+            if (props.resetUI) {
+              void (async () => {
+                const newPrompt = await rebuildSystemPrompt({ clearApprovedPlan: true });
+                props.resetUI?.({
+                  wipeSession: true,
+                  messages: [{ role: "system" as const, content: newPrompt }],
+                });
+              })();
+              return;
+            }
+            clearPendingHistory();
+            setHistory([{ kind: "banner", id: "banner" }]);
+            setLiveItems([]);
+            setDoneStatus(null);
+            approvedPlanPathRef.current = undefined;
+            planStepsRef.current = [];
+            setPlanSteps([]);
+            void (async () => {
+              const newPrompt = await rebuildSystemPrompt({ clearApprovedPlan: true });
+              messagesRef.current = [{ role: "system" as const, content: newPrompt }];
+              persistedIndexRef.current = messagesRef.current.length;
+            })();
+            agentLoop.reset();
+            setLiveItems([{ kind: "info", text: "Session cleared.", id: getId() }]);
+          },
+          openThemeSelector: () => setOverlay("theme"),
+          toggleMarkdown: () => {
+            setRenderMarkdown((prev) => {
+              const next = !prev;
+              setLiveItems([
+                {
+                  kind: "info",
+                  text: next ? "Rendered markdown mode." : "Raw markdown mode.",
+                  id: getId(),
+                },
+              ]);
+              return next;
+            });
+          },
+          clearApprovedPlan: () => {
+            approvedPlanPathRef.current = undefined;
+            planStepsRef.current = [];
+            setPlanSteps([]);
+            void replaceSystemPrompt({ clearApprovedPlan: true });
+            setLiveItems([{ kind: "plan_event", event: "dismissed", id: getId() }]);
+          },
+        })
+      ) {
+        return;
+      }
 
-          // Show the command name as the user message
-          const userItem: UserItem = { kind: "user", text: trimmed, id: getId() };
-          setLastUserMessage(trimmed);
-          setDoneStatus(null);
-          setLiveItems([userItem]);
-
-          // Send the full prompt to the agent, with user args appended if provided
-          const fullPrompt = cmdArgs
-            ? `${promptText}\n\n## User Instructions\n\n${cmdArgs}`
-            : promptText;
-          try {
-            await agentLoop.run(fullPrompt);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            log("ERROR", "error", msg);
-            const isAbort = msg.includes("aborted") || msg.includes("abort");
-            setLiveItems((prev) => [
-              ...prev,
-              isAbort
-                ? { kind: "info", text: "Request was stopped.", id: getId() }
-                : { kind: "error", message: msg, id: getId() },
-            ]);
-          }
-          // Reload custom commands in case a setup command created new ones
-          reloadCustomCommands();
-          return;
-        }
+      if (
+        await submitPromptCommand({
+          trimmed,
+          inputImages,
+          currentModel,
+          customCommands,
+          setLastUserMessage,
+          setDoneStatus,
+          finalizeSubmittedUserItem,
+          runAgent: (content) => agentLoop.run(content),
+          setLiveItems,
+          getId,
+          reloadCustomCommands,
+          messagesRef,
+          setGoalModeAndPrompt,
+          onGoalStage: appendGoalAgentTransition,
+          onGoalSetupComplete: () => {
+            setGoalAutoExpand(true);
+            if (props.sessionStore) {
+              props.sessionStore.overlay = "goal";
+              props.sessionStore.goalAutoExpand = true;
+            }
+            setOverlay("goal");
+          },
+        })
+      ) {
+        return;
       }
 
       // Check slash commands
@@ -1819,45 +2897,19 @@ export function App(props: AppProps) {
 
       // ── Build user content (shared by normal + queued paths) ──
       const hasImages = inputImages.length > 0;
+      const imageCount = inputImages.filter((img) => img.kind === "image").length;
+      const videoCount = inputImages.filter((img) => img.kind === "video").length;
       const modelInfo = getModel(currentModel);
       const modelSupportsImages = modelInfo?.supportsImages ?? true;
-      let userContent: string | (TextContent | ImageContent)[];
-      if (hasImages) {
-        const parts: (TextContent | ImageContent)[] = [];
-        if (trimmed) {
-          parts.push({ type: "text", text: trimmed });
-        }
-        for (const img of inputImages) {
-          if (img.kind === "text") {
-            parts.push({
-              type: "text",
-              text: `<file name="${img.fileName}">\n${img.data}\n</file>`,
-            });
-          } else if (modelSupportsImages) {
-            parts.push({ type: "image", mediaType: img.mediaType, data: img.data });
-          } else {
-            // GLM models: save image to temp file and instruct model to use vision MCP tool
-            const ext = img.mediaType.split("/")[1] ?? "png";
-            const tmpPath = `/tmp/ezcoder-img-${Date.now()}.${ext}`;
-            try {
-              writeFileSync(tmpPath, Buffer.from(img.data, "base64"));
-              parts.push({
-                type: "text",
-                text: `[User attached an image saved at: ${tmpPath} — use the image_analysis tool to view and analyze it]`,
-              });
-            } catch {
-              parts.push({
-                type: "text",
-                text: `[User attached an image but it could not be saved for analysis]`,
-              });
-            }
-          }
-        }
-        // If only text parts remain after stripping images, simplify to plain string
-        userContent = parts.length === 1 && parts[0].type === "text" ? parts[0].text : parts;
-      } else {
-        userContent = input;
-      }
+      const modelSupportsVideo = modelInfo?.supportsVideo ?? false;
+      const userContent = buildUserContentWithAttachments(
+        input,
+        inputImages,
+        modelSupportsImages,
+        modelSupportsVideo,
+        modelInfo?.provider,
+        modelInfo?.supportsAudio,
+      );
 
       // ── Queue message if agent is already running ──
       if (agentLoop.isRunning) {
@@ -1866,48 +2918,52 @@ export function App(props: AppProps) {
           "queue",
           `Queued message: ${trimmed.length > 80 ? trimmed.slice(0, 80) + "..." : trimmed}`,
         );
-        agentLoop.queueMessage(userContent);
+        agentLoop.queueMessage(userContent, input);
         let displayText = input;
         if (hasImages) {
-          const { cleanText } = await extractImagePaths(input, props.cwd);
+          const { cleanText } = await extractMediaPaths(input, props.cwd);
           displayText = cleanText;
         }
         const queuedItem: QueuedItem = {
           kind: "queued",
           text: displayText,
-          imageCount: hasImages ? inputImages.length : undefined,
+          imageCount: imageCount > 0 ? imageCount : undefined,
+          videoCount: videoCount > 0 ? videoCount : undefined,
           id: getId(),
         };
         setLiveItems((prev) => [...prev, queuedItem]);
         return;
       }
 
-      // Move any remaining live items into history (Static) before starting a
-      // new turn. Must go through queueFlush so flushGeneration bumps and the
-      // drain effect actually runs — mutating pendingFlushRef directly here
-      // stashed items that nothing was signalled to pick up, so they sat in
-      // limbo until some unrelated later code path happened to call queueFlush.
-      setLiveItems((prev) => {
-        if (prev.length > 0) {
-          queueFlush(prev);
-        }
-        return [];
-      });
-
-      // Build display text — strip image paths, show badges instead
+      // Build display text — strip image/video paths, show badges instead
       let displayText = input;
       if (hasImages) {
-        const { cleanText } = await extractImagePaths(input, props.cwd);
+        const { cleanText } = await extractMediaPaths(input, props.cwd);
         displayText = cleanText;
+      }
+      let imagePreviews: ImagePreview[] | undefined;
+      if (hasImages) {
+        const built = await Promise.all(
+          inputImages
+            .filter((img) => img.kind === "image")
+            .map(async (img): Promise<ImagePreview> => {
+              const downscaled = await downscaleForPreview(Buffer.from(img.data, "base64"));
+              return { base64: downscaled.toString("base64"), mediaType: img.mediaType };
+            }),
+        );
+        imagePreviews = built.length > 0 ? built : undefined;
       }
       const userItem: UserItem = {
         kind: "user",
         text: displayText,
-        imageCount: hasImages ? inputImages.length : undefined,
+        imageCount: imageCount > 0 ? imageCount : undefined,
+        videoCount: videoCount > 0 ? videoCount : undefined,
+        imagePreviews,
         pasteInfo,
         id: getId(),
       };
       setLastUserMessage(input);
+      setScrollResetToken((token) => token + 1);
       setDoneStatus(null);
       // Clear stale plan progress if there's no active approved plan
       // (avoids lingering progress from a completed or abandoned plan run)
@@ -1915,7 +2971,19 @@ export function App(props: AppProps) {
         planStepsRef.current = [];
         setPlanSteps([]);
       }
-      setLiveItems([userItem]);
+      finalizeSubmittedUserItem(userItem, liveItems);
+
+      // Open a per-turn checkpoint capturing the conversation position right
+      // before this exchange, so /rewind can restore pre-turn code/chat state.
+      if (props.checkpointStore) {
+        rewindTurnRef.current += 1;
+        await props.checkpointStore
+          .openCheckpoint({
+            turnIndex: rewindTurnRef.current,
+            messageIndex: messagesRef.current.length,
+          })
+          .catch(() => {});
+      }
 
       // Run agent
       try {
@@ -1924,43 +2992,91 @@ export function App(props: AppProps) {
         const msg = err instanceof Error ? err.message : String(err);
         log("ERROR", "error", msg);
         const isAbort = msg.includes("aborted") || msg.includes("abort");
+        // If the agent loop threw but left isRunning in a stale true state
+        // (can happen when the finally block hasn't been processed by React
+        // yet), reset it so the user isn't deadlocked with a non-working UI.
+        if (agentLoop.isRunning) {
+          agentLoop.reset();
+        }
         setLiveItems((prev) => [
           ...prev,
           isAbort
-            ? { kind: "info", text: "Request was stopped.", id: getId() }
-            : { kind: "error", message: msg, id: getId() },
+            ? { kind: "stopped", text: "Request was stopped.", id: getId() }
+            : toErrorItem(err, getId()),
         ]);
       }
     },
-    [agentLoop, props.onSlashCommand, compactConversation],
+    [
+      agentLoop,
+      compactConversation,
+      currentModel,
+      currentProvider,
+      sessionStore,
+      props.onNewSession,
+      props.subAgentManager,
+      finalizeSubmittedUserItem,
+      liveItems,
+      props.cwd,
+      props.onSlashCommand,
+      props.resetUI,
+      props.sessionStore,
+      rebuildSystemPrompt,
+      showSessionSummaryAndExit,
+      reloadCustomCommands,
+      replaceSystemPrompt,
+    ],
   );
 
-  const handleDoubleExit = useDoublePress(setExitPending, () => process.exit(0));
+  useEffect(() => {
+    // Consume before awaiting: the store survives Ink remounts and effect replays.
+    if (!sessionStore?.initialPrompt) return;
+    const prompt = sessionStore.initialPrompt;
+    sessionStore.initialPrompt = undefined;
+    void handleSubmit(prompt).catch((err) =>
+      setLiveItems((prev) => [...prev, toErrorItem(err, getId())]),
+    );
+  }, [sessionStore, handleSubmit, getId]);
+
+  const handleDoubleExit = useDoublePress(setExitPending, showSessionSummaryAndExit);
 
   const handleAbort = useCallback(() => {
     if (agentLoop.isRunning) {
-      agentLoop.clearQueue();
+      // Restore any unsent queued messages to the composer instead of dropping
+      // them, so an interrupt never silently discards what the user typed.
+      const queuedText = agentLoop.drainQueuedText();
+      if (queuedText) {
+        setLiveItems((prev) => prev.filter((item) => item.kind !== "queued"));
+        setComposerInject({ text: queuedText, nonce: nextIdRef.current++ });
+      }
       agentLoop.abort();
+      void props.subAgentManager?.interruptAll();
+    } else if (
+      props.subAgentManager
+        ?.list()
+        .some((agent) => agent.state === "starting" || agent.state === "running")
+    ) {
+      void props.subAgentManager.interruptAll();
+    } else if (compactionAbortRef.current) {
+      compactionAbortRef.current.abort();
     } else {
       handleDoubleExit();
     }
-  }, [agentLoop, handleDoubleExit]);
+  }, [agentLoop, handleDoubleExit, props.subAgentManager, setLiveItems]);
 
   const handleToggleThinking = useCallback(() => {
-    setThinkingEnabled((prev) => {
-      const next = !prev;
-      log("INFO", "thinking", `Thinking ${next ? "enabled" : "disabled"}`);
-      setLiveItems((items) => [
-        ...items,
-        { kind: "info", text: `Thinking ${next ? "on" : "off"}`, id: getId() },
-      ]);
+    setThinkingLevel((prev) => {
+      const next = getNextThinkingLevel(currentProvider, currentModel, prev);
+      log("INFO", "thinking", next ? `Thinking ${next}` : "Thinking disabled");
       if (props.settingsFile) {
         const sm = new SettingsManager(props.settingsFile);
-        sm.load().then(() => sm.set("thinkingEnabled", next));
+        void sm.load().then(async () => {
+          await sm.set("thinkingEnabled", !!next);
+          if (next) await sm.set("thinkingLevel", next);
+        });
       }
       return next;
     });
-  }, [props.settingsFile]);
+  }, [currentProvider, currentModel, props.settingsFile]);
 
   const handleModelSelect = useCallback(
     (value: string) => {
@@ -1970,6 +3086,16 @@ export function App(props: AppProps) {
       const newProvider = value.slice(0, colonIdx) as Provider;
       const newModelId = value.slice(colonIdx + 1);
       log("INFO", "model", `Model changed`, { provider: newProvider, model: newModelId });
+      const prevProviderId = currentProviderRef.current;
+      const prevModelId = currentModelRef.current;
+      // Keep the ref in sync before any prompt rebuild so the identity (Claude
+      // Code vs EZ Coder) reflects the newly selected provider immediately.
+      currentProviderRef.current = newProvider;
+
+      const rebuildPromptWithTools = (tools: AgentTool[]) => {
+        currentToolsRef.current = tools;
+        void replaceSystemPrompt({ tools });
+      };
 
       // Handle provider-specific tool changes when provider changes
       setCurrentProvider((prevProvider) => {
@@ -1978,64 +3104,103 @@ export function App(props: AppProps) {
           // Anthropic has native server-side web search; all other providers need the client tool.
           setCurrentTools((prev) => {
             const hasWebSearch = prev.some((t) => t.name === "web_search");
+            let next = prev;
             if (newProvider === "anthropic" && hasWebSearch) {
               // Switching TO anthropic — remove client-side web_search (server-side handles it)
-              return prev.filter((t) => t.name !== "web_search");
+              next = prev.filter((t) => t.name !== "web_search");
             } else if (newProvider !== "anthropic" && !hasWebSearch) {
               // Switching FROM anthropic — add client-side web_search
-              return [...prev, createWebSearchTool()];
+              next = [...prev, createWebSearchTool()];
             }
-            return prev;
+            rebuildPromptWithTools(next);
+            return next;
           });
-
-          // Reconnect MCP servers
-          if (props.mcpManager) {
-            void (async () => {
-              // Disconnect old MCP servers
-              await props.mcpManager!.dispose();
-
-              // Remove old MCP tools, connect new ones
-              let apiKey: string | undefined;
-              if (newProvider === "glm" && props.authStorage) {
-                try {
-                  const glmCreds = await props.authStorage.resolveCredentials("glm");
-                  apiKey = glmCreds.accessToken;
-                } catch {
-                  // GLM not configured — skip Z.AI MCP servers
-                }
-              } else if (newProvider === "glm") {
-                apiKey = props.credentialsByProvider?.["glm"]?.accessToken;
-              }
-              try {
-                const mcpTools = await props.mcpManager!.connectAll(
-                  getMCPServers(newProvider, apiKey),
-                );
-                setCurrentTools((prev) => [
-                  ...prev.filter((t) => !t.name.startsWith("mcp__")),
-                  ...mcpTools,
-                ]);
-                log("INFO", "mcp", `MCP servers reconnected for provider ${newProvider}`);
-              } catch (err) {
-                log(
-                  "WARN",
-                  "mcp",
-                  `MCP reconnection failed: ${err instanceof Error ? err.message : String(err)}`,
-                );
-                // Still remove old MCP tools even if reconnection fails
-                setCurrentTools((prev) => prev.filter((t) => !t.name.startsWith("mcp__")));
-              }
-            })();
-          }
         }
         return newProvider;
       });
 
-      setCurrentModel(newModelId);
+      // Reconnect MCP servers ONLY when the Z.AI server set flips on or off
+      // (GLM-5.3 ↔ anything else) — every other switch keeps the identical set,
+      // and tearing down a live stdio child to re-spawn `npx` only risks a
+      // failed re-spawn that would silently drop the tools.
+      const needsZai = usesZaiMcpServers(newProvider, newModelId);
+      const mcpManager = props.mcpManager;
+      if (mcpManager && needsZai !== usesZaiMcpServers(prevProviderId, prevModelId)) {
+        void (async () => {
+          // Disconnect old MCP servers
+          await mcpManager.dispose();
+
+          // Remove old MCP tools, connect new ones
+          let apiKey: string | undefined;
+          if (needsZai && props.authStorage) {
+            try {
+              const glmCreds = await props.authStorage.resolveCredentials("glm", {
+                storageKeys: ["glm"],
+              });
+              apiKey = glmCreds.accessToken;
+            } catch {
+              // GLM not configured — skip Z.AI MCP servers
+            }
+          } else if (needsZai) {
+            apiKey = ["glm"]
+              .map((key) => props.credentialsByProvider?.[key]?.accessToken)
+              .find(Boolean);
+          }
+          try {
+            // Use getAllMcpServers so user-configured servers (from
+            // ~/.ezcoder/mcp.json and ./.ezcoder/mcp.json) survive the reconnect —
+            // getMCPServers returns provider defaults only.
+            const servers = await getAllMcpServers(newProvider, apiKey, props.cwd);
+            const mcpTools = await mcpManager.connectAll(servers);
+            setCurrentTools((prev) => {
+              const next = [...prev.filter((t) => !t.name.startsWith("mcp__")), ...mcpTools];
+              rebuildPromptWithTools(next);
+              return next;
+            });
+            log("INFO", "mcp", `MCP servers reconnected for provider ${newProvider}`);
+          } catch (err) {
+            log(
+              "WARN",
+              "mcp",
+              `MCP reconnection failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+            // Still remove old MCP tools even if reconnection fails
+            setCurrentTools((prev) => {
+              const next = prev.filter((t) => !t.name.startsWith("mcp__"));
+              rebuildPromptWithTools(next);
+              return next;
+            });
+          }
+        })();
+      }
+
+      // The `read` tool's video capability (its description + native-video
+      // execute path) is baked in at creation from the model's `maxVideoBytes`.
+      // Switching to/from a video-capable model (e.g. text-only DeepSeek V4 Pro
+      // → omnimodal MiMo-V2.6-Pro) must rebuild it, or the tool keeps telling
+      // the model it can't watch video. Rebuild reuses the read tracker, so
+      // read-before-edit history survives. Provider-change rebuilds the prompt
+      // above; this covers same-provider model switches too.
+      setCurrentModel((prevModel) => {
+        if (
+          props.rebuildReadTool &&
+          getVideoByteLimit(prevModel) !== getVideoByteLimit(newModelId)
+        ) {
+          const newReadTool = props.rebuildReadTool(newModelId);
+          setCurrentTools((prev) => {
+            const next = prev.map((tool) => (tool.name === "read" ? newReadTool : tool));
+            currentToolsRef.current = next;
+            void replaceSystemPrompt({ tools: next });
+            return next;
+          });
+        }
+        return newModelId;
+      });
       const modelInfo = getModel(newModelId);
       const displayName = modelInfo?.name ?? newModelId;
       setLiveItems((prev) => [
         ...prev,
-        { kind: "info", text: `Switched to ${displayName}`, id: getId() },
+        { kind: "model_transition", modelName: displayName, id: getId() },
       ]);
 
       // Persist model selection for next CLI launch
@@ -2052,13 +3217,25 @@ export function App(props: AppProps) {
               | "minimax"
               | "xiaomi"
               | "deepseek"
-              | "openrouter",
+              | "openrouter"
+              | "huggingface"
+              | "opencode"
+              | "opencode-go"
+              | "sakana"
+              | "xai",
           );
           await sm.set("defaultModel", newModelId);
         });
       }
     },
-    [props.settingsFile, props.mcpManager, props.credentialsByProvider, props.authStorage],
+    [
+      props.settingsFile,
+      props.mcpManager,
+      props.credentialsByProvider,
+      props.authStorage,
+      props.rebuildReadTool,
+      replaceSystemPrompt,
+    ],
   );
 
   const handleThemeSelect = useCallback(
@@ -2072,10 +3249,7 @@ export function App(props: AppProps) {
         const sm = new SettingsManager(props.settingsFile);
         sm.load().then(() => sm.set("theme", name as Settings["theme"]));
       }
-      setLiveItems((prev) => [
-        ...prev,
-        { kind: "info", text: `Theme switched to: ${name}`, id: getId() },
-      ]);
+      setLiveItems((prev) => [...prev, { kind: "theme_transition", themeName: name, id: getId() }]);
     },
     [switchTheme, props.settingsFile],
   );
@@ -2086,25 +3260,25 @@ export function App(props: AppProps) {
     const promptByName = new Map(PROMPT_COMMANDS.map((c) => [c.name, c]));
     const fromPrompt = (name: string): SlashCommandInfo | null => {
       const c = promptByName.get(name);
-      return c ? { name: c.name, aliases: c.aliases, description: c.description } : null;
+      return c
+        ? {
+            name: c.name,
+            aliases: c.aliases,
+            description: c.description,
+            sectionTitle: "workflows",
+          }
+        : null;
     };
     const promptOrder = [
       // Project audits / one-shot analysis
       "init",
-      "research",
-      "scan",
-      "verify",
-      "simplify",
+      "expand",
+      "raise-floor",
+      "elon",
+      "bullet-proof",
       "compare",
-      "batch",
       // Setup / installers
-      "setup-lint",
-      "setup-tests",
       "setup-commit",
-      "setup-update",
-      "setup-eyes",
-      "eyes-improve",
-      "setup-skills",
     ];
     const orderedPromptCommands = promptOrder
       .map(fromPrompt)
@@ -2112,718 +3286,1127 @@ export function App(props: AppProps) {
     const knownPromptNames = new Set(promptOrder);
     const remainingPromptCommands = PROMPT_COMMANDS.filter(
       (c) => !knownPromptNames.has(c.name),
-    ).map((c) => ({ name: c.name, aliases: c.aliases, description: c.description }));
+    ).map((c) => ({
+      name: c.name,
+      aliases: c.aliases,
+      description: c.description,
+      sectionTitle: "workflows",
+    }));
 
     return [
       // Session actions (most frequent)
-      { name: "model", aliases: ["m"], description: "Switch model" },
-      { name: "compact", aliases: ["c"], description: "Compact conversation" },
-      { name: "clear", aliases: [], description: "Clear session and terminal" },
-      { name: "theme", aliases: ["t"], description: "Switch theme" },
-      { name: "plans", aliases: [], description: "Open plans pane" },
+      { name: "model", aliases: ["m"], description: "Switch model", sectionTitle: "built-in" },
+      { name: "compact", aliases: ["c"], description: "Compact context", sectionTitle: "built-in" },
+      { name: "new", aliases: ["n"], description: "Start a new session", sectionTitle: "built-in" },
+      { name: "clear", aliases: [], description: "Clear session", sectionTitle: "built-in" },
+      { name: "theme", aliases: ["t"], description: "Switch theme", sectionTitle: "built-in" },
+      {
+        name: idealReviewEnabled ? "ideal-off" : "ideal-on",
+        aliases: [],
+        description: idealReviewEnabled
+          ? "Disable loop-break and re-grounding nudges"
+          : "Enable loop-break and re-grounding nudges",
+        sectionTitle: "built-in",
+      },
+      {
+        name: autoApprovePlansEnabled ? "autoplan-off" : "autoplan-on",
+        aliases: [],
+        description: autoApprovePlansEnabled
+          ? "Disable auto-approving plans in unattended runs"
+          : "Enable auto-approving plans in unattended runs",
+        sectionTitle: "built-in",
+      },
+      {
+        name: "rewind",
+        aliases: [],
+        description: "Restore files/conversation to a checkpoint",
+        sectionTitle: "built-in",
+      },
       ...orderedPromptCommands,
       ...remainingPromptCommands,
       ...customCommands.map((cmd) => ({
         name: cmd.name,
         aliases: [] as string[],
         description: cmd.description,
+        sectionTitle: "custom",
       })),
-      { name: "quit", aliases: ["q", "exit"], description: "Exit the agent" },
+      {
+        name: "quit",
+        aliases: ["q", "exit"],
+        description: "Exit ezcoder",
+        sectionTitle: "built-in",
+      },
     ];
-  }, [customCommands]);
+  }, [customCommands, idealReviewEnabled, autoApprovePlansEnabled]);
 
-  const renderItem = (item: CompletedItem) => {
-    switch (item.kind) {
-      case "tombstone":
-        return null;
-      case "banner":
-        return (
-          <Banner
-            key={item.id}
-            version={props.version}
-            model={currentModel}
-            provider={currentProvider}
-            cwd={displayedCwd}
-            taskCount={taskCount}
-          />
-        );
-      case "user":
-        return (
-          <UserMessage
-            key={item.id}
-            text={item.text}
-            imageCount={item.imageCount}
-            pasteInfo={item.pasteInfo}
-          />
-        );
-      case "task":
-        return (
-          <Box key={item.id} marginTop={1}>
-            <Text wrap="wrap">
-              <Text color={theme.success} bold>
-                {"▶ "}
-              </Text>
-              <Text color={theme.textDim}>{"Task: "}</Text>
-              <Text color={theme.success}>{item.title}</Text>
-            </Text>
-          </Box>
-        );
-      case "assistant":
-        return (
-          <AssistantMessage
-            key={item.id}
-            text={item.text}
-            thinking={item.thinking}
-            thinkingMs={item.thinkingMs}
-            showThinking={props.showThinking}
-            planMode={item.planMode}
-          />
-        );
-      case "tool_start":
-        return (
-          <ToolExecution
-            key={item.id}
-            status="running"
-            name={item.name}
-            args={item.args}
-            progressOutput={(item as ToolStartItem).progressOutput}
-          />
-        );
-      case "tool_done":
-        return (
-          <ToolExecution
-            key={item.id}
-            status="done"
-            name={item.name}
-            args={item.args}
-            result={item.result}
-            isError={item.isError}
-            details={item.details}
-          />
-        );
-      case "tool_group":
-        return <ToolGroupExecution key={item.id} tools={item.tools} />;
-      case "server_tool_start":
-        return (
-          <ServerToolExecution
-            key={item.id}
-            status="running"
-            name={item.name}
-            input={item.input}
-            startedAt={item.startedAt}
-          />
-        );
-      case "server_tool_done":
-        return (
-          <ServerToolExecution
-            key={item.id}
-            status="done"
-            name={item.name}
-            input={item.input}
-            durationMs={item.durationMs}
-            resultType={item.resultType}
-          />
-        );
-      case "error": {
-        const providerHint = getProviderErrorHint(item.message);
-        return (
-          <Box key={item.id} marginTop={1} flexDirection="column" flexShrink={1}>
-            <Text color={theme.error} wrap="wrap">
-              {"✗ "}
-              {item.message}
-            </Text>
-            {providerHint && (
-              <Text color={theme.textDim} wrap="wrap">
-                {"  Hint: "}
-                {providerHint}
-              </Text>
-            )}
-          </Box>
-        );
+  const renderItem = (item: CompletedItem, index: number, items: CompletedItem[]) =>
+    renderTranscriptItem({
+      item,
+      index,
+      items,
+      pendingHistoryFlushLastItem:
+        index === 0 ? lastVisibleTranscriptItem(pendingHistoryFlushRef.current) : undefined,
+      historyLastItem: index === 0 ? lastVisibleTranscriptItem(history) : undefined,
+      version: props.version,
+      currentModel,
+      currentProvider,
+      displayedCwd,
+      columns,
+      theme,
+      renderMarkdown,
+      measuredLiveAreaRows,
+    });
+
+  const openOverlay = useCallback(
+    (kind: "skills" | "plan" | "pixel" | "goal") => {
+      if (props.resetUI && props.sessionStore && !agentLoop.isRunning) {
+        props.sessionStore.overlay = kind;
+        if (kind !== "plan") props.sessionStore.planAutoExpand = false;
+        if (kind !== "goal") props.sessionStore.goalAutoExpand = false;
+        props.resetUI();
+      } else {
+        if (props.sessionStore) {
+          props.sessionStore.overlay = kind;
+          if (kind !== "plan") props.sessionStore.planAutoExpand = false;
+          if (kind !== "goal") props.sessionStore.goalAutoExpand = false;
+          if (agentLoop.isRunning && kind !== "plan") {
+            props.sessionStore.pendingResetUI = true;
+          }
+        }
+        if (kind !== "plan") setPlanAutoExpand(false);
+        if (kind !== "goal") setGoalAutoExpand(false);
+        setOverlay(kind);
       }
-      case "info":
-        return (
-          <Box key={item.id} marginTop={1} flexShrink={1}>
-            <Text color={theme.textDim} wrap="wrap">
-              {item.text}
-            </Text>
-          </Box>
-        );
-      case "update_notice":
-        return (
-          <Box
-            key={item.id}
-            marginTop={1}
-            flexShrink={1}
-            borderStyle="round"
-            borderColor={theme.success}
-            paddingX={1}
-          >
-            <Text color={theme.success} bold wrap="wrap">
-              {"✨ "}
-              {item.text}
-            </Text>
-          </Box>
-        );
-      case "plan_transition":
-        return (
-          <Box key={item.id} marginTop={1} flexShrink={1}>
-            <Text color={theme.planPrimary} bold wrap="wrap">
-              {item.active ? "● " : "● "}
-              {item.text}
-            </Text>
-          </Box>
-        );
-      case "queued":
-        return (
-          <Box key={item.id} marginTop={1}>
-            <Text color={theme.accent} bold>
-              {"⏳ Queued: "}
-            </Text>
-            <Text color={theme.text} wrap="wrap">
-              {item.text}
-              {item.imageCount
-                ? ` (+${item.imageCount} image${item.imageCount > 1 ? "s" : ""})`
-                : ""}
-            </Text>
-          </Box>
-        );
-      case "compacting":
-        return <CompactionSpinner key={item.id} />;
-      case "compacted":
-        return (
-          <CompactionDone
-            key={item.id}
-            originalCount={item.originalCount}
-            newCount={item.newCount}
-            tokensBefore={item.tokensBefore}
-            tokensAfter={item.tokensAfter}
-          />
-        );
-      case "duration":
-        return (
-          <Box key={item.id} marginTop={1}>
-            <Text color={theme.textDim}>
-              {"✻ "}
-              {item.verb} {formatDuration(item.durationMs)}
-            </Text>
-          </Box>
-        );
-      case "subagent_group":
-        return <SubAgentPanel key={item.id} agents={item.agents} aborted={item.aborted} />;
-    }
-  };
+    },
+    [agentLoop.isRunning, props],
+  );
 
-  // ── Start a task (shared by manual "work on it" and run-all) ──
+  useEffect(() => {
+    runAllTasksRef.current = runAllTasks;
+    if (props.sessionStore) props.sessionStore.runAllTasks = runAllTasks;
+  }, [runAllTasks, props.sessionStore]);
+
+  useEffect(() => {
+    agentRunningRef.current = agentLoop.isRunning;
+  }, [agentLoop.isRunning]);
+
+  const { startPixelFix, setRunAllPixel } = usePixelFixFlow({
+    agentLoop,
+    cwd: props.cwd,
+    currentProvider,
+    currentModel,
+    rebuildToolsForCwd: props.rebuildToolsForCwd,
+    sessionStore: props.sessionStore,
+    currentPixelFixRef,
+    runAllPixelRef,
+    startPixelFixRef,
+    cwdRef,
+    currentToolsRef,
+    injectedLanguagesRef,
+    messagesRef,
+    persistedIndexRef,
+    sessionManagerRef,
+    sessionPathRef,
+    setDisplayedCwd,
+    setCurrentTools,
+    setHistory,
+    setLiveItems,
+    setLastUserMessage,
+    setDoneStatus,
+    rebuildSystemPrompt,
+    clearPendingHistory,
+    getId,
+    initialRunAllPixel: props.sessionStore?.runAllPixel ?? false,
+  });
+
+  // Starts a single task: opens a fresh session + chat and runs the task
+  // prompt through the agent loop. Wired into startTaskRef so both the task
+  // picker (Enter = start one, r = run all) and the run-all auto-advance in
+  // onDone can invoke it from stale closures.
   const startTask = useCallback(
     (title: string, prompt: string, taskId: string) => {
-      setTaskCount(getTaskCount(props.cwd));
-      // Reset to a fresh session before sending the task
-      stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-      setHistory([{ kind: "banner", id: "banner" }]);
-      setLiveItems([]);
-      messagesRef.current = messagesRef.current.slice(0, 1);
-      agentLoop.reset();
-      persistedIndexRef.current = messagesRef.current.length;
-      const sm = sessionManagerRef.current;
-      if (sm) {
-        void sm.create(props.cwd, currentProvider, currentModel).then((s) => {
-          sessionPathRef.current = s.path;
-          log("INFO", "tasks", "New session for task", { path: s.path });
-        });
-      }
-
-      // Inject completion instruction so the agent marks the task done
+      const taskCwd = cwdRef.current;
+      taskRunningRef.current = true;
+      if (props.sessionStore) props.sessionStore.taskRunning = true;
       const shortId = taskId.slice(0, 8);
       const completionHint =
         `\n\n---\nWhen you have fully completed this task, call the tasks tool to mark it done:\n` +
         `tasks({ action: "done", id: "${shortId}" })`;
       const fullPrompt = prompt + completionHint;
 
-      // Show the short title in the TUI, but send the full prompt to the agent
+      if (props.resetUI && props.sessionStore) {
+        const sysMsg = messagesRef.current[0];
+        const newMessages: Message[] =
+          sysMsg && sysMsg.role === "system" ? [sysMsg] : messagesRef.current.slice(0, 1);
+        const taskItem: TaskItem = { kind: "task", title, id: getId() };
+        const sm = sessionManagerRef.current;
+
+        void (async () => {
+          let newSessionPath: string | undefined;
+          if (sm) {
+            try {
+              const session = await sm.create(taskCwd, currentProvider, currentModel);
+              newSessionPath = session.path;
+              sessionStatsRef.current.sessionId = session.id;
+              if (props.sessionStore) props.sessionStore.sessionId = session.id;
+              await props.subAgentManager?.resetParentSession(session.id);
+              log("INFO", "tasks", "New session for task", { path: session.path });
+            } catch {
+              // Session creation is best-effort.
+            }
+          }
+          if (props.sessionStore) props.sessionStore.overlay = null;
+          props.resetUI?.({
+            wipeSession: true,
+            messages: newMessages,
+            history: [{ kind: "banner", id: "banner" }, taskItem],
+            sessionPath: newSessionPath,
+            pendingAction: { prompt: fullPrompt },
+          });
+        })();
+        return;
+      }
+
+      clearPendingHistory();
+      setHistory([{ kind: "banner", id: "banner" }]);
+      setLiveItems([]);
+      messagesRef.current = messagesRef.current.slice(0, 1);
+      agentLoop.reset();
+      persistedIndexRef.current = messagesRef.current.length;
+      const sm = sessionManagerRef.current;
       const taskItem: TaskItem = { kind: "task", title, id: getId() };
       setLastUserMessage(title);
       setDoneStatus(null);
       setLiveItems([taskItem]);
       void (async () => {
         try {
+          if (sm) {
+            const session = await sm.create(taskCwd, currentProvider, currentModel);
+            sessionPathRef.current = session.path;
+            sessionStatsRef.current.sessionId = session.id;
+            await props.subAgentManager?.resetParentSession(session.id);
+            log("INFO", "tasks", "New session for task", { path: session.path });
+          }
           await agentLoop.run(fullPrompt);
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          log("ERROR", "error", msg);
-          const isAbort = msg.includes("aborted") || msg.includes("abort");
-          setLiveItems((prev) => [
-            ...prev,
-            isAbort
-              ? { kind: "info", text: "Request was stopped.", id: getId() }
-              : { kind: "error", message: msg, id: getId() },
-          ]);
-          // Stop run-all if a task errors
-          setRunAllTasks(false);
+          if (agentLoop.isRunning) agentLoop.reset();
+          setLiveItems((prev) => [...prev, toErrorItem(err, getId())]);
         }
       })();
     },
-    [props.cwd, stdout, agentLoop, currentProvider, currentModel],
+    [agentLoop, currentModel, currentProvider, props],
   );
-
-  // Keep refs in sync for access from stale closures (onDone)
+  // Keep the ref in sync so stale closures (task picker, onDone run-all) can
+  // start a task without being recreated each render.
   startTaskRef.current = startTask;
+
+  // Reset the live tool feed at the start of each run so the pinned panel only
+  // ever reflects the current turn's activity, not the previous one's.
+  const wasRunningRef = useRef(false);
   useEffect(() => {
-    runAllTasksRef.current = runAllTasks;
-  }, [runAllTasks]);
+    if (agentLoop.isRunning && !wasRunningRef.current) {
+      setLiveToolFeed([]);
+    }
+    wasRunningRef.current = agentLoop.isRunning;
+  }, [agentLoop.isRunning]);
 
-  const startPixelFix = useCallback(
-    (errorId: string) => {
-      void (async () => {
-        try {
-          const { preparePixelFix } = await import("../core/pixel-fix.js");
-          const prep = await preparePixelFix(errorId);
-          currentPixelFixRef.current = prep;
-
-          // Move the agent into the error's project root. Four things must
-          // change in lockstep, otherwise the agent (or the chrome around
-          // it) shows the wrong project:
-          //   1. process.cwd  — for any code reading it directly
-          //   2. cwd-bound tools (read/write/bash/grep/…) — baked at creation
-          //   3. the system prompt's "Working directory: …" line — the only
-          //      place the model itself learns where it is
-          //   4. displayedCwd state — Banner + Footer read this for display
-          try {
-            process.chdir(prep.projectPath);
-          } catch (err) {
-            log("WARN", "pixel", `chdir failed: ${(err as Error).message}`);
-          }
-          cwdRef.current = prep.projectPath;
-          setDisplayedCwd(prep.projectPath);
-          if (props.rebuildToolsForCwd) {
-            setCurrentTools(props.rebuildToolsForCwd(prep.projectPath));
-          }
-          const newSystemPrompt = await buildSystemPrompt(
-            prep.projectPath,
-            props.skills,
-            false,
-            undefined,
-          );
-
-          // Now that the cwd swap is committed, reset chat. Doing this BEFORE
-          // the chdir would print a banner with the old cwd, then bumping
-          // staticKey would print a second banner with the new cwd — leaving
-          // two banners stacked in the scrollback.
-          stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-          setHistory([{ kind: "banner", id: "banner" }]);
-          setLiveItems([]);
-          setStaticKey((k) => k + 1);
-          messagesRef.current = messagesRef.current.slice(0, 1);
-          agentLoop.reset();
-          persistedIndexRef.current = messagesRef.current.length;
-          const sm = sessionManagerRef.current;
-          if (sm) {
-            void sm.create(prep.projectPath, currentProvider, currentModel).then((s) => {
-              sessionPathRef.current = s.path;
-              log("INFO", "pixel", "New session for pixel fix", { path: s.path });
-            });
-          }
-
-          if (messagesRef.current[0]?.role === "system") {
-            messagesRef.current[0] = { role: "system", content: newSystemPrompt };
-          } else {
-            messagesRef.current.unshift({ role: "system", content: newSystemPrompt });
-          }
-
-          const title = `Fix ${errorId.slice(0, 12)}… in ${prep.projectName}`;
-          const taskItem: TaskItem = { kind: "task", title, id: getId() };
-          setLastUserMessage(title);
-          setDoneStatus(null);
-          setLiveItems([taskItem]);
-
-          await agentLoop.run(prep.prompt);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          log("ERROR", "pixel", msg);
-          currentPixelFixRef.current = null;
-          setRunAllPixel(false);
-          setLiveItems((prev) => [...prev, { kind: "error", message: msg, id: getId() }]);
-        }
-      })();
-    },
-    [props.cwd, stdout, agentLoop, currentProvider, currentModel],
-  );
-  startPixelFixRef.current = startPixelFix;
-
-  const [runAllPixel, setRunAllPixel] = useState(false);
-  useEffect(() => {
-    runAllPixelRef.current = runAllPixel;
-  }, [runAllPixel]);
-
-  const isTaskView = overlay === "tasks";
   const isSkillsView = overlay === "skills";
   const isPlanView = overlay === "plan";
-  const isEyesView = overlay === "eyes";
+  const {
+    footerStatusLayout,
+    activityVisible,
+    stallStatusVisible,
+    statusSlotVisible,
+    mainControlsRef,
+    measuredLiveAreaRows,
+    viewportRows,
+  } = useChatLayoutMeasurements({
+    rows,
+    columns,
+    backgroundTaskCount: bgTasks.length,
+    updatePending,
+    agentRunning: agentLoop.isRunning,
+    activityPhase: agentLoop.activityPhase,
+    stallError: agentLoop.stallError,
+    doneStatus,
+    currentModel,
+    contextUsed: agentLoop.contextUsed,
+    contextWindowOptions,
+    displayedCwd,
+    gitBranch,
+    thinkingLevel,
+    exitPending,
+    taskBarExpanded,
+    liveToolFeedCount: liveToolFeed.length,
+  });
+  useEffect(() => {
+    liveLayoutRef.current = { columns, liveAreaRows: measuredLiveAreaRows };
+  }, [columns, measuredLiveAreaRows]);
   const isPixelView = overlay === "pixel";
-  const isOverlayView = isTaskView || isSkillsView || isPlanView || isEyesView || isPixelView;
+  const hasLiveAssistantItem = liveItems.some((item) => item.kind === "assistant");
+  const rawVisibleStreamingText = hasLiveAssistantItem ? "" : agentLoop.streamingText;
+  // The live text is sliced by the COMMITTED `flushedChars` only. When the
+  // flush effect below queues a paragraph, queueFlush enqueues the rendered
+  // bytes through the patched Ink `insertBeforeFrame` (passive — no terminal
+  // write) and the generation bump re-renders with the advanced flushedChars;
+  // that commit's single frame write is `erase tall frame + paragraph bytes +
+  // shorter frame`, so no frame ever shows the paragraph in both scrollback
+  // and the live region, and the footer never bounces.
+  const alreadyFlushedChars = streamedAssistantFlushRef.current.flushedChars;
+  // Retry-safety gate: don't commit streamed paragraphs to permanent scrollback
+  // while the text is still small enough to live entirely in the live region.
+  // A silent stall-retry (agent-loop.ts) restarts the LLM call from scratch and
+  // regenerates the opening text — reworded, so the byte-identical dedup can't
+  // catch it. Anything already printed to scrollback can't be un-written, so the
+  // regen appends as a second ⏺ bullet that paraphrases the first. Keeping short
+  // streamed text live (it clears via setStreamingText("") on retry) closes that
+  // hole. We only start flushing once the unflushed text would overflow the live
+  // area — the original anti-jump purpose, which only matters for long responses
+  // that are far less likely to be a stalled preamble. Once flushing has begun
+  // for this turn (alreadyFlushedChars > 0) we keep flushing every boundary so
+  // committed continuation paragraphs stay consistent with the live tail.
+  const unflushedStreamingRows = rawVisibleStreamingText
+    ? estimateRenderedRows(rawVisibleStreamingText.slice(alreadyFlushedChars), columns)
+    : 0;
+  const shouldFlushStreamedText =
+    alreadyFlushedChars > 0 || unflushedStreamingRows > measuredLiveAreaRows;
+  const pendingFlushChars =
+    rawVisibleStreamingText && shouldFlushStreamedText
+      ? splitAssistantStreamingText(rawVisibleStreamingText.slice(alreadyFlushedChars)).flushedText
+          .length
+      : 0;
+  useEffect(() => {
+    if (!rawVisibleStreamingText) {
+      streamedAssistantFlushRef.current = { flushedChars: 0, text: "" };
+      return;
+    }
+    if (rawVisibleStreamingText === streamedAssistantFlushRef.current.text) return;
+    if (!shouldFlushStreamedText) {
+      streamedAssistantFlushRef.current = {
+        ...streamedAssistantFlushRef.current,
+        text: rawVisibleStreamingText,
+      };
+      return;
+    }
+    const alreadyFlushed = streamedAssistantFlushRef.current.flushedChars;
+    const unflushedText = rawVisibleStreamingText.slice(alreadyFlushed);
+    const split = splitAssistantStreamingText(unflushedText);
+    if (split.flushedText.length > 0) {
+      queueFlush([
+        {
+          kind: "assistant",
+          text: stripDoneMarkers(split.flushedText),
+          continuation: streamedAssistantFlushRef.current.flushedChars > 0,
+          id: getId(),
+        },
+      ]);
+      streamedAssistantFlushRef.current = {
+        flushedChars: alreadyFlushed + split.flushedText.length,
+        text: rawVisibleStreamingText,
+      };
+      return;
+    }
+    streamedAssistantFlushRef.current = {
+      ...streamedAssistantFlushRef.current,
+      text: rawVisibleStreamingText,
+    };
+  }, [rawVisibleStreamingText, shouldFlushStreamedText, queueFlush]);
+  const visibleStreamingText = stripDoneMarkers(
+    rawVisibleStreamingText.slice(alreadyFlushedChars + pendingFlushChars),
+  );
+  const lastLiveItem = liveItems.at(-1);
+  // For spacing decisions, the previous row is the last item that actually
+  // RENDERS. Panel-replaced tool items (now shown only in the LiveToolPanel)
+  // render null, so counting them as the boundary inserts a blank separator
+  // above the streamed response with nothing visible above it.
+  const lastVisibleLiveItem = lastVisibleTranscriptItem(liveItems);
+  const lastPendingHistoryItem = pendingHistoryFlushRef.current.at(-1);
+  const lastHistoryItem = history.at(-1);
+  // Spacing variants: flushed tool rows render null (LiveToolPanel owns them), so
+  // the streamed/first-live boundary must look past them to the last row that
+  // actually printed — otherwise a tool→assistant separator leaves a phantom gap.
+  const lastVisiblePendingHistoryItem = lastVisibleTranscriptItem(pendingHistoryFlushRef.current);
+  const lastVisibleHistoryItem = lastVisibleTranscriptItem(history);
+  const previousTranscriptItem = lastPendingHistoryItem ?? lastHistoryItem;
+  const isAwaitingAssistantAfterUser =
+    agentLoop.isRunning &&
+    !hasLiveAssistantItem &&
+    visibleStreamingText.trim().length === 0 &&
+    (lastLiveItem?.kind === "user" || (!lastLiveItem && previousTranscriptItem?.kind === "user"));
+  const shouldReserveStreamingSpacing =
+    agentLoop.isRunning &&
+    !hasLiveAssistantItem &&
+    (visibleStreamingText.trim().length > 0 ||
+      liveItems.some(isTranscriptSpacingItem) ||
+      isAwaitingAssistantAfterUser);
+  const shouldTopSpaceStreamingText = shouldTopSpaceStreamingAssistant({
+    visibleStreamingText,
+    lastLiveItem: lastVisibleLiveItem,
+    lastPendingHistoryItem: lastVisiblePendingHistoryItem,
+    lastHistoryItem: lastVisibleHistoryItem,
+  });
+  // When earlier paragraphs of THIS response were already flushed to scrollback
+  // mid-stream, the live remainder is the next paragraph — re-insert the blank
+  // line that separated them so the live tail lines up with the flushed history.
+  const streamingContinuesFlushed = alreadyFlushedChars > 0;
+
+  // ── Fullscreen alt-screen transcript ───────────────────
+  // Flatten history + live items + in-flight streaming into the flat ANSI line
+  // buffer the viewport renders. Reuses the same serializer the legacy
+  // scrollback printer used, so the transcript looks identical. Only computed
+  // when fullscreen is active (the legacy path renders items through Ink).
+  const transcriptContext = useMemo(
+    () => ({
+      theme,
+      columns,
+      version: props.version,
+      model: currentModel,
+      provider: currentProvider,
+      cwd: displayedCwd,
+    }),
+    [theme, columns, props.version, currentModel, currentProvider, displayedCwd],
+  );
+  const transcriptLines = useMemo(() => {
+    if (!props.fullscreen) return [];
+    const items: CompletedItem[] = [...history, ...uniqueItemsById(liveItems)];
+    const hasStreaming = visibleStreamingText.length > 0 || agentLoop.streamingThinking.length > 0;
+    if (hasStreaming) {
+      items.push({
+        kind: "assistant",
+        text: visibleStreamingText,
+        thinking: agentLoop.streamingThinking,
+        thinkingMs: agentLoop.thinkingMs,
+        continuation: streamingContinuesFlushed,
+        id: "__streaming__",
+      });
+    }
+    return buildTranscriptLines(items, transcriptContext);
+  }, [
+    props.fullscreen,
+    history,
+    liveItems,
+    visibleStreamingText,
+    agentLoop.streamingThinking,
+    agentLoop.thinkingMs,
+    streamingContinuesFlushed,
+    transcriptContext,
+  ]);
+  // Keyboard + bounds controller. The offset itself lives in the external
+  // transcript-scroll store; the viewport subscribes to it directly so scroll
+  // re-renders only the viewport, not this whole component.
+  useTranscriptScroll({
+    totalLines: transcriptLines.length,
+    viewportRows,
+    active: !!props.fullscreen && !overlay && !taskBarFocused,
+    resetToken: scrollResetToken,
+  });
+
+  // Mid-run bottom-anchor gap reclaim. While the agent runs, the patched ink
+  // anchor converts every live-frame SHRINK into pad debt — blank rows emitted
+  // above the frame so the footer never jumps up during tool/status churn.
+  // Growth normally consumes those pads, but when a shrink is NOT followed by
+  // growth the pads linger on screen as a blank gap between the flushed
+  // scrollback transcript and the live frame — the whitespace users see.
+  //
+  // This is ONE mechanism with many triggers, and this single effect covers
+  // them ALL by construction: every debt-creating event mutates one of the
+  // dependencies below, so the debounce re-arms on each and fires once the
+  // frame finally settles. Sources include:
+  //   • the submit boundary — the prior turn flushes + the live frame clears
+  //     (setLiveItems([])) and the open slash menu closes (controls shrink),
+  //     all before the new turn streams a single token (measuredLiveAreaRows +
+  //     liveItems change);
+  //   • a finishing tool batch — panel rows collapse (liveToolFeed / liveItems);
+  //   • status-slot swaps and oversized-item flushes mid-stream;
+  //   • a long quiet thinking stretch after any of the above (no growth comes).
+  // Previously this debt was only reclaimed at idle (run end), so the gap
+  // "fixed itself" only once the turn landed in history.
+  //
+  // Once the live frame has been visually stable for a beat, pulse the anchor
+  // off→on: the off transition reclaims the pad debt via the backfill repaint
+  // (footer stays bottom-pinned, the gap fills with the transcript tail) and
+  // the immediate on transition restores pad protection for the next burst of
+  // churn. Both calls are synchronous so no unpadded frame renders between, and
+  // it is a cheap no-op when there is no debt (the off transition early-returns
+  // when pad debt is zero). Skipped in fullscreen, which owns the whole screen
+  // and never pads. The delay trails React's commit + ink's render throttle
+  // (~33ms) and the insertBeforeFrame fallback (100ms) so the compensated
+  // flush has fully rendered before we measure-and-reclaim, while staying short
+  // enough that a stranded gap never lingers long enough to read as a bug.
+  useEffect(() => {
+    if (props.fullscreen) return;
+    if (!setFrameAnchorActive) return;
+    if (!agentLoop.isRunning) return;
+    const timer = setTimeout(() => {
+      setFrameAnchorActive(false);
+      setFrameAnchorActive(true);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [
+    props.fullscreen,
+    setFrameAnchorActive,
+    agentLoop.isRunning,
+    agentLoop.activityPhase,
+    liveItems,
+    visibleStreamingText,
+    liveToolFeed,
+    measuredLiveAreaRows,
+  ]);
+
+  const visibleQueuedCount = liveItems.filter((item) => item.kind === "queued").length;
+  const hiddenQueuedCount = Math.max(0, agentLoop.queuedCount - visibleQueuedCount);
+  const shouldTopSpaceQueueIndicator =
+    hiddenQueuedCount > 0 &&
+    shouldTopSpaceAfterPrintedAgentBoundary({
+      currentKind: "queued",
+      previousLiveItem: lastLiveItem,
+      lastPendingHistoryItem,
+      lastHistoryItem,
+    });
+
+  const handleRewindCancel = useCallback(() => setRewindCheckpoints(null), []);
+
+  const handleRewindRestore = useCallback(
+    (id: string, mode: RestoreMode) => {
+      const store = props.checkpointStore;
+      setRewindCheckpoints(null);
+      if (!store) return;
+      void (async () => {
+        try {
+          const result = await store.restore(id, mode);
+          const turnNum = id.replace(/^cp-0*/, "") || id;
+          const detailParts: string[] = [];
+          if (mode === "code" || mode === "both") {
+            detailParts.push(
+              `${result.filesRestored} file${result.filesRestored === 1 ? "" : "s"} restored`,
+            );
+          }
+          if (mode === "conversation" || mode === "both") detailParts.push("conversation rewound");
+          const infoText = `Rewound to checkpoint #${turnNum} (${detailParts.join(", ")}).`;
+
+          if (mode === "conversation" || mode === "both") {
+            const truncated = messagesRef.current.slice(0, Math.max(1, result.messageIndex));
+            messagesRef.current = truncated;
+            persistedIndexRef.current = truncated.length;
+            agentLoop.reset();
+            // Remount in lockstep so the banner + confirmation re-render cleanly
+            // after the conversation context is truncated (CLAUDE.md pattern).
+            if (props.resetUI) {
+              props.resetUI({
+                wipeSession: true,
+                messages: truncated,
+                history: [
+                  { kind: "banner", id: "banner" },
+                  { kind: "info", text: infoText, id: getId() },
+                ],
+              });
+              return;
+            }
+          }
+          setLiveItems((prev) => [...prev, { kind: "info", text: infoText, id: getId() }]);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setLiveItems((prev) => [
+            ...prev,
+            { kind: "info", text: `Rewind failed: ${msg}`, id: getId() },
+          ]);
+        }
+      })();
+    },
+    [props.checkpointStore, props.resetUI, agentLoop, messagesRef, persistedIndexRef],
+  );
+
+  const handleCloseRemountableOverlay = () => {
+    if (props.resetUI && props.sessionStore && !agentLoop.isRunning) {
+      props.sessionStore.overlay = null;
+      props.resetUI();
+      return;
+    }
+    if (props.sessionStore) {
+      props.sessionStore.overlay = null;
+      if (agentLoop.isRunning) props.sessionStore.pendingResetUI = true;
+    }
+    setOverlay(null);
+  };
+
+  const handleEnterPlanMode = useCallback(
+    async (reason?: string): Promise<boolean> => {
+      // During an unattended run with auto-approve disabled, plan mode would open
+      // an approval pane and stall the loop waiting on a human. Decline plan mode
+      // so the agent implements directly. When auto-approve is enabled we DO allow
+      // plan mode — handleExitPlanMode auto-approves the plan in place and the run
+      // keeps going, preserving the explore→plan→implement process.
+      if (isUnattendedRun() && !autoApprovePlansEnabledRef.current) return false;
+      await setPlanModeAndPrompt(true);
+      setLiveItems((prev) => [
+        ...prev,
+        { kind: "plan_transition", text: reason ?? "", id: getId(), active: true },
+      ]);
+      return true;
+    },
+    [setPlanModeAndPrompt],
+  );
+
+  const handleExitPlanMode = useCallback(
+    async (planPath: string): Promise<string> => {
+      // Unattended run + auto-approve enabled: approve the plan IN PLACE (no
+      // remount, no message wipe) so the appended task-completion hint survives
+      // and run-all can advance. Swap the system prompt from "Plan Mode (ACTIVE)"
+      // to the "Approved Plan" + step-tracking section, surface an auditable
+      // transcript row, and tell the model to implement now.
+      if (isUnattendedRun() && autoApprovePlansEnabledRef.current) {
+        log("INFO", "plan", "Plan auto-approved during unattended run", { planPath });
+        let steps: PlanStep[] = [];
+        try {
+          const planContent = await import("node:fs/promises").then(({ readFile }) =>
+            readFile(planPath, "utf-8"),
+          );
+          steps = extractPlanSteps(planContent);
+        } catch {
+          // Plan with no readable steps still proceeds (just no step widget).
+        }
+        approvedPlanPathRef.current = planPath;
+        planStepsRef.current = steps;
+        setPlanSteps(steps);
+        await setPlanModeAndPrompt(false);
+        await replaceSystemPrompt({ approvedPlanPath: planPath, planMode: false });
+        setLiveItems((prev) => [
+          ...prev,
+          { kind: "plan_event", event: "auto-approved", detail: planPath, id: getId() },
+        ]);
+        return (
+          `Plan auto-approved (unattended run). The approved plan is at ${planPath}. ` +
+          `Implement it now, following each step in order.`
+        );
+      }
+
+      await setPlanModeAndPrompt(false);
+      planOverlayPendingRef.current = true;
+      setPlanAutoExpand(true);
+      if (props.sessionStore) {
+        props.sessionStore.overlay = "plan";
+        props.sessionStore.planAutoExpand = true;
+      }
+      setOverlay("plan");
+      return "Plan submitted for user review. Wait for the user to approve, reject, or dismiss it before implementing.";
+    },
+    [props.sessionStore, setPlanModeAndPrompt, replaceSystemPrompt],
+  );
+
+  useEffect(() => {
+    if (!props.planCallbacks) return;
+    props.planCallbacks.onEnterPlan = handleEnterPlanMode;
+    props.planCallbacks.onExitPlan = handleExitPlanMode;
+  }, [handleEnterPlanMode, handleExitPlanMode, props.planCallbacks]);
+
+  // Toggle auto-approve-plans (Ctrl+O / /autoplan-on|off). Persists the setting
+  // so it survives restarts and pushes a transient info row for feedback.
+  const handleToggleAutoApprove = useCallback(() => {
+    const next = !autoApprovePlansEnabledRef.current;
+    setAutoApprovePlansEnabled(next);
+    if (props.settingsFile) {
+      const sm = new SettingsManager(props.settingsFile);
+      void sm
+        .load()
+        .then(() => sm.set("autoApprovePlans", next))
+        .catch(() => {
+          /* persistence is best-effort */
+        });
+    }
+    setLiveItems((prev) => [
+      ...prev,
+      {
+        kind: "info",
+        text: next
+          ? "Auto-approve plans enabled — unattended runs approve plans and keep going. Use /autoplan-off to disable."
+          : "Auto-approve plans disabled — unattended runs decline plan mode instead. Use /autoplan-on to enable.",
+        id: getId(),
+      },
+    ]);
+  }, [props.settingsFile]);
+
+  const handleCloseGoalOverlay = () => {
+    if (props.resetUI && props.sessionStore && !agentLoop.isRunning) {
+      props.sessionStore.overlay = null;
+      props.sessionStore.goalAutoExpand = false;
+      props.resetUI();
+      return;
+    }
+    if (props.sessionStore) {
+      props.sessionStore.overlay = null;
+      props.sessionStore.goalAutoExpand = false;
+      if (agentLoop.isRunning) props.sessionStore.pendingResetUI = true;
+    }
+    setGoalAutoExpand(false);
+    setOverlay(null);
+  };
+
+  const handleRunGoal = (run: GoalRun) => {
+    if (goalHasBlockingPrerequisites(run)) {
+      upsertGoalStatusEntry({
+        runId: run.id,
+        label: run.title,
+        phase: "failed",
+        detail: formatGoalBlockingPrerequisites(run),
+        startedAt: Date.now(),
+      });
+      appendGoalProgress({
+        kind: "goal_progress",
+        phase: "terminal",
+        title: `Goal blocked: ${run.title}`,
+        detail: formatGoalBlockingPrerequisites(run),
+        summaryRows: buildGoalSummaryRows(run),
+        status: "blocked",
+      });
+      return;
+    }
+    void (async () => {
+      const checked = await runGoalPrerequisiteChecks(props.cwd, run);
+      const current = await upsertGoalRun(props.cwd, checked.run);
+      if (goalHasBlockingPrerequisites(current)) {
+        upsertGoalStatusEntry({
+          runId: current.id,
+          label: current.title,
+          phase: "failed",
+          detail: formatGoalBlockingPrerequisites(current),
+          startedAt: Date.now(),
+        });
+        appendGoalProgress({
+          kind: "goal_progress",
+          phase: "terminal",
+          title: `Goal blocked: ${current.title}`,
+          detail: formatGoalBlockingPrerequisites(current),
+          summaryRows: buildGoalSummaryRows(current),
+          status: "blocked",
+        });
+        return;
+      }
+      const resumed = await upsertGoalRun(props.cwd, {
+        ...current,
+        status: current.status === "draft" ? "ready" : current.status,
+        continueRequestedAt: new Date().toISOString(),
+      });
+      setGoalAutoExpand(true);
+      upsertGoalStatusEntry({
+        runId: resumed.id,
+        label: resumed.title,
+        phase: "orchestrating",
+        detail: "Choosing next Goal action",
+        startedAt: Date.now(),
+      });
+      appendGoalProgress({
+        kind: "goal_progress",
+        phase: "orchestrator_reviewing",
+        title: `Goal ${goalNumberForRun(resumed.id)} continuing`,
+        detail: resumed.title,
+        status: resumed.status,
+      });
+      continueGoalRun(resumed);
+    })();
+  };
+  startGoalRunRef.current = handleRunGoal;
+
+  const handleVerifyGoal = ({ id }: GoalRun) => {
+    const cwd = props.cwd;
+    const manual = manualVerifierRunIdsRef.current;
+    if (manual.has(id) || activeVerifierRunIdsRef.current.has(id)) return;
+    manual.add(id);
+    void (async () => {
+      const label = `Goal ${goalNumberForRun(id)} verifier`;
+      try {
+        const run = (await loadGoalRuns(cwd)).find((item) => item.id === id);
+        if (!run) return;
+        const { command, machine } = run.verifier ?? {};
+        if (!command?.trim()) {
+          appendGoalProgress({
+            kind: "goal_progress",
+            phase: "terminal",
+            title: `Goal verifier missing: ${run.title}`,
+            detail: "Define a verifier command before running verification.",
+            status: "blocked",
+          });
+          return;
+        }
+        appendGoalProgress({
+          kind: "goal_progress",
+          phase: "verifier_started",
+          title: `${label} started`,
+          detail: command,
+          status: "running",
+        });
+        const { verification } = await runGoalVerifierCommand({ cwd, runId: id, command, machine });
+        const status = verification.status === "pass" ? "pass" : "fail";
+        const recorded = await recordGoalVerifierResult(
+          cwd,
+          id,
+          { command, machine },
+          verification,
+          (latest) => ({
+            kind: "log",
+            label: "Verifier result",
+            content: formatGoalVerifierCompletionEvent(
+              latest,
+              status,
+              verification.command ?? command,
+              verification.exitCode ?? (status === "pass" ? 0 : 1),
+              verification.summary,
+            ),
+            path: verification.outputPath,
+          }),
+        );
+        appendGoalProgress({
+          kind: "goal_progress",
+          phase: "verifier_finished",
+          title: `${label} ${status}`,
+          detail: recorded
+            ? verification.summary
+            : `${verification.summary} (result not saved; Goal or verifier changed)`,
+          status,
+        });
+      } catch (error) {
+        appendGoalProgress({
+          kind: "goal_progress",
+          phase: "verifier_finished",
+          title: `${label} failed`,
+          detail: error instanceof Error ? error.message : String(error),
+          status: "failed",
+        });
+      } finally {
+        manual.delete(id);
+      }
+    })();
+  };
+
+  const handlePauseGoal = (run: GoalRun) => {
+    void (async () => {
+      for (const worker of listGoalWorkers(props.cwd).filter((item) => item.goalRunId === run.id)) {
+        await stopGoalWorker(worker.id);
+      }
+      const paused = await upsertGoalRun(props.cwd, {
+        ...run,
+        status: "paused",
+        blockers: [...run.blockers, "Paused by user from Goal pane."],
+      });
+      clearGoalStatusEntry(run.id);
+      appendGoalProgress({
+        kind: "goal_progress",
+        phase: "terminal",
+        title: `Goal paused: ${paused.title}`,
+        detail: "Paused by user from Goal pane.",
+        summaryRows: buildGoalSummaryRows(paused),
+        status: "paused",
+      });
+    })();
+  };
+
+  const handleRefineGoal = (run: GoalRun, feedback: string) => {
+    setOverlay(null);
+    setGoalAutoExpand(false);
+    setDoneStatus(null);
+    appendGoalAgentTransition(`Goal refinement requested for ${run.title}`);
+    void agentLoop
+      .run(
+        `Refine Goal run ${run.id} (${run.title}) using this user feedback:\n\n${feedback}\n\nUpdate the durable Goal plan with the goals tool. Do not start workers until the user approves/runs the Goal.`,
+      )
+      .catch((err: unknown) => setLiveItems((prev) => [...prev, toErrorItem(err, getId())]));
+  };
+
+  const handleClosePlanOverlay = () => {
+    planOverlayPendingRef.current = false;
+    if (props.resetUI && props.sessionStore && !agentLoop.isRunning) {
+      props.sessionStore.overlay = null;
+      props.sessionStore.planAutoExpand = false;
+      props.resetUI();
+      return;
+    }
+    if (props.sessionStore) {
+      props.sessionStore.overlay = null;
+      props.sessionStore.planAutoExpand = false;
+      if (agentLoop.isRunning) props.sessionStore.pendingResetUI = true;
+    }
+    setPlanAutoExpand(false);
+    setOverlay(null);
+  };
+
+  const handlePixelFixOne = (entry: { errorId: string; projectId: string }) => {
+    setOverlay(null);
+    startPixelFix(entry.errorId, entry.projectId);
+  };
+
+  const handlePixelFixAll = (
+    entries: Array<{ errorId: string; projectId: string; status: string }>,
+  ) => {
+    const first = entries.find((entry) => entry.status === "open") ?? entries[0];
+    if (!first) return;
+    setOverlay(null);
+    setRunAllPixel(true);
+    startPixelFix(first.errorId, first.projectId);
+  };
+
+  const handleApprovePlan = (planPath: string) => {
+    log("INFO", "plan", "Plan approved — transitioning to implementation", {
+      planPath,
+    });
+    planOverlayPendingRef.current = false;
+
+    void (async () => {
+      try {
+        // Read plan steps for progress tracking — handed to the new
+        // mount via sessionStore.planSteps below.
+        const planContent = await import("node:fs/promises").then(({ readFile }) =>
+          readFile(planPath, "utf-8"),
+        );
+        const steps = extractPlanSteps(planContent);
+
+        // Build the new system prompt with the approved plan baked in.
+        const newPrompt = await rebuildSystemPrompt({
+          approvedPlanPath: planPath,
+        });
+
+        // Create a new session file BEFORE remount so the new tree
+        // picks it up via sessionStore.sessionPath.
+        let newSessionPath: string | undefined;
+        const sm = sessionManagerRef.current;
+        if (sm) {
+          const s = await sm.create(props.cwd, currentProvider, currentModel);
+          newSessionPath = s.path;
+          sessionStatsRef.current.sessionId = s.id;
+          if (props.sessionStore) props.sessionStore.sessionId = s.id;
+          await props.subAgentManager?.resetParentSession(s.id);
+        }
+
+        if (props.resetUI && props.sessionStore) {
+          // Clear the overlay so the new mount lands on the chat,
+          // not back inside the plan pane.
+          props.sessionStore.overlay = null;
+          props.sessionStore.planAutoExpand = false;
+          props.resetUI({
+            wipeSession: true,
+            messages: [{ role: "system" as const, content: newPrompt }],
+            approvedPlanPath: planPath,
+            planSteps: steps,
+            sessionPath: newSessionPath,
+            pendingAction: {
+              prompt: "The plan has been approved. Implement it now, following each step in order.",
+              planEvent: { event: "approved" },
+            },
+          });
+          return;
+        }
+
+        // Fallback path (resetUI not wired — tests). Mutate in place.
+        approvedPlanPathRef.current = planPath;
+        planStepsRef.current = steps;
+        setPlanSteps(steps);
+        clearPendingHistory();
+        setHistory([{ kind: "banner", id: "banner" }]);
+        setLiveItems([]);
+        setPlanAutoExpand(false);
+        setOverlay(null);
+        messagesRef.current = [{ role: "system" as const, content: newPrompt }];
+        agentLoop.reset();
+        persistedIndexRef.current = messagesRef.current.length;
+        if (newSessionPath) sessionPathRef.current = newSessionPath;
+        setLiveItems([
+          {
+            kind: "info",
+            text: "Plan approved — starting fresh session for implementation",
+            id: getId(),
+          },
+        ]);
+        setDoneStatus(null);
+        await agentLoop.run(
+          "The plan has been approved. Implement it now, following each step in order.",
+        );
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        log("ERROR", "error", errMsg);
+        setLiveItems((prev) => [...prev, toErrorItem(err, getId())]);
+      }
+    })();
+  };
+
+  const handleRejectPlan = (planPath: string, feedback: string) => {
+    planOverlayPendingRef.current = false;
+    const rejectionMsg =
+      `The plan at ${planPath} was rejected.\n\nFeedback: ${feedback}\n\n` +
+      `Please revise the plan based on this feedback.`;
+    if (props.resetUI && props.sessionStore) {
+      props.sessionStore.overlay = null;
+      props.sessionStore.planAutoExpand = false;
+      // No wipeSession — keep history and messages so the agent picks
+      // up the rejection mid-conversation.
+      props.resetUI({
+        pendingAction: {
+          prompt: rejectionMsg,
+          planEvent: { event: "rejected", detail: feedback },
+        },
+      });
+      return;
+    }
+    setPlanAutoExpand(false);
+    setOverlay(null);
+    setDoneStatus(null);
+    setLiveItems((prev) => [
+      ...prev,
+      { kind: "info", text: `Plan rejected — "${feedback}"`, id: getId() },
+    ]);
+    void agentLoop.run(rejectionMsg).catch((err: unknown) => {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      log("ERROR", "error", errMsg);
+      if (agentLoop.isRunning) {
+        agentLoop.reset();
+      }
+      setLiveItems((prev) => [...prev, toErrorItem(err, getId())]);
+    });
+  };
+
+  const handleToggleTasks = () => {
+    taskPicker.toggle();
+  };
+
+  const fullScreenOverlay = isPixelView
+    ? "pixel"
+    : isSkillsView
+      ? "skills"
+      : isPlanView
+        ? "plan"
+        : null;
+
+  if (quittingSummary) {
+    return (
+      <Box flexDirection="column" width={columns} flexShrink={0} flexGrow={0}>
+        <SessionSummaryDisplay summary={quittingSummary} />
+      </Box>
+    );
+  }
 
   return (
-    <Box flexDirection="column" width={columns}>
-      {/* History — scrolled up, managed by Ink Static. */}
-      <Static
-        key={`${resizeKey}-${staticKey}`}
-        items={isOverlayView ? [] : history}
-        style={{ width: "100%" }}
-      >
-        {(item) => (
-          <Box key={item.id} flexDirection="column" paddingRight={1}>
-            {renderItem(item)}
-          </Box>
-        )}
-      </Static>
-
-      {isTaskView ? (
-        <TaskOverlay
-          cwd={props.cwd}
-          agentRunning={agentLoop.isRunning}
-          onClose={() => {
-            stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-            setTaskCount(getTaskCount(props.cwd));
-            setStaticKey((k) => k + 1);
-            setOverlay(null);
-          }}
-          onWorkOnTask={(title, prompt, taskId) => {
-            setOverlay(null);
-            startTask(title, prompt, taskId);
-          }}
-          onRunAllTasks={() => {
-            setOverlay(null);
-            setRunAllTasks(true);
-            const next = getNextPendingTask(props.cwd);
-            if (next) {
-              markTaskInProgress(props.cwd, next.id);
-              startTask(next.title, next.prompt, next.id);
-            }
-          }}
+    <Box flexDirection="column" width={columns} flexShrink={0} flexGrow={0}>
+      {rewindCheckpoints ? (
+        <RewindOverlay
+          checkpoints={rewindCheckpoints}
+          onRestore={handleRewindRestore}
+          onCancel={handleRewindCancel}
         />
-      ) : isPixelView ? (
-        <PixelOverlay
+      ) : fullScreenOverlay ? (
+        <FullScreenOverlayRouter
+          overlay={fullScreenOverlay}
           version={props.version}
+          cwd={props.cwd}
           agentRunning={agentLoop.isRunning}
-          onClose={() => {
-            stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-            setStaticKey((k) => k + 1);
-            setOverlay(null);
-          }}
-          onFixOne={(entry) => {
-            setOverlay(null);
-            startPixelFix(entry.errorId);
-          }}
-          onFixAll={(entries) => {
-            const first = entries.find((e) => e.status === "open") ?? entries[0];
-            if (!first) return;
-            setOverlay(null);
-            setRunAllPixel(true);
-            startPixelFix(first.errorId);
-          }}
-        />
-      ) : isSkillsView ? (
-        <SkillsOverlay
-          cwd={props.cwd}
-          onClose={() => {
-            stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-            setStaticKey((k) => k + 1);
-            setOverlay(null);
-          }}
-        />
-      ) : isEyesView ? (
-        <EyesOverlay
-          cwd={props.cwd}
-          onClose={() => {
-            stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-            setEyesCount(
-              isEyesActive(props.cwd) ? journalCount({ status: "open" }, props.cwd) : undefined,
-            );
-            setStaticKey((k) => k + 1);
-            setOverlay(null);
-          }}
-          onQueueMessage={(msg) => {
-            agentLoop.queueMessage(msg);
-          }}
-        />
-      ) : isPlanView ? (
-        <PlanOverlay
-          cwd={props.cwd}
-          autoExpandNewest={planAutoExpand}
-          onClose={() => {
-            planOverlayPendingRef.current = false;
-            stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-            setStaticKey((k) => k + 1);
-            setPlanAutoExpand(false);
-            setOverlay(null);
-          }}
-          onApprove={(planPath) => {
-            log("INFO", "plan", "Plan approved — transitioning to implementation", {
-              planPath,
-            });
-            // Plan overlay dismissed — allow future onDone to fire normally
-            planOverlayPendingRef.current = false;
-            // Store approved plan path — will be injected into the new system prompt
-            approvedPlanPathRef.current = planPath;
-
-            // Extract plan steps for progress tracking
-            void import("node:fs/promises").then(({ readFile }) =>
-              readFile(planPath, "utf-8").then((content) => {
-                const steps = extractPlanSteps(content);
-                planStepsRef.current = steps;
-                setPlanSteps(steps);
-              }),
-            );
-
-            // Clear session for a fresh context focused on the plan
-            stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-            setHistory([{ kind: "banner", id: "banner" }]);
-            setLiveItems([]);
-            setStaticKey((k) => k + 1);
-            setPlanAutoExpand(false);
-            setOverlay(null);
-
-            // Rebuild system prompt with the approved plan, then reset the session
-            void (async () => {
-              try {
-                const newPrompt = await buildSystemPrompt(props.cwd, props.skills, false, planPath);
-                messagesRef.current = [{ role: "system" as const, content: newPrompt }];
-                agentLoop.reset();
-                persistedIndexRef.current = messagesRef.current.length;
-
-                // Create a new session file
-                const sm = sessionManagerRef.current;
-                if (sm) {
-                  const s = await sm.create(props.cwd, currentProvider, currentModel);
-                  sessionPathRef.current = s.path;
-                }
-
-                // Start implementation with a clean context
-                setLiveItems([
-                  {
-                    kind: "info",
-                    text: "Plan approved — starting fresh session for implementation",
-                    id: getId(),
-                  },
-                ]);
-                setDoneStatus(null);
-                await agentLoop.run(
-                  "The plan has been approved. Implement it now, following each step in order.",
-                );
-              } catch (err) {
-                const errMsg = err instanceof Error ? err.message : String(err);
-                log("ERROR", "error", errMsg);
-                setLiveItems((prev) => [...prev, { kind: "error", message: errMsg, id: getId() }]);
-              }
-            })();
-          }}
-          onReject={(planPath, feedback) => {
-            planOverlayPendingRef.current = false;
-            stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-            setStaticKey((k) => k + 1);
-            setPlanAutoExpand(false);
-            setOverlay(null);
-            setDoneStatus(null);
-            // Send rejection + feedback to the agent
-            const msg =
-              `The plan at ${planPath} was rejected.\n\nFeedback: ${feedback}\n\n` +
-              `Please revise the plan based on this feedback.`;
-            setLiveItems((prev) => [
-              ...prev,
-              { kind: "info", text: `Plan rejected — "${feedback}"`, id: getId() },
-            ]);
-            void agentLoop.run(msg).catch((err: unknown) => {
-              const errMsg = err instanceof Error ? err.message : String(err);
-              log("ERROR", "error", errMsg);
-              setLiveItems((prev) => [...prev, { kind: "error", message: errMsg, id: getId() }]);
-            });
-          }}
+          planAutoExpand={planAutoExpand}
+          onClosePixel={handleCloseRemountableOverlay}
+          onPixelFixOne={handlePixelFixOne}
+          onPixelFixAll={handlePixelFixAll}
+          onCloseSkills={handleCloseRemountableOverlay}
+          onClosePlan={handleClosePlanOverlay}
+          onApprovePlan={handleApprovePlan}
+          onRejectPlan={handleRejectPlan}
         />
       ) : (
-        <>
-          {/* Content area */}
-          <Box flexDirection="column" flexGrow={1} paddingRight={1}>
-            {liveItems.map((item) => renderItem(item))}
-            <StreamingArea
-              isRunning={agentLoop.isRunning}
-              streamingText={agentLoop.streamingText}
-              streamingThinking={agentLoop.streamingThinking}
-              showThinking={props.showThinking}
-              thinkingMs={agentLoop.thinkingMs}
-              planMode={planMode}
-            />
-          </Box>
-
-          {/* Pinned status line — always use "round" border but make it
-              transparent when not thinking, so the Box height stays constant
-              across phase transitions and Ink's cursor math stays aligned. */}
-          {agentLoop.isRunning && agentLoop.activityPhase !== "idle" ? (
-            <Box
-              marginTop={1}
-              borderStyle="round"
-              borderColor={
-                agentLoop.activityPhase === "thinking"
-                  ? THINKING_BORDER_COLORS[thinkingBorderFrame]
-                  : "transparent"
-              }
-              paddingLeft={1}
-              paddingRight={1}
-              width={columns}
-            >
-              <ActivityIndicator
-                phase={agentLoop.activityPhase}
-                elapsedMs={agentLoop.elapsedMs}
-                runStartRef={agentLoop.runStartRef}
-                thinkingMs={agentLoop.thinkingMs}
-                isThinking={agentLoop.isThinking}
-                tokenEstimate={agentLoop.streamedTokenEstimate}
-                charCountRef={agentLoop.charCountRef}
-                realTokensAccumRef={agentLoop.realTokensAccumRef}
-                userMessage={lastUserMessage}
-                activeToolNames={agentLoop.activeToolCalls.map((tc) => tc.name)}
-                planMode={planMode}
-                retryInfo={agentLoop.retryInfo}
-                planDone={planSteps.filter((s) => s.completed).length}
-                planTotal={planSteps.length}
-              />
-            </Box>
-          ) : agentLoop.stallError ? (
-            <Box marginTop={1} flexDirection="column">
-              <Text color={theme.warning}>
-                {"⚠ API provider stream interrupted — retries exhausted."}
-              </Text>
-              <Text color={theme.textDim}>
-                {"  Your conversation is preserved. Send a message to continue."}
-              </Text>
-            </Box>
-          ) : (
-            doneStatus &&
-            !agentLoop.isRunning && (
-              <Box marginTop={1}>
-                <Text color={theme.success}>
-                  {"✻ "}
-                  {doneStatus.verb} {formatDuration(doneStatus.durationMs)}
-                </Text>
-              </Box>
-            )
-          )}
-
-          {/* Queue indicator */}
-          {agentLoop.queuedCount > 0 && (
-            <Box marginTop={1}>
-              <Text color={theme.accent}>
-                {"⏳ "}
-                {agentLoop.queuedCount} message{agentLoop.queuedCount > 1 ? "s" : ""} queued
-              </Text>
-            </Box>
-          )}
-
-          {/* Input + Footer */}
-          <InputArea
-            onSubmit={handleSubmit}
-            onAbort={handleAbort}
-            disabled={agentLoop.isRunning}
-            isActive={!taskBarFocused && !overlay}
-            onDownAtEnd={handleFocusTaskBar}
-            onShiftTab={handleToggleThinking}
-            onToggleTasks={() => {
-              stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-              setOverlay("tasks");
-            }}
-            onToggleSkills={() => {
-              stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-              setOverlay("skills");
-            }}
-            onTogglePixel={() => {
-              stdout?.write("\x1b[2J\x1b[3J\x1b[H");
-              setOverlay("pixel");
-            }}
-            onTogglePlanMode={() => {
-              const next = !planMode;
-              setPlanMode(next);
-              log("INFO", "plan", `Plan mode ${next ? "enabled" : "disabled"}`);
-              setLiveItems((items) => [
-                ...items,
-                {
-                  kind: "plan_transition",
-                  text: next ? "Plan Mode Activated" : "Plan Mode Deactivated",
-                  active: next,
-                  id: getId(),
-                },
-              ]);
-            }}
-            cwd={props.cwd}
-            commands={allCommands}
-            eyesCount={eyesCount}
-          />
-          {overlay === "model" ? (
-            <ModelSelector
-              onSelect={handleModelSelect}
-              onCancel={() => setOverlay(null)}
-              loggedInProviders={props.loggedInProviders ?? [currentProvider]}
-              currentModel={currentModel}
-              currentProvider={currentProvider}
-            />
-          ) : overlay === "theme" ? (
-            <ThemeSelector
-              onSelect={handleThemeSelect}
-              onCancel={() => setOverlay(null)}
-              currentTheme={theme.name}
-            />
-          ) : (
-            <Footer
-              model={currentModel}
-              tokensIn={agentLoop.contextUsed}
-              cwd={displayedCwd}
-              gitBranch={gitBranch}
-              thinkingEnabled={thinkingEnabled}
-              planMode={planMode}
-              exitPending={exitPending}
-            />
-          )}
-          {/* Buddy companion */}
-          {buddyEnabled && <Buddy phase={agentLoop.activityPhase} />}
-          {/* Status row — background tasks, eyes call-to-action, and the
-              update-ready indicator all share a single line. Order is
-              intentional: active work (bg tasks) first, actionable signals
-              (eyes) next, ambient hint (update ready) last. */}
-          {(bgTasks.length > 0 || (eyesCount !== undefined && eyesCount > 0) || updatePending) && (
-            <Box>
-              {bgTasks.length > 0 && (
-                <BackgroundTasksBar
-                  tasks={bgTasks}
-                  focused={taskBarFocused}
-                  expanded={taskBarExpanded}
-                  selectedIndex={selectedTaskIndex}
-                  onExpand={handleTaskBarExpand}
-                  onCollapse={handleTaskBarCollapse}
-                  onKill={handleTaskKill}
-                  onExit={handleTaskBarExit}
-                  onNavigate={handleTaskNavigate}
-                />
-              )}
-              {eyesCount !== undefined && eyesCount > 0 && (
-                <Box paddingLeft={bgTasks.length > 0 ? 2 : 1} paddingRight={1}>
-                  <Text color={theme.accent} bold>
-                    {`${eyesCount} eyes signal${eyesCount === 1 ? "" : "s"} · Run /eyes-improve to enhance EZ Coder`}
-                  </Text>
-                </Box>
-              )}
-              {updatePending && (
-                <Box
-                  paddingLeft={
-                    bgTasks.length > 0 || (eyesCount !== undefined && eyesCount > 0) ? 2 : 1
-                  }
-                  paddingRight={1}
-                >
-                  <Text color={theme.success} bold>
-                    ✨ Update ready · restart to apply
-                  </Text>
-                </Box>
-              )}
-            </Box>
-          )}
-        </>
+        <ChatScreen
+          columns={columns}
+          liveItems={uniqueItemsById(liveItems)}
+          renderItem={renderItem}
+          isRunning={agentLoop.isRunning}
+          visibleStreamingText={visibleStreamingText}
+          streamingThinking={agentLoop.streamingThinking}
+          thinkingMs={agentLoop.thinkingMs}
+          reserveStreamingSpacing={shouldReserveStreamingSpacing}
+          renderMarkdown={renderMarkdown}
+          measuredLiveAreaRows={measuredLiveAreaRows}
+          fullscreen={props.fullscreen}
+          rows={rows}
+          transcriptLines={transcriptLines}
+          viewportRows={viewportRows}
+          assistantMarginTop={shouldTopSpaceStreamingText || streamingContinuesFlushed ? 1 : 0}
+          streamingContinuation={streamingContinuesFlushed}
+          controlsRef={mainControlsRef}
+          hiddenQueuedCount={hiddenQueuedCount}
+          queueIndicatorMarginTop={shouldTopSpaceQueueIndicator ? 2 : 1}
+          theme={theme}
+          statusSlotVisible={statusSlotVisible}
+          activityVisible={activityVisible}
+          stallStatusVisible={stallStatusVisible}
+          liveToolFeed={liveToolFeed}
+          doneStatus={doneStatus}
+          activityPhase={agentLoop.activityPhase}
+          elapsedMs={agentLoop.elapsedMs}
+          runStartRef={agentLoop.runStartRef}
+          isThinking={agentLoop.isThinking}
+          thinkingLevel={thinkingLevel}
+          tokenEstimate={agentLoop.streamedTokenEstimate}
+          charCountRef={agentLoop.charCountRef}
+          realTokensAccumRef={agentLoop.realTokensAccumRef}
+          lastUserMessage={lastUserMessage}
+          activeToolNames={agentLoop.activeToolCalls.map((tc) => tc.name)}
+          retryInfo={agentLoop.retryInfo}
+          planDone={planSteps.filter((s) => s.completed).length}
+          planTotal={planSteps.length}
+          formatDuration={formatDuration}
+          inputControls={{
+            onSubmit: handleSubmit,
+            onAbort: handleAbort,
+            injectText: composerInject,
+            inputActive: !taskBarFocused && !overlay,
+            onDownAtEnd: handleFocusTaskBar,
+            onShiftTab: handleToggleThinking,
+            onToggleTasks: handleToggleTasks,
+            onToggleSkills: () => openOverlay("skills"),
+            onTogglePixel: () => openOverlay("pixel"),
+            onToggleGoal: () => openOverlay("goal"),
+            onToggleMarkdown: () => setRenderMarkdown((prev) => !prev),
+            onToggleAutoApprove: handleToggleAutoApprove,
+            cwd: props.cwd,
+            commands: allCommands,
+            mouseScroll: props.fullscreen,
+            onScroll: scrollTranscriptByLines,
+          }}
+          taskPicker={{
+            open: taskPicker.open,
+            tasks: taskPicker.tasks,
+            onClose: taskPicker.close,
+            onStart: taskPicker.start,
+            onRunAll: taskPicker.runAll,
+            onDelete: taskPicker.deleteTask,
+          }}
+          goalPane={{
+            cwd: props.cwd,
+            autoExpandNewest: goalAutoExpand,
+            statusEntries: goalStatusEntries,
+            onClose: handleCloseGoalOverlay,
+            onRunGoal: handleRunGoal,
+            onVerifyGoal: handleVerifyGoal,
+            onPauseGoal: handlePauseGoal,
+            onRefineGoal: handleRefineGoal,
+          }}
+          overlay={overlay}
+          onModelSelect={handleModelSelect}
+          onModelCancel={() => setOverlay(null)}
+          loggedInProviders={props.loggedInProviders ?? [currentProvider]}
+          currentModel={currentModel}
+          currentProvider={currentProvider}
+          onThemeSelect={handleThemeSelect}
+          onThemeCancel={() => setOverlay(null)}
+          currentTheme={theme.name}
+          contextUsed={agentLoop.contextUsed}
+          contextWindowOptions={contextWindowOptions}
+          displayedCwd={displayedCwd}
+          gitBranch={gitBranch}
+          planMode={planMode}
+          exitPending={exitPending}
+          footerStatusLayout={footerStatusLayout}
+          backgroundTasks={bgTasks}
+          taskBarFocused={taskBarFocused}
+          taskBarExpanded={taskBarExpanded}
+          selectedTaskIndex={selectedTaskIndex}
+          onTaskBarExpand={handleTaskBarExpand}
+          onTaskBarCollapse={handleTaskBarCollapse}
+          onTaskKill={handleTaskKill}
+          onTaskBarExit={handleTaskBarExit}
+          onTaskNavigate={handleTaskNavigate}
+        />
       )}
     </Box>
   );

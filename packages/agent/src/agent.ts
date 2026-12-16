@@ -83,21 +83,44 @@ export class Agent {
   private options: AgentOptions;
   private steeringQueue: Message[] = [];
   private followUpQueue: Message[] = [];
+  private steeringListeners = new Set<() => void>();
 
   constructor(options: AgentOptions) {
     this.options = options;
     if (options.system) {
       this.messages.push({ role: "system", content: options.system });
     }
+    if (options.priorMessages && options.priorMessages.length > 0) {
+      this.messages.push(...options.priorMessages);
+    }
+  }
+
+  /** Snapshot of the current message history. Used for session persistence. */
+  getMessages(): Message[] {
+    return [...this.messages];
+  }
+
+  /**
+   * Swap the abort signal used for subsequent prompts. Call this after
+   * `controller.abort()` so the next prompt() call gets a fresh, unaborted
+   * signal — without losing message history.
+   */
+  setSignal(signal: AbortSignal | undefined): void {
+    this.options = { ...this.options, signal };
   }
 
   get running(): boolean {
     return this._running;
   }
 
-  /** Queue a steering message for injection after current tool execution completes. */
+  /**
+   * Queue a steering message. Instant interrupt: if tools are running, the
+   * interruptible ones are preempted right away and the message is injected
+   * before the next model call (the turn continues — unlike abort/Stop).
+   */
   steer(msg: Message): void {
     this.steeringQueue.push(msg);
+    for (const listener of [...this.steeringListeners]) listener();
   }
 
   /** Queue a follow-up message for injection when the agent would otherwise stop. */
@@ -115,11 +138,19 @@ export class Agent {
 
     const optionsWithQueues: AgentOptions = {
       ...this.options,
-      getSteeringMessages: async () => {
-        const callerResult = (await this.options.getSteeringMessages?.()) ?? [];
+      getSteeringMessages: async (context) => {
+        const callerResult = (await this.options.getSteeringMessages?.(context)) ?? [];
         const queued = this.steeringQueue.splice(0);
         const all = [...(callerResult ?? []), ...queued];
         return all.length > 0 ? all : null;
+      },
+      onSteeringAvailable: (listener) => {
+        this.steeringListeners.add(listener);
+        const unsubscribeCaller = this.options.onSteeringAvailable?.(listener);
+        return () => {
+          this.steeringListeners.delete(listener);
+          unsubscribeCaller?.();
+        };
       },
       getFollowUpMessages: async () => {
         const callerResult = (await this.options.getFollowUpMessages?.()) ?? [];

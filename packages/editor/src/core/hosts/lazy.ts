@@ -2,7 +2,7 @@
  * Lazy / re-detecting host adapter.
  *
  * The original architecture bound a single VideoHost instance at startup —
- * if the user opened DaVinci Resolve *after* launching ggeditor, every
+ * if the user opened DaVinci Resolve *after* launching ezeditor, every
  * subsequent tool call still went into the NoneAdapter even though the
  * footer's polling loop could see Resolve was now alive.
  *
@@ -28,6 +28,7 @@
  * gets fresh ground truth.
  */
 import type { HostName } from "../../types.js";
+import { logInfo } from "../logger.js";
 import { detectHost } from "./detect.js";
 import { NoneAdapter } from "./none/adapter.js";
 import { PremiereAdapter } from "./premiere/adapter.js";
@@ -95,6 +96,7 @@ export function createLazyHost(opts: LazyHostOptions = {}): LazyHost {
 
     const detected = detectHost().name;
     if (!current || current.name !== detected) {
+      logInfo("host", "change", { from: current?.name ?? "none", to: detected });
       shutdownAdapter(current);
       current = instantiate(detected);
     }

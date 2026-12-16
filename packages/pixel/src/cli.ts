@@ -53,7 +53,11 @@ async function main(argv: string[]): Promise<void> {
   });
 
   console.log("");
-  console.log(result.reused ? "Pixel re-wired (existing project)." : "Pixel installed.");
+  console.log(
+    result.reused
+      ? "Pixel setup files refreshed (existing project)."
+      : "Pixel setup files written.",
+  );
   console.log(`  Project:       ${result.projectName} (${result.projectId})`);
   console.log(`  Kind:          ${result.projectKind}`);
   console.log(`  Wrote:         ${result.initFilePath}`);
@@ -68,8 +72,6 @@ async function main(argv: string[]): Promise<void> {
       break;
     case "no_entry_found":
       console.log(`  ⚠  Could not auto-detect your entry file.`);
-      console.log(`     Add this line to the TOP of your entry file manually:`);
-      console.log(`       import "./ez-pixel.init.mjs";`);
       break;
     case "skipped":
       console.log(`  ⚠  Entry wiring skipped: ${result.entryWiring.reason}`);

@@ -32,7 +32,7 @@ function report(checks: DoctorCheck[]): DoctorReport {
   return {
     checks,
     ready: checks.every((c) => c.severity !== "required" || c.status === "ok"),
-    markerPath: "/tmp/.ezcoder/onboarded-ggeditor",
+    markerPath: "/tmp/.ezcoder/onboarded-ezeditor",
     onboarded: false,
   };
 }
@@ -47,7 +47,7 @@ describe("renderDoctorReport — focused mode (default)", () => {
     ]);
     const out = strip(renderDoctorReport(r));
     expect(out).toContain("Nothing to fix");
-    expect(out).toContain("ggeditor");
+    expect(out).toContain("ezeditor");
     // Should NOT show any individual check details when everything's ok.
     expect(out).not.toContain("Why it matters");
     expect(out).not.toContain("Fix");
@@ -108,7 +108,7 @@ describe("renderDoctorReport — focused mode (default)", () => {
     const r = report([
       check("ffmpeg", "required", "ok"),
       check("ffprobe", "required", "ok"),
-      check("auth", "required", "missing", "ggeditor login"),
+      check("auth", "required", "missing", "ezeditor login"),
       check("openai", "optional", "missing", "set OPENAI_API_KEY"),
     ]);
     const out = strip(renderDoctorReport(r));
@@ -120,7 +120,7 @@ describe("renderDoctorReport — focused mode (default)", () => {
     const r = report([
       check("ffmpeg", "required", "missing", "brew install ffmpeg"),
       check("ffprobe", "required", "missing", "brew install ffmpeg"),
-      check("auth", "required", "missing", "ggeditor login"),
+      check("auth", "required", "missing", "ezeditor login"),
     ]);
     const out = strip(renderDoctorReport(r));
     // Exactly ONE 'Why it matters' block — one focal item at a time.
@@ -160,7 +160,7 @@ describe("renderDoctorReport — all mode (--all)", () => {
   it("ends with a 'Next: <label>' summary when there's something to fix", () => {
     const r = report([
       check("ffmpeg", "required", "ok"),
-      check("auth", "required", "missing", "ggeditor login"),
+      check("auth", "required", "missing", "ezeditor login"),
     ]);
     const out = strip(renderDoctorReport(r, { all: true }));
     expect(out).toContain("Next:");

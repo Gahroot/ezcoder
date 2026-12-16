@@ -79,7 +79,7 @@ export function buildAss(opts: AssOptions): string {
 
   const lines: string[] = [];
   lines.push("[Script Info]");
-  lines.push(`Title: ${(opts.title ?? "GG Editor").replace(/[\r\n]+/g, " ")}`);
+  lines.push(`Title: ${(opts.title ?? "EZ Editor").replace(/[\r\n]+/g, " ")}`);
   lines.push("ScriptType: v4.00+");
   lines.push("WrapStyle: 0");
   lines.push("ScaledBorderAndShadow: yes");

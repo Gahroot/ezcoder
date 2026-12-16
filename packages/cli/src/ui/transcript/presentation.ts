@@ -1,0 +1,160 @@
+import { LANGUAGE_DISPLAY_NAMES } from "@prestyj/engine/internal/core/language-detector.js";
+import { formatDuration } from "../duration-format.js";
+import type {
+  DurationItem,
+  ErrorItem,
+  GoalAgentTransitionItem,
+  InfoItem,
+  ModelTransitionItem,
+  PlanEventItem,
+  QueuedItem,
+  StepDoneItem,
+  StoppedItem,
+  StylePackItem,
+  TaskItem,
+  ThemeTransitionItem,
+  UpdateNoticeItem,
+} from "../app-items.js";
+import { UPDATE_NOTICE_TEXT } from "../app-items.js";
+
+export interface StatusPresentation {
+  glyph: string;
+  text: string;
+  label?: string;
+  detail?: string;
+  bold: boolean;
+  muted?: boolean;
+}
+
+export interface StylePackPresentation {
+  headerLabel: string;
+  names: string;
+}
+
+export interface ErrorPresentation {
+  glyph: string;
+  headline: string;
+  message?: string;
+  guidance: string;
+}
+
+export interface QueuedPresentation {
+  glyph: string;
+  label: string;
+  text: string;
+  suffix: string;
+}
+
+export interface UpdateNoticePresentation {
+  text: string;
+}
+
+export interface StepDonePresentation {
+  glyph: string;
+  text: string;
+  description?: string;
+}
+
+export interface DurationPresentation {
+  glyph: string;
+  text: string;
+}
+
+export function normalizeTranscriptStatusText(text: string): string {
+  return text.replace(/\\n/g, "\n").replace(/^\n+|\n+$/g, "");
+}
+
+export function presentStylePack(item: StylePackItem): StylePackPresentation {
+  return {
+    headerLabel: item.added.length > 1 ? "STYLE PACKS ACTIVE" : "STYLE PACK ACTIVE",
+    names: item.added.map((id) => LANGUAGE_DISPLAY_NAMES[id] ?? id).join(", "),
+  };
+}
+
+export function presentError(item: ErrorItem): ErrorPresentation {
+  return {
+    glyph: "✗ ",
+    headline: item.headline,
+    message: item.message && item.message !== item.headline ? item.message : undefined,
+    guidance: `→ ${item.guidance}`,
+  };
+}
+
+export function presentInfo(item: InfoItem): StatusPresentation {
+  return { glyph: "○ ", text: normalizeTranscriptStatusText(item.text), bold: false, muted: true };
+}
+
+export function presentTask(item: TaskItem): StatusPresentation {
+  return { glyph: "▸ ", label: "Task: ", text: item.title, bold: true };
+}
+
+export function presentGoalAgentTransition(item: GoalAgentTransitionItem): StatusPresentation {
+  return { glyph: "◆ ", text: normalizeTranscriptStatusText(item.text), bold: true };
+}
+
+export function presentModelTransition(item: ModelTransitionItem): StatusPresentation {
+  return { glyph: "▸ ", label: "Switched to ", text: item.modelName, bold: true };
+}
+
+export function presentThemeTransition(item: ThemeTransitionItem): StatusPresentation {
+  return { glyph: "◐ ", label: "Theme switched to ", text: item.themeName, bold: true };
+}
+
+export function presentPlanEvent(item: PlanEventItem): StatusPresentation {
+  const labels = {
+    approved: "Plan approved",
+    rejected: "Plan rejected",
+    dismissed: "Plan dismissed",
+    "auto-approved": "Plan auto-approved",
+  } satisfies Record<PlanEventItem["event"], string>;
+  return {
+    glyph: "○ ",
+    text: labels[item.event],
+    detail: item.detail ? ` — "${item.detail}"` : undefined,
+    bold: true,
+  };
+}
+
+export function presentStopped(item: StoppedItem): StatusPresentation {
+  return { glyph: "⊘ ", text: normalizeTranscriptStatusText(item.text), bold: true };
+}
+
+export function presentQueued(item: QueuedItem): QueuedPresentation {
+  const imageSuffix = item.imageCount
+    ? ` (+${item.imageCount} image${item.imageCount > 1 ? "s" : ""})`
+    : "";
+  const videoSuffix = item.videoCount
+    ? ` (+${item.videoCount} video${item.videoCount > 1 ? "s" : ""})`
+    : "";
+  return {
+    glyph: "• ",
+    label: "Queued: ",
+    text: item.text || "(empty)",
+    suffix: `${imageSuffix}${videoSuffix}`,
+  };
+}
+
+export function presentUpdateNotice(_item?: UpdateNoticeItem): UpdateNoticePresentation {
+  return { text: UPDATE_NOTICE_TEXT };
+}
+
+/** Max chars shown for a step-done description before ellipsis. Kept short so
+ *  the "✓ Step N done — …" status line stays on one terminal row. */
+const STEP_DONE_DESC_MAX = 48;
+
+export function presentStepDone(item: StepDoneItem): StepDonePresentation {
+  let description: string | undefined;
+  if (item.description) {
+    const trimmed = item.description.trim();
+    description = ` — ${trimmed.length > STEP_DONE_DESC_MAX ? `${trimmed.slice(0, STEP_DONE_DESC_MAX - 1)}…` : trimmed}`;
+  }
+  return {
+    glyph: "✓ ",
+    text: `Step ${item.stepNum} done`,
+    description,
+  };
+}
+
+export function presentDuration(item: DurationItem): DurationPresentation {
+  return { glyph: "✻ ", text: `${item.verb} ${formatDuration(item.durationMs)}` };
+}

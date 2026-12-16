@@ -1,0 +1,716 @@
+import type { StopSource } from "./run-stopped";
+import { SolarIcon } from "./SolarIcon";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+} from "react";
+import { ShellCommandMenu } from "./ShellCommandMenu";
+import type { ShellSuggestion } from "./agent";
+import { openImage } from "./ImageViewer";
+import {
+  cancelNolan,
+  prewarmCache,
+  type FileHit,
+  type SkillInfo,
+  type WorkspaceMode,
+} from "./agent";
+import { commandSpans, type MenuToken } from "./composer-tokens";
+import { menuOptionId } from "./menu-rows";
+import { SkillChips } from "./SkillChips";
+import { SkillMenu } from "./SkillMenu";
+import { useMenuAnchorX } from "./textarea-caret";
+import { AttachmentBar, PickedElementBar, type PickedChip } from "./AttachmentBar";
+import type { PendingAttachment } from "./attachments";
+import { EnhanceDissolve } from "./EnhanceDissolve";
+import { FileMentionMenu } from "./FileMentionMenu";
+import { FloatingSurface } from "./FloatingSurface";
+import { type DraftEnhancement, followDraftEdit } from "./PromptEnhancement";
+import { ReferencedFiles } from "./ReferencedFiles";
+import { ScheduleHint } from "./ScheduleHint";
+import { ShimmerText } from "./ShimmerText";
+import { SlashMenu, type MenuCommand } from "./SlashMenu";
+import { theme } from "./theme";
+import { WorkingBeam } from "./WorkingBeam";
+import { sendKeyAction } from "./send-key";
+import { SendGlyph } from "./SendGlyph";
+import { DecodeText } from "./AsciiDecode";
+import { AskPanel, useAskPresence } from "./AskPanel";
+import { askAllowsText, askPlaceholder, askValueOf, canAnswer, escAction } from "./ask-flow";
+import type { AskUserPrompt } from "./ask-user";
+
+/** An open `ask_user` question, answered from the message box. App owns its state. */
+export interface ComposerAsk {
+  prompt: AskUserPrompt;
+  /** 0-based: the question on screen. */
+  page: number;
+  /** The picks on this page. */
+  picks: readonly string[];
+  deferred?: boolean;
+  nolanLeft?: string;
+  onPick: (value: string) => void;
+  onBack: () => void;
+  onClose: () => void;
+}
+
+export interface ComposerProps {
+  workspaceMode: WorkspaceMode;
+  composerRef: RefObject<HTMLDivElement | null>;
+  isFileDragOver: boolean;
+  scheduleInvalid: boolean;
+  scheduleDraft: boolean;
+  running: boolean;
+  nolanRunning: boolean;
+  autopilotReviewing: boolean;
+  cancelling: boolean;
+  sendDisabled: boolean;
+  input: string;
+  setInput: Dispatch<SetStateAction<string>>;
+  caret: number;
+  setCaret: Dispatch<SetStateAction<number>>;
+  fillScheduleInterval: (preset: string) => void;
+  slashOpen: boolean;
+  /** What was typed after `/`. */
+  slashQuery?: string;
+  slashMatches: MenuCommand[];
+  clampedSlashIndex: number;
+  pickSlashCommand: (cmd: MenuCommand) => void;
+  setSlashIndex: Dispatch<SetStateAction<number>>;
+  mentionOpen: boolean;
+  fileMatches: FileHit[];
+  /** The file search for the typed `@` word hasn't answered yet. */
+  fileSearching?: boolean;
+  clampedFileIndex: number;
+  mention: MenuToken | null;
+  setMention: Dispatch<SetStateAction<MenuToken | null>>;
+  pickMentionFile: (file: FileHit) => void;
+  setFileIndex: Dispatch<SetStateAction<number>>;
+  updateMention: (text: string, caret: number) => void;
+  attachments: PendingAttachment[];
+  attachmentsLoading: boolean;
+  removeAttachment: (id: number) => void;
+  addFiles: (files: FileList | File[]) => Promise<void>;
+  fileInputRef: RefObject<HTMLInputElement | null>;
+  mentionedPaths: string[];
+  removeMentionChip: (p: string) => void;
+  /** The `$` skills picker. */
+  skillMenu?: SkillMenuState;
+  pickedSkills?: readonly string[];
+  removeSkillChip?: (name: string) => void;
+  /** Known `/command` names (lowercase), coloured where they're typed. */
+  commandNames?: ReadonlySet<string>;
+  /** Bumped by every send; the strips a send clears leave in that same commit. */
+  sendCount: number;
+  /** An element picked in the preview panel, sent with the next message. */
+  picked?: PickedChip | null;
+  onRemovePicked?: () => void;
+  enhanceAnim: { oldText: string; newText: string | null } | null;
+  onEnhanceAnimDone: () => void;
+  enhancement: DraftEnhancement | null;
+  setEnhancement: Dispatch<SetStateAction<DraftEnhancement | null>>;
+  enhancing: boolean;
+  enhanceHintVisible: boolean;
+  runEnhance: () => Promise<void>;
+  nolanActive: boolean;
+  /** The input starts with `!`: it runs a command instead of messaging EZ Coder. */
+  shellMode: boolean;
+  /** The `!` picker, when it has commands to offer. */
+  shellMenu: ShellMenu | null;
+  nolanInputParts: { lead: string; token: string; rest: string } | null;
+  attachInput: (el: HTMLTextAreaElement | null) => void;
+  displayPlaceholder: string;
+  lastKeystrokeAtRef: MutableRefObject<number>;
+  historyIndex: number | null;
+  setHistoryIndex: Dispatch<SetStateAction<number | null>>;
+  navigateHistory: (dir: -1 | 1, el: HTMLTextAreaElement) => boolean;
+  submit: () => void;
+  requestCancel: (source: StopSource) => void;
+  // An extra button after the attach button (the live preview's element picker).
+  leadAction?: ReactNode;
+  /** Show the leading + that attaches files. */
+  attachable?: boolean;
+  /** A question waiting on the user: the box answers it instead of sending a message. */
+  ask?: ComposerAsk | null;
+}
+
+/** The `$` skills picker's state; App owns it, the composer drives it. */
+export interface SkillMenuState {
+  open: boolean;
+  query: string;
+  matches: readonly SkillInfo[];
+  activeIndex: number;
+  setActiveIndex: (index: number) => void;
+  pick: (skill: SkillInfo) => void;
+}
+
+const NO_NAMES: ReadonlySet<string> = new Set();
+const NO_SKILLS: readonly string[] = [];
+
+/** The `!` command picker's state; App owns it, the composer drives it. */
+export interface ShellMenu {
+  matches: readonly ShellSuggestion[];
+  activeIndex: number;
+  setActiveIndex: (index: number) => void;
+  /** ↑/↓: move the highlight. */
+  navigate: (delta: 1 | -1) => void;
+  /** Enter fills the highlighted command (bare `!`, or after ↑/↓) instead of running the typed one. */
+  enterPicks: boolean;
+  /** Put the command in the input (Enter/Tab/click). */
+  pick: (s: ShellSuggestion) => void;
+  /** Esc: close until the input changes. */
+  dismiss: () => void;
+  trusted: boolean;
+  revokeTrust: () => void;
+}
+
+/**
+ * The chat composer box: menus, attachment/reference bars, the textarea with
+ * its keyboard handling, send/stop and the Enhance pill. State lives in App;
+ * this is a pure render of it. Extracted from App.tsx.
+ */
+export function Composer({
+  workspaceMode,
+  composerRef,
+  isFileDragOver,
+  scheduleInvalid,
+  scheduleDraft,
+  running,
+  nolanRunning,
+  autopilotReviewing,
+  cancelling,
+  sendDisabled,
+  input,
+  setInput,
+  caret,
+  setCaret,
+  fillScheduleInterval,
+  slashOpen,
+  slashQuery = "",
+  slashMatches,
+  clampedSlashIndex,
+  pickSlashCommand,
+  setSlashIndex,
+  mentionOpen,
+  fileMatches,
+  fileSearching = false,
+  clampedFileIndex,
+  mention,
+  setMention,
+  pickMentionFile,
+  setFileIndex,
+  updateMention,
+  attachments,
+  attachmentsLoading,
+  removeAttachment,
+  addFiles,
+  fileInputRef,
+  mentionedPaths,
+  removeMentionChip,
+  skillMenu,
+  pickedSkills = NO_SKILLS,
+  removeSkillChip,
+  commandNames = NO_NAMES,
+  sendCount,
+  picked = null,
+  onRemovePicked,
+  enhanceAnim,
+  onEnhanceAnimDone,
+  enhancement,
+  setEnhancement,
+  enhancing,
+  enhanceHintVisible,
+  runEnhance,
+  nolanActive,
+  shellMode,
+  shellMenu,
+  nolanInputParts,
+  attachInput,
+  displayPlaceholder,
+  lastKeystrokeAtRef,
+  historyIndex,
+  setHistoryIndex,
+  navigateHistory,
+  submit,
+  requestCancel,
+  leadAction,
+  attachable = false,
+  ask = null,
+}: ComposerProps): React.ReactElement {
+  const keyAction = sendKeyAction({ shellMode, running, nolanRunning, autopilotReviewing });
+  const askPresence = useAskPresence(ask);
+  const askQuestion = ask ? (ask.prompt.questions[ask.page] ?? null) : null;
+  const askReady = askQuestion !== null && ask !== null && canAnswer(askQuestion, ask.picks, input);
+  const askLast = ask !== null && ask.page >= ask.prompt.questions.length - 1;
+  const askEsc = ask ? escAction(ask.page, askReady || input.trim() !== "") : "none";
+  // A question that takes no free text leaves the field read-only on that page.
+  const askLocked = askQuestion !== null && !askAllowsText(askQuestion);
+  const stopping = keyAction !== "send";
+  const [enhanceStir, setEnhanceStir] = useState(0);
+  const listBase = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  // Menus hide while the message box or the window is out of focus; the typed
+  // word stays, so they come back on focus.
+  const [inputBlurred, setInputBlurred] = useState(false);
+  const [windowBlurred, setWindowBlurred] = useState(false);
+  useEffect(() => {
+    const onFocus = (): void => setWindowBlurred(false);
+    const onBlur = (): void => setWindowBlurred(true);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+  const menusShown = !inputBlurred && !windowBlurred;
+  const slashShown = menusShown && !scheduleDraft && slashOpen;
+  const fileShown = menusShown && mentionOpen;
+  const skillShown = menusShown && Boolean(skillMenu?.open);
+  const shellShown = menusShown && shellMenu !== null;
+  // The one menu the message box drives, for its combobox attributes.
+  const activeList = shellShown
+    ? { id: `${listBase}-shell`, index: shellMenu.activeIndex, count: shellMenu.matches.length }
+    : fileShown
+      ? { id: `${listBase}-files`, index: clampedFileIndex, count: fileMatches.length }
+      : skillShown && skillMenu
+        ? {
+            id: `${listBase}-skills`,
+            index: skillMenu.activeIndex,
+            count: skillMenu.matches.length,
+          }
+        : slashShown
+          ? { id: `${listBase}-commands`, index: clampedSlashIndex, count: slashMatches.length }
+          : null;
+  // Each menu sits above the box at the word that opened it (`!` at the start).
+  const menuAnchor = shellShown
+    ? 0
+    : (slashShown || fileShown || skillShown) && mention
+      ? mention.from
+      : null;
+  useMenuAnchorX(composerRef, menuAnchor, input);
+  // Known `/command` words are coloured in the box, through an overlay like `@Nolan`'s.
+  const tokenSpans =
+    nolanActive || shellMode || enhanceAnim || commandNames.size === 0
+      ? []
+      : commandSpans(input, commandNames);
+  const tokenOverlayRef = useRef<HTMLDivElement>(null);
+  return (
+    <div
+      ref={composerRef}
+      className={`inputwrap${isFileDragOver ? " dragover" : ""}${
+        scheduleInvalid ? " schedule-invalid" : ""
+      }${shellMode ? " shell-mode" : ""}`}
+    >
+      <WorkingBeam active={running || nolanRunning || autopilotReviewing} />
+      {scheduleDraft && (
+        <ScheduleHint input={input} caret={caret} onPickInterval={fillScheduleInterval} />
+      )}
+      <FloatingSurface>
+        {slashShown && (
+          <SlashMenu
+            commands={slashMatches}
+            query={slashQuery}
+            activeIndex={clampedSlashIndex}
+            listId={`${listBase}-commands`}
+            onSelect={pickSlashCommand}
+            onHover={setSlashIndex}
+          />
+        )}
+      </FloatingSurface>
+      <FloatingSurface>
+        {shellShown && (
+          <ShellCommandMenu
+            suggestions={shellMenu.matches}
+            activeIndex={shellMenu.activeIndex}
+            listId={`${listBase}-shell`}
+            trusted={shellMenu.trusted}
+            onRevokeTrust={shellMenu.revokeTrust}
+            onSelect={shellMenu.pick}
+            onHover={shellMenu.setActiveIndex}
+          />
+        )}
+      </FloatingSurface>
+      <FloatingSurface>
+        {fileShown && (
+          <FileMentionMenu
+            files={fileMatches}
+            query={mention?.query ?? ""}
+            loading={fileSearching}
+            activeIndex={clampedFileIndex}
+            isRecent={mention?.query === ""}
+            listId={`${listBase}-files`}
+            onSelect={pickMentionFile}
+            onHover={setFileIndex}
+          />
+        )}
+      </FloatingSurface>
+      <FloatingSurface>
+        {skillShown && skillMenu ? (
+          <SkillMenu
+            skills={skillMenu.matches}
+            query={skillMenu.query}
+            activeIndex={skillMenu.activeIndex}
+            listId={`${listBase}-skills`}
+            onSelect={skillMenu.pick}
+            onHover={skillMenu.setActiveIndex}
+          />
+        ) : null}
+      </FloatingSurface>
+      {askPresence.shown && (
+        <AskPanel
+          prompt={askPresence.shown.prompt}
+          page={askPresence.shown.page}
+          picks={askPresence.shown.picks}
+          deferred={askPresence.shown.deferred}
+          nolanLeft={askPresence.shown.nolanLeft}
+          onPick={askPresence.shown.onPick}
+          onClose={askPresence.shown.onClose}
+          closesOnEsc={askEsc === "close"}
+          leaving={askPresence.leaving}
+        />
+      )}
+      {/* An answer carries no attachments, files, skills or picked element. */}
+      {!ask && (
+        <>
+          <PickedElementBar
+            picked={picked}
+            onRemove={() => onRemovePicked?.()}
+            sendCount={sendCount}
+          />
+          <AttachmentBar
+            attachments={attachments}
+            onRemove={removeAttachment}
+            onOpenImage={(src, from) => openImage(src, from)}
+            sendCount={sendCount}
+          />
+          <ReferencedFiles
+            paths={mentionedPaths}
+            onRemove={removeMentionChip}
+            sendCount={sendCount}
+          />
+          <SkillChips
+            names={pickedSkills}
+            onRemove={(name) => removeSkillChip?.(name)}
+            sendCount={sendCount}
+          />
+        </>
+      )}
+      <div className="inputrow">
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          style={{ display: "none" }}
+          onChange={(e) => {
+            if (e.target.files) void addFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        {attachable && !ask && (
+          <button
+            type="button"
+            className="icon-circle attach-key"
+            title="Attach files"
+            aria-label="Attach files"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <SolarIcon name="add" size={16} />
+          </button>
+        )}
+        {!ask && leadAction}
+        <div className="input-stack">
+          {enhanceAnim && (
+            <EnhanceDissolve
+              oldText={enhanceAnim.oldText}
+              newText={enhanceAnim.newText}
+              onDone={onEnhanceAnimDone}
+            />
+          )}
+          {/* `@Nolan` active: a textarea can't color just one token, so we mirror
+            the input in an aligned overlay where the leading `@Nolan` shimmers
+            in Nolan's color. The textarea text below is made transparent (caret
+            stays visible) so only this styled copy shows. Metrics match
+            `.input` 1:1 so wrapping/caret line up. */}
+          {nolanActive && nolanInputParts && (
+            <div className="nolan-input-highlight" aria-hidden="true">
+              {nolanInputParts.lead}
+              <ShimmerText base={theme.nolan}>{nolanInputParts.token}</ShimmerText>
+              {nolanInputParts.rest}
+            </div>
+          )}
+          {tokenSpans.length > 0 && (
+            <div ref={tokenOverlayRef} className="input-tokens" aria-hidden="true">
+              {tokenSpans.map((span, i) => (
+                <TokenRun
+                  key={span.from}
+                  text={input.slice(i === 0 ? 0 : (tokenSpans[i - 1]?.to ?? 0), span.from)}
+                  token={input.slice(span.from, span.to)}
+                />
+              ))}
+              {input.slice(tokenSpans[tokenSpans.length - 1]?.to ?? 0)}
+              {/* A trailing newline needs a glyph after it to take up its line. */}
+              {input.endsWith("\n") ? "\u200b" : null}
+            </div>
+          )}
+          <textarea
+            ref={attachInput}
+            data-composer-input=""
+            className={`input${enhanceAnim ? " input-anim" : ""}${nolanActive ? " input-nolan" : ""}${
+              shellMode ? " input-shell" : ""
+            }${tokenSpans.length > 0 ? " input-tokened" : ""}`}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={activeList !== null}
+            aria-controls={activeList?.id}
+            aria-activedescendant={
+              activeList && activeList.count > 0
+                ? menuOptionId(activeList.id, activeList.index)
+                : undefined
+            }
+            onFocus={() => setInputBlurred(false)}
+            onBlur={() => setInputBlurred(true)}
+            onScroll={(e) => {
+              if (tokenOverlayRef.current)
+                tokenOverlayRef.current.scrollTop = e.currentTarget.scrollTop;
+            }}
+            rows={1}
+            // Lock the input while the dissolve→decode animation plays: the caret
+            // is invisible, so typing would be silently discarded and Enter would
+            // submit the un-enhanced draft mid-animation.
+            readOnly={enhanceAnim !== null || askLocked}
+            value={input}
+            placeholder={
+              askQuestion
+                ? askPlaceholder(askQuestion, ask !== null && ask.picks.length > 0)
+                : workspaceMode === "chat"
+                  ? "Ask anything\u2026"
+                  : workspaceMode === "motion"
+                    ? "Describe a video, paste a link, or drop a PDF\u2026"
+                    : displayPlaceholder
+            }
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files);
+              if (files.length > 0 && !ask) {
+                e.preventDefault();
+                void addFiles(files);
+              }
+            }}
+            onChange={(e) => {
+              const now = Date.now();
+              if (!running && now - lastKeystrokeAtRef.current > 4 * 60_000) {
+                void prewarmCache();
+              }
+              lastKeystrokeAtRef.current = now;
+              setInput(e.target.value);
+              setSlashIndex(0);
+              setCaret(e.target.selectionStart ?? e.target.value.length);
+              // Typing exits history-recall mode so ↑/↓ start fresh next time.
+              if (historyIndex !== null) setHistoryIndex(null);
+              // Re-anchor the corrected terms onto the edited text so their
+              // highlights survive edits; terms the edit touched are dropped.
+              if (enhancement && e.target.value !== enhancement.plain)
+                setEnhancement(followDraftEdit(enhancement, input, e.target.value));
+              updateMention(e.target.value, e.target.selectionStart ?? e.target.value.length);
+            }}
+            onClick={(e) => {
+              const el = e.currentTarget;
+              setCaret(el.selectionStart ?? el.value.length);
+              updateMention(el.value, el.selectionStart ?? el.value.length);
+            }}
+            onKeyUp={(e) => {
+              const el = e.currentTarget;
+              setCaret(el.selectionStart ?? el.value.length);
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                updateMention(el.value, el.selectionStart ?? el.value.length);
+              }
+            }}
+            onKeyDown={(e) => {
+              // While the dissolve→decode animation plays the input is locked;
+              // swallow keys so Enter can't submit the un-enhanced draft.
+              if (enhanceAnim) {
+                e.preventDefault();
+                return;
+              }
+              const arrow = e.key === "ArrowDown" || e.key === "ArrowUp";
+              const delta = e.key === "ArrowDown" ? 1 : -1;
+              // Tab or Enter picks the lit row, when the menu has one.
+              const picks = e.key === "Tab" || (e.key === "Enter" && !e.shiftKey);
+              const fileRows = fileShown ? fileMatches.length : 0;
+              const skillRows = skillShown && skillMenu ? skillMenu.matches.length : 0;
+              const slashRows = slashShown ? slashMatches.length : 0;
+              if (shellShown && arrow) {
+                e.preventDefault();
+                shellMenu.navigate(delta);
+              } else if (
+                shellShown &&
+                (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && shellMenu.enterPicks))
+              ) {
+                e.preventDefault();
+                const picked = shellMenu.matches[shellMenu.activeIndex];
+                if (picked) shellMenu.pick(picked);
+              } else if (shellShown && e.key === "Escape") {
+                e.preventDefault();
+                shellMenu.dismiss();
+              } else if (fileRows > 0 && arrow) {
+                e.preventDefault();
+                setFileIndex((i) => (i + delta + fileRows) % fileRows);
+              } else if (fileRows > 0 && picks) {
+                e.preventDefault();
+                const file = fileMatches[clampedFileIndex];
+                if (file) pickMentionFile(file);
+              } else if (skillRows > 0 && skillMenu && arrow) {
+                e.preventDefault();
+                skillMenu.setActiveIndex((skillMenu.activeIndex + delta + skillRows) % skillRows);
+              } else if (skillRows > 0 && skillMenu && picks) {
+                e.preventDefault();
+                const skill = skillMenu.matches[skillMenu.activeIndex];
+                if (skill) skillMenu.pick(skill);
+              } else if (slashRows > 0 && arrow) {
+                e.preventDefault();
+                setSlashIndex((i) => (i + delta + slashRows) % slashRows);
+              } else if (slashRows > 0 && picks) {
+                e.preventDefault();
+                const cmd = slashMatches[clampedSlashIndex];
+                if (cmd) pickSlashCommand(cmd);
+              } else if ((fileShown || skillShown || slashShown) && e.key === "Escape") {
+                // Esc closes the menu; the draft stays as typed.
+                e.preventDefault();
+                setMention(null);
+              } else if (ask && askQuestion) {
+                // A question owns the rest of the keys: digits pick while the
+                // field is empty, Enter goes on, Esc goes back or closes.
+                const options = askQuestion.options ?? [];
+                const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+                if (plain && /^[1-9]$/.test(e.key) && input === "") {
+                  const option = options[Number(e.key) - 1];
+                  if (option) {
+                    e.preventDefault();
+                    ask.onPick(askValueOf(option));
+                  }
+                } else if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  if (askReady) submit();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  if (askEsc === "back") ask.onBack();
+                  else if (askEsc === "close") ask.onClose();
+                }
+              } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                // Menus are closed here (handled above), so arrows recall sent
+                // prompts shell-style — unless the caret is mid-text in a
+                // multi-line draft, where navigateHistory declines and the
+                // cursor moves normally.
+                if (navigateHistory(e.key === "ArrowUp" ? -1 : 1, e.currentTarget)) {
+                  e.preventDefault();
+                }
+              } else if (e.key === "Enter" && !e.shiftKey) {
+                // Enter sends; Shift+Enter inserts a newline (textarea default).
+                e.preventDefault();
+                submit();
+              } else if (e.key === "Escape") {
+                // Escape stops whatever the send key would stop.
+                if (keyAction === "stop-run" && !cancelling) requestCancel("esc");
+                else if (keyAction === "stop-nolan") void cancelNolan();
+              }
+            }}
+            autoFocus
+          />
+        </div>
+        {/* Send doubles as the stop control mid-run, so the primary action
+          never moves. It stays on the text's line while the draft fits one
+          line, and drops below with the field once the text wraps. */}
+        <div className="inputactions-trailing">
+          {/* Enhance sits beside send, in the row, once there's a draft to
+            improve: no floating pill over the box's edge. */}
+          {!enhanceAnim && !ask && (
+            <button
+              type="button"
+              className={`key key-sm enhance-key${enhancing ? " enhancing" : ""}`}
+              data-visible={enhanceHintVisible || undefined}
+              title="Rewrite your prompt with clearer wording and the right terms"
+              aria-label={enhancing ? "Enhancing\u2026" : "Enhance"}
+              onPointerEnter={() => setEnhanceStir((n) => n + 1)}
+              disabled={enhancing || !enhanceHintVisible}
+              aria-hidden={!enhanceHintVisible}
+              tabIndex={enhanceHintVisible ? undefined : -1}
+              onClick={() => void runEnhance()}
+            >
+              {/* It decodes in each time it shows, and stirs under the pointer:
+                  a rewrite, in the enhancer's own glyphs. The hidden copy holds
+                  the key's width, so the glyphs never move it out from under
+                  the pointer. */}
+              <span className="enhance-label" key={String(enhanceHintVisible)}>
+                <span className="enhance-sizer" aria-hidden="true">
+                  {enhancing ? "Enhancing\u2026" : "Enhance"}
+                </span>
+                <DecodeText
+                  className="enhance-text"
+                  stir={enhanceStir}
+                  text={enhancing ? "Enhancing\u2026" : "Enhance"}
+                />
+              </span>
+            </button>
+          )}
+          {ask && ask.page > 0 && (
+            <button type="button" className="btn btn-sm btn-ghost ask-back" onClick={ask.onBack}>
+              Back
+            </button>
+          )}
+          {ask && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary ask-next"
+              disabled={!askReady}
+              onClick={submit}
+            >
+              {askLast ? "Submit" : "Next"}
+            </button>
+          )}
+          {/* A command runs alongside the agent, so mid-run this is Run, not Stop. */}
+          {!ask && (
+            <button
+              className={`icon-circle icon-circle-primary send-key${stopping ? " icon-circle-stop" : ""}`}
+              data-armed={(!stopping && !sendDisabled) || undefined}
+              title={
+                shellMode
+                  ? "Run command"
+                  : keyAction === "stop-run"
+                    ? "Stop the run"
+                    : keyAction === "stop-nolan"
+                      ? "Stop Nolan"
+                      : attachmentsLoading
+                        ? "Loading attachments…"
+                        : "Send"
+              }
+              aria-label={shellMode ? "Run command" : undefined}
+              disabled={shellMode ? sendDisabled : cancelling || (!stopping && sendDisabled)}
+              onClick={() => {
+                if (keyAction === "stop-run") requestCancel("button");
+                else if (keyAction === "stop-nolan") void cancelNolan();
+                else submit();
+              }}
+            >
+              <SendGlyph sendCount={sendCount} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Plain text, then one coloured `/command` word: its `/` dim, its name in the accent. */
+function TokenRun({ text, token }: { text: string; token: string }): React.ReactElement {
+  return (
+    <>
+      {text}
+      <span className="input-token-trigger">{token.slice(0, 1)}</span>
+      <span className="input-token-name">{token.slice(1)}</span>
+    </>
+  );
+}

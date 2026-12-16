@@ -1,0 +1,49 @@
+{
+  "name": "@prestyj/boss",
+  "version": "6.8.1",
+  "type": "module",
+  "description": "Orchestrator agent that drives multiple ezcoder sessions across projects from a single chat",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Gahroot/ezcoder.git",
+    "directory": "packages/boss"
+  },
+  "bin": {
+    "ezboss": "./dist/cli.js"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup && cp -R assets/. dist/ && chmod +x dist/cli.js",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@prestyj/agent": "workspace:*",
+    "@prestyj/ai": "workspace:*",
+    "@prestyj/cli": "workspace:*",
+    "@prestyj/core": "workspace:*",
+    "@prestyj/engine": "workspace:*",
+    "@types/node": "^25.6.0",
+    "@types/react": "^19.2.14",
+    "chalk": "^5.6.2",
+    "ink": "npm:@kenkaiiii/ink@6.8.0-gg.2",
+    "react": "^19.2.5",
+    "tsup": "^8.5.1",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.4",
+    "zod": "^4.5.4"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "^3.6.0",
+    "ogg-opus-decoder": "^1.6.13"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,18 +1,30 @@
+import type { Proof } from "@prestyj/protocol";
+import { sendProofToTelegram } from "@prestyj/engine/internal/core/proof-telegram.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
-import { AgentSession } from "../core/agent-session.js";
+import { AgentSession, paidModelRefusal } from "@prestyj/engine/internal/core/agent-session.js";
 import { isAbortError } from "@prestyj/agent";
-import { TelegramBot, type TelegramMessage, type TelegramVoiceMessage } from "../core/telegram.js";
-import { transcribeVoice, isModelLoaded, setProgressCallback } from "../core/voice-transcriber.js";
+import {
+  TelegramBot,
+  type TelegramMessage,
+  type TelegramVoiceMessage,
+} from "@prestyj/engine/internal/core/telegram.js";
+import {
+  transcribeVoice,
+  isModelLoaded,
+  setProgressCallback,
+} from "@prestyj/engine/internal/core/voice-transcriber.js";
 import chalk from "chalk";
 import { formatUserError } from "../utils/error-handler.js";
-import { log, closeLogger } from "../core/logger.js";
-import { getAppPaths } from "../config.js";
-import { MODELS, getContextWindow } from "../core/model-registry.js";
-import { estimateConversationTokens } from "../core/compaction/token-estimator.js";
-import { PROMPT_COMMANDS } from "../core/prompt-commands.js";
-import { loadCustomCommands } from "../core/custom-commands.js";
+import { log, closeLogger, MODELS, getContextWindow, getListedModels } from "@prestyj/core";
+import { installTerminationHandlers } from "@prestyj/engine/internal/core/shutdown.js";
+import { getAppPaths } from "@prestyj/engine/internal/config.js";
+import { estimateConversationTokens } from "@prestyj/engine/internal/core/compaction/token-estimator.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import { loadCustomCommands } from "@prestyj/engine/internal/core/custom-commands.js";
+import { renderLogoBlock } from "../cli/shared.js";
+import { verifyBotToken } from "@prestyj/engine/internal/core/telegram-config.js";
 
 export interface ServeModeOptions {
   provider: Provider;
@@ -24,6 +36,18 @@ export interface ServeModeOptions {
     botToken: string;
     userId: number;
   };
+  /**
+   * Embedded mode (desktop app): skip the terminal banner/console output and
+   * don't register process signal handlers — the host process owns those. The
+   * bot polls in the background and the caller stops it via the returned
+   * controller. Defaults to false (the CLI's blocking, banner-printing flow).
+   */
+  embedded?: boolean;
+}
+
+/** Handle for an embedded serve session: stop polling + dispose all sessions. */
+export interface ServeController {
+  stop: () => Promise<void>;
 }
 
 // ── Serve Config ───────────────────────────────────────────
@@ -97,6 +121,8 @@ interface ChatState {
   activeTools: Map<string, { name: string; startTime: number; args: Record<string, unknown> }>;
   isProcessing: boolean;
   typingInterval: ReturnType<typeof setInterval> | null;
+  /** The latest Proof verdict this run recorded; sent when the run ends. */
+  proof?: Proof;
 }
 
 /**
@@ -106,7 +132,16 @@ interface ChatState {
  * - Groups → linked projects via /link <path>
  * - Each chat gets its own AgentSession, tools, context
  */
-export async function runServeMode(options: ServeModeOptions): Promise<void> {
+/**
+ * Build a serve session: wire the Telegram bot to per-chat AgentSessions and
+ * start long-polling in the background. Returns a controller to stop it.
+ *
+ * Shared by the CLI (`ezcoder serve`, via {@link runServeMode}) and the desktop
+ * app sidecar. In `embedded` mode it stays silent and leaves process-signal
+ * handling to the host.
+ */
+export async function startServeMode(options: ServeModeOptions): Promise<ServeController> {
+  const embedded = options.embedded ?? false;
   const bot = new TelegramBot({
     botToken: options.telegram.botToken,
     allowedUserId: options.telegram.userId,
@@ -140,6 +175,8 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
       });
 
       await session.initialize();
+      // Telegram runs have nobody at the screen: the model learns it from an env-delta note.
+      session.setUserAway("telegram");
       log("INFO", "serve", `Session initialized for chat ${chatId}`, { cwd });
 
       const state: ChatState = {
@@ -213,7 +250,10 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
       state.activeTools.set(toolCallId, { name, startTime: Date.now(), args });
     });
 
-    session.eventBus.on("tool_call_end", ({ toolCallId, isError, durationMs }) => {
+    session.eventBus.on("tool_call_end", ({ toolCallId, isError, durationMs, details }) => {
+      const proof = (details as { proof?: Proof } | undefined)?.proof;
+      if (proof && (proof.stage === "pass" || proof.stage === "fail" || proof.stage === "partial"))
+        state.proof = proof;
       const tool = state.activeTools.get(toolCallId);
       state.activeTools.delete(toolCallId);
       if (tool) {
@@ -247,15 +287,34 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
       const turns = totalTurns === 1 ? "1 turn" : `${totalTurns} turns`;
 
       // Context usage percentage
-      const modelId = session.getState().model;
-      const contextWindow = getContextWindow(modelId);
+      const sessionState = session.getState();
+      const modelId = sessionState.model;
+      const contextWindow = getContextWindow(modelId, {
+        provider: sessionState.provider,
+        accountId: sessionState.accountId,
+      });
       const contextTokens = estimateConversationTokens(session.getMessages());
       const contextPctRaw = (contextTokens / contextWindow) * 100;
       const contextStr =
         contextPctRaw > 0 && contextPctRaw < 1 ? "<1" : String(Math.round(contextPctRaw));
 
       state.textBuffer += `\n\n_${tokens} tokens · ${turns} · ${contextStr}% context_`;
-      flushText(state).catch(() => {});
+      const proof = state.proof;
+      state.proof = undefined;
+      // The reply first, then what proves it: verdict, shots and the clip.
+      void flushText(state)
+        .catch(() => {})
+        .then(() =>
+          proof
+            ? sendProofToTelegram(bot, chatId, proof).catch((err: unknown) =>
+                log(
+                  "WARN",
+                  "telegram",
+                  `Failed to send the Proof: ${err instanceof Error ? err.message : String(err)}`,
+                ),
+              )
+            : undefined,
+        );
     });
 
     session.eventBus.on("error", ({ error }) => {
@@ -413,6 +472,10 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
         return;
       }
       const selected = pendingModels[num - 1]!;
+      if (selected.billing?.paid) {
+        await bot.send(chatId, paidModelRefusal(selected.name));
+        return;
+      }
       const projectPath = resolveProjectPath(chatId);
       const chatState = await getOrCreateChat(chatId, projectPath);
       await chatState.session.switchModel(selected.provider, selected.id);
@@ -455,7 +518,10 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
 
       const sessionState = state.session.getState();
       const modelInfo = MODELS.find((m) => m.id === sessionState.model);
-      const contextWindow = getContextWindow(sessionState.model);
+      const contextWindow = getContextWindow(sessionState.model, {
+        provider: sessionState.provider,
+        accountId: sessionState.accountId,
+      });
       const contextTokens = estimateConversationTokens(state.session.getMessages());
       const statusPctRaw = (contextTokens / contextWindow) * 100;
       const statusContextStr =
@@ -554,8 +620,12 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
       if (args) {
         // Direct switch: /m 3 (number) or /m opus (name fragment)
         const num = parseInt(args, 10);
-        if (!isNaN(num) && num >= 1 && num <= MODELS.length) {
-          const selected = MODELS[num - 1]!;
+        if (!isNaN(num) && num >= 1 && num <= getListedModels().length) {
+          const selected = getListedModels()[num - 1]!;
+          if (selected.billing?.paid) {
+            await bot.send(chatId, paidModelRefusal(selected.name));
+            return;
+          }
           const projectPath = resolveProjectPath(chatId);
           const chatState = await getOrCreateChat(chatId, projectPath);
           await chatState.session.switchModel(selected.provider, selected.id);
@@ -564,10 +634,14 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
         }
         // Try matching by name fragment
         const lower = args.toLowerCase();
-        const match = MODELS.find(
+        const match = getListedModels().find(
           (m) => m.name.toLowerCase().includes(lower) || m.id.toLowerCase().includes(lower),
         );
         if (match) {
+          if (match.billing?.paid) {
+            await bot.send(chatId, paidModelRefusal(match.name));
+            return;
+          }
           const projectPath = resolveProjectPath(chatId);
           const chatState = await getOrCreateChat(chatId, projectPath);
           await chatState.session.switchModel(match.provider, match.id);
@@ -581,7 +655,7 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
       // No args — show numbered list grouped by provider
       let listText = "*Models*\n";
       let lastProvider = "";
-      const modelList = [...MODELS];
+      const modelList = getListedModels();
       modelList.forEach((m, i) => {
         if (m.provider !== lastProvider) {
           lastProvider = m.provider;
@@ -731,7 +805,25 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
 
   // ── Initialize and start ─────────────────────────────
 
-  try {
+  /** Stop polling and dispose every per-chat session (idempotent enough). */
+  async function stop(): Promise<void> {
+    bot.stop();
+    for (const state of chatStates.values()) {
+      stopTyping(state);
+      await state.session.dispose().catch(() => {});
+    }
+  }
+
+  // Verify the bot token up front so an invalid token surfaces to the caller
+  // (the embedded app shows it as a start error) instead of failing silently
+  // inside the background polling loop.
+  const me = await verifyBotToken(options.telegram.botToken);
+  if (!me.ok) {
+    await stop();
+    throw new Error("Invalid bot token — Telegram rejected it.");
+  }
+
+  if (!embedded) {
     // Clear terminal
     process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
 
@@ -742,50 +834,18 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
     const displayPath =
       home && options.cwd.startsWith(home) ? "~" + options.cwd.slice(home.length) : options.cwd;
 
-    // EZ logo with gradient (matches Banner.tsx)
-    const LOGO = [
-      " \u2588\u2580\u2580\u2580 \u2580\u2580\u2580\u2588",
-      " \u2588\u2580\u2580   \u2584\u2580 ",
-      " \u2588\u2584\u2584\u2584 \u2588\u2584\u2584\u2584",
-    ];
-    const GRADIENT = [
-      "#60a5fa",
-      "#6da1f9",
-      "#7a9df7",
-      "#8799f5",
-      "#9495f3",
-      "#a18ff1",
-      "#a78bfa",
-      "#a18ff1",
-      "#9495f3",
-      "#8799f5",
-      "#7a9df7",
-      "#6da1f9",
-    ];
-
-    function gradientText(text: string): string {
-      let colorIdx = 0;
-      return text
-        .split("")
-        .map((ch) => {
-          if (ch === " ") return ch;
-          const color = GRADIENT[colorIdx++ % GRADIENT.length]!;
-          return chalk.hex(color)(ch);
-        })
-        .join("");
-    }
-
-    const GAP = "   ";
+    // EZ logo with gradient (matches the interactive TUI banner)
     console.log();
-    console.log(
-      `  ${gradientText(LOGO[0]!)}${GAP}` +
-        chalk.hex("#60a5fa").bold("EZ Coder") +
+    for (const row of renderLogoBlock([
+      chalk.hex("#60a5fa").bold("EZ Coder") +
         chalk.hex("#6b7280")(` v${options.version}`) +
         chalk.hex("#6b7280")(" · By ") +
         chalk.white.bold("Nolan Grout"),
-    );
-    console.log(`  ${gradientText(LOGO[1]!)}${GAP}` + chalk.hex("#a78bfa")(modelName));
-    console.log(`  ${gradientText(LOGO[2]!)}${GAP}` + chalk.hex("#6b7280")(displayPath));
+      chalk.hex("#a78bfa")(modelName),
+      chalk.hex("#6b7280")(displayPath),
+    ])) {
+      console.log(row);
+    }
     console.log();
     console.log(
       chalk.hex("#6b7280")("  Mode      ") +
@@ -809,30 +869,50 @@ export async function runServeMode(options: ServeModeOptions): Promise<void> {
         chalk.hex("#6b7280")("switch model"),
     );
     console.log();
+  }
 
-    // Handle graceful shutdown
-    const shutdown = async () => {
-      console.log("\nShutting down...");
-      bot.stop();
-      for (const state of chatStates.values()) {
-        stopTyping(state);
-        await state.session.dispose();
-      }
-      closeLogger();
-      process.exit(0);
-    };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
+  // Launch long-polling in the background. Errors (network blips) are logged;
+  // the loop self-recovers. The caller controls lifetime via the returned stop.
+  void bot.start().catch((err) => {
+    log(
+      "ERROR",
+      "serve",
+      `Bot polling stopped: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
 
-    await bot.start();
+  return { stop };
+}
+
+/**
+ * CLI serve flow (`ezcoder serve`): prints the banner, starts the bot, wires
+ * SIGINT/SIGTERM/SIGHUP to a deadline-bounded shutdown, then blocks until exit.
+ */
+export async function runServeMode(options: ServeModeOptions): Promise<void> {
+  let controller: ServeController;
+  try {
+    controller = await startServeMode({ ...options, embedded: false });
   } catch (err) {
     console.error(`Failed to start: ${formatUserError(err)}`);
-    for (const state of chatStates.values()) {
-      await state.session.dispose();
-    }
     closeLogger();
     process.exit(1);
   }
+
+  // A closed terminal delivers one SIGHUP and never a second key press, so the
+  // bot has to stop polling on the first signal — an orphaned poller keeps
+  // spending API calls with nobody attached. The deadline covers a Telegram
+  // long-poll or MCP server that refuses to close.
+  installTerminationHandlers({
+    scope: "serve",
+    onShutdownStart: () => console.log("\nShutting down..."),
+    teardown: async () => {
+      await controller.stop();
+      closeLogger();
+    },
+  });
+
+  // Block forever — the bot polls in the background; shutdown exits the process.
+  await new Promise<never>(() => {});
 }
 
 // ── Helpers ───────────────────────────────────────────────

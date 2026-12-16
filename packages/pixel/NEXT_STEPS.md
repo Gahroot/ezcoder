@@ -13,7 +13,7 @@ agent picking up the work — read it before starting anything.
 | **Python SDK** | `packages/pixel-py/` | wheel built at 4.3.68; **NOT yet on PyPI** | `ez-pixel` (PyPI, blocked) |
 | **Rust SDK** | `packages/pixel-rs/` | crate at 4.3.72; **NOT yet on crates.io** | `ez-pixel` (crates, blocked) |
 | **Go SDK** | `packages/pixel-go/` | module; **NOT yet pushed to GitHub** | `github.com/Gahroot/ez-pixel-go` (blocked) |
-| **Ruby SDK** | `packages/pixel-rb/` | gem; **NOT yet on RubyGems** | `gg_pixel` (gem, blocked) |
+| **Ruby SDK** | `packages/pixel-rb/` | gem; **NOT yet on RubyGems** | `ez_pixel` (gem, blocked) |
 | **Swift SDK** | `packages/pixel-swift/` | SPM package; **NOT yet pushed/tagged** | SPM via Git URL (blocked) |
 
 Verified live end-to-end against the deployed worker:
@@ -24,7 +24,7 @@ Verified live end-to-end against the deployed worker:
 ## 1. Publish the standalone-SDK packages (BLOCKED on credentials)
 
 For each, the artifact is already built and locally verified. The blocker is that
-the autonomous agent doesn't have publish credentials. After Ken runs each
+the autonomous agent doesn't have publish credentials. After Nolan runs each
 publish step ONCE, end users can install via the platform's standard flow.
 
 ### Python → PyPI
@@ -74,12 +74,12 @@ projects work hands-off.
 
 ```bash
 cd packages/pixel-rb
-gem build gg_pixel.gemspec
-gem push gg_pixel-4.3.72.gem
+gem build ez_pixel.gemspec
+gem push ez_pixel-4.3.72.gem
 # (creates a credential interactively the first time)
 ```
 
-After: `gem install gg_pixel` works.
+After: `gem install ez_pixel` works.
 
 ### Swift → GitHub + tag (SPM consumes Git directly)
 
@@ -112,7 +112,7 @@ current dev environment. Cannot verify a build without those.
 - `Thread.setDefaultUncaughtExceptionHandler` for JVM-level uncaught
 - `OkHttp` for the HTTP sink (or `HttpURLConnection` with no extra deps)
 - Wire format: same JSON as everywhere else
-- Manual API: `GGPixel.init(context, projectKey)` + `GGPixel.report(...)` + `GGPixel.captureException(e)`
+- Manual API: `EZPixel.init(context, projectKey)` + `EZPixel.report(...)` + `EZPixel.captureException(e)`
 
 Add `ezcoder pixel install` detection: `build.gradle` or `build.gradle.kts`
 present → kind = "android".
@@ -178,14 +178,14 @@ install → throw → verify in D1.
 ## 4. Cloudflare Workers — same-account caveat
 
 When a user deploys to Cloudflare AND their worker is on the same Cloudflare
-account as the ez-pixel-server (`buzzbeamaustralia` — Ken's account), fetches
-to `https://ez-pixel-server.buzzbeamaustralia.workers.dev/ingest` get
+account as the pixel-server (`ngrout70`), fetches to
+`https://pixel-server.ngrout70.workers.dev/ingest` get
 **error 1042** (Cloudflare's worker→worker same-account block).
 
 **Fixes:**
-1. **Best**: add a custom domain to `ez-pixel-server` (e.g.
-   `pixel.kenkai.dev`) and update `DEFAULT_INGEST_URL` everywhere.
-2. **For Ken's own apps**: use a Cloudflare Service Binding instead of HTTP
+1. **Best**: add a custom domain to `pixel-server` (e.g.
+   `pixel.ngrout.dev`) and update `DEFAULT_INGEST_URL` everywhere.
+2. **For our own apps**: use a Cloudflare Service Binding instead of HTTP
    (`env.PIXEL.fetch(...)` instead of `fetch(url)`).
 
 For users on **different** Cloudflare accounts: no issue (verified via
@@ -201,11 +201,11 @@ runs from the project dir AND there's a local `dist/` with `.map` files.
 **For deployed-and-disconnected scenarios** (dev's machine has no build),
 need server-side symbolication:
 
-1. Add `R2` bucket to `ez-pixel-server` worker
+1. Add `R2` bucket to `pixel-server` worker
 2. New endpoint `POST /api/projects/:id/sourcemaps` (uploads `.map` files,
    stored by `release + filename`)
 3. Browser SDK: send `release` field on each event (e.g.
-   `import.meta.env.GG_PIXEL_RELEASE`)
+   `import.meta.env.EZ_PIXEL_RELEASE`)
 4. Server-side resolution at fetch time: when the runner queries an error,
    the worker resolves the stack using R2-stored maps before returning.
 
@@ -221,15 +221,15 @@ Estimated effort: ~1 day. Sentry's pattern for reference:
 - **Notifications** — email / Slack / push when an error lands. Deferred.
 - **Per-project rate limit on the backend** — currently the worker trusts
   any valid `project_key`; a single abused key has no cap.
-- **Multi-tenant auth on the dashboard** — ez-pixel-server has no auth; any
+- **Multi-tenant auth on the dashboard** — pixel-server has no auth; any
   caller with a `project_id` can read errors. Fine for single-user; needed
   before opening to clients.
 - **Drop-telemetry to the backend** — when the SDK retries-then-drops, only
   stderr gets the warning. Could send a special "drops" record so the
   dashboard knows.
 - **`auto-update.test.ts` drift in ezcoder** — pre-existing test failure,
-  expects "Updating" but source says "Ken just shipped". 1-line fix.
-- **`editor` lint errors** — pre-existing in another package, unrelated
+  expects "Updating" but source says "Nolan just shipped". 1-line fix.
+- **`ezeditor` lint errors** — pre-existing in another package, unrelated
   to pixel work. Fix or wave away.
 
 ---
@@ -256,5 +256,5 @@ If you're a coding agent that just picked this up:
 2. **Read `packages/pixel-server/migrations/0001_init.sql`** for the data model
 3. **Run the existing tests** in each package to confirm everything green
 4. **Pick one item from sections 1–6 above** and ship it
-5. **Don't ship "maybes"** — Ken's repeated rule. Either verify end-to-end
+5. **Don't ship "maybes"** — Nolan's repeated rule. Either verify end-to-end
    against the live worker, or be explicit about what isn't verified.

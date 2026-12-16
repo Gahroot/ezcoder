@@ -17,11 +17,15 @@ import { useAgentLoop } from "@prestyj/cli/ui/hooks/agent-loop";
 import { useDoublePress } from "@prestyj/cli/ui/hooks/double-press";
 import { useTheme } from "@prestyj/cli/ui/theme";
 import type { Message, Provider } from "@prestyj/ai";
+import { getMaxThinkingLevel } from "@prestyj/cli/models";
 import type { AgentTool } from "@prestyj/agent";
+import { routeEditorVideos, type EditorAttachment } from "./video-attachments.js";
 import { Banner } from "./components/Banner.js";
 import type { LazyHost } from "../core/hosts/lazy.js";
 import { saveSession } from "../core/sessions.js";
 import { buildEditorHostBlock, spliceHostBlock } from "../system-prompt.js";
+import { EDITOR_PROMPT_COMMANDS, getEditorPromptCommand } from "../prompt-commands.js";
+import { ggEditorFormatters } from "./tool-formatters.js";
 
 // Editor brand pulse — amber → orange → rose. Distinct from ezcoder's blue/purple.
 const THINKING_BORDER_COLORS = ["#fbbf24", "#f97316", "#ec4899", "#f97316", "#fbbf24"];
@@ -35,6 +39,16 @@ export interface AppProps {
   model: string;
   apiKey: string;
   accountId?: string;
+  /**
+   * Resolve fresh OAuth credentials before each turn (and on 401 retry with
+   * `forceRefresh: true`). Without this, the static `apiKey` above is reused
+   * forever — sessions die when the token expires mid-conversation.
+   * Receives the *current* provider, since the user can swap via /model.
+   */
+  resolveCredentials?: (
+    provider: Provider,
+    opts?: { forceRefresh?: boolean },
+  ) => Promise<{ apiKey: string; accountId?: string }>;
   tools: AgentTool[];
   systemPrompt: string;
   /**
@@ -63,7 +77,7 @@ export interface AppProps {
   /** Providers the user has credentials for — used by /model selector. */
   loggedInProviders: Provider[];
 
-  /** Persist session for `ggeditor continue` after each completed turn. */
+  /** Persist session for `ezeditor continue` after each completed turn. */
   persistSessions?: boolean;
   onShutdown: () => void;
 }
@@ -96,10 +110,36 @@ type HistoryItem =
 
 // Names are bare (no `/` prefix) — ezcoder's slash menu prepends `/` for
 // display. Including a `/` here would render as `//`.
+//
+// Order is intentional, follows the typical creator session arc:
+//   1. Setup       — one-time per channel
+//   2. Workflow    — the main verb ("make me a YouTube video")
+//   3. QA          — audit before ship; diagnose after under-performance
+//   4. Session UI  — model swap, clear scrollback
+//   5. Meta        — help, then quit (always last)
+//
+// Prompt commands (group 1–3) come from `prompt-commands.ts` — looked up by
+// name in the same handleSubmit dispatcher. Local UI commands (group 4–5)
+// are handled inline because they manipulate React state directly.
+function promptCmd(name: string) {
+  const c = EDITOR_PROMPT_COMMANDS.find((x) => x.name === name);
+  if (!c) throw new Error(`ez-editor: missing prompt command '${name}' — check prompt-commands.ts`);
+  return { name: c.name, aliases: c.aliases, description: c.description };
+}
+
 const EDITOR_COMMANDS = [
+  // 1. Setup (one-time per channel)
+  promptCmd("setup-channel"),
+  // 2. Workflow (the main verb)
+  promptCmd("youtube"),
+  // 3. QA — pre-render audit, post-render diagnosis
+  promptCmd("audit"),
+  promptCmd("diagnose"),
+  // 4. Session UI
   { name: "model", aliases: ["m"], description: "switch model" },
-  { name: "help", aliases: ["?"], description: "show available commands" },
   { name: "clear", aliases: [], description: "clear visible history (doesn't reset agent)" },
+  // 5. Meta — help next-to-last, quit always last
+  { name: "help", aliases: ["?"], description: "show available commands" },
   { name: "quit", aliases: ["exit", "q"], description: "exit cleanly" },
 ];
 
@@ -177,7 +217,7 @@ export function App(props: AppProps) {
   // only rebuild + splice when the host identity actually flips. Reading
   // back from messagesRef is unreliable (it's mutated by the agent loop)
   // so we keep our own pointer.
-  const installedHostNameRef = useRef<string>(props.hostName);
+  const installedHostRef = useRef({ name: props.hostName, available: props.hostAvailable });
 
   useEffect(() => {
     let cancelled = false;
@@ -209,7 +249,10 @@ export function App(props: AppProps) {
         // system prompt and patch messagesRef.current[0] in place. The
         // static body is reused — only ~150 bytes of host-specific text
         // is regenerated.
-        if (installedHostNameRef.current !== liveName) {
+        if (
+          installedHostRef.current.name !== liveName ||
+          installedHostRef.current.available !== caps.isAvailable
+        ) {
           try {
             const hostBlock = await buildEditorHostBlock(host);
             if (cancelled) return;
@@ -218,7 +261,7 @@ export function App(props: AppProps) {
             if (sys && sys.role === "system") {
               messagesRef.current[0] = { role: "system", content: fresh };
             }
-            installedHostNameRef.current = liveName;
+            installedHostRef.current = { name: liveName, available: caps.isAvailable };
           } catch {
             /* ignore — keep the previous prompt rather than crash */
           }
@@ -270,7 +313,13 @@ export function App(props: AppProps) {
       maxTokens: 16384,
       apiKey: props.apiKey,
       accountId: props.accountId,
-      thinking: thinkingEnabled ? "medium" : undefined,
+      thinking: thinkingEnabled ? getMaxThinkingLevel(currentModel) : undefined,
+      // Pull fresh creds before each turn so OAuth refresh + provider swaps
+      // via /model both flow through. Without this, an 8h Anthropic token
+      // that expires mid-session takes the whole CLI down.
+      resolveCredentials: props.resolveCredentials
+        ? (opts) => props.resolveCredentials!(currentProvider, opts)
+        : undefined,
     },
     {
       onTurnText: (text, thinking, thinkingMs) => {
@@ -288,14 +337,17 @@ export function App(props: AppProps) {
       },
       // Running tool calls are rendered live from agentLoop.activeToolCalls
       // OUTSIDE of <Static>; only the completed result enters scrollback here.
-      onToolEnd: (toolCallId, name, result, isError, _durationMs, details) => {
-        const active = agentLoop.activeToolCalls.find((tc) => tc.toolCallId === toolCallId);
+      onToolEnd: (toolCallId, name, result, isError, _durationMs, details, args) => {
+        // Use the args passed through from onToolEnd directly. Looking them up
+        // via `agentLoop.activeToolCalls` here is racey — by the time onToolEnd
+        // fires the call has been pulled from the active list, so most tools
+        // would land on `{}` and lose every detail/inline summary.
         queueFlush({
           id: nextId(),
           kind: "tool_done",
           toolCallId,
           name,
-          args: active?.args ?? {},
+          args: args ?? {},
           result,
           isError,
           details,
@@ -330,9 +382,29 @@ export function App(props: AppProps) {
     setHistoryItems((prev) => [...prev, ...items]);
   }, [flushGeneration]);
 
+  const runAgentTurn = useCallback(
+    (display: string, prompt: string, attachments: EditorAttachment[]) => {
+      const { displayText, agentText } = routeEditorVideos(display, prompt, attachments);
+      lastUserMessageRef.current = displayText;
+      setLastUserMessage(displayText);
+      setHistoryItems((items) => [...items, { id: nextId(), kind: "user", text: displayText }]);
+      void agentLoop.run(agentText).catch((err: unknown) => {
+        setHistoryItems((items) => [
+          ...items,
+          {
+            id: nextId(),
+            kind: "assistant",
+            text: formatAgentError(err),
+          },
+        ]);
+      });
+    },
+    [agentLoop],
+  );
+
   // ── Slash + submit handling ─────────────────────────────────────────
   const handleSubmit = useCallback(
-    (value: string) => {
+    (value: string, attachments: EditorAttachment[]) => {
       // Local slash commands.
       if (value === "/quit" || value === "/exit" || value === "/q") {
         props.onShutdown();
@@ -344,23 +416,36 @@ export function App(props: AppProps) {
         return;
       }
       if (value === "/help" || value === "/?") {
+        const fmt = (c: { name: string; aliases: string[]; description: string }) =>
+          `- \`/${c.name}\`${c.aliases.length ? " " + c.aliases.map((a) => `\`/${a}\``).join(" ") : ""} — ${c.description}`;
+        const setup = EDITOR_PROMPT_COMMANDS.filter((c) => c.name === "setup-channel").map(fmt);
+        const workflow = EDITOR_PROMPT_COMMANDS.filter((c) => c.name === "youtube").map(fmt);
+        const qa = EDITOR_PROMPT_COMMANDS.filter((c) => ["audit", "diagnose"].includes(c.name)).map(
+          fmt,
+        );
         setHistoryItems((items) => [
           ...items,
           {
             id: nextId(),
             kind: "assistant",
             text:
-              "**Slash commands**\n\n" +
+              "**Setup** (one-time per channel)\n\n" +
+              setup.join("\n") +
+              "\n\n**Workflow**\n\n" +
+              workflow.join("\n") +
+              "\n\n**Quality checks**\n\n" +
+              qa.join("\n") +
+              "\n\n**Session**\n\n" +
               "- `/model` `/m` — switch model\n" +
-              "- `/quit` `/exit` `/q` — exit\n" +
               "- `/clear` — clear visible history (doesn't reset agent)\n" +
-              "- `/help` `/?` — this help\n\n" +
+              "- `/help` `/?` — this help\n" +
+              "- `/quit` `/exit` `/q` — exit\n\n" +
               "**Keys**\n\n" +
               "- `Shift-Tab` toggle thinking\n" +
               "- `ESC` interrupt the agent\n" +
               "- `Ctrl-C` (twice) exit\n\n" +
               "**Resume**\n\n" +
-              "- `ggeditor continue` — pick up the most recent session\n",
+              "- `ezeditor continue` — pick up the most recent session\n",
           },
         ]);
         return;
@@ -370,12 +455,29 @@ export function App(props: AppProps) {
         return;
       }
 
-      lastUserMessageRef.current = value;
-      setLastUserMessage(value);
-      setHistoryItems((items) => [...items, { id: nextId(), kind: "user", text: value }]);
-      void agentLoop.run(value);
+      // Bundled prompt commands — dispatch to the agent loop with the
+      // command's prompt as the user message. Mirrors ezcoder's pattern.
+      // Args after the command name are appended as "## User Instructions".
+      if (value.startsWith("/")) {
+        const parts = value.slice(1).split(" ");
+        const cmdName = parts[0];
+        const cmdArgs = parts.slice(1).join(" ").trim();
+        const cmd = getEditorPromptCommand(cmdName);
+        if (cmd) {
+          const fullPrompt = cmdArgs
+            ? `${cmd.prompt}\n\n## User Instructions\n\n${cmdArgs}`
+            : cmd.prompt;
+          // Show the user's literal /command invocation in scrollback so the
+          // history stays a faithful transcript; the expanded prompt itself
+          // goes to the agent loop only.
+          runAgentTurn(value, fullPrompt, attachments);
+          return;
+        }
+      }
+
+      runAgentTurn(value, value, attachments);
     },
-    [agentLoop, exit, props],
+    [exit, props, runAgentTurn],
   );
 
   // Double-press exit — first Ctrl+C / ESC sets pending; second within 800ms
@@ -402,24 +504,25 @@ export function App(props: AppProps) {
   }, []);
 
   // Apply a /model selection.
-  const handleModelSelect = useCallback((modelId: string) => {
-    // ModelSelector hands us a bare model id; provider is implicit. Look it
-    // up in the registry to know which provider to switch to.
+  const handleModelSelect = useCallback((value: string) => {
+    setOverlay(null);
+    const selection = parseModelSelection(value);
+    if (!selection) return;
+
     import("@prestyj/cli/models").then(({ getModel }) => {
-      const info = getModel(modelId);
-      if (info) {
-        setCurrentProvider(info.provider as Provider);
-        setCurrentModel(modelId);
-        setHistoryItems((items) => [
-          ...items,
-          {
-            id: nextId(),
-            kind: "assistant",
-            text: `_Switched to **${info.name}**._`,
-          },
-        ]);
-      }
-      setOverlay(null);
+      const info = getModel(selection.model);
+      const provider = selection.provider ?? info?.provider;
+      if (!provider || (info && info.provider !== provider)) return;
+      setCurrentProvider(provider as Provider);
+      setCurrentModel(selection.model);
+      setHistoryItems((items) => [
+        ...items,
+        {
+          id: nextId(),
+          kind: "assistant",
+          text: `_Switched to **${info?.name ?? selection.model}**._`,
+        },
+      ]);
     });
   }, []);
 
@@ -483,7 +586,13 @@ export function App(props: AppProps) {
 
       {/* Live tool calls in flight (rendered OUTSIDE Static so they update). */}
       {agentLoop.activeToolCalls.map((tc) => (
-        <ToolExecution key={tc.toolCallId} status="running" name={tc.name} args={tc.args} />
+        <ToolExecution
+          key={tc.toolCallId}
+          status="running"
+          name={tc.name}
+          args={tc.args}
+          formatters={ggEditorFormatters}
+        />
       ))}
 
       {/* Pinned activity indicator (the "thinking bar"). */}
@@ -524,7 +633,7 @@ export function App(props: AppProps) {
 
       {/* Input */}
       <InputArea
-        onSubmit={(value) => handleSubmit(value)}
+        onSubmit={handleSubmit}
         onAbort={handleAbort}
         disabled={agentLoop.isRunning}
         isActive={overlay === null}
@@ -548,20 +657,20 @@ export function App(props: AppProps) {
           model={currentModel}
           tokensIn={agentLoop.contextUsed}
           cwd={props.cwd}
-          thinkingEnabled={thinkingEnabled}
-          hidePlan
+          thinkingLevel={thinkingEnabled ? getMaxThinkingLevel(currentModel) : undefined}
           hideCwd
           hideGitBranch
           exitPending={exitPending}
           statusLabel={composeStatusLabel(hostStatus, timelineGlance)}
           statusColor={composeStatusColor(hostStatus, theme)}
+          statusBelow
         />
       )}
     </Box>
   );
 }
 
-function composeStatusLabel(
+export function composeStatusLabel(
   status: { name: string; displayName: string; available: boolean },
   timeline: {
     name: string;
@@ -570,12 +679,12 @@ function composeStatusLabel(
     clips: number;
     markers: number;
   } | null,
-): string | undefined {
-  if (status.name === "none") return undefined;
+): string {
+  if (status.name === "none") return "File-only · No NLE detected";
   const short = status.name === "resolve" ? "DaVinci Resolve" : "Premiere Pro";
-  if (!status.available) return `Disconnected from ${short}`;
+  if (!status.available) return `File-only · ${short} detected, scripting unavailable`;
 
-  if (!timeline) return `Connected to ${short}`;
+  if (!timeline) return `${short} detected · No verified timeline`;
 
   // Compose: "Connected to DaVinci Resolve · Episode 47 (29.97 · 1h24m · 127 clips)"
   const fpsLabel = formatFps(timeline.fps);
@@ -636,6 +745,7 @@ function renderItem(item: HistoryItem): React.JSX.Element {
       result={item.result}
       isError={item.isError}
       details={item.details}
+      formatters={ggEditorFormatters}
     />
   );
 }
@@ -683,4 +793,21 @@ function messageToHistoryItems(msg: Message, baseId: number): HistoryItem[] {
     return items;
   }
   return [];
+}
+
+export function parseModelSelection(
+  value: string,
+): { provider?: Provider; model: string } | undefined {
+  if (!value) return undefined;
+  const colonIdx = value.indexOf(":");
+  if (colonIdx === -1) return { model: value };
+  const provider = value.slice(0, colonIdx);
+  const model = value.slice(colonIdx + 1);
+  if (!provider || !model) return undefined;
+  return { provider: provider as Provider, model };
+}
+
+export function formatAgentError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return `⚠ Agent request failed: ${message}\n\nYour session is still open. Try /model to switch providers, or run /quit if you want to exit.`;
 }

@@ -1,0 +1,255 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { Provider, ThinkingLevel } from "@prestyj/ai";
+import type { NolanModelPref } from "@prestyj/engine/internal/core/nolan-model.js";
+import { SettingsManager, type Settings } from "@prestyj/engine/internal/core/settings-manager.js";
+import { log, withFileLock, withoutPaidTier } from "@prestyj/core";
+import { atomicWrite } from "@prestyj/engine/internal/core/session-storage.js";
+
+export { ALL_PROVIDERS } from "@prestyj/engine/internal/core/all-providers.js";
+
+// ── ezcoder-app settings (~/.ezcoder/ezcoder-app.json) ────────────────────
+// App-specific, separate from the shared ezcoder settings file so the desktop
+// app's preferences never collide with the CLI's.
+
+/** Per-project model + thinking preferences. Persisted so each window (one
+ *  project cwd) restores its OWN model across app restarts — instead of every
+ *  window reading the same single global slot that the last writer clobbered. */
+export interface ProjectModelPrefs {
+  provider: Provider;
+  model: string;
+  thinkingEnabled?: boolean;
+  thinkingLevel?: ThinkingLevel;
+}
+
+export interface AppSettings {
+  /** Folder new projects are created inside. Defaults to ~/ez-projects. */
+  projectsRoot: string;
+  /** Model + thinking prefs keyed by normalized project cwd. A window restores
+   *  its own entry on boot; absent → global settings.json → provider default. */
+  projectModels?: Record<string, ProjectModelPrefs>;
+  /** Autopilot (auto-review) on/off keyed by normalized project cwd. Per-window
+   *  (one window = one cwd); absent/false → off. Restored on boot. */
+  /** Projects whose pull requests get their latest Proof (screenshots on the ez-proof branch). */
+  proofPublish?: string[];
+  autopilot?: Record<string, boolean>;
+  /** Nolan model override keyed by normalized project cwd. */
+  nolanModels?: Record<string, NolanModelPref>;
+  /** Extra folders scanned for projects alongside `projectsRoot`. */
+  projectRoots?: string[];
+  /** Project paths dismissed from the picker, as normalized cwds. */
+  hiddenProjects?: string[];
+  /** Projects (normalized cwds) where the user's own `!` commands run without asking. */
+  shellTrusted?: string[];
+  /** TLDR mode: short replies in every Code session, app-wide (default off). */
+  tldr?: boolean;
+}
+
+function stringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+  return out.length > 0 ? out : undefined;
+}
+
+export function appSettingsFile(): string {
+  return path.join(os.homedir(), ".ezcoder", "ezcoder-app.json");
+}
+
+function defaultProjectsRoot(): string {
+  return path.join(os.homedir(), "ez-projects");
+}
+
+/** Normalize a project cwd to a stable settings key so trailing slashes /
+ *  relative segments collapse — the same project always maps to one entry. */
+export function projectModelKey(cwd: string): string {
+  return path.resolve(cwd);
+}
+
+export async function loadAppSettings(): Promise<AppSettings> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(appSettingsFile(), "utf-8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { projectsRoot: defaultProjectsRoot() };
+    }
+    const raw = parsed as Partial<AppSettings>;
+    return {
+      // Keep every key this module doesn't own (localEndpoints, fields a newer
+      // app version or the Rust side writes) so a save never drops them.
+      ...raw,
+      projectsRoot:
+        typeof raw.projectsRoot === "string" && raw.projectsRoot.trim()
+          ? raw.projectsRoot
+          : defaultProjectsRoot(),
+      // Preserve the per-project map verbatim (validated + written by the
+      // model/thinking handlers below).
+      projectModels:
+        raw.projectModels && typeof raw.projectModels === "object" ? raw.projectModels : undefined,
+      autopilot: raw.autopilot && typeof raw.autopilot === "object" ? raw.autopilot : undefined,
+      nolanModels:
+        raw.nolanModels && typeof raw.nolanModels === "object" ? raw.nolanModels : undefined,
+      projectRoots: stringArray(raw.projectRoots),
+      hiddenProjects: stringArray(raw.hiddenProjects),
+      shellTrusted: stringArray(raw.shellTrusted),
+      tldr: raw.tldr === true ? true : undefined,
+    };
+  } catch {
+    return { projectsRoot: defaultProjectsRoot() };
+  }
+}
+
+async function saveAppSettings(settings: AppSettings): Promise<void> {
+  await fs.mkdir(path.dirname(appSettingsFile()), { recursive: true });
+  await atomicWrite(appSettingsFile(), JSON.stringify(settings, null, 2));
+}
+
+/**
+ * Read-modify-write ezcoder-app.json under the shared file lock, so two windows
+ * saving at once (or a local-endpoint save racing a model save) can't lose
+ * each other's change. Every settings write in the sidecar goes through here.
+ */
+export async function updateAppSettings<T = void>(
+  mutate: (settings: AppSettings) => T | Promise<T>,
+): Promise<T> {
+  await fs.mkdir(path.dirname(appSettingsFile()), { recursive: true });
+  return withFileLock(appSettingsFile(), async () => {
+    const s = await loadAppSettings();
+    const result = await mutate(s);
+    await saveAppSettings(s);
+    return result;
+  });
+}
+
+/** Read this project's persisted model/thinking prefs, if any. */
+export async function loadProjectModelPrefs(cwd: string): Promise<ProjectModelPrefs | undefined> {
+  const s = await loadAppSettings();
+  const prefs = s.projectModels?.[projectModelKey(cwd)];
+  // A paid tier (Claude fast mode) never comes back on its own: a restored or
+  // new session starts on the standard model and the user opts in again.
+  return prefs ? { ...prefs, model: withoutPaidTier(prefs.model) } : undefined;
+}
+
+/** Persist this project's model/thinking prefs via read-modify-write so the rest
+ *  of the settings file (projectsRoot, other projects' entries) is preserved. */
+export async function saveProjectModelPrefs(cwd: string, prefs: ProjectModelPrefs): Promise<void> {
+  const key = projectModelKey(cwd);
+  const safe = { ...prefs, model: withoutPaidTier(prefs.model) };
+  await updateAppSettings((s) => {
+    s.projectModels = { ...(s.projectModels ?? {}), [key]: safe };
+  });
+}
+
+/** Read this project's persisted Nolan model override, if any. */
+export async function loadNolanModelPref(cwd: string): Promise<NolanModelPref | undefined> {
+  const s = await loadAppSettings();
+  const pref = s.nolanModels?.[projectModelKey(cwd)];
+  return pref ? { ...pref, model: withoutPaidTier(pref.model) } : undefined;
+}
+
+/** Persist (or with null, clear) this project's Nolan model override via
+ *  read-modify-write so the rest of the settings file is preserved. */
+export async function saveNolanModelPref(cwd: string, pref: NolanModelPref | null): Promise<void> {
+  const key = projectModelKey(cwd);
+  await updateAppSettings((s) => {
+    const next = { ...(s.nolanModels ?? {}) };
+    if (pref) next[key] = pref;
+    else delete next[key];
+    s.nolanModels = next;
+  });
+}
+
+/** Read this project's persisted autopilot flag (default off). */
+export async function loadAutopilot(cwd: string): Promise<boolean> {
+  const s = await loadAppSettings();
+  return s.autopilot?.[projectModelKey(cwd)] ?? false;
+}
+
+/** Persist this project's autopilot flag via read-modify-write so the rest of
+ *  the settings file (projectsRoot, model map, other projects) is preserved. */
+export async function saveAutopilot(cwd: string, enabled: boolean): Promise<void> {
+  const key = projectModelKey(cwd);
+  await updateAppSettings((s) => {
+    s.autopilot = { ...(s.autopilot ?? {}), [key]: enabled };
+  });
+}
+
+/** Whether TLDR mode is on (app-wide, default off). */
+export async function loadTldr(): Promise<boolean> {
+  return (await loadAppSettings()).tldr === true;
+}
+
+export async function saveTldr(on: boolean): Promise<void> {
+  await updateAppSettings((s) => {
+    s.tldr = on ? true : undefined;
+  });
+}
+
+/** Whether pull requests from this project get its latest Proof (default off). */
+export async function loadProofPublish(cwd: string): Promise<boolean> {
+  const s = await loadAppSettings();
+  return s.proofPublish?.includes(projectModelKey(cwd)) ?? false;
+}
+
+export async function saveProofPublish(cwd: string, enabled: boolean): Promise<void> {
+  const key = projectModelKey(cwd);
+  await updateAppSettings((s) => {
+    const rest = (s.proofPublish ?? []).filter((p) => p !== key);
+    s.proofPublish = enabled ? [...rest, key] : rest.length > 0 ? rest : undefined;
+  });
+}
+
+/** Whether the user's own `!` commands in this project run without asking. */
+export async function loadShellTrusted(cwd: string): Promise<boolean> {
+  const s = await loadAppSettings();
+  return s.shellTrusted?.includes(projectModelKey(cwd)) ?? false;
+}
+
+export async function saveShellTrusted(cwd: string, trusted: boolean): Promise<void> {
+  const key = projectModelKey(cwd);
+  await updateAppSettings((s) => {
+    const rest = (s.shellTrusted ?? []).filter((p) => p !== key);
+    s.shellTrusted = trusted ? [...rest, key] : rest.length > 0 ? rest : undefined;
+  });
+}
+
+/**
+ * Persist the active model selection to ~/.ezcoder/settings.json so it survives app
+ * restarts. Mirrors the CLI's handleModelSelect persistence (App.tsx).
+ */
+export async function persistModelSelection(
+  settingsFile: string,
+  provider: Provider,
+  model: string,
+): Promise<void> {
+  try {
+    const sm = new SettingsManager(settingsFile);
+    await sm.load();
+    await sm.set("defaultProvider", provider as Settings["defaultProvider"]);
+    // Never persist a paid tier as the default every new session boots with.
+    await sm.set("defaultModel", withoutPaidTier(model));
+  } catch (err) {
+    log("WARN", "app-sidecar", "failed to persist model selection", { err: String(err) });
+  }
+}
+
+/**
+ * Persist the thinking level to ~/.ezcoder/settings.json so it survives app restarts.
+ * Mirrors the CLI's handleToggleThinking persistence (App.tsx).
+ */
+export async function persistThinkingLevel(
+  settingsFile: string,
+  level: ThinkingLevel | undefined,
+): Promise<void> {
+  try {
+    const sm = new SettingsManager(settingsFile);
+    await sm.load();
+    await sm.set("thinkingEnabled", !!level);
+    if (level) await sm.set("thinkingLevel", level);
+  } catch (err) {
+    log("WARN", "app-sidecar", "failed to persist thinking level", { err: String(err) });
+  }
+}
+
+// ── History reconstruction types ──────────────────────────
+// Mirrors HistoryEntry in ezcoder-app/src/agent.ts — the wire shape the webview
+// receives from GET /history. Fields beyond role/text carry the transcript

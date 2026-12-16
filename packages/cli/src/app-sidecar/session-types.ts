@@ -1,0 +1,87 @@
+import type { AgentStream } from "./agent-stream.js";
+import type http from "node:http";
+import type { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
+import type { ChatAgentId } from "../chat-agents/index.js";
+import type { ChildProcess } from "node:child_process";
+import type { RunOutcome } from "@prestyj/engine/internal/core/session-manager.js";
+import type { HfPullState, WorkspaceMode } from "@prestyj/protocol";
+import type { FixAllRunner } from "./fix-all-runner.js";
+import type { AskUserBridge } from "@prestyj/engine/internal/core/ask-user.js";
+import type { PlayHint } from "./play-mail.js";
+
+export interface SseClient {
+  id: number;
+  res: http.ServerResponse;
+}
+
+export type { WorkspaceMode };
+
+/** Unknown or missing modes fall back to the coding agent. */
+export function parseWorkspaceMode(value: unknown): WorkspaceMode {
+  return value === "chat" || value === "motion" ? value : "code";
+}
+
+export interface SessionContext {
+  id: string;
+  mode: WorkspaceMode;
+  chatAgent: ChatAgentId;
+  cwd: string;
+  sessionPath?: string;
+  session: AgentSession;
+  clients: Set<SseClient>;
+  broadcast: (type: string, data: unknown) => void;
+  /** Handle one HTTP request for this session. Owns its own 404 fallthrough. */
+  handle: (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: string,
+    method: string,
+  ) => void;
+  dispose: () => Promise<void>;
+  /** Live view of the agent's browser or device (absent in sessions without one). */
+  agentStream?: AgentStream;
+  /** Synchronously stop this context's background commands (all its sessions). */
+  stopBackgroundProcesses: () => void;
+  /** Working right now: a run in progress, or a worker still on a task. */
+  isBusy: () => boolean;
+  /** How the latest run ended; null before any run, or while one is in progress. */
+  lastRunOutcome: () => RunOutcome | null;
+  /**
+   * Holds state only in memory that closing it would lose: a plan awaiting
+   * review, plan mode, an accepted plan in progress, Nolan replying, an open
+   * question, or `!` output waiting for the next message.
+   */
+  holdsState: () => boolean;
+  /** Waiting on the user: a plan to review or an open question. */
+  awaitsUser: () => boolean;
+  /** A plan waits for review and no question is open. */
+  planReady: () => boolean;
+  /**
+   * The folder this window reads git state from (a Goal window: its project
+   * folder, not the goal folder). Absent for contexts without git state.
+   */
+  gitDir?: () => string;
+  /** The project it belongs to when it works in a EZ-made worktree of it, else null. */
+  ggWorktreeOf?: () => string | null;
+  /** Its Fix all runner (code windows on a project), or null. */
+  fixAll?: () => FixAllRunner | null;
+  /** The Play channel this session belongs to (its captain, or a coder), or null. */
+  playChannelId?: string | null;
+  /** A Play coder's project, or null (the captain, or not Play). */
+  playProject?: string | null;
+  /** Its open ask_user questions (Play's requests tray answers them). */
+  asks?: AskUserBridge;
+  /** Play sessions: run one delivered message, its bubble marked with the sender. */
+  playPrompt?: (text: string, hint: PlayHint) => Promise<void>;
+  /** Play sessions: the final assistant text of the latest run. */
+  lastAnswer?: () => string;
+  /** Stop the session's current run (Play: a cancelled, paused or overdue objective job). */
+  abortRun?: () => void;
+  /** Apply app-wide TLDR mode; a no-op outside Code sessions (Goals, Play, Chat, Motion). */
+  applyTldr: (on: boolean) => void;
+}
+
+/** The sidecar's running `ollama pull`: the wire state plus its process. */
+export interface HfPullJob extends HfPullState {
+  child: ChildProcess | null;
+}

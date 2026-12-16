@@ -2,8 +2,8 @@
  * First-run doctor — environment probes + actionable install hints.
  *
  * The CLI runs onboarding on first launch (no `~/.ezcoder/auth.json` and no
- * `~/.ezcoder/onboarded-ggeditor` marker). The same checks are exposed via
- * `ggeditor doctor` so users can re-run it any time.
+ * `~/.ezcoder/onboarded-ezeditor` marker). The same checks are exposed via
+ * `ezeditor doctor` so users can re-run it any time.
  *
  * Design rules:
  *   - Probes only. We never auto-install anything — surprise sudo
@@ -27,6 +27,8 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { getStoredApiKey } from "./auth/api-keys.js";
 import { checkFfmpeg, checkFfprobe } from "./media/ffmpeg.js";
+
+const PROBE_TIMEOUT_MS = 1_000;
 
 export type CheckSeverity = "block" | "required" | "optional" | "info";
 
@@ -124,7 +126,7 @@ export interface DoctorReport {
   onboarded: boolean;
 }
 
-const ONBOARDED_MARKER = "onboarded-ggeditor";
+const ONBOARDED_MARKER = "onboarded-ezeditor";
 
 export function onboardedMarkerPath(home: string = homedir()): string {
   return join(home, ".ezcoder", ONBOARDED_MARKER);
@@ -247,7 +249,7 @@ function checkAnthropicKey(): DoctorCheck {
     status: present ? "ok" : "missing",
     severity: "info",
     detail: present ? "set" : "not set",
-    unlocks: "Direct Anthropic API auth without OAuth. Most users should `ggeditor login` instead.",
+    unlocks: "Direct Anthropic API auth without OAuth. Most users should `ezeditor login` instead.",
     fix: undefined,
   };
 }
@@ -257,6 +259,7 @@ function checkPython(): DoctorCheck {
   for (const cmd of candidates) {
     const r = spawnSync(cmd, cmd === "py" ? ["-3", "--version"] : ["--version"], {
       encoding: "utf8",
+      timeout: PROBE_TIMEOUT_MS,
     });
     if (r.status === 0) {
       const out = (r.stdout || r.stderr).trim();
@@ -299,7 +302,7 @@ function checkPython(): DoctorCheck {
 
 function checkWhisperCpp(): DoctorCheck {
   for (const cmd of ["whisper-cli", "whisper", "main"]) {
-    const r = spawnSync(cmd, ["--help"], { encoding: "utf8" });
+    const r = spawnSync(cmd, ["--help"], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
     if (r.status === 0 && (r.stdout + r.stderr).toLowerCase().includes("whisper")) {
       return {
         id: "whisper-cpp",
@@ -335,7 +338,7 @@ function checkWhisperCpp(): DoctorCheck {
 }
 
 function checkWhisperX(): DoctorCheck {
-  const r = spawnSync("whisperx", ["--help"], { encoding: "utf8" });
+  const r = spawnSync("whisperx", ["--help"], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
   const ok = r.status === 0;
   const fromEnv = !!process.env.HF_TOKEN;
   const fromStore = !!getStoredApiKey("huggingface");
@@ -444,10 +447,10 @@ function checkAuthFile(home: string): DoctorCheck {
     status: exists ? "ok" : "missing",
     severity: "required",
     detail: exists ? "signed in" : "not configured",
-    unlocks: "The agent itself. Without auth, ggeditor can't talk to a model provider.",
+    unlocks: "The agent itself. Without auth, ezeditor can't talk to a model provider.",
     fix: exists
       ? undefined
-      : "Run `ggeditor login` and pick a provider (Anthropic OAuth recommended; OpenAI / GLM / " +
+      : "Run `ezeditor login` and pick a provider (Anthropic OAuth recommended; OpenAI / GLM / " +
         "Moonshot also supported). Auth is shared with ezcoder via ~/.ezcoder/auth.json — log in once.",
   };
 }
@@ -460,7 +463,7 @@ function checkAuthFile(home: string): DoctorCheck {
  * doctor's right-hand column stays a clean one-word status.
  */
 function versionLine(cmd: string): string {
-  const r = spawnSync(cmd, ["-version"], { encoding: "utf8" });
+  const r = spawnSync(cmd, ["-version"], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
   if (r.status !== 0) return "found";
   const first = (r.stdout.split(/\r?\n/)[0] || "").trim();
   const m = /\b(\d+\.\d+(?:\.\d+)?)\b/.exec(first);
@@ -489,7 +492,7 @@ const _managerCache = new Map<string, boolean>();
 function hasManager(cmd: string): boolean {
   const cached = _managerCache.get(cmd);
   if (cached !== undefined) return cached;
-  const r = spawnSync(cmd, ["--version"], { encoding: "utf8" });
+  const r = spawnSync(cmd, ["--version"], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
   const ok = r.status === 0;
   _managerCache.set(cmd, ok);
   return ok;

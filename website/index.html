@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>EZ Coder — a desktop coding agent that doesn't piss you off</title>
+    <meta
+      name="description"
+      content="EZ Coder is a desktop coding agent. Sign in with Claude, ChatGPT or Gemini — no API keys required. Multiple projects, plan mode, live tools, and one-click downloads for macOS and Windows."
+    />
+    <link rel="icon" href="assets/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" href="assets/icon.png" />
+    <link rel="apple-touch-icon" href="assets/icon.png" />
+
+    <!-- Open Graph / Twitter -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="EZ Coder — a desktop coding agent" />
+    <meta
+      property="og:description"
+      content="Sign in with Claude, ChatGPT or Gemini — no API keys. Multiple projects, plan mode, live tools. Download for macOS & Windows."
+    />
+    <meta
+      property="og:image"
+      content="https://website-three-eosin-0v0xmdepg0.vercel.app/assets/screens/home-hero.png"
+    />
+    <meta property="og:url" content="https://website-three-eosin-0v0xmdepg0.vercel.app/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="EZ Coder — a desktop coding agent" />
+    <meta
+      name="twitter:description"
+      content="Sign in with Claude, ChatGPT or Gemini — no API keys. Download for macOS & Windows."
+    />
+    <meta
+      name="twitter:image"
+      content="https://website-three-eosin-0v0xmdepg0.vercel.app/assets/screens/home-hero.png"
+    />
+
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+
+  <body>
+    <!-- ── Nav ─────────────────────────────────────────────── -->
+    <header class="nav" id="top">
+      <a class="nav-brand" href="#top" aria-label="EZ Coder home">
+        <img class="nav-icon" src="assets/icon.png" alt="" width="26" height="26" />
+        <img
+          class="nav-wordmark"
+          src="assets/ascii-logo.png"
+          alt="EZ Coder"
+          width="2366"
+          height="460"
+        />
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#screens">Screens</a>
+        <a href="#quickstart">Quick start</a>
+        <a href="#faq">FAQ</a>
+        <a class="nav-gh" href="https://github.com/Gahroot/ezcoder" target="_blank" rel="noopener">
+          GitHub
+        </a>
+        <a class="btn btn-primary btn-sm" href="#download">Download</a>
+      </nav>
+    </header>
+
+    <main>
+      <!-- ── Hero ──────────────────────────────────────────── -->
+      <section class="hero">
+        <span class="pill">
+          <span class="pill-dot"></span>
+          <span data-version-pill>v0.1.44 · macOS &amp; Windows</span>
+        </span>
+
+        <img
+          class="ascii-logo"
+          src="assets/ascii-logo.png"
+          alt="EZ Coder"
+          width="2366"
+          height="460"
+        />
+
+        <h1 class="hero-tagline">Cause the other coding agents piss me off.</h1>
+        <p class="hero-sub">
+          A desktop coding agent you actually own. Sign in with your
+          <strong>Claude</strong>, <strong>ChatGPT</strong> or <strong>Gemini</strong> account — no
+          API keys to wrangle. Open every project in its own window, let it plan before it touches
+          your code, and watch every move it makes.
+        </p>
+
+        <div class="hero-cta">
+          <a class="btn btn-primary btn-lg" href="#download" data-primary-download>
+            Download for your computer
+          </a>
+          <a
+            class="btn btn-ghost btn-lg"
+            href="https://github.com/Gahroot/ezcoder"
+            target="_blank"
+            rel="noopener"
+            >Star on GitHub</a
+          >
+        </div>
+        <p class="hero-fineprint" data-os-note>Free · open source · auto-updates</p>
+
+        <figure class="hero-shot window">
+          <img
+            src="assets/screens/home-hero.png"
+            alt="EZ Coder home screen — Your Projects, Login to AI Providers and Remote, framed by developer memes"
+            loading="eager"
+            width="2025"
+            height="1433"
+          />
+        </figure>
+
+        <ul class="logo-strip" aria-label="Works with">
+          <li>Claude Opus &amp; Sonnet</li>
+          <li>GPT-5</li>
+          <li>Gemini 2.5</li>
+          <li>Grok</li>
+          <li>OpenRouter</li>
+          <li>Groq</li>
+        </ul>
+      </section>
+
+      <!-- ── Features ──────────────────────────────────────── -->
+      <section class="section" id="features">
+        <header class="section-head">
+          <h2>Everything you'd want, nothing you'd fight.</h2>
+          <p>
+            The same agent that powers the CLI, wrapped in a desktop app your friends can install in
+            one click.
+          </p>
+        </header>
+
+        <div class="feature-grid">
+          <article class="card">
+            <div class="card-ic ic-blue" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M12 3l8 4v5c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V7l8-4z" />
+                <path d="M9 12l2 2 4-4" />
+              </svg>
+            </div>
+            <h3>Sign in, don't paste keys</h3>
+            <p>
+              OAuth straight into your Claude or ChatGPT subscription. Prefer a key? Drop one in for
+              Gemini, Grok, OpenRouter or Groq. Credentials stay on your machine.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-ic ic-purple" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="4" width="7" height="7" rx="1.5" />
+                <rect x="14" y="4" width="7" height="7" rx="1.5" />
+                <rect x="3" y="15" width="7" height="5" rx="1.5" />
+                <rect x="14" y="15" width="7" height="5" rx="1.5" />
+              </svg>
+            </div>
+            <h3>Every project, one place</h3>
+            <p>
+              It finds your work automatically — EZ Coder, Claude Code and Codex sessions all show
+              up in the picker, newest first, ready to resume.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-ic ic-teal" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="5" width="8" height="14" rx="1.5" />
+                <rect x="13" y="5" width="8" height="14" rx="1.5" />
+              </svg>
+            </div>
+            <h3>Many windows, many agents</h3>
+            <p>
+              Each window runs its own agent on its own project — fully isolated. Tile two, four or
+              six up — onto any monitor you pick — and let them grind in parallel while you watch.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-ic ic-amber" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M4 5h16M4 12h16M4 19h10" />
+                <circle cx="19" cy="19" r="2.4" />
+              </svg>
+            </div>
+            <h3>Plan mode</h3>
+            <p>
+              Tell it to think first. It researches read-only, hands you a plan to approve, tweak or
+              reject — then implements exactly what you signed off on.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-ic ic-green" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+            </div>
+            <h3>Live tools &amp; tasks</h3>
+            <p>
+              See every read, edit and command as it happens. Queue up a task list and let it run
+              them end-to-end, each in a fresh session.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-ic ic-blue" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M21 5L3 12l6 2 2 6 3-5 4 5 3-15z" />
+              </svg>
+            </div>
+            <h3>Drive it from your phone</h3>
+            <p>
+              Hit <em>Remote</em> and steer the agent over Telegram. Kick off a job from the couch,
+              get the result when it's done.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- ── Screens ───────────────────────────────────────── -->
+      <section class="section" id="screens">
+        <header class="section-head">
+          <h2>A look at every screen.</h2>
+          <p>
+            Tap any shot to blow it up. This is the real app — captured straight from the build.
+          </p>
+        </header>
+
+        <div class="gallery" data-gallery>
+          <!-- Populated by main.js from SHOTS so captions + lightbox stay in one place -->
+        </div>
+      </section>
+
+      <!-- ── Download ──────────────────────────────────────── -->
+      <section class="section section-download" id="download">
+        <header class="section-head">
+          <h2>Get EZ Coder</h2>
+          <p data-download-status>
+            Pick your platform — the app keeps itself up to date after that.
+          </p>
+        </header>
+
+        <div class="download-grid" data-download-grid>
+          <article class="dl-card" data-os="mac">
+            <div class="dl-os">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path
+                  d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.8-3.5.8s-1.8-.8-3-.8C7 7.5 5.5 8.4 4.7 9.9c-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.3 2.5 1.3-.1 1.8-.8 3.4-.8s2 .8 3.4.8 2.3-1.2 3.1-2.4c1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4zM14.1 5.3c.7-.9 1.2-2.1 1-3.3-1 0-2.3.7-3 1.5-.7.8-1.3 2-1.1 3.2 1.1.1 2.3-.6 3.1-1.4z"
+                />
+              </svg>
+              <div>
+                <h3>macOS</h3>
+                <span class="dl-meta">Apple Silicon · .dmg installer</span>
+              </div>
+            </div>
+            <a class="btn btn-primary btn-block is-disabled" data-dl="mac" aria-disabled="true">
+              Checking for build…
+            </a>
+            <span class="dl-sub" data-dl-sub="mac">finding the latest release</span>
+          </article>
+
+          <article class="dl-card" data-os="windows">
+            <div class="dl-os">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path
+                  d="M3 5.2L10.3 4v7.3H3V5.2zm0 13.6L10.3 20v-7.2H3v6zM11.2 3.9L21 2.5v8.8h-9.8V3.9zm0 16.2L21 21.5v-8.7h-9.8v7.3z"
+                />
+              </svg>
+              <div>
+                <h3>Windows</h3>
+                <span class="dl-meta">64-bit · installer (.exe)</span>
+              </div>
+            </div>
+            <a class="btn btn-primary btn-block is-disabled" data-dl="windows" aria-disabled="true">
+              Checking for build…
+            </a>
+            <span class="dl-sub" data-dl-sub="windows">finding the latest release</span>
+          </article>
+        </div>
+
+        <p class="download-foot">
+          On Linux or want to build it yourself? It's open source —
+          <a
+            href="https://github.com/Gahroot/ezcoder/blob/main/ezcoder-app/DISTRIBUTION.md"
+            target="_blank"
+            rel="noopener"
+            >read the build docs</a
+          >.
+        </p>
+      </section>
+
+      <!-- ── Quick start ───────────────────────────────────── -->
+      <section class="section" id="quickstart">
+        <header class="section-head">
+          <h2>Quick start: a dev-ready machine in one prompt.</h2>
+          <p>
+            Install EZ Coder, then paste one prompt and let it set up your whole machine for coding:
+            Git, Node.js, Python, Docker and more. It checks what you already have and skips it.
+          </p>
+        </header>
+
+        <div class="qs" data-qs>
+          <div class="qs-tabs" role="tablist" aria-label="Operating system">
+            <button
+              class="qs-tab"
+              role="tab"
+              id="qs-tab-mac"
+              aria-controls="qs-panel-mac"
+              aria-selected="true"
+              data-qs-tab="mac"
+            >
+              macOS
+            </button>
+            <button
+              class="qs-tab"
+              role="tab"
+              id="qs-tab-windows"
+              aria-controls="qs-panel-windows"
+              aria-selected="false"
+              tabindex="-1"
+              data-qs-tab="windows"
+            >
+              Windows
+            </button>
+          </div>
+
+          <!-- macOS -->
+          <div class="qs-panel" role="tabpanel" id="qs-panel-mac" aria-labelledby="qs-tab-mac">
+            <ol class="qs-steps">
+              <li>
+                <strong>Install EZ Coder.</strong> Download the <code>.dmg</code> above, drag EZ
+                Coder into Applications and open it. If macOS blocks it, right-click the app and
+                choose <em>Open</em>.
+              </li>
+              <li>
+                <strong>Sign in.</strong> Connect your Claude, ChatGPT or Gemini account from the
+                home screen.
+              </li>
+              <li>
+                <strong>Make a project.</strong> Click <em>New project</em> and call it something
+                like <code>dev-setup</code>. The agent needs a folder to work in.
+              </li>
+              <li>
+                <strong>Paste the prompt below</strong> and press Enter. When it asks for your Mac
+                password or a click in a system dialog, it'll tell you exactly what to do. Plan on
+                about 20–40 minutes, mostly downloads.
+              </li>
+            </ol>
+
+            <div class="qs-prompt">
+              <div class="qs-prompt-bar">
+                <span>Setup prompt · macOS</span>
+                <button class="btn btn-ghost btn-sm" type="button" data-copy="qs-prompt-mac">
+                  Copy prompt
+                </button>
+              </div>
+              <pre><code id="qs-prompt-mac">Set up this Mac for software development. Go through the checklist below one step at a time.
+
+Ground rules:
+- Check before installing. If a tool is already installed and working, skip it and say so. Never reinstall or downgrade something that works.
+- Use Homebrew for installs. Don't run sudo yourself. If a step needs my password or a click in a system dialog, stop, tell me exactly what to type or click, and wait for me to say "done".
+- After each install, check it with a version command before moving on.
+- Don't delete anything or change settings beyond what's listed here.
+
+Checklist:
+1. Xcode Command Line Tools: check `xcode-select -p`. If missing, run `xcode-select --install` and wait while I finish the dialog.
+2. Homebrew: check `brew --version`. If missing, give me the official install command from brew.sh to paste into Terminal (it needs my password). Then make sure brew is on PATH in ~/.zprofile (/opt/homebrew on Apple Silicon).
+3. Git and GitHub CLI: `brew install git gh`.
+4. Node.js LTS: `brew install fnm`, add `eval "$(fnm env --use-on-cd --shell zsh)"` to ~/.zshrc, then `fnm install --lts` and `fnm default lts-latest`. Install pnpm with `npm install -g pnpm`. Check `node -v`, `npm -v` and `pnpm -v`.
+5. Python: `brew install python uv`. Check `python3 --version` and `uv --version`.
+6. Docker Desktop: `brew install --cask docker-desktop` (on older Homebrew the cask is called `docker`), then `open -a Docker`. Tell me to accept the license and permission prompts. Wait until `docker info` works, then run `docker run --rm hello-world` to prove it.
+7. Git identity: if `git config --global user.name` or `user.email` is empty, ask me for my name and email and set them. Also set `git config --global init.defaultBranch main`.
+8. GitHub sign-in: if `gh auth status` says I'm not logged in, tell me to run `gh auth login` in Terminal (pick HTTPS and browser login) and wait.
+
+At the end, show a table of every tool with its version and whether you installed it or it was already there. Tell me to open a new Terminal window so the PATH changes take effect, and list anything that still needs me to do something.</code></pre>
+            </div>
+          </div>
+
+          <!-- Windows -->
+          <div
+            class="qs-panel"
+            role="tabpanel"
+            id="qs-panel-windows"
+            aria-labelledby="qs-tab-windows"
+            hidden
+          >
+            <ol class="qs-steps">
+              <li>
+                <strong>Install EZ Coder.</strong> Download the <code>.exe</code> above and run it.
+                If SmartScreen pops up, choose <em>More info → Run anyway</em>.
+              </li>
+              <li>
+                <strong>Sign in.</strong> Connect your Claude, ChatGPT or Gemini account from the
+                home screen.
+              </li>
+              <li>
+                <strong>Make a project.</strong> Click <em>New project</em> and call it something
+                like <code>dev-setup</code>. The agent needs a folder to work in.
+              </li>
+              <li>
+                <strong>Paste the prompt below</strong> and press Enter. Click <em>Yes</em> on the
+                Windows admin (UAC) prompts it warns you about.
+              </li>
+              <li>
+                <strong>Restart when it asks.</strong> Turning on WSL 2 needs a reboot. Afterwards,
+                reopen the same project and paste the prompt again. It saves its progress and
+                carries on where it stopped.
+              </li>
+            </ol>
+
+            <div class="qs-prompt">
+              <div class="qs-prompt-bar">
+                <span>Setup prompt · Windows (Docker on WSL 2)</span>
+                <button class="btn btn-ghost btn-sm" type="button" data-copy="qs-prompt-windows">
+                  Copy prompt
+                </button>
+              </div>
+              <pre><code id="qs-prompt-windows">Set up this Windows PC for software development, with Docker Desktop running on WSL 2. Go through the checklist below one step at a time.
+
+Ground rules:
+- Run Windows commands with PowerShell (`powershell -NoProfile -Command "..."`). Install with winget, always adding `--accept-source-agreements --accept-package-agreements`.
+- Check before installing. If something is already installed and working, skip it and say so. Never reinstall or downgrade something that works.
+- After each winget install, reload PATH from the registry (Machine + User) or use the full install path. Don't assume a new tool is visible yet.
+- For steps that need admin rights, use `Start-Process ... -Verb RunAs -Wait`. Tell me before each one so I know to click Yes on the UAC prompt.
+- If a step needs a restart, first save what's done and what's next to ~/dev-setup-progress.md, then tell me to restart and stop. When I paste this prompt again, read that file first and carry on from there.
+- Don't delete anything or change settings beyond what's listed here.
+
+Checklist:
+1. winget: check `winget --version`. If it doesn't work, tell me to update "App Installer" from the Microsoft Store and wait.
+2. Git for Windows and GitHub CLI: `winget install --id Git.Git -e` and `winget install --id GitHub.cli -e`. EZ Coder uses Git Bash as its shell, so do this first.
+3. Virtualization: check `(Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled` (or Task Manager > Performance > CPU). If it's off, stop and tell me how to turn it on in the BIOS/UEFI for my PC.
+4. WSL 2: check `wsl --status`. If WSL isn't installed, run `wsl --install` as admin (this installs WSL 2 and Ubuntu), then save progress and ask me to restart. After the restart: run `wsl --update` and `wsl --set-default-version 2`, and make sure `wsl -l -v` shows Ubuntu on VERSION 2 (fix it with `wsl --set-version Ubuntu 2` if not). Tell me to open "Ubuntu" from the Start menu once to create my Linux username and password.
+5. Docker Desktop on WSL 2: install it with `winget install --id Docker.DockerDesktop -e --override "install --quiet --accept-license --backend=wsl-2"`. Make sure my Windows user is in the `docker-users` group; if not, add it as admin and tell me to sign out and back in. Start Docker Desktop and confirm "Use the WSL 2 based engine" is on (`"wslEngineEnabled": true` in %APPDATA%\Docker\settings-store.json) and that WSL integration is on for Ubuntu (Settings > Resources > WSL integration). Wait until `docker info` works and shows a WSL2 kernel, then run `docker run --rm hello-world` to prove it.
+6. Node.js LTS: `winget install --id OpenJS.NodeJS.LTS -e`, then `npm install -g pnpm`. Check `node -v`, `npm -v` and `pnpm -v`.
+7. Python: run `winget search Python.Python.3` and install the newest Python 3, plus uv (`winget install --id astral-sh.uv -e`). Check `python --version` and `uv --version`.
+8. Git identity: if `git config --global user.name` or `user.email` is empty, ask me for my name and email and set them. Also set `git config --global init.defaultBranch main`.
+9. GitHub sign-in: if `gh auth status` says I'm not logged in, tell me to run `gh auth login` in a terminal (pick HTTPS and browser login) and wait.
+
+At the end, show a table of every tool with its version and whether you installed it or it was already there. Delete ~/dev-setup-progress.md if everything is done. Tell me to fully quit and reopen EZ Coder so it picks up Git Bash and the new PATH, and list anything that still needs me to do something.</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── FAQ ───────────────────────────────────────────── -->
+      <section class="section" id="faq">
+        <header class="section-head">
+          <h2>Questions, answered.</h2>
+        </header>
+
+        <div class="faq">
+          <details>
+            <summary>Do I need an API key?</summary>
+            <p>
+              Claude and ChatGPT support subscription sign-in. Google’s terms only allow a Gemini
+              plan through Google’s own Antigravity CLI (<code>agy</code>), so EZ Coder no longer
+              offers a Google sign-in: Gemini plans run through <code>agy</code> in a separate
+              conversation, and Gemini inside an EZ Coder conversation uses a Google AI Studio API
+              key. Grok, OpenRouter and Groq use API keys. EZ Coder stores app settings and session
+              links locally under <code>~/.ezcoder/</code>. Antigravity sends your prompts and
+              included files to Google under the
+              <a href="https://antigravity.google/terms">Antigravity terms</a>.
+            </p>
+          </details>
+          <details>
+            <summary>Is it free?</summary>
+            <p>
+              The app is free and open source. You pay your AI provider for usage the same way you
+              already do — EZ Coder just talks to them on your behalf.
+            </p>
+          </details>
+          <details>
+            <summary>Where does my code go?</summary>
+            <p>
+              Nowhere it doesn't already go. The agent runs locally on your machine and talks
+              directly to the model provider you signed into. There's no EZ Coder server in the
+              middle.
+            </p>
+          </details>
+          <details>
+            <summary>Which platforms are supported?</summary>
+            <p>
+              macOS on Apple Silicon and 64-bit Windows. Intel Macs and Linux aren't pre-built yet,
+              but the source builds on all three — see the build docs.
+            </p>
+          </details>
+          <details>
+            <summary>Will my OS warn me on first launch?</summary>
+            <p>
+              It might. If Windows SmartScreen flags the installer, choose
+              <em>More info → Run anyway</em>; if macOS blocks it, right-click the app and pick
+              <em>Open</em>. It's open source — the code's right there on GitHub.
+            </p>
+          </details>
+          <details>
+            <summary>How do updates work?</summary>
+            <p>
+              Automatically. The app checks for new releases and offers a one-click update that
+              downloads, installs and relaunches — no reinstalling.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <!-- ── Footer ──────────────────────────────────────────── -->
+    <footer class="footer">
+      <div class="footer-brand">
+        <img src="assets/icon.png" alt="" width="22" height="22" />
+        <span>EZ&nbsp;Coder</span>
+      </div>
+      <p class="footer-by">
+        By Nolan Grout ·
+        <a href="https://prestyj.com" target="_blank" rel="noopener">PRESTYJ.com</a>
+        ·
+        <a href="https://github.com/Gahroot/ezcoder" target="_blank" rel="noopener">Source</a>
+      </p>
+      <p class="footer-fine">Cause the other coding agents piss me off.</p>
+    </footer>
+
+    <!-- ── Lightbox ────────────────────────────────────────── -->
+    <div class="lightbox" data-lightbox hidden>
+      <button class="lightbox-close" data-lightbox-close aria-label="Close">&times;</button>
+      <button class="lightbox-nav lightbox-prev" data-lightbox-prev aria-label="Previous">
+        &#8249;
+      </button>
+      <figure class="lightbox-fig">
+        <img data-lightbox-img src="" alt="" />
+        <figcaption data-lightbox-cap></figcaption>
+      </figure>
+      <button class="lightbox-nav lightbox-next" data-lightbox-next aria-label="Next">
+        &#8250;
+      </button>
+    </div>
+
+    <script src="main.js" defer></script>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { Box, Text } from "ink";
 import { useTheme } from "@prestyj/cli/ui/theme";
 import { useTerminalSize } from "@prestyj/cli/ui/hooks/terminal-size";
@@ -6,7 +6,7 @@ import { getModel } from "@prestyj/cli/models";
 import type { Provider } from "@prestyj/ai";
 
 /**
- * Welcome banner for ggeditor. Static — printed once into terminal scrollback.
+ * Welcome banner for ezeditor. Static — printed once into terminal scrollback.
  * Live host connection state lives in the Footer (which polls and updates).
  */
 
@@ -17,9 +17,9 @@ interface BannerProps {
 }
 
 const LOGO_LINES = [
-  " \u2584\u2580\u2580\u2580 \u2584\u2580\u2580\u2580",
-  " \u2588 \u2580\u2588 \u2588 \u2580\u2588",
-  " \u2580\u2584\u2584\u2580 \u2580\u2584\u2584\u2580",
+  " \u2588\u2580\u2580\u2580 \u2580\u2580\u2580\u2588",
+  " \u2588\u2580\u2580   \u2584\u2580 ",
+  " \u2588\u2584\u2584\u2584 \u2588\u2584\u2584\u2584",
 ];
 
 // Warm sunset gradient — amber → orange → red → magenta. Visually distinct
@@ -58,7 +58,7 @@ export function Banner({ version, model }: BannerProps) {
         <GradientText text={LOGO_LINES[2]} />
         <Box marginTop={1}>
           <Text color={theme.primary} bold>
-            GG Editor
+            EZ Editor
           </Text>
           <Text color={theme.textDim}> v{version}</Text>
         </Box>
@@ -79,12 +79,12 @@ export function Banner({ version, model }: BannerProps) {
         <GradientText text={LOGO_LINES[0]} />
         <Text>{GAP}</Text>
         <Text color={theme.primary} bold>
-          GG Editor
+          EZ Editor
         </Text>
         <Text color={theme.textDim}> v{version}</Text>
         <Text color={theme.textDim}> · By </Text>
         <Text color={theme.text} bold>
-          Nolan G
+          Nolan Grout
         </Text>
       </Box>
       <Box>

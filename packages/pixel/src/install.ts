@@ -5,7 +5,10 @@ import {
   appendFileSync,
   mkdirSync,
   readdirSync,
+  renameSync,
+  unlinkSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -17,7 +20,7 @@ import type * as Recast from "recast";
 
 const nodeRequire = createRequire(import.meta.url);
 
-export const DEFAULT_INGEST_URL = "https://ez-pixel-server.buzzbeamaustralia.workers.dev";
+export const DEFAULT_INGEST_URL = "https://pixel-server.ngrout70.workers.dev";
 
 export interface InstallOptions {
   cwd?: string;
@@ -37,6 +40,7 @@ export interface InstallResult {
    * delete). Never leaves the user's machine — never inlined into source.
    */
   projectSecret: string;
+  ingestUrl: string;
   projectName: string;
   projectKind: ProjectKind;
   /** Resolved root of the user's project (the dir containing package.json /
@@ -95,7 +99,6 @@ export type PythonPackageManager = "uv" | "poetry" | "pipenv" | "pip";
 
 export async function install(opts: InstallOptions = {}): Promise<InstallResult> {
   const cwd = resolve(opts.cwd ?? process.cwd());
-  const ingestUrl = (opts.ingestUrl ?? DEFAULT_INGEST_URL).replace(/\/+$/, "");
   const fetchFn = opts.fetchFn ?? fetch;
   const home = opts.homeDir ?? homedir();
 
@@ -113,6 +116,44 @@ export async function install(opts: InstallOptions = {}): Promise<InstallResult>
   }
 
   const closestRoot = pickClosestRoot([nodeRoot, pythonRoot, goRoot, rubyRoot]);
+  const projectsPath = join(home, ".ezcoder", "projects.json");
+  const existingProject = closestRoot ? findMappingByPath(projectsPath, closestRoot) : null;
+  const requested = opts.ingestUrl === undefined ? undefined : normalizeIngestUrl(opts.ingestUrl);
+  const saved = existingProject?.ingestUrl
+    ? normalizeIngestUrl(existingProject.ingestUrl)
+    : undefined;
+  if (saved && requested && saved !== requested) {
+    throw new Error(
+      `Pixel is already registered with ${saved}. The existing registration was not changed.`,
+    );
+  }
+  if (existingProject?.secret && !saved) {
+    if (!requested) {
+      throw new Error(
+        "The existing Pixel registration has no saved backend. Re-run install with --ingest-url and the original backend URL.",
+      );
+    }
+    const res = await fetchFn(
+      `${requested}/api/projects/${encodeURIComponent(existingProject.id)}/errors`,
+      {
+        headers: { authorization: `Bearer ${existingProject.secret}` },
+        redirect: "error",
+      },
+    );
+    if (!res.ok)
+      throw new Error(
+        `Could not verify the existing Pixel project at that backend (${res.status}). The registration was not changed.`,
+      );
+    writeProjectsMapping(
+      projectsPath,
+      existingProject.id,
+      existingProject.name,
+      existingProject.path,
+      existingProject.secret,
+      requested,
+    );
+  }
+  const ingestUrl = saved ?? requested ?? DEFAULT_INGEST_URL;
 
   if (closestRoot === goRoot && goRoot) {
     return installGo({ projectRoot: goRoot, opts, ingestUrl, fetchFn, home });
@@ -137,7 +178,7 @@ export async function install(opts: InstallOptions = {}): Promise<InstallResult>
   const envFilePath = join(nodeRoot, ".env");
 
   const existing = findMappingByPath(projectsJsonPath, nodeRoot);
-  const existingKey = readEnvKey(envFilePath, "GG_PIXEL_KEY");
+  const existingKey = readEnvKey(envFilePath, "EZCODER_PIXEL_KEY");
   let created: CreatedProject;
   let reused = false;
   // Reusing requires *all three* — id, publishable key, and the secret —
@@ -164,19 +205,33 @@ export async function install(opts: InstallOptions = {}): Promise<InstallResult>
     ingestUrl,
   });
 
+  if (wired.entryWiring.kind === "no_entry_found" && ["node", "browser", "tauri"].includes(kind)) {
+    wired.warnings.push(
+      'Import the generated init file first in your entry, using a path relative to that entry. From a root-level ES module use `import "./ez-pixel.init.mjs";`; from `src/bootstrap.mjs` use `import "../ez-pixel.init.mjs";`.',
+    );
+  }
+
   // .env: write the key for runtimes that read it from process.env (Node servers,
   // Electron main, Next.js server, etc). Pure browser apps don't need it (key
   // is inlined into the init file).
   if (kind !== "browser" && kind !== "tauri") {
-    writeEnvKey(envFilePath, "GG_PIXEL_KEY", created.key);
+    writeEnvKey(envFilePath, "EZCODER_PIXEL_KEY", created.key);
   }
 
-  writeProjectsMapping(projectsJsonPath, created.id, projectName, nodeRoot, created.secret);
+  writeProjectsMapping(
+    projectsJsonPath,
+    created.id,
+    projectName,
+    nodeRoot,
+    created.secret,
+    ingestUrl,
+  );
 
   return {
     projectId: created.id,
     projectKey: created.key,
     projectSecret: created.secret,
+    ingestUrl,
     projectName,
     projectKind: kind,
     projectRoot: nodeRoot,
@@ -198,28 +253,50 @@ interface CreatedProject {
   secret: string;
 }
 
+type ProjectMapping = { name: string; path: string; secret?: string; ingestUrl?: string };
+
+export function normalizeIngestUrl(value: string): string {
+  const url = new URL(value);
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      "Pixel backend must be an HTTP(S) base URL without credentials, a query, or a fragment.",
+    );
+  }
+  return url.href.replace(/\/+$/, "");
+}
+
+function readProjectsMapping(path: string): Record<string, ProjectMapping> {
+  if (!existsSync(path)) return {};
+  try {
+    const map = JSON.parse(readFileSync(path, "utf8"));
+    if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("invalid registry");
+    return map as Record<string, ProjectMapping>;
+  } catch (cause) {
+    throw new Error(
+      `Cannot read the Pixel project registry at ${path}. Repair or back it up before retrying; it was not overwritten.`,
+      { cause },
+    );
+  }
+}
+
 function findMappingByPath(
   projectsJsonPath: string,
   projectRoot: string,
-): { id: string; name: string; path: string; secret?: string } | null {
-  if (!existsSync(projectsJsonPath)) return null;
-  let map: Record<string, { name: string; path: string; secret?: string }>;
-  try {
-    map = JSON.parse(readFileSync(projectsJsonPath, "utf8")) as typeof map;
-  } catch {
-    return null;
-  }
-  // If the same path appears in multiple entries (e.g. legacy entries from a
-  // pre-secret install plus a newer entry from a re-install), prefer the
-  // entry that has a secret — otherwise the install logic falls into the
-  // "no secret stored" branch and mints yet another fresh project.
-  let fallback: { id: string; name: string; path: string; secret?: string } | null = null;
-  for (const [id, entry] of Object.entries(map)) {
-    if (entry.path !== projectRoot) continue;
-    if (entry.secret) return { id, ...entry };
-    if (!fallback) fallback = { id, ...entry };
-  }
-  return fallback;
+): ({ id: string } & ProjectMapping) | null {
+  const matches = Object.entries(readProjectsMapping(projectsJsonPath)).filter(
+    ([, entry]) => entry?.path === projectRoot,
+  );
+  const match =
+    matches.find(([, entry]) => entry.secret && entry.ingestUrl) ??
+    matches.find(([, entry]) => entry.secret) ??
+    matches[0];
+  return match ? { id: match[0], ...match[1] } : null;
 }
 
 function readEnvKey(envPath: string, key: string): string | null {
@@ -299,7 +376,7 @@ export function renderInitFile(ingestUrl: string, projectKey?: string): string {
   const fallback = projectKey ? ` || ${JSON.stringify(projectKey)}` : "";
   return `import { initPixel } from "@prestyj/pixel";
 
-const key = process.env.GG_PIXEL_KEY${fallback};
+const key = process.env.EZCODER_PIXEL_KEY${fallback};
 if (key) {
   initPixel({
     projectKey: key,
@@ -313,7 +390,7 @@ export function renderInitFileCjs(ingestUrl: string, projectKey?: string): strin
   const fallback = projectKey ? ` || ${JSON.stringify(projectKey)}` : "";
   return `const { initPixel } = require("@prestyj/pixel");
 
-const key = process.env.GG_PIXEL_KEY${fallback};
+const key = process.env.EZCODER_PIXEL_KEY${fallback};
 if (key) {
   initPixel({
     projectKey: key,
@@ -571,7 +648,7 @@ function wireNextjs({ projectRoot, projectKey, ingestUrl }: WiringInput): Wiring
   let entryWiring: EntryWiringResult;
   if (!layoutPath) {
     warnings.push(
-      'Could not auto-wire the Next.js client init — no app/layout.{tsx,jsx} or pages/_app.{tsx,jsx} found. Add `<GGPixelClient />` from "./ez-pixel.client" to your root layout/_app.',
+      'Could not auto-wire the Next.js client init — no app/layout.{tsx,jsx} or pages/_app.{tsx,jsx} found. Add `<EZPixelClient />` from "./ez-pixel.client" to your root layout/_app.',
     );
     entryWiring = { kind: "no_entry_found" };
   } else {
@@ -606,7 +683,7 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { initPixel } = await import("@prestyj/pixel");
     initPixel({
-      projectKey: process.env.GG_PIXEL_KEY${fallback},
+      projectKey: process.env.EZCODER_PIXEL_KEY${fallback},
       sink: { kind: "http", ingestUrl: ${JSON.stringify(`${ingestUrl}/ingest`)} },
     });
   }
@@ -642,7 +719,7 @@ import { initPixel } from "@prestyj/pixel/browser";
 
 let inited = false;
 
-export default function GGPixelClient() {
+export default function EZPixelClient() {
   useEffect(() => {
     if (inited) return;
     inited = true;
@@ -663,7 +740,7 @@ function injectNextClientComponent(layoutPath: string, clientInitPath: string): 
   } catch (err) {
     return { kind: "skipped", reason: `unreadable: ${(err as Error).message}` };
   }
-  if (content.includes("GGPixelClient") || content.includes("@prestyj/pixel")) {
+  if (content.includes("EZPixelClient") || content.includes("@prestyj/pixel")) {
     return { kind: "already_present", entryPath: layoutPath };
   }
   const fromDir = dirname(layoutPath);
@@ -672,7 +749,7 @@ function injectNextClientComponent(layoutPath: string, clientInitPath: string): 
   // Strip the .tsx extension for cleanest imports.
   spec = spec.replace(/\.tsx$/, "");
 
-  // Try AST-first so we land <GGPixelClient /> as the first child of <body>
+  // Try AST-first so we land <EZPixelClient /> as the first child of <body>
   // (i.e., a sibling of any auth-gate / provider tree wrapping {children}),
   // not deeply nested where it would only init after the gate resolves.
   const astResult = injectClientComponentViaAst(layoutPath, content, spec);
@@ -685,7 +762,7 @@ function injectNextClientComponent(layoutPath: string, clientInitPath: string): 
 }
 
 /**
- * Parse the layout, find `<body>`, and prepend `<GGPixelClient />` to its
+ * Parse the layout, find `<body>`, and prepend `<EZPixelClient />` to its
  * children list. Also adds the import. Uses recast so untouched code stays
  * byte-identical (only the inserted nodes are reformatted).
  *
@@ -730,10 +807,10 @@ function injectClientComponentViaAst(
   const bodyEl = findFirstJsxElementByName(ast, "body");
   if (!bodyEl) return null; // No <body> — let the regex fallback handle / warn.
 
-  // 1. Prepend <GGPixelClient /> to <body>'s children. Use a JSXText with a
+  // 1. Prepend <EZPixelClient /> to <body>'s children. Use a JSXText with a
   //    newline so the output reads naturally even when recast reformats.
   const newComponent = bt.jsxElement(
-    bt.jsxOpeningElement(bt.jsxIdentifier("GGPixelClient"), [], true),
+    bt.jsxOpeningElement(bt.jsxIdentifier("EZPixelClient"), [], true),
     null,
     [],
     true,
@@ -744,7 +821,7 @@ function injectClientComponentViaAst(
 
   // 2. Insert the import after the last existing import statement.
   const importDecl = bt.importDeclaration(
-    [bt.importDefaultSpecifier(bt.identifier("GGPixelClient"))],
+    [bt.importDefaultSpecifier(bt.identifier("EZPixelClient"))],
     bt.stringLiteral(importSpec),
   );
   const body = program.body as Array<{ type: string }>;
@@ -807,8 +884,7 @@ export function findFirstJsxElementByName(
     const n = node as Record<string, unknown> & { type?: string };
     if (n.type === "JSXElement") {
       const opening = n.openingElement as
-        | { type?: string; name?: { type?: string; name?: string } }
-        | undefined;
+        { type?: string; name?: { type?: string; name?: string } } | undefined;
       if (opening?.type === "JSXOpeningElement" && opening.name) {
         const namedNode = opening.name;
         if (namedNode.type === "JSXIdentifier" && namedNode.name === name) {
@@ -831,7 +907,7 @@ function injectClientComponentViaRegex(
   content: string,
   spec: string,
 ): EntryWiringResult {
-  const importLine = `import GGPixelClient from ${JSON.stringify(spec)};`;
+  const importLine = `import EZPixelClient from ${JSON.stringify(spec)};`;
   const lines = content.split("\n");
   let insertImportAt = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -845,12 +921,12 @@ function injectClientComponentViaRegex(
     writeFileSync(layoutPath, updated, "utf8");
     return {
       kind: "skipped",
-      reason: "added import but couldn't find {children} to render <GGPixelClient />",
+      reason: "added import but couldn't find {children} to render <EZPixelClient />",
     };
   }
   const before = updated.slice(0, childrenIdx);
   const after = updated.slice(childrenIdx);
-  const finalContent = before + "<GGPixelClient />\n        " + after;
+  const finalContent = before + "<EZPixelClient />\n        " + after;
   writeFileSync(layoutPath, finalContent, "utf8");
   return { kind: "injected", entryPath: layoutPath };
 }
@@ -1039,7 +1115,7 @@ function wireSveltekit({ projectRoot, projectKey, ingestUrl }: WiringInput): Wir
     serverPath,
     `import { initPixel } from "@prestyj/pixel";
 initPixel({
-  projectKey: process.env.GG_PIXEL_KEY ?? ${JSON.stringify(projectKey)},
+  projectKey: process.env.EZCODER_PIXEL_KEY ?? ${JSON.stringify(projectKey)},
   sink: { kind: "http", ingestUrl: ${JSON.stringify(`${ingestUrl}/ingest`)} },
 });`,
   );
@@ -1070,7 +1146,7 @@ function wireNuxt({ projectRoot, projectKey, ingestUrl }: WiringInput): WiringRe
   const clientPath = join(pluginsDir, "ez-pixel.client.ts");
   writeFileSync(
     serverPath,
-    `import { initPixel } from "@prestyj/pixel";\nexport default defineNuxtPlugin(() => {\n  initPixel({\n    projectKey: process.env.GG_PIXEL_KEY ?? ${JSON.stringify(projectKey)},\n    sink: { kind: "http", ingestUrl: ${JSON.stringify(`${ingestUrl}/ingest`)} },\n  });\n});\n`,
+    `import { initPixel } from "@prestyj/pixel";\nexport default defineNuxtPlugin(() => {\n  initPixel({\n    projectKey: process.env.EZCODER_PIXEL_KEY ?? ${JSON.stringify(projectKey)},\n    sink: { kind: "http", ingestUrl: ${JSON.stringify(`${ingestUrl}/ingest`)} },\n  });\n});\n`,
     "utf8",
   );
   writeFileSync(
@@ -1376,7 +1452,7 @@ function patchRendererHtml(
   );
 
   const relScript = relative(dirname(htmlPath), iifePath).split(sep).join("/");
-  const inject = `\n  ${PIXEL_HTML_MARKER}\n  <script src="${relScript}"></script>\n  <script>\n    if (window.GGPixel) GGPixel.initPixel({ projectKey: ${JSON.stringify(projectKey)}, ingestUrl: ${JSON.stringify(ingestUrl)} });\n  </script>\n`;
+  const inject = `\n  ${PIXEL_HTML_MARKER}\n  <script src="${relScript}"></script>\n  <script>\n    if (window.EZPixel) EZPixel.initPixel({ projectKey: ${JSON.stringify(projectKey)}, ingestUrl: ${JSON.stringify(ingestUrl)} });\n  </script>\n`;
   if (/<head[^>]*>/i.test(content)) {
     content = content.replace(/(<head[^>]*>)/i, `$1${inject}`);
   } else if (/<html[^>]*>/i.test(content)) {
@@ -1758,7 +1834,7 @@ async function installGo(ctx: NativeInstallContext): Promise<InstallResult> {
   const envFilePath = join(projectRoot, ".env");
 
   const existing = findMappingByPath(projectsJsonPath, projectRoot);
-  const existingKey = readEnvKey(envFilePath, "GG_PIXEL_KEY");
+  const existingKey = readEnvKey(envFilePath, "EZCODER_PIXEL_KEY");
   let created: CreatedProject;
   let reused = false;
   if (existing && existing.secret && existingKey) {
@@ -1770,7 +1846,7 @@ async function installGo(ctx: NativeInstallContext): Promise<InstallResult> {
 
   const packageInstalled = opts.skipPackageInstall ? false : runGoGet(projectRoot);
 
-  const initFilePath = join(projectRoot, "gg_pixel_init.go");
+  const initFilePath = join(projectRoot, "ez_pixel_init.go");
   writeFileSync(
     initFilePath,
     `// ez-pixel init — auto-generated by ezcoder pixel install.
@@ -1778,27 +1854,35 @@ package main
 
 import (
 	"os"
-	gg "github.com/Gahroot/ez-pixel-go"
+	ez "github.com/Gahroot/ezcoder/packages/pixel-go"
 )
 
 func init() {
-	key := os.Getenv("GG_PIXEL_KEY")
+	key := os.Getenv("EZCODER_PIXEL_KEY")
 	if key == "" {
 		key = ${JSON.stringify(created.key)}
 	}
-	_ = gg.Init(gg.Options{ProjectKey: key, IngestURL: ${JSON.stringify(`${ingestUrl}/ingest`)}})
+	_ = ez.Init(ez.Options{ProjectKey: key, IngestURL: ${JSON.stringify(`${ingestUrl}/ingest`)}})
 }
 `,
     "utf8",
   );
 
-  writeEnvKey(envFilePath, "GG_PIXEL_KEY", created.key);
-  writeProjectsMapping(projectsJsonPath, created.id, projectName, projectRoot, created.secret);
+  writeEnvKey(envFilePath, "EZCODER_PIXEL_KEY", created.key);
+  writeProjectsMapping(
+    projectsJsonPath,
+    created.id,
+    projectName,
+    projectRoot,
+    created.secret,
+    ingestUrl,
+  );
 
   return {
     projectId: created.id,
     projectKey: created.key,
     projectSecret: created.secret,
+    ingestUrl,
     projectName,
     projectKind: "go",
     projectRoot,
@@ -1810,7 +1894,7 @@ func init() {
     entryWiring: { kind: "no_entry_found" },
     reused,
     warnings: [
-      "Add `defer ggpixel.Recover()` near the top of your main() so panics are captured before the process exits.",
+      "Add `defer ezpixel.Recover()` near the top of your main() so panics are captured before the process exits.",
     ],
   };
 }
@@ -1827,7 +1911,7 @@ function readGoModuleName(projectRoot: string): string | null {
 }
 
 function runGoGet(projectRoot: string): boolean {
-  const result = spawnSync("go", ["get", "github.com/Gahroot/ez-pixel-go@latest"], {
+  const result = spawnSync("go", ["get", "github.com/Gahroot/ezcoder/packages/pixel-go@latest"], {
     cwd: projectRoot,
     stdio: "inherit",
   });
@@ -1842,7 +1926,7 @@ async function installRuby(ctx: NativeInstallContext): Promise<InstallResult> {
   const envFilePath = join(projectRoot, ".env");
 
   const existing = findMappingByPath(projectsJsonPath, projectRoot);
-  const existingKey = readEnvKey(envFilePath, "GG_PIXEL_KEY");
+  const existingKey = readEnvKey(envFilePath, "EZCODER_PIXEL_KEY");
   let created: CreatedProject;
   let reused = false;
   if (existing && existing.secret && existingKey) {
@@ -1854,26 +1938,34 @@ async function installRuby(ctx: NativeInstallContext): Promise<InstallResult> {
 
   const packageInstalled = opts.skipPackageInstall ? false : runRubyInstall(projectRoot);
 
-  const initFilePath = join(projectRoot, "gg_pixel_init.rb");
+  const initFilePath = join(projectRoot, "ez_pixel_init.rb");
   writeFileSync(
     initFilePath,
     `# ez-pixel init — auto-generated by ezcoder pixel install.
-require "gg_pixel"
-GGPixel.init(
-  project_key: ENV["GG_PIXEL_KEY"] || ${JSON.stringify(created.key)},
+require "ez_pixel"
+EZPixel.init(
+  project_key: ENV["EZCODER_PIXEL_KEY"] || ${JSON.stringify(created.key)},
   ingest_url: ${JSON.stringify(`${ingestUrl}/ingest`)},
 )
 `,
     "utf8",
   );
 
-  writeEnvKey(envFilePath, "GG_PIXEL_KEY", created.key);
-  writeProjectsMapping(projectsJsonPath, created.id, projectName, projectRoot, created.secret);
+  writeEnvKey(envFilePath, "EZCODER_PIXEL_KEY", created.key);
+  writeProjectsMapping(
+    projectsJsonPath,
+    created.id,
+    projectName,
+    projectRoot,
+    created.secret,
+    ingestUrl,
+  );
 
   return {
     projectId: created.id,
     projectKey: created.key,
     projectSecret: created.secret,
+    ingestUrl,
     projectName,
     projectKind: "ruby",
     projectRoot,
@@ -1885,7 +1977,7 @@ GGPixel.init(
     entryWiring: { kind: "no_entry_found" },
     reused,
     warnings: [
-      `Add \`require "./gg_pixel_init"\` at the top of your entry script (often \`config/application.rb\` for Rails, \`app.rb\` for Sinatra, or your main file).`,
+      `Add \`require "./ez_pixel_init"\` at the top of your entry script (often \`config/application.rb\` for Rails, \`app.rb\` for Sinatra, or your main file).`,
     ],
   };
 }
@@ -1907,10 +1999,10 @@ function runRubyInstall(projectRoot: string): boolean {
     // Append to Gemfile if not present.
     try {
       const content = readFileSync(join(projectRoot, "Gemfile"), "utf8");
-      if (!content.includes("gg_pixel")) {
+      if (!content.includes("ez_pixel")) {
         writeFileSync(
           join(projectRoot, "Gemfile"),
-          content + (content.endsWith("\n") ? "" : "\n") + 'gem "gg_pixel"\n',
+          content + (content.endsWith("\n") ? "" : "\n") + 'gem "ez_pixel"\n',
           "utf8",
         );
       }
@@ -1920,7 +2012,7 @@ function runRubyInstall(projectRoot: string): boolean {
     const r = spawnSync("bundle", ["install"], { cwd: projectRoot, stdio: "inherit" });
     if (r.status === 0) return true;
   }
-  const r2 = spawnSync("gem", ["install", "gg_pixel"], { cwd: projectRoot, stdio: "inherit" });
+  const r2 = spawnSync("gem", ["install", "ez_pixel"], { cwd: projectRoot, stdio: "inherit" });
   return r2.status === 0;
 }
 
@@ -1941,7 +2033,7 @@ async function installPython(ctx: PythonInstallContext): Promise<InstallResult> 
   const envFilePath = join(projectRoot, ".env");
 
   const existing = findMappingByPath(projectsJsonPath, projectRoot);
-  const existingKey = readEnvKey(envFilePath, "GG_PIXEL_KEY");
+  const existingKey = readEnvKey(envFilePath, "EZCODER_PIXEL_KEY");
   let created: CreatedProject;
   let reused = false;
   if (existing && existing.secret && existingKey) {
@@ -1954,11 +2046,18 @@ async function installPython(ctx: PythonInstallContext): Promise<InstallResult> 
   const pm = detectPythonPackageManager(projectRoot);
   const packageInstalled = opts.skipPackageInstall ? false : runPythonInstall(projectRoot, pm);
 
-  const initFilePath = join(projectRoot, "gg_pixel_init.py");
+  const initFilePath = join(projectRoot, "ez_pixel_init.py");
   writeFileSync(initFilePath, renderPythonInitFile(ingestUrl, created.key), "utf8");
 
-  writeEnvKey(envFilePath, "GG_PIXEL_KEY", created.key);
-  writeProjectsMapping(projectsJsonPath, created.id, projectName, projectRoot, created.secret);
+  writeEnvKey(envFilePath, "EZCODER_PIXEL_KEY", created.key);
+  writeProjectsMapping(
+    projectsJsonPath,
+    created.id,
+    projectName,
+    projectRoot,
+    created.secret,
+    ingestUrl,
+  );
 
   const entryWiring = wirePythonEntry(projectRoot, initFilePath);
 
@@ -1966,6 +2065,7 @@ async function installPython(ctx: PythonInstallContext): Promise<InstallResult> 
     projectId: created.id,
     projectKey: created.key,
     projectSecret: created.secret,
+    ingestUrl,
     projectName,
     projectKind: "python",
     projectRoot,
@@ -2030,10 +2130,10 @@ wires into your entry file) registers the global Python error handlers.
 """
 import os
 
-import gg_pixel
+import ez_pixel
 
-gg_pixel.init_pixel(
-    project_key=os.environ.get("GG_PIXEL_KEY") or ${JSON.stringify(projectKey)},
+ez_pixel.init_pixel(
+    project_key=os.environ.get("EZCODER_PIXEL_KEY") or ${JSON.stringify(projectKey)},
     ingest_url=${JSON.stringify(`${ingestUrl}/ingest`)},
 )
 `;
@@ -2050,21 +2150,21 @@ function wirePythonEntry(projectRoot: string, initFilePath: string): EntryWiring
     return { kind: "skipped", reason: `unreadable: ${(err as Error).message}` };
   }
 
-  if (content.includes("gg_pixel_init")) {
+  if (content.includes("ez_pixel_init")) {
     return { kind: "already_present", entryPath };
   }
 
-  // Compute import name from the relative path. gg_pixel_init.py at root →
-  // `gg_pixel_init`. For nested, the user can adjust manually.
+  // Compute import name from the relative path. ez_pixel_init.py at root →
+  // `ez_pixel_init`. For nested, the user can adjust manually.
   const fromDir = dirname(entryPath);
   const rel = relative(fromDir, initFilePath).split(sep).join("/");
   let moduleSpec: string;
-  if (rel === "gg_pixel_init.py") {
-    moduleSpec = "gg_pixel_init";
+  if (rel === "ez_pixel_init.py") {
+    moduleSpec = "ez_pixel_init";
   } else if (rel.startsWith("../")) {
     // Init is above the entry — Python imports don't traverse via path,
     // so insert via sys.path manipulation as a fallback.
-    moduleSpec = "gg_pixel_init";
+    moduleSpec = "ez_pixel_init";
   } else {
     // Same-or-deeper directory: use module path.
     moduleSpec = rel.replace(/\.py$/, "").replace(/\//g, ".");
@@ -2118,18 +2218,19 @@ export function writeProjectsMapping(
   name: string,
   path: string,
   secret?: string,
+  ingestUrl?: string,
 ): void {
   mkdirSync(dirname(projectsJsonPath), { recursive: true });
-  let map: Record<string, { name: string; path: string; secret?: string }> = {};
-  if (existsSync(projectsJsonPath)) {
-    try {
-      map = JSON.parse(readFileSync(projectsJsonPath, "utf8")) as typeof map;
-    } catch {
-      // start fresh on corrupt file
-    }
-  }
-  const entry: { name: string; path: string; secret?: string } = { name, path };
+  const map = readProjectsMapping(projectsJsonPath);
+  const entry: ProjectMapping = { ...map[projectId], name, path };
   if (secret) entry.secret = secret;
+  if (ingestUrl) entry.ingestUrl = normalizeIngestUrl(ingestUrl);
   map[projectId] = entry;
-  writeFileSync(projectsJsonPath, `${JSON.stringify(map, null, 2)}\n`, "utf8");
+  const temp = `${projectsJsonPath}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(map, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    renameSync(temp, projectsJsonPath);
+  } finally {
+    if (existsSync(temp)) unlinkSync(temp);
+  }
 }

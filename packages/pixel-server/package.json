@@ -1,9 +1,9 @@
 {
   "name": "@prestyj/pixel-server",
-  "version": "4.3.85",
+  "version": "4.3.86",
   "private": true,
   "type": "module",
-  "description": "Cloudflare Workers backend for pixel",
+  "description": "Cloudflare Workers backend for ez-pixel",
   "scripts": {
     "check": "tsc --noEmit",
     "test": "vitest run",
@@ -18,8 +18,8 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241218.0",
     "@types/better-sqlite3": "^7.6.12",
-    "better-sqlite3": "^11.7.0",
-    "typescript": "^5.9.3",
+    "better-sqlite3": "^12.10.0",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.4",
     "wrangler": "^3.99.0"
   }

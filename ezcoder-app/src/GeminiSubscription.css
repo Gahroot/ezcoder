@@ -1,0 +1,89 @@
+.gemini-session {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.gemini-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 1.75rem 1.25rem 0.75rem;
+}
+
+.gemini-header code,
+.gemini-review code {
+  overflow-wrap: anywhere;
+}
+
+.gemini-content {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.gemini-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 1rem;
+}
+
+.gemini-composer {
+  padding: 0 1.25rem 0.75rem;
+}
+
+.gemini-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.gemini-actions:not(:empty) {
+  margin-block-start: 0.5rem;
+}
+
+.gemini-tool {
+  margin-block: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+}
+
+.gemini-review fieldset {
+  display: grid;
+  gap: 0.75rem;
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+}
+
+.gemini-review .modal-input,
+.gemini-file-list label {
+  display: block;
+  width: 100%;
+}
+
+.gemini-file-list {
+  max-height: 11rem;
+  overflow: auto;
+}
+
+.gemini-excerpt {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.5rem;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.gemini-before {
+  border-inline-start: 0.2rem solid #d46167;
+}
+
+.gemini-after {
+  border-inline-start: 0.2rem solid #55ae7c;
+}

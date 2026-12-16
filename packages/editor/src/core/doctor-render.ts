@@ -10,7 +10,7 @@
  *
  *   2. all — full inventory, grouped by severity. Useful when the user
  *      wants to see what's optional / unlocks what. Triggered by
- *      `ggeditor doctor --all`.
+ *      `ezeditor doctor --all`.
  *
  * Priority order for the focused mode:
  *     required-missing  >  optional-warn  >  optional-missing  >  done
@@ -45,10 +45,10 @@ function renderFocused(report: DoctorReport, opts: RenderOptions): string {
     out.push(
       "  " +
         chalk.green("✓ Nothing to fix. You're all good.") +
-        chalk.dim(" Run `ggeditor` to start."),
+        chalk.dim(" Run `ezeditor` to start."),
     );
     out.push("  " + progressBar(done, total));
-    out.push(chalk.dim("  Re-run with `ggeditor doctor --all` to see the full inventory."));
+    out.push(chalk.dim("  Re-run with `ezeditor doctor --all` to see the full inventory."));
     out.push("");
     return out.join("\n");
   }
@@ -69,9 +69,9 @@ function renderFocused(report: DoctorReport, opts: RenderOptions): string {
     }
   }
   out.push("");
-  out.push(chalk.dim("  Re-run `ggeditor doctor` after fixing to see the next item."));
+  out.push(chalk.dim("  Re-run `ezeditor doctor` after fixing to see the next item."));
   if (!opts.all) {
-    out.push(chalk.dim("  Or `ggeditor doctor --all` to see the full inventory."));
+    out.push(chalk.dim("  Or `ezeditor doctor --all` to see the full inventory."));
   }
   out.push("");
   return out.join("\n");
@@ -102,11 +102,11 @@ function renderAll(report: DoctorReport, _opts: RenderOptions): string {
     out.push(
       "  " +
         chalk.green("✓ Nothing to fix. You're all good.") +
-        chalk.dim(" Run `ggeditor` to start."),
+        chalk.dim(" Run `ezeditor` to start."),
     );
   } else {
     out.push(
-      "  " + chalk.dim("Next: ") + chalk.bold(next.label) + chalk.dim("  —  see `ggeditor doctor`"),
+      "  " + chalk.dim("Next: ") + chalk.bold(next.label) + chalk.dim("  —  see `ezeditor doctor`"),
     );
   }
   out.push("");

@@ -1,0 +1,70 @@
+{
+  "name": "@prestyj/core",
+  "version": "6.8.1",
+  "type": "module",
+  "description": "Model registry, sign-in and stored credentials, and local model discovery for apps built on @prestyj/ai. No UI, no agent loop.",
+  "author": "Nolan Grout",
+  "keywords": [
+    "llm",
+    "ai",
+    "model-registry",
+    "oauth",
+    "ollama",
+    "local-models"
+  ],
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Gahroot/ezcoder.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/Gahroot/ezcoder/tree/main/packages/core#readme",
+  "bugs": {
+    "url": "https://github.com/Gahroot/ezcoder/issues"
+  },
+  "exports": {
+    ".": {
+      "@kenkaiiii/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./models": {
+      "@kenkaiiii/source": "./src/model-registry.ts",
+      "types": "./dist/model-registry.d.ts",
+      "import": "./dist/model-registry.js",
+      "require": "./dist/model-registry.cjs"
+    },
+    "./paths": {
+      "@kenkaiiii/source": "./src/paths.ts",
+      "types": "./dist/paths.d.ts",
+      "import": "./dist/paths.js",
+      "require": "./dist/paths.cjs"
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@prestyj/ai": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

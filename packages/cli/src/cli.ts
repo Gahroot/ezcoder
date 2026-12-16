@@ -1,4 +1,10 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S node --max-old-space-size=8192 --expose-gc
+// Default V8 heap (~1.5–4GB depending on Node version) can fatal-OOM on
+// long sessions — tool results are capped at 50KB each but accumulate
+// across thousands of turns, and Ink/React state plus the SDK clients
+// share the same heap. 8GB gives ample headroom; --expose-gc is unused
+// today but matches ez-boss for consistency. NODE_OPTIONS overrides via
+// Node's standard flag merge.
 
 // Catch stray abort-related promise rejections that escape the normal error
 // handling chain (e.g. race conditions during Ctrl+C). Without this, Node.js
@@ -19,6 +25,7 @@ process.on("unhandledRejection", (reason) => {
 // Node emits entries for marks, measures, resource timing (HTTP), DNS, net, etc.
 // Without clearing, these accumulate across every LLM call and tool execution.
 import { PerformanceObserver, performance } from "node:perf_hooks";
+import "./subagent-entry-path.js";
 {
   const allTypes = PerformanceObserver.supportedEntryTypes.filter(
     (t) => t !== "gc" && t !== "function",
@@ -40,103 +47,140 @@ import { PerformanceObserver, performance } from "node:perf_hooks";
   }).observe({ entryTypes: allTypes });
 }
 
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import fs from "node:fs";
 import readline from "node:readline/promises";
-import { execFile, spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
+import {
+  resolveActiveProvider,
+  resolveAuthenticatedStart,
+  type RequestedStart,
+} from "@prestyj/engine/internal/core/resolve-start.js";
 import { renderApp } from "./ui/render.js";
 import { runJsonMode } from "./modes/json-mode.js";
+import { runSubagentWorkerMode } from "./modes/subagent-worker-mode.js";
 import { runRpcMode } from "./modes/rpc-mode.js";
 import { runServeMode } from "./modes/serve-mode.js";
+import { runAcpModeCli } from "./modes/acp-mode.js";
+import {
+  loadTelegramConfig,
+  saveTelegramConfig,
+  isValidBotTokenFormat,
+} from "@prestyj/engine/internal/core/telegram-config.js";
 import { runAgentHomeMode } from "./modes/agent-home-mode.js";
-import { renderLoginSelector } from "./ui/login.js";
 import { renderSessionSelector } from "./ui/sessions.js";
-import type { CompletedItem } from "./ui/App.js";
-import { formatUserError } from "./utils/error-handler.js";
+import type { CompletedItem } from "./ui/app-items.js";
+import type { AgentTool } from "@prestyj/agent";
+import { segmentDisplayText, stripDoneMarkers } from "@prestyj/engine/internal/utils/plan-steps.js";
+import { formatCommandError, formatUserError } from "./utils/error-handler.js";
 import type { Message, Provider, ThinkingLevel } from "@prestyj/ai";
 import type { ThemeName } from "./ui/theme/theme.js";
-import { AuthStorage } from "./core/auth-storage.js";
-import { SessionManager } from "./core/session-manager.js";
-import { ensureAppDirs, getAppPaths, loadSavedSettings } from "./config.js";
-import { initLogger, log, closeLogger } from "./core/logger.js";
+import {
+  AuthStorage,
+  readStoredBaseUrlSync,
+  log,
+  closeLogger,
+  getAuthStorageKeys,
+  getContextWindow,
+  getDefaultThinkingLevel,
+  getModelsForProvider,
+} from "@prestyj/core";
+import {
+  SessionManager,
+  type TurnMetricPayload,
+} from "@prestyj/engine/internal/core/session-manager.js";
+import {
+  ensureAppDirs,
+  getAppPaths,
+  loadSavedSettings,
+  projectScopeAllowed,
+} from "@prestyj/engine/internal/config.js";
+import { initLogger } from "@prestyj/engine/internal/core/logger.js";
+import { SettingsManager } from "@prestyj/engine/internal/core/settings-manager.js";
+import { sweepOrphanedProcesses } from "@prestyj/engine/internal/core/process-registry.js";
+import { exitCodeForSignal } from "@prestyj/engine/internal/core/shutdown.js";
+import { liveGoalDirs } from "@prestyj/engine/internal/core/goals-store.js";
+import { trashFor } from "@prestyj/engine/internal/core/trash.js";
 import { setStreamDiagnostic } from "@prestyj/agent";
-import { buildSystemPrompt } from "./system-prompt.js";
-import { isEyesActive, journalCount } from "@prestyj/ezcoder-eyes";
-import { createTools } from "./tools/index.js";
-import { shouldCompact, compact } from "./core/compaction/compactor.js";
-import { setEstimatorModel } from "./core/compaction/token-estimator.js";
-import { getContextWindow, getDefaultModel } from "./core/model-registry.js";
-import { MCPClientManager, getMCPServers } from "./core/mcp/index.js";
-import { discoverAgents } from "./core/agents.js";
-import { discoverSkills } from "./core/skills.js";
+import { streamDiagLevel } from "@prestyj/engine/internal/core/stream-diag-level.js";
+import { setProviderDiagnostic } from "@prestyj/ai";
+import { buildSystemPrompt } from "@prestyj/engine/internal/system-prompt.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import { matchPromptCommand } from "@prestyj/engine/internal/core/prompt-command-expansion.js";
+import { createTools } from "@prestyj/engine/internal/tools/index.js";
+import { cleanupToolOutputs } from "@prestyj/engine/internal/tools/overflow.js";
+import { pruneDiagnosticsRecords } from "@prestyj/engine/internal/core/internal-diagnostics.js";
+import {
+  spawnedTasks,
+  type SpawnedTaskArgs,
+} from "@prestyj/engine/internal/tools/subagent-shared.js";
+import {
+  CheckpointStore,
+  pruneCheckpointSessions,
+} from "@prestyj/engine/internal/core/checkpoint-store.js";
+import type { GoalMode } from "@prestyj/engine/internal/core/runtime-mode.js";
+import { shouldCompact, compact } from "@prestyj/engine/internal/core/compaction/compactor.js";
+import {
+  createCompactedSessionCheckpoint,
+  formatRestoreInfoText,
+  getRestoredMessagesForDisplay,
+  sourceFingerprint,
+} from "@prestyj/engine/internal/core/session-compaction.js";
+import { setEstimatorModel } from "@prestyj/engine/internal/core/compaction/token-estimator.js";
+import { resolveCompactionPolicy } from "@prestyj/engine/internal/core/compaction/policy.js";
+import { findUserSessionPrompt } from "@prestyj/engine/internal/core/session-preview.js";
+import {
+  MCPClientManager,
+  getAllMcpServers,
+  usesZaiMcpServers,
+} from "@prestyj/engine/internal/core/mcp/index.js";
+import { runPixel } from "./cli/pixel.js";
+import { runLogin, runLogout, runDoctor } from "./cli/auth.js";
+import { runMcp } from "./cli/mcp.js";
+import {
+  CLI_VERSION,
+  clearVisibleScreen,
+  displayName,
+  renderLogoBlock,
+  requireInteractiveTTY,
+} from "./cli/shared.js";
+import { discoverAgents } from "@prestyj/engine/internal/core/agents.js";
+import { applyAsyncSubagentPolicy } from "@prestyj/engine/internal/core/subagent-policy.js";
+import {
+  blockedSkillNotice,
+  discoverSkillsWithBlocked,
+} from "@prestyj/engine/internal/core/skills.js";
 import path from "node:path";
-import { loginAnthropic } from "./core/oauth/anthropic.js";
-import { loginOpenAI } from "./core/oauth/openai.js";
-import type { OAuthCredentials, OAuthLoginCallbacks } from "./core/oauth/types.js";
 import chalk from "chalk";
-import { checkAndAutoUpdate } from "./core/auto-update.js";
+import { checkAndAutoUpdate } from "@prestyj/engine/internal/core/auto-update.js";
+import { autoUpdateAllowed } from "./cli/auto-update-policy.js";
 
-const _require = createRequire(import.meta.url);
-const CLI_VERSION = (_require("../package.json") as { version: string }).version;
-
-// ── Logo + gradient (mirrors Banner.tsx) ────────────────────────────
-const LOGO_LINES = [
-  " \u2588\u2580\u2580\u2580 \u2580\u2580\u2580\u2588",
-  " \u2588\u2580\u2580   \u2584\u2580 ",
-  " \u2588\u2584\u2584\u2584 \u2588\u2584\u2584\u2584",
-];
-const GRADIENT = [
-  "#60a5fa",
-  "#6da1f9",
-  "#7a9df7",
-  "#8799f5",
-  "#9495f3",
-  "#a18ff1",
-  "#a78bfa",
-  "#a18ff1",
-  "#9495f3",
-  "#8799f5",
-  "#7a9df7",
-  "#6da1f9",
-];
-
-function gradientLine(text: string): string {
-  let result = "";
-  let colorIdx = 0;
-  for (const ch of text) {
-    if (ch === " ") {
-      result += ch;
-    } else {
-      result += chalk.hex(GRADIENT[colorIdx % GRADIENT.length])(ch);
-      colorIdx++;
-    }
-  }
-  return result;
-}
+import { routeCliCommandInput, type CliSubcommandName } from "./cli/command-routing.js";
+import { runValidate } from "./cli/validate.js";
+import { runNode } from "./cli/node.js";
+import { runFleet } from "./cli/fleet.js";
+import { runGoals } from "./cli/goals.js";
+import { runCloud } from "./cli/cloud.js";
+import { parseThinkingLevel } from "./cli/thinking-arg.js";
+import { loadRequestedResume } from "./cli/resume.js";
 
 function printHelp(): void {
-  // Clear screen for a clean look, consistent with the TUI startup
-  process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
+  // Clear the visible viewport for a clean look without erasing scrollback.
+  clearVisibleScreen();
 
   const dim = chalk.dim;
   const primary = chalk.hex("#60a5fa");
   const accent = chalk.hex("#a78bfa");
   const bold = chalk.bold;
-  const gap = "   ";
 
-  // Banner — matches the Ink Banner component layout
+  // Banner — matches the interactive TUI banner layout
   console.log();
-  console.log(
-    gradientLine(LOGO_LINES[0]) +
-      gap +
-      primary.bold("EZ Coder") +
-      dim(` v${CLI_VERSION}`) +
-      dim(" · By ") +
-      bold("Nolan Grout"),
-  );
-  console.log(gradientLine(LOGO_LINES[1]) + gap + dim("AI coding agent"));
-  console.log(gradientLine(LOGO_LINES[2]));
+  for (const row of renderLogoBlock([
+    primary.bold("EZ Coder") + dim(` v${CLI_VERSION}`) + dim(" · By ") + bold("Nolan Grout"),
+    dim("AI coding agent"),
+  ])) {
+    console.log(row);
+  }
   console.log();
 
   // Usage
@@ -146,15 +190,27 @@ function printHelp(): void {
   // Commands
   console.log(primary("Commands:"));
   const cmds: [string, string][] = [
-    ["login", "Log in to an AI provider (Anthropic, OpenAI)"],
-    ["logout", "Log out and clear stored credentials"],
+    ["login", "Log in to an AI provider (Anthropic, OpenAI, Gemini)"],
+    ["logout", "Disconnect all providers, or use logout gemini to remove only the Gemini key"],
     ["doctor", "Diagnose and fix auth/config issues"],
     ["sessions", "Browse and resume previous sessions"],
     ["continue", "Resume the most recent session"],
     ["serve", "Start the HTTP/WebSocket API server"],
+    [
+      "play-service",
+      "Run the persistent Play service (start | status | stop | install | uninstall)",
+    ],
+    ["acp", "Serve as an Agent Client Protocol agent on stdio"],
     ["telegram", "Configure Telegram bot integration"],
-    ["agent-home-login", "Configure Agent Home iOS remote control token"],
-    ["agent-home", "Run agent in Agent Home iOS remote-control mode"],
+    ["agent-home-login", "Configure Agent Home relay connection"],
+    ["agent-home", "Connect to Agent Home as a remote agent"],
+    ["validate", "Async validation on workers (run, status, gate, workers)"],
+    ["node", "Run this machine as a fleet node (init, serve, status, secret, install)"],
+    ["fleet", "Send jobs and services to your other machines (nodes, run, service)"],
+    ["goals", "Goals from a shell; host a Goal on a fleet node (status, host, fetch, stop)"],
+    ["cloud", "Claude Code / Codex cloud as extra capacity (status, on, off, when, use)"],
+    ["workbench", "Discover and drive a running dev app through its UI"],
+    ["mcp", "Add and manage MCP servers"],
   ];
   for (const [name, desc] of cmds) {
     console.log(`  ${accent(name.padEnd(20))} ${dim(desc)}`);
@@ -168,11 +224,15 @@ function printHelp(): void {
     ["-v, --version", "Show version number"],
     [
       "--provider <name>",
-      "AI provider (anthropic, xiaomi, openai, glm, moonshot, minimax, deepseek, openrouter)",
+      "AI provider (anthropic, xiaomi, openai, gemini, glm, moonshot, minimax, deepseek, openrouter, sakana, xai)",
     ],
-    ["--model <name>", "Model to use (e.g. claude-sonnet-4-6, gpt-5.5)"],
+    ["--model <name>", "Model to use (e.g. claude-sonnet-5, gpt-6.3-astra)"],
     ["--max-turns <n>", "Maximum agent turns per prompt"],
-    ["--system-prompt <text>", "Override the system prompt"],
+    ["--system-prompt <text>", "Replace the system prompt entirely"],
+    ["--agent-prompt <text>", "Sub-agent body composed with tools/context/environment"],
+    ["--agent-context <mode>", "Project files in the composed prompt (project|none)"],
+    ["--thinking <level>", "Enable thinking level (low, medium, high, xhigh, max)"],
+    ["--resume <id>", "Resume a session by id"],
     ["--json", "JSON output mode (for sub-agents)"],
     ["--rpc", "JSON-RPC mode (for IDE integrations)"],
   ];
@@ -200,9 +260,7 @@ function printHelp(): void {
   // Keyboard shortcuts
   console.log(primary("Keyboard shortcuts:"));
   const shortcuts: [string, string][] = [
-    ["Ctrl+T", "Toggle task overlay"],
     ["Ctrl+S", "Toggle skills overlay"],
-    ["Ctrl+P", "Toggle plan mode"],
     ["Shift+Tab", "Toggle thinking"],
     ["Shift+Enter", "New line in input"],
   ];
@@ -212,138 +270,95 @@ function printHelp(): void {
   console.log();
 }
 
-function main(): void {
+function createCliSubcommandHandlers(): Record<CliSubcommandName, () => void> {
+  const runWithStandardErrorHandling = (
+    operation: () => Promise<void>,
+    logStack = false,
+    format: (err: unknown) => string = formatUserError,
+  ): void => {
+    operation().catch((err) => {
+      log(
+        "ERROR",
+        "fatal",
+        err instanceof Error ? (logStack ? (err.stack ?? err.message) : err.message) : String(err),
+      );
+      closeLogger();
+      process.stderr.write(format(err) + "\n");
+      process.exit(1);
+    });
+  };
+
+  return {
+    pixel: () => runWithStandardErrorHandling(() => runPixel({ runInkTUI }), true),
+    mcp: () => runWithStandardErrorHandling(runMcp),
+    login: () => runWithStandardErrorHandling(runLogin),
+    logout: () => runWithStandardErrorHandling(runLogout),
+    sessions: () => runWithStandardErrorHandling(runSessions),
+    telegram: () => runWithStandardErrorHandling(runTelegramSetup),
+    serve: () => runWithStandardErrorHandling(runServe),
+    acp: () => runWithStandardErrorHandling(runAcp),
+    doctor: () => {
+      runDoctor().catch((err) => {
+        process.stderr.write(formatUserError(err) + "\n");
+        process.exit(1);
+      });
+    },
+    "agent-home-login": () => runWithStandardErrorHandling(runAgentHomeLogin),
+    "agent-home": () => runWithStandardErrorHandling(runAgentHome),
+    validate: () => runWithStandardErrorHandling(() => runValidate(), false, formatCommandError),
+    node: () => runWithStandardErrorHandling(() => runNode(), false, formatCommandError),
+    fleet: () => runWithStandardErrorHandling(() => runFleet(), false, formatCommandError),
+    goals: () => runWithStandardErrorHandling(() => runGoals(), false, formatCommandError),
+    cloud: () => runWithStandardErrorHandling(() => runCloud(), false, formatCommandError),
+    workbench: () =>
+      runWithStandardErrorHandling(
+        async () => (await import("./cli/workbench.js")).runWorkbench(),
+        false,
+        formatCommandError,
+      ),
+  };
+}
+
+export function main(): void | Promise<void> {
+  // The Play service (a persistent sidecar): no auto-update, no TUI parsing.
+  if (process.argv[2] === "play-service") {
+    void import("./play-service/command.js")
+      .then((m) => m.runPlayServiceCommand(process.argv.slice(3)))
+      .then((code) => {
+        if (code !== undefined) process.exitCode = code;
+      })
+      .catch((error: unknown) => {
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 1;
+      });
+    return;
+  }
+  if (process.argv.includes("--subagent-worker")) {
+    void runSubagentWorkerMode().catch((error: unknown) => {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
+    });
+    return;
+  }
+
   // Silent auto-update check (throttled, non-blocking on failure)
-  const updateMessage = checkAndAutoUpdate(CLI_VERSION);
+  const updateMessage = autoUpdateAllowed(process.argv) ? checkAndAutoUpdate(CLI_VERSION) : null;
   if (updateMessage) {
     console.error(chalk.bold.hex("#4ade80")(`✨ ${updateMessage}`));
   }
 
-  // Intercept --help / -h before anything else so it works with subcommands
-  // (e.g. `ezcoder login --help` or `ezcoder --help`)
-  if (process.argv.includes("--help") || process.argv.includes("-h")) {
-    printHelp();
-    process.exit(0);
-  }
+  const commandRoute = routeCliCommandInput({
+    argv: process.argv,
+    printHelp,
+    exit: process.exit,
+    handlers: createCliSubcommandHandlers(),
+  });
 
-  // Handle subcommands before parseArgs
-  const subcommand = process.argv[2];
-
-  // Passthrough to @prestyj/ezcoder-eyes CLI. Agents call this from bash as
-  // `ezcoder eyes log rough "..."` etc. — `ezcoder` is guaranteed on PATH
-  // (user launched it), so this avoids depending on nested bin visibility in
-  // global npm/pnpm installs.
-  if (subcommand === "eyes") {
-    let cliPath: string;
-    try {
-      cliPath = _require.resolve("@prestyj/ezcoder-eyes/cli");
-    } catch {
-      process.stderr.write("ezcoder-eyes package not installed\n");
-      process.exit(1);
-    }
-    const r = spawnSync(process.execPath, [cliPath, ...process.argv.slice(3)], {
-      stdio: "inherit",
-    });
-    process.exit(r.status ?? 0);
-  }
-
-  if (subcommand === "pixel") {
-    runPixel().catch((err) => {
-      // Log the full stack — `pixel install` failures are usually bugs in our
-      // own AST/wiring code, and the stack is the only useful diagnostic.
-      log("ERROR", "fatal", err instanceof Error ? (err.stack ?? err.message) : String(err));
-      closeLogger();
-      process.stderr.write(formatUserError(err) + "\n");
-      process.exit(1);
-    });
+  if (commandRoute.kind === "handled") {
     return;
   }
 
-  if (subcommand === "login") {
-    runLogin().catch((err) => {
-      log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
-      closeLogger();
-      process.stderr.write(formatUserError(err) + "\n");
-      process.exit(1);
-    });
-    return;
-  }
-
-  if (subcommand === "logout") {
-    runLogout().catch((err) => {
-      log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
-      closeLogger();
-      process.stderr.write(formatUserError(err) + "\n");
-      process.exit(1);
-    });
-    return;
-  }
-
-  if (subcommand === "sessions") {
-    process.argv.splice(2, 1);
-    runSessions().catch((err) => {
-      log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
-      closeLogger();
-      process.stderr.write(formatUserError(err) + "\n");
-      process.exit(1);
-    });
-    return;
-  }
-
-  if (subcommand === "telegram") {
-    runTelegramSetup().catch((err) => {
-      log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
-      closeLogger();
-      process.stderr.write(formatUserError(err) + "\n");
-      process.exit(1);
-    });
-    return;
-  }
-
-  if (subcommand === "serve") {
-    process.argv.splice(2, 1);
-    runServe().catch((err) => {
-      log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
-      closeLogger();
-      process.stderr.write(formatUserError(err) + "\n");
-      process.exit(1);
-    });
-    return;
-  }
-
-  if (subcommand === "doctor") {
-    runDoctor().catch((err) => {
-      process.stderr.write(formatUserError(err) + "\n");
-      process.exit(1);
-    });
-    return;
-  }
-
-  if (subcommand === "agent-home-login") {
-    runAgentHomeLogin().catch((err) => {
-      log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
-      closeLogger();
-      process.stderr.write(formatUserError(err) + "\n");
-      process.exit(1);
-    });
-    return;
-  }
-
-  if (subcommand === "agent-home") {
-    process.argv.splice(2, 1);
-    runAgentHome().catch((err) => {
-      log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
-      closeLogger();
-      process.stderr.write(formatUserError(err) + "\n");
-      process.exit(1);
-    });
-    return;
-  }
-
-  if (subcommand === "continue") {
-    // Remove "continue" so parseArgs handles remaining flags
-    process.argv.splice(2, 1);
-  }
+  const subcommand = commandRoute.kind === "continue" ? "continue" : commandRoute.subcommand;
 
   const { values, positionals } = parseArgs({
     options: {
@@ -355,6 +370,13 @@ function main(): void {
       model: { type: "string" },
       "max-turns": { type: "string" },
       "system-prompt": { type: "string" },
+      "agent-prompt": { type: "string" },
+      "agent-context": { type: "string" },
+      tools: { type: "string" },
+      "mcp-servers": { type: "string" },
+      "prompt-cache-key": { type: "string" },
+      thinking: { type: "string" },
+      resume: { type: "string" },
     },
     allowPositionals: true,
     strict: true,
@@ -374,9 +396,37 @@ function main(): void {
   if (values.json) {
     const message = positionals[0] ?? "";
     const jsonProvider = (values.provider ?? "anthropic") as Provider;
-    const jsonModel = values.model ?? "claude-opus-4-7";
+    const jsonModel = values.model ?? "claude-opus-5-5";
     const maxTurns = values["max-turns"] ? parseInt(values["max-turns"], 10) : undefined;
     const systemPrompt = values["system-prompt"];
+    // An agent definition's body: composed with the Tools/context/Environment
+    // scaffolding rather than replacing it, so a delegated child still knows
+    // which tools it has and where it is running.
+    const agentPrompt = values["agent-prompt"];
+    const agentContext = values["agent-context"] === "none" ? "none" : undefined;
+    const promptCacheKey = values["prompt-cache-key"];
+    const thinkingLevel = parseThinkingLevel(values.thinking);
+    // Optional tool allow-list forwarded by the subagent spawner from an agent
+    // definition's `tools:` frontmatter. Comma-separated; empty → full toolset.
+    // An all-empty value collapses to undefined (full toolset) rather than an
+    // empty array, which AgentSession would treat as "block every tool".
+    const parsedTools = values.tools
+      ? values.tools
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : [];
+    const allowedTools = parsedTools.length > 0 ? parsedTools : undefined;
+    // MCP servers the agent definition asked for (`mcp__<server>__<tool>` in its
+    // `tools:` list). Without this an allow-listed child connects no MCP at all,
+    // so a research agent silently loses live code search.
+    const parsedMcpServers = values["mcp-servers"]
+      ? values["mcp-servers"]
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const allowedMcpServers = parsedMcpServers.length > 0 ? parsedMcpServers : undefined;
     const cwd = process.cwd();
     runJsonMode({
       message,
@@ -384,7 +434,13 @@ function main(): void {
       model: jsonModel,
       cwd,
       systemPrompt,
+      agentPrompt,
+      agentContext,
       maxTurns,
+      allowedTools,
+      allowedMcpServers,
+      promptCacheKey,
+      thinkingLevel,
     }).catch((err: unknown) => {
       process.stderr.write(formatUserError(err) + "\n");
       process.exit(1);
@@ -395,7 +451,7 @@ function main(): void {
   // RPC mode — headless JSON-over-stdio for IDE integrations
   if (values.rpc) {
     const rpcProvider = (values.provider ?? "anthropic") as Provider;
-    const rpcModel = values.model ?? "claude-opus-4-7";
+    const rpcModel = values.model ?? "claude-opus-5-5";
     const systemPrompt = values["system-prompt"];
     const cwd = process.cwd();
     runRpcMode({
@@ -417,105 +473,181 @@ function main(): void {
   const provider: Provider = saved.provider ?? "anthropic";
 
   function getHardcodedDefault(p: string): string {
-    if (p === "openai") return "gpt-5.5";
-    if (p === "glm") return "glm-5.1";
-    if (p === "moonshot") return "kimi-k2.6";
-    if (p === "minimax") return "MiniMax-M2.7";
+    if (p === "openai") return "gpt-6.2-sol";
+    if (p === "gemini") return "gemini-4-hydrogen";
+    if (p === "glm") return "glm-5.4";
+    if (p === "moonshot") return "kimi-k3";
+    if (p === "minimax") return "MiniMax-M3.1-Flash";
     if (p === "deepseek") return "deepseek-v4-pro";
-    if (p === "openrouter") return "qwen/qwen3.6-plus";
-    return "claude-opus-4-7";
+    if (p === "huggingface") return "moonshotai/Kimi-K2.7-Code";
+    if (p === "opencode") return "opencode/kimi-k3";
+    if (p === "opencode-go") return "opencode-go/kimi-k3";
+    if (p === "openrouter") return "qwen/qwen3.8-max-0902";
+    if (p === "sakana") return "fugu";
+    if (p === "xai") return "grok-4.7";
+    return "claude-opus-5-5";
   }
 
   const model: string = saved.model ?? getHardcodedDefault(provider);
-  const thinkingLevel: ThinkingLevel | undefined = saved.thinkingEnabled ? "medium" : undefined;
+  // No saved level → follow the active credential's endpoint (Kimi K3 OAuth
+  // starts at its declared default, high). Sync read: main() is not async.
+  const thinkingLevel: ThinkingLevel | undefined = saved.thinkingEnabled
+    ? (saved.thinkingLevel ??
+      getDefaultThinkingLevel(model, {
+        baseUrl: readStoredBaseUrlSync(getAppPaths().authFile, provider),
+      }))
+    : undefined;
 
   // Interactive mode (Ink TUI)
   const cwd = process.cwd();
   const continueRecent = subcommand === "continue";
 
-  runInkTUI({
+  return runInkTUI({
     provider,
     model,
+    requestedStart: { provider: values.provider, model: values.model },
     cwd,
     thinkingLevel,
+    idealReviewEnabled: saved.idealReviewEnabled,
+    autoApprovePlans: saved.autoApprovePlans,
+    lspDiagnostics: saved.lspDiagnostics,
+    allowOutsideWorkspaceWrites: saved.allowOutsideWorkspaceWrites,
+    subagentMaxPerModel: saved.subagentMaxPerModel,
+    initialPrompt: positionals.join(" ").trim() || undefined,
     continueRecent,
+    requestedResume: values.resume,
     theme: savedTheme,
-  }).catch((err) => {
-    log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
-    closeLogger();
-    process.stderr.write(formatUserError(err) + "\n");
-    process.exit(1);
   });
 }
 
 // ── Ink TUI ───────────────────────────────────────────────
 
-/**
- * Bail with a friendly message if stdin isn't a TTY. Ink's raw-mode crash is
- * cryptic; this catches the common case (piped stdin, API shells, CI).
- */
-function requireInteractiveTTY(): void {
-  if (process.stdin.isTTY) return;
-  process.stderr.write(
-    chalk.red("ezcoder needs an interactive terminal — your stdin isn't a TTY.\n") +
-      chalk.hex("#6b7280")(
-        "Run ezcoder directly in your terminal (not piped or through an API shell). " +
-          'For headless use try "ezcoder --json \'<prompt>\'" or "ezcoder --rpc".\n',
-      ),
-  );
-  process.exit(1);
-}
-
 async function runInkTUI(opts: {
   provider: Provider;
   model: string;
+  requestedStart?: RequestedStart;
   cwd: string;
   thinkingLevel?: ThinkingLevel;
+  initialPrompt?: string;
   continueRecent?: boolean;
+  requestedResume?: string;
   resumeSessionPath?: string;
   theme?: "auto" | ThemeName;
   initialOverlay?: "pixel";
+  idealReviewEnabled?: boolean;
+  autoApprovePlans?: boolean;
+  lspDiagnostics?: boolean;
+  allowOutsideWorkspaceWrites?: boolean;
+  subagentMaxPerModel?: number;
 }): Promise<void> {
   requireInteractiveTTY();
 
   const { cwd } = opts;
 
-  // Resolve auth first so we can pick an active provider the user has
-  // actually logged in with — we must never default to a provider they
-  // haven't authenticated against.
   const paths = await ensureAppDirs();
+  const sessionManager = new SessionManager(paths.sessionsDir);
+  // An explicit --resume must resolve before auth, tools, or session creation.
+  const requestedSession =
+    opts.requestedResume !== undefined
+      ? await loadRequestedResume(sessionManager, opts.requestedResume, cwd)
+      : undefined;
+  const savedSettings = loadSavedSettings(paths.settingsFile);
 
   // Wire stream stall diagnostics into the debug log
   setStreamDiagnostic((phase, data) => {
-    log("INFO", "stream", phase, data as Record<string, unknown>);
+    const level = streamDiagLevel(phase, data);
+    if (level === null) return;
+    log(level, "stream", phase, data as Record<string, unknown>);
+  });
+  setProviderDiagnostic((phase, data) => {
+    log("INFO", "provider", phase, data as Record<string, unknown>);
   });
 
   const authStorage = new AuthStorage(paths.authFile);
   await authStorage.load();
 
-  const { provider, model, loggedInProviders } = await resolveActiveProvider(
-    authStorage,
-    opts.provider,
-    opts.model,
-  );
+  const {
+    provider: preferredProvider,
+    model: preferredModel,
+    loggedInProviders,
+  } = await resolveActiveProvider(authStorage, opts.provider, opts.model, opts.requestedStart);
 
   // Preload every logged-in provider's credentials for the model switcher.
+  // Resolve each one BEFORE picking the active provider, so a dead OAuth
+  // refresh token (preferredProvider expired) doesn't crash startup — we
+  // fall back to whichever other provider actually resolved. Keyed by
+  // auth-storage key (not always the provider id) — e.g. Xiaomi splits into
+  // "xiaomi" (Token Plan) and "xiaomi-credits" (API Credits) since a user may
+  // hold either or both.
   const credentialsByProvider: Record<
     string,
-    { accessToken: string; accountId?: string; baseUrl?: string }
+    { accessToken: string; accountId?: string; projectId?: string; baseUrl?: string }
   > = {};
+  const expiredProviders: Provider[] = [];
   for (const p of loggedInProviders) {
-    try {
-      const resolved = await authStorage.resolveCredentials(p);
-      credentialsByProvider[p] = {
-        accessToken: resolved.accessToken,
-        accountId: resolved.accountId,
-        baseUrl: resolved.baseUrl,
-      };
-    } catch {
-      // Token refresh failed — still leave them in loggedInProviders
+    // Every distinct storage key any of this provider's models might need —
+    // almost always just `[p]`; only providers with model-specific
+    // `authStorageKeys` (Xiaomi) contribute extra keys.
+    const storageKeys = new Set<string>([p]);
+    for (const m of getModelsForProvider(p)) {
+      for (const key of m.authStorageKeys ?? []) storageKeys.add(key);
     }
+    let resolvedAny = false;
+    for (const key of storageKeys) {
+      try {
+        const resolved = await authStorage.resolveCredentials(p, { storageKeys: [key] });
+        credentialsByProvider[key] = {
+          accessToken: resolved.accessToken,
+          accountId: resolved.accountId,
+          projectId: resolved.projectId,
+          baseUrl: resolved.baseUrl,
+        };
+        resolvedAny = true;
+      } catch {
+        // This particular storage key isn't configured (or its refresh token
+        // is dead) — other keys for this provider may still resolve.
+      }
+    }
+    // Refresh failed for every key (resolveCredentials wipes bad OAuth creds
+    // when the refresh token is dead). Track so we can warn the user, and
+    // fall back to another working provider below.
+    if (!resolvedAny) expiredProviders.push(p);
   }
+
+  const resolvedKeyFor = (p: Provider, modelId: string): string | undefined =>
+    getAuthStorageKeys(p, modelId).find((key) => credentialsByProvider[key]);
+  const { provider, model } = resolveAuthenticatedStart(
+    { provider: preferredProvider, model: preferredModel },
+    loggedInProviders,
+    (p, id) => resolvedKeyFor(p, id) !== undefined,
+    opts.requestedStart,
+  );
+  if (provider !== preferredProvider) {
+    console.warn(
+      chalk.yellow(
+        `⚠ ${displayName(preferredProvider)} session expired — switched to ${displayName(provider)} for this launch.\n` +
+          `  Run "ezcoder login" to re-authenticate ${displayName(preferredProvider)}.`,
+      ),
+    );
+  } else if (model === preferredModel && expiredProviders.length > 0) {
+    console.warn(
+      chalk.yellow(
+        `⚠ Sessions expired: ${expiredProviders.map(displayName).join(", ")}. ` +
+          `Run "ezcoder login" to re-authenticate.`,
+      ),
+    );
+  }
+
+  // Use the same resolved credentials as the first prompt. Resolve an implicit
+  // thinking default against the requested model, not the saved preference.
+  const cached = credentialsByProvider[resolvedKeyFor(provider, model)!]!;
+  const hasRequestedStart =
+    opts.requestedStart?.provider !== undefined || opts.requestedStart?.model !== undefined;
+  const thinkingLevel = hasRequestedStart
+    ? savedSettings.thinkingEnabled
+      ? (savedSettings.thinkingLevel ?? getDefaultThinkingLevel(model, { baseUrl: cached.baseUrl }))
+      : undefined
+    : opts.thinkingLevel;
 
   // Set model for token estimation accuracy (after provider is finalized)
   setEstimatorModel(model);
@@ -524,10 +656,19 @@ async function runInkTUI(opts: {
     version: CLI_VERSION,
     provider,
     model,
-    thinking: opts.thinkingLevel,
+    thinking: thinkingLevel,
   });
+  // Stop commands left running by an earlier CLI or app daemon that crashed or
+  // was force-quit. Fire-and-forget: it never delays startup.
+  void sweepOrphanedProcesses();
 
-  const creds = await authStorage.resolveCredentials(provider);
+  const creds = {
+    accessToken: cached.accessToken,
+    accountId: cached.accountId,
+    projectId: cached.projectId,
+    refreshToken: "", // not needed downstream; SDK only uses accessToken
+    expiresAt: Number.POSITIVE_INFINITY,
+  };
 
   // Ensure project-local .ezcoder directories exist
   const localEzDir = path.join(cwd, ".ezcoder");
@@ -540,125 +681,378 @@ async function runInkTUI(opts: {
     globalAgentsDir: paths.agentsDir,
     projectDir: cwd,
   });
-  const skills = await discoverSkills({
+  const { skills, blocked: blockedSkills } = await discoverSkillsWithBlocked({
     globalSkillsDir: paths.skillsDir,
     projectDir: cwd,
   });
+  // Same startup-warning line as an expired login: plain, never a prompt.
+  for (const blocked of blockedSkills)
+    console.warn(chalk.yellow(`⚠ ${blockedSkillNotice(blocked)}`));
 
-  // Build system prompt & tools (with sub-agent support)
-  const systemPrompt = await buildSystemPrompt(cwd, skills);
-
-  // Plan mode refs — shared between tools and UI
+  // Runtime mode refs — shared between tools and UI
   const planModeRef = { current: false };
-  const onEnterPlanRef: { current: (reason?: string) => void } = {
-    current: () => {},
-  };
-  const onExitPlanRef: { current: (planPath: string) => Promise<string> } = {
-    current: () => Promise.resolve("cancelled"),
-  };
+  const goalModeRef: { current: GoalMode } = { current: "off" };
+  const planToolCallbacks: {
+    onEnterPlan?: (reason?: string) => boolean | void | Promise<boolean | void>;
+    onExitPlan?: (planPath: string) => Promise<string>;
+  } = {};
 
-  const { tools, processManager } = createTools(cwd, {
+  // Holder so the (cwd-bound) tools can snapshot pre-mutation file state for
+  // /rewind. The store is created once the session id is known (below).
+  const checkpointRef: { current: CheckpointStore | null } = { current: null };
+  const onPreFileMutation = (filePath: string): Promise<void> =>
+    checkpointRef.current?.recordPreMutation(filePath) ?? Promise.resolve();
+  let activeProvider = provider;
+  let activeModel = model;
+  let activeThinkingLevel = thinkingLevel;
+
+  // Local memory gate + test-worker share for bash (core/local-pressure.ts).
+  const pressureSettings = new SettingsManager(paths.settingsFile);
+  await pressureSettings.load();
+  const getLocalPressureSettings = () => ({
+    enabled: pressureSettings.get("localMemoryGate"),
+    reserveGb: pressureSettings.get("localMemoryReserveGb"),
+  });
+
+  const {
+    tools,
+    processManager,
+    rebuildReadTool,
+    clearReadTracker,
+    lspManager,
+    debugManager,
+    browserManager,
+    subAgentManager,
+  } = await createTools(cwd, {
     agents,
     skills,
+    blockedSkills,
     provider,
     model,
     planModeRef,
-    onEnterPlan: (reason) => onEnterPlanRef.current(reason),
-    onExitPlan: (planPath) => onExitPlanRef.current(planPath),
+    goalModeRef,
+    onPreFileMutation,
+    lspDiagnostics: opts.lspDiagnostics,
+    getWriteGuardSettings: () => ({
+      allowOutsideWorkspaceWrites: opts.allowOutsideWorkspaceWrites ?? false,
+    }),
+    authStorage,
+    onEnterPlan: (reason) => planToolCallbacks.onEnterPlan?.(reason),
+    onExitPlan: (planPath) =>
+      planToolCallbacks.onExitPlan?.(planPath) ?? Promise.resolve("Plan review is unavailable."),
+    getProvider: () => activeProvider,
+    getModel: () => activeModel,
+    getThinkingLevel: () => activeThinkingLevel,
+    getMaxPerModel: () => opts.subagentMaxPerModel,
+    getLocalPressureSettings,
   });
+
+  // The active LSP pool follows the active tool set — rebuilds (pixel chdir)
+  // shut the old pool down and swap in the new one.
+  let activeLspManager = lspManager;
 
   // Rebuilds the cwd-bound tools for a different project root. Used by the
   // pixel-fix flow so the agent operates in the error's project, not in
   // wherever ezcoder was launched from.
-  const rebuildToolsForCwd = (newCwd: string) => {
-    const { tools: rebuilt } = createTools(newCwd, {
+  const rebuildToolsForCwd = async (newCwd: string) => {
+    activeLspManager?.shutdownAll();
+    const { tools: rebuilt, lspManager: rebuiltLspManager } = await createTools(newCwd, {
       agents,
       skills,
       provider,
       model,
       planModeRef,
-      onEnterPlan: (reason) => onEnterPlanRef.current(reason),
-      onExitPlan: (planPath) => onExitPlanRef.current(planPath),
+      goalModeRef,
+      onPreFileMutation,
+      lspDiagnostics: opts.lspDiagnostics,
+      authStorage,
+      onEnterPlan: (reason) => planToolCallbacks.onEnterPlan?.(reason),
+      onExitPlan: (planPath) =>
+        planToolCallbacks.onExitPlan?.(planPath) ?? Promise.resolve("Plan review is unavailable."),
+      getProvider: () => activeProvider,
+      getModel: () => activeModel,
+      getLocalPressureSettings,
     });
+    activeLspManager = rebuiltLspManager;
     return rebuilt;
   };
 
-  // Connect MCP servers
+  // MCP startup can involve `npx` installing/booting servers. Do it after the
+  // TUI paints so a slow network or npm cache never looks like "nothing happens".
   const mcpManager = new MCPClientManager();
-  try {
-    const providerApiKey =
-      provider === "glm" ? credentialsByProvider["glm"]?.accessToken : undefined;
-    const mcpTools = await mcpManager.connectAll(getMCPServers(provider, providerApiKey));
-    tools.push(...mcpTools);
-  } catch (err) {
-    log(
-      "WARN",
-      "mcp",
-      `MCP initialization failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  let initialMcpConnectPromise: Promise<AgentTool[]> | undefined;
+  const connectInitialMcpTools = async (): Promise<AgentTool[]> => {
+    initialMcpConnectPromise ??= (async () => {
+      const providerApiKey = usesZaiMcpServers(provider, model)
+        ? ["glm"].map((key) => credentialsByProvider[key]?.accessToken).find(Boolean)
+        : undefined;
+      const servers = await getAllMcpServers(provider, providerApiKey, cwd, {
+        allowProjectScope: projectScopeAllowed(
+          savedSettings.trustProjectMcpServers,
+          savedSettings.trustedProjects,
+          cwd,
+        ),
+      });
+      return mcpManager.connectAll(servers);
+    })();
+    return initialMcpConnectPromise;
+  };
+
+  // Start MCP discovery eagerly while the TUI mounts; the memoized promise is
+  // consumed by App when it swaps in the connected tools.
+  void connectInitialMcpTools().catch(() => {});
+
+  const toolNames = tools.map((tool) => tool.name);
+  const systemPrompt = applyAsyncSubagentPolicy(
+    await buildSystemPrompt(
+      cwd,
+      skills,
+      planModeRef.current,
+      undefined,
+      toolNames,
+      undefined,
+      provider,
+      goalModeRef.current,
+    ),
+    provider,
+    model,
+    thinkingLevel,
+    toolNames,
+  );
 
   // Kill all background processes on exit (synchronous — catches all exit paths)
   process.on("exit", () => {
+    subAgentManager?.shutdownAllNow();
     processManager.shutdownAll();
+    activeLspManager?.shutdownAll();
+    debugManager?.shutdown();
+    // Playwright also kills its browsers on exit; this covers a normal close.
+    void browserManager?.shutdown();
     mcpManager.dispose().catch(() => {});
   });
+  // Node's default SIGTERM/SIGHUP action kills the process WITHOUT running
+  // "exit" handlers, so a closed terminal or `kill` would orphan every
+  // background command. Route both through a normal exit.
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+    try {
+      process.once(signal, () => process.exit(exitCodeForSignal(signal)));
+    } catch {
+      // Not deliverable on this platform.
+    }
+  }
 
   // Seed messages with system prompt
   const messages: Message[] = [{ role: "system" as const, content: systemPrompt }];
 
   // Session management — create or reuse session file
-  const sessionManager = new SessionManager(paths.sessionsDir);
   let sessionPath: string | undefined;
+  let sessionId: string | undefined;
   let initialHistory: CompletedItem[] | undefined;
+  let turnMetrics: TurnMetricPayload[] = [];
 
-  // Determine which session to resume (explicit path or most recent)
+  // IDs and physical paths both resolve to the newest checkpoint in their
+  // logical conversation before any restored messages are read.
+  const pickerResumePath = opts.resumeSessionPath
+    ? await sessionManager.resolveCanonicalSession(opts.resumeSessionPath, cwd)
+    : null;
   const resumePath =
-    opts.resumeSessionPath ??
+    requestedSession?.path ??
+    pickerResumePath ??
     (opts.continueRecent ? await sessionManager.getMostRecent(cwd) : null);
 
   if (resumePath) {
     try {
-      const loaded = await sessionManager.load(resumePath);
-      const loadedMessages = sessionManager.getMessages(loaded.entries);
+      let loaded = requestedSession ?? (await sessionManager.load(resumePath));
+      let loadedMessages = sessionManager.getMessages(loaded.entries);
+      turnMetrics = sessionManager.getTurnMetrics(loaded.entries);
 
+      // Even a header-only session is still the requested conversation.
+      if (requestedSession || loadedMessages.length > 0) {
+        sessionPath = loaded.path;
+        sessionId = loaded.header.id;
+      }
       if (loadedMessages.length > 0) {
         messages.push(...loadedMessages);
-        sessionPath = resumePath;
         log("INFO", "session", `Restored session`, {
           path: resumePath,
           messageCount: String(loadedMessages.length),
         });
 
-        // Auto-compact on load if the restored session exceeds the context window.
-        // Without this, huge sessions (1M+ tokens) get loaded into memory and OOM.
-        const contextWindow = getContextWindow(model);
-        if (shouldCompact(messages, contextWindow, 0.8)) {
-          log("INFO", "session", `Restored session exceeds context — auto-compacting`);
-          const compacted = await compact(messages, {
-            provider,
-            model,
-            apiKey: creds.accessToken,
+        // Auto-compact on load using the same configurable trigger as AgentSession.
+        const contextWindow = getContextWindow(model, { provider, accountId: creds.accountId });
+        const policy = resolveCompactionPolicy({
+          provider,
+          model,
+          contextWindow,
+          threshold: savedSettings.compactThreshold,
+          compactAtTokens: savedSettings.compactAtTokens,
+          accountId: creds.accountId,
+        });
+        const activeTokens = undefined;
+        log("INFO", "compaction", "CLI restore compaction decision", {
+          provider,
+          model,
+          transport: provider === "openai" && creds.accountId ? "codex_oauth" : "public_api",
+          contextWindow: String(contextWindow),
+          activeTokens: activeTokens === undefined ? "estimated" : String(activeTokens),
+          triggerLimit: String(policy.targetTokens),
+        });
+
+        if (
+          savedSettings.autoCompact &&
+          shouldCompact(
+            messages,
             contextWindow,
-          });
-          // Replace messages array contents with compacted messages
-          messages.length = 0;
-          messages.push(...compacted.messages);
-          log("INFO", "session", `Auto-compaction complete`, {
-            before: String(compacted.result.originalCount),
-            after: String(compacted.result.newCount),
-          });
+            policy.threshold,
+            activeTokens,
+            policy.targetTokens,
+          )
+        ) {
+          await subAgentManager?.hydrate(loaded.header.id);
+          log("INFO", "session", `Restored session exceeds context — auto-compacting`);
+          const compactionAbort = new AbortController();
+          const onSigint = () => compactionAbort.abort();
+          process.once("SIGINT", onSigint);
+          try {
+            const conversationId = loaded.header.conversationId ?? loaded.header.id;
+            await sessionManager.withCompactionLease(
+              conversationId,
+              compactionAbort.signal,
+              async () => {
+                // A different process may have completed the checkpoint while
+                // this CLI was waiting. Adopt it and re-check before summarizing.
+                const canonicalPath = await sessionManager.resolveCanonicalSession(
+                  conversationId,
+                  cwd,
+                );
+                if (canonicalPath && canonicalPath !== loaded.path) {
+                  loaded = await sessionManager.load(canonicalPath);
+                  loadedMessages = sessionManager.getMessages(loaded.entries);
+                  turnMetrics = sessionManager.getTurnMetrics(loaded.entries);
+                  messages.length = 1;
+                  messages.push(...loadedMessages);
+                  sessionPath = loaded.path;
+                  sessionId = loaded.header.id;
+                }
+                if (
+                  !shouldCompact(
+                    messages,
+                    contextWindow,
+                    policy.threshold,
+                    undefined,
+                    policy.targetTokens,
+                  )
+                )
+                  return;
+
+                const fingerprint = sourceFingerprint(messages);
+                const attempt = await sessionManager.readCompactionAttemptState(conversationId);
+                const attemptActive =
+                  !attempt?.expiresAt || Date.parse(attempt.expiresAt) > Date.now();
+                if (
+                  attempt?.fingerprint === fingerprint &&
+                  attempt.policyKey === policy.policyKey &&
+                  attemptActive &&
+                  (attempt.outcome === "failed" || attempt.outcome === "noop")
+                ) {
+                  return;
+                }
+
+                try {
+                  const compacted = await compact(messages, {
+                    provider,
+                    model,
+                    apiKey: creds.accessToken,
+                    accountId: creds.accountId,
+                    projectId: creds.projectId,
+                    baseUrl: cached.baseUrl,
+                    contextWindow,
+                    targetTokens: policy.targetTokens,
+                    signal: compactionAbort.signal,
+                  });
+                  if (!compacted.result.compacted) {
+                    await sessionManager.writeCompactionAttemptState(conversationId, {
+                      fingerprint,
+                      policyKey: policy.policyKey,
+                      outcome: "noop",
+                      updatedAt: new Date().toISOString(),
+                      expiresAt: new Date(Date.now() + 30_000).toISOString(),
+                    });
+                    return;
+                  }
+
+                  const compactedSession = await createCompactedSessionCheckpoint(sessionManager, {
+                    cwd,
+                    provider,
+                    model,
+                    messages: compacted.messages,
+                    conversationId,
+                    generation: (loaded.header.generation ?? 0) + 1,
+                    parentSessionId: loaded.header.id,
+                    sourceFingerprint: fingerprint,
+                    preview: loaded.header.preview ?? findUserSessionPrompt(messages),
+                    title: [...loaded.entries]
+                      .reverse()
+                      .find((entry) => entry.type === "label")
+                      ?.label.trim(),
+                  });
+                  sessionPath = compactedSession.path;
+                  sessionId = compactedSession.id;
+                  for (const metric of turnMetrics) {
+                    await sessionManager.appendTurnMetric(sessionPath, metric);
+                  }
+                  await subAgentManager?.rebindParentSession(sessionId);
+                  messages.length = 0;
+                  messages.push(...compacted.messages);
+                  await sessionManager.writeCompactionAttemptState(conversationId, {
+                    fingerprint,
+                    policyKey: policy.policyKey,
+                    outcome: "success",
+                    checkpointId: compactedSession.id,
+                    updatedAt: new Date().toISOString(),
+                  });
+                  log("INFO", "session", `Auto-compaction complete`, {
+                    before: String(compacted.result.originalCount),
+                    after: String(compacted.result.newCount),
+                    path: sessionPath,
+                  });
+                } catch (error) {
+                  await sessionManager
+                    .writeCompactionAttemptState(conversationId, {
+                      fingerprint,
+                      policyKey: policy.policyKey,
+                      outcome: "failed",
+                      updatedAt: new Date().toISOString(),
+                      expiresAt: new Date(Date.now() + 30_000).toISOString(),
+                    })
+                    .catch(() => {});
+                  throw error;
+                }
+              },
+            );
+          } finally {
+            process.off("SIGINT", onSigint);
+          }
         }
 
-        initialHistory = messagesToHistoryItems(loadedMessages);
+        const restoredMessages = getRestoredMessagesForDisplay(messages);
+        const restoredDisplayItems = sessionManager.getDisplayItems<CompletedItem>(
+          loaded.entries,
+          loaded.header.leafId,
+        );
+        initialHistory =
+          restoredDisplayItems.length > 0
+            ? restoredDisplayItems
+            : messagesToHistoryItems(restoredMessages);
         initialHistory.push({
           kind: "info",
-          text: `↻ Restored session (${loadedMessages.length} messages)`,
+          text: formatRestoreInfoText(loadedMessages.length, restoredMessages.length),
           id: `restore-info`,
         });
       }
-    } catch {
-      // Session file corrupt or missing — start fresh
+    } catch (error) {
+      if (requestedSession) throw error;
+      // A picker selection or `continue` can still start fresh.
     }
   }
 
@@ -666,22 +1060,64 @@ async function runInkTUI(opts: {
   if (!sessionPath) {
     const session = await sessionManager.create(cwd, provider, model);
     sessionPath = session.path;
+    sessionId = session.id;
     log("INFO", "session", `New session created`, { path: sessionPath });
   }
 
-  // Eyes startup banner — surface open journal signals from past sessions so the
-  // user isn't relying on reading agent prose to know improvements are pending.
-  if (isEyesActive(cwd)) {
-    const openCount = journalCount({ status: "open" }, cwd);
-    if (openCount > 0) {
-      const s = openCount === 1 ? "" : "s";
-      if (!initialHistory) initialHistory = [];
-      initialHistory.push({
-        kind: "info",
-        text: `👁  Eyes: ${openCount} open improvement signal${s} from recent sessions. Run /eyes-improve to triage.`,
-        id: "eyes-banner",
-      });
-    }
+  // Now that the session id is finalized, back /rewind with a checkpoint store.
+  if (sessionId) {
+    checkpointRef.current = new CheckpointStore({ sessionId, cwd });
+    await subAgentManager?.hydrate(sessionId);
+  }
+
+  // Unified maintenance enforces retention first, then normalizes and archives
+  // cold sessions. Fire-and-forget: startup and TUI readiness never wait for it.
+  {
+    const { sessionRetentionDays } = loadSavedSettings(paths.settingsFile);
+    const keepPaths = sessionPath ? [sessionPath] : [];
+    void liveGoalDirs(paths.agentDir)
+      .then((keepCwds) =>
+        sessionManager.runMaintenance({
+          retentionDays: sessionRetentionDays,
+          keepPaths,
+          keepCwds,
+          trashDir: trashFor(paths.agentDir, paths.sessionsDir),
+        }),
+      )
+      .then((metrics) => {
+        if (metrics.deletedFiles > 0 || metrics.archivedFiles > 0 || metrics.failures > 0) {
+          log("INFO", "session", "Session maintenance complete", {
+            deletedFiles: String(metrics.deletedFiles),
+            freedMB: (metrics.deletedBytes / 1024 / 1024).toFixed(1),
+            archivedFiles: String(metrics.archivedFiles),
+            savedMB: (metrics.bytesSaved / 1024 / 1024).toFixed(1),
+            failures: String(metrics.failures),
+            retentionDays: String(sessionRetentionDays),
+          });
+        }
+      })
+      .catch(() => {});
+    // Sweep recoverable full tool outputs (~/.ezcoder/tool-output/) older than 48h.
+    void cleanupToolOutputs().catch(() => {});
+    // ~/.ezcoder/checkpoints/<session> folders untouched for 30 days (best-effort, non-blocking).
+    void pruneCheckpointSessions()
+      .then(({ removed }) => {
+        if (removed > 0) {
+          log("INFO", "checkpoints", "Pruned old checkpoint folders", { removed: String(removed) });
+        }
+      })
+      .catch(() => {});
+    // ~/.ezcoder/diagnostics/sessions records older than 30 days (best-effort, non-blocking).
+    void pruneDiagnosticsRecords()
+      .then(({ removed, freedBytes }) => {
+        if (removed > 0) {
+          log("INFO", "diagnostics", "Pruned old diagnostics records", {
+            removed: String(removed),
+            freedBytes: String(freedBytes),
+          });
+        }
+      })
+      .catch(() => {});
   }
 
   await renderApp({
@@ -692,398 +1128,58 @@ async function runInkTUI(opts: {
     messages,
     version: CLI_VERSION,
     maxTokens: 16384,
-    thinking: opts.thinkingLevel,
+    thinking: thinkingLevel,
     apiKey: creds.accessToken,
     accountId: creds.accountId,
+    projectId: creds.projectId,
     cwd,
     theme: opts.theme,
     loggedInProviders,
     credentialsByProvider,
+    initialPrompt: opts.initialPrompt,
     initialHistory,
+    initialTurnMetrics: turnMetrics,
     sessionsDir: paths.sessionsDir,
     sessionPath,
+    sessionId,
     processManager,
+    subAgentManager,
     settingsFile: paths.settingsFile,
     mcpManager,
     authStorage,
     planModeRef,
-    onEnterPlanRef,
-    onExitPlanRef,
+    goalModeRef,
     skills,
+    get checkpointStore() {
+      return checkpointRef.current ?? undefined;
+    },
+    onNewSession: (id, sessionCwd) => {
+      checkpointRef.current = new CheckpointStore({ sessionId: id, cwd: sessionCwd });
+    },
     initialOverlay: opts.initialOverlay,
+    idealReviewEnabled: opts.idealReviewEnabled,
+    autoApprovePlans: opts.autoApprovePlans,
     rebuildToolsForCwd,
+    rebuildReadTool,
+    clearReadTracker,
+    connectInitialMcpTools,
+    planCallbacks: planToolCallbacks,
+    onRuntimeStateChange: (updates) => {
+      if (updates.provider) activeProvider = updates.provider;
+      if (updates.model) activeModel = updates.model;
+      if ("thinking" in updates) activeThinkingLevel = updates.thinking;
+    },
   });
 
+  await subAgentManager?.shutdownAll();
   closeLogger();
-}
-
-// ── Login ──────────────────────────────────────────────────
-
-async function runLogin(): Promise<void> {
-  requireInteractiveTTY();
-  process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
-  const paths = await ensureAppDirs();
-  initLogger(paths.logFile, { version: CLI_VERSION });
-  log("INFO", "auth", "Login flow started");
-
-  const authStorage = new AuthStorage();
-  await authStorage.load();
-
-  // Phase 1: Ink-based provider selector
-  const provider = await renderLoginSelector(CLI_VERSION);
-  if (!provider) {
-    console.log(chalk.hex("#6b7280")("Login cancelled."));
-    return;
-  }
-
-  console.log(
-    chalk.hex("#60a5fa").bold("\nLogging in to ") +
-      chalk.hex("#a78bfa")(displayName(provider)) +
-      chalk.hex("#60a5fa").bold("...\n"),
-  );
-
-  // Phase 2: OAuth flow (readline needed for Anthropic code paste)
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-
-  try {
-    const callbacks: OAuthLoginCallbacks = {
-      onOpenUrl: (url) => {
-        console.log(chalk.hex("#60a5fa").bold("Opening browser..."));
-        openBrowser(url);
-        console.log(
-          chalk.hex("#6b7280")("\nIf the browser didn't open, visit:\n") +
-            chalk.hex("#6b7280")(url) +
-            "\n",
-        );
-      },
-      onPromptCode: async (message) => {
-        return rl.question(message + " ");
-      },
-      onStatus: (message) => {
-        console.log(chalk.hex("#6b7280")(message));
-      },
-    };
-
-    let creds;
-    if (
-      provider === "glm" ||
-      provider === "moonshot" ||
-      provider === "xiaomi" ||
-      provider === "minimax" ||
-      provider === "deepseek" ||
-      provider === "openrouter"
-    ) {
-      const keyLabel =
-        provider === "glm"
-          ? "Z.AI"
-          : provider === "xiaomi"
-            ? "Xiaomi MiMo"
-            : provider === "minimax"
-              ? "MiniMax"
-              : provider === "deepseek"
-                ? "DeepSeek"
-                : provider === "openrouter"
-                  ? "OpenRouter"
-                  : "Moonshot";
-      const apiKey = await rl.question(chalk.hex("#60a5fa")(`Paste your ${keyLabel} API key: `));
-      if (!apiKey.trim()) {
-        console.log(chalk.hex("#ef4444")("No API key provided. Login cancelled."));
-        return;
-      }
-      creds = {
-        accessToken: apiKey.trim(),
-        refreshToken: "",
-        expiresAt: Date.now() + 365 * 24 * 60 * 60 * 1000 * 100, // ~100 years
-        ...(provider === "xiaomi" ? { baseUrl: "https://token-plan-sgp.xiaomimimo.com/v1" } : {}),
-      } satisfies OAuthCredentials;
-    } else {
-      creds =
-        provider === "anthropic" ? await loginAnthropic(callbacks) : await loginOpenAI(callbacks);
-    }
-
-    await authStorage.setCredentials(provider, creds);
-    log("INFO", "auth", `Login succeeded for ${displayName(provider)}`);
-    console.log(chalk.hex("#4ade80")(`\n✓ Logged in to ${displayName(provider)} successfully!`));
-  } finally {
-    rl.close();
-    closeLogger();
-  }
-}
-
-// ── Doctor ─────────────────────────────────────────────────
-
-async function runDoctor(): Promise<void> {
-  process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
-
-  const os = await import("node:os");
-  const fsP = await import("node:fs/promises");
-
-  const dim = chalk.hex("#6b7280");
-  const primary = chalk.hex("#60a5fa");
-  const accent = chalk.hex("#a78bfa");
-  const good = chalk.hex("#4ade80");
-  const warn = chalk.hex("#fbbf24");
-  const bad = chalk.hex("#ef4444");
-
-  // ── Banner ──────────────────────────────────────────────────
-  const LOGO = LOGO_LINES;
-  const GAP = "   ";
-  console.log();
-  console.log(
-    `  ${gradientLine(LOGO[0]!)}${GAP}` + primary.bold("EZ Coder") + dim(` v${CLI_VERSION}`),
-  );
-  console.log(`  ${gradientLine(LOGO[1]!)}${GAP}` + accent("Doctor"));
-  console.log(`  ${gradientLine(LOGO[2]!)}${GAP}` + dim("Diagnose & Fix"));
-  console.log();
-
-  const home = os.homedir();
-  const ggDir = path.join(home, ".ezcoder");
-  const authFile = path.join(ggDir, "auth.json");
-  const lockFile = authFile + ".lock";
-  const myUid = process.getuid!();
-  let fixed = 0;
-
-  // ── Environment ─────────────────────────────────────────────
-  console.log(accent("  Environment\n"));
-  console.log(dim(`    Home:      ${home}`));
-  console.log(dim(`    $HOME:     ${process.env.HOME ?? "(not set)"}`));
-  console.log(dim(`    Node.js:   ${process.version}`));
-  console.log(dim(`    Platform:  ${process.platform} ${process.arch}`));
-  console.log(dim(`    UID:       ${myUid}  EUID: ${process.geteuid!()}`));
-
-  if (process.env.HOME && process.env.HOME !== home) {
-    console.log(warn("\n    ⚠ $HOME differs from os.homedir() — this can cause auth mismatches"));
-  }
-  if (myUid !== process.geteuid!()) {
-    console.log(warn("    ⚠ uid ≠ euid — running with elevated privileges (sudo?)"));
-    console.log(dim("      Running ezcoder with sudo can cause ownership issues."));
-    console.log(dim("      Use without sudo, or fix after: sudo chown -R $(whoami) ~/.gg"));
-  }
-  console.log();
-
-  // ── Config Directory ────────────────────────────────────────
-  console.log(accent("  Config Directory\n"));
-
-  try {
-    const stat = await fsP.stat(ggDir);
-    const mode = stat.mode & 0o777;
-    console.log(dim(`    Path:  ${ggDir}`));
-    console.log(dim(`    Mode:  0o${mode.toString(8)}  UID: ${stat.uid}`));
-
-    // Fix ownership
-    if (stat.uid !== myUid) {
-      console.log(warn(`    ⚠ Owned by uid ${stat.uid}, expected ${myUid}`));
-      try {
-        await fsP.chown(ggDir, myUid, process.getgid!());
-        console.log(good("    ✓ Fixed directory ownership"));
-        fixed++;
-      } catch {
-        console.log(bad(`    ✗ Cannot fix — try: sudo chown -R $(whoami) ${ggDir}`));
-      }
-    }
-
-    // Fix permissions (should be 0o700)
-    if (mode !== 0o700) {
-      try {
-        await fsP.chmod(ggDir, 0o700);
-        console.log(good("    ✓ Fixed directory permissions → 0o700"));
-        fixed++;
-      } catch {
-        console.log(bad(`    ✗ Cannot fix — try: chmod 700 ${ggDir}`));
-      }
-    }
-  } catch {
-    console.log(warn(`    ${ggDir} missing — creating...`));
-    try {
-      await fsP.mkdir(ggDir, { recursive: true, mode: 0o700 });
-      console.log(good(`    ✓ Created ${ggDir}`));
-      fixed++;
-    } catch (mkErr) {
-      console.log(
-        bad(`    ✗ Cannot create: ${mkErr instanceof Error ? mkErr.message : String(mkErr)}`),
-      );
-      console.log();
-      return;
-    }
-  }
-  console.log();
-
-  // ── Lock File ───────────────────────────────────────────────
-  try {
-    const lockStat = await fsP.stat(lockFile);
-    const ageMs = Date.now() - lockStat.mtimeMs;
-    console.log(accent("  Lock File\n"));
-    console.log(warn(`    ⚠ Stale lock found (age: ${Math.round(ageMs / 1000)}s)`));
-    await fsP.unlink(lockFile);
-    console.log(good("    ✓ Removed"));
-    fixed++;
-    console.log();
-  } catch {
-    // No lock file — good, skip section entirely
-  }
-
-  // ── Auth File ───────────────────────────────────────────────
-  console.log(accent("  Auth File\n"));
-
-  let authData: Record<string, unknown> | null = null;
-  let authNeedsRewrite = false;
-
-  try {
-    const stat = await fsP.stat(authFile);
-    const mode = stat.mode & 0o777;
-    console.log(dim(`    Path:  ${authFile}`));
-    console.log(
-      dim(`    Size:  ${stat.size} bytes  Mode: 0o${mode.toString(8)}  UID: ${stat.uid}`),
-    );
-
-    // Fix ownership
-    if (stat.uid !== myUid) {
-      console.log(warn(`    ⚠ Owned by uid ${stat.uid}, expected ${myUid}`));
-      try {
-        await fsP.chown(authFile, myUid, process.getgid!());
-        console.log(good("    ✓ Fixed file ownership"));
-        fixed++;
-      } catch {
-        console.log(bad(`    ✗ Cannot fix — try: sudo chown $(whoami) ${authFile}`));
-      }
-    }
-
-    // Fix permissions (should be 0o600)
-    if (mode !== 0o600) {
-      try {
-        await fsP.chmod(authFile, 0o600);
-        console.log(good("    ✓ Fixed file permissions → 0o600"));
-        fixed++;
-      } catch {
-        console.log(bad(`    ✗ Cannot fix — try: chmod 600 ${authFile}`));
-      }
-    }
-
-    // Try to read and parse
-    try {
-      const content = await fsP.readFile(authFile, "utf-8");
-      try {
-        authData = JSON.parse(content) as Record<string, unknown>;
-      } catch {
-        console.log(bad("    ✗ Invalid JSON — backing up and resetting"));
-        const backupName = `auth.json.corrupt.${Date.now()}`;
-        await fsP.copyFile(authFile, path.join(ggDir, backupName));
-        await fsP.writeFile(authFile, "{}", { encoding: "utf-8", mode: 0o600 });
-        console.log(good(`    ✓ Corrupt file backed up as ${backupName}`));
-        console.log(dim('      Run "ezcoder login" to re-authenticate'));
-        authData = {};
-        fixed++;
-      }
-    } catch (readErr) {
-      const code = (readErr as NodeJS.ErrnoException).code;
-      if (code === "EACCES") {
-        console.log(bad("    ✗ Permission denied reading auth.json"));
-        console.log(dim(`      Try: sudo chown $(whoami) ${authFile} && chmod 600 ${authFile}`));
-      } else {
-        console.log(
-          bad(`    ✗ Read error: ${readErr instanceof Error ? readErr.message : String(readErr)}`),
-        );
-      }
-    }
-  } catch {
-    console.log(dim(`    Path:  ${authFile}`));
-    console.log(warn('    Not found — run "ezcoder login" to authenticate'));
-  }
-  console.log();
-
-  // ── Credentials ─────────────────────────────────────────────
-  if (authData && Object.keys(authData).length > 0) {
-    console.log(accent("  Credentials\n"));
-
-    for (const p of Object.keys(authData)) {
-      const cred = authData[p] as Record<string, unknown> | undefined;
-      if (!cred || typeof cred !== "object") {
-        console.log(bad(`    ✗ ${p}: invalid entry — removing`));
-        delete authData[p];
-        authNeedsRewrite = true;
-        fixed++;
-        continue;
-      }
-      if (!cred.accessToken || typeof cred.accessToken !== "string") {
-        console.log(bad(`    ✗ ${p}: missing accessToken — removing`));
-        delete authData[p];
-        authNeedsRewrite = true;
-        fixed++;
-        continue;
-      }
-      const token = String(cred.accessToken);
-      const masked = token.slice(0, 8) + "..." + token.slice(-4);
-      const expires =
-        typeof cred.expiresAt === "number" ? new Date(cred.expiresAt).toISOString() : "unknown";
-      const expired = typeof cred.expiresAt === "number" && Date.now() > cred.expiresAt;
-      if (expired) {
-        console.log(warn(`    ⚠ ${p}: ${masked}  expired ${expires}`));
-      } else {
-        console.log(good(`    ✓ ${p}: ${masked}  expires ${expires}`));
-      }
-    }
-
-    if (authNeedsRewrite) {
-      try {
-        await fsP.writeFile(authFile, JSON.stringify(authData, null, 2), {
-          encoding: "utf-8",
-          mode: 0o600,
-        });
-        console.log(good("    ✓ Cleaned up auth.json"));
-      } catch {
-        console.log(bad("    ✗ Failed to write cleaned auth.json"));
-      }
-    }
-    console.log();
-  }
-
-  // ── Temp Files ──────────────────────────────────────────────
-  try {
-    const entries = await fsP.readdir(ggDir);
-    const tmpFiles = entries.filter((e) => e.startsWith("auth.json.") && e.endsWith(".tmp"));
-    if (tmpFiles.length > 0) {
-      console.log(accent("  Temp Files\n"));
-      console.log(warn(`    ⚠ ${tmpFiles.length} orphaned temp file(s) from interrupted writes`));
-      for (const tmp of tmpFiles) {
-        await fsP.unlink(path.join(ggDir, tmp)).catch(() => {});
-      }
-      console.log(good(`    ✓ Removed ${tmpFiles.length} file(s)`));
-      fixed++;
-      console.log();
-    }
-  } catch {
-    // Can't read directory — already flagged above
-  }
-
-  // ── Summary ─────────────────────────────────────────────────
-  if (fixed > 0) {
-    console.log(good(`  ✓ Fixed ${fixed} issue${fixed > 1 ? "s" : ""}.`));
-  } else {
-    console.log(good("  ✓ Everything looks good."));
-  }
-  console.log();
-}
-
-// ── Logout ─────────────────────────────────────────────────
-
-async function runLogout(): Promise<void> {
-  const paths = await ensureAppDirs();
-  initLogger(paths.logFile, { version: CLI_VERSION });
-  log("INFO", "auth", "Logout requested");
-
-  const authStorage = new AuthStorage();
-  await authStorage.load();
-  await authStorage.clearAll();
-  log("INFO", "auth", "Logout succeeded");
-  closeLogger();
-  console.log(chalk.green("Logged out successfully."));
 }
 
 // ── Sessions ──────────────────────────────────────────────
 
 async function runSessions(): Promise<void> {
   requireInteractiveTTY();
-  process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
+  clearVisibleScreen();
   const paths = await ensureAppDirs();
   initLogger(paths.logFile, { version: CLI_VERSION });
   log("INFO", "session", "Sessions selector started");
@@ -1102,16 +1198,27 @@ async function runSessions(): Promise<void> {
   const provider: Provider = saved2.provider ?? "anthropic";
 
   function getDefault(p: string): string {
-    if (p === "openai") return "gpt-5.5";
-    if (p === "glm") return "glm-5.1";
-    if (p === "moonshot") return "kimi-k2.6";
-    if (p === "minimax") return "MiniMax-M2.7";
+    if (p === "openai") return "gpt-6.2-sol";
+    if (p === "gemini") return "gemini-4-hydrogen";
+    if (p === "glm") return "glm-5.4";
+    if (p === "moonshot") return "kimi-k3";
+    if (p === "minimax") return "MiniMax-M3.1-Flash";
     if (p === "deepseek") return "deepseek-v4-pro";
-    return "claude-opus-4-7";
+    if (p === "huggingface") return "moonshotai/Kimi-K2.7-Code";
+    if (p === "opencode") return "opencode/kimi-k3";
+    if (p === "opencode-go") return "opencode-go/kimi-k3";
+    if (p === "sakana") return "fugu";
+    if (p === "xai") return "grok-4.7";
+    return "claude-opus-5-5";
   }
 
   const model = saved2.model ?? getDefault(provider);
-  const thinkingLevel: ThinkingLevel | undefined = saved2.thinkingEnabled ? "medium" : undefined;
+  const thinkingLevel: ThinkingLevel | undefined = saved2.thinkingEnabled
+    ? (saved2.thinkingLevel ??
+      getDefaultThinkingLevel(model, {
+        baseUrl: readStoredBaseUrlSync(paths.authFile, provider),
+      }))
+    : undefined;
 
   closeLogger();
 
@@ -1120,6 +1227,11 @@ async function runSessions(): Promise<void> {
     model,
     cwd,
     thinkingLevel,
+    idealReviewEnabled: saved2.idealReviewEnabled,
+    autoApprovePlans: saved2.autoApprovePlans,
+    lspDiagnostics: saved2.lspDiagnostics,
+    allowOutsideWorkspaceWrites: saved2.allowOutsideWorkspaceWrites,
+    subagentMaxPerModel: saved2.subagentMaxPerModel,
     resumeSessionPath: selectedPath,
     theme: saved2.theme,
   });
@@ -1127,80 +1239,26 @@ async function runSessions(): Promise<void> {
 
 // ── Telegram Setup ───────────────────────────────────────
 
-interface TelegramConfig {
-  botToken: string;
-  userId: number;
-}
-
-async function loadTelegramConfig(): Promise<TelegramConfig | null> {
-  try {
-    const raw = await fs.promises.readFile(getAppPaths().telegramFile, "utf-8");
-    const data = JSON.parse(raw) as TelegramConfig;
-    if (data.botToken && data.userId) return data;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-async function saveTelegramConfig(config: TelegramConfig): Promise<void> {
-  const paths = await ensureAppDirs();
-  await fs.promises.writeFile(paths.telegramFile, JSON.stringify(config, null, 2), {
-    encoding: "utf-8",
-    mode: 0o600,
-  });
-}
-
 async function runTelegramSetup(): Promise<void> {
-  process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
+  clearVisibleScreen();
   const paths = await ensureAppDirs();
   initLogger(paths.logFile, { version: CLI_VERSION });
   log("INFO", "telegram", "Telegram setup started");
 
   const existing = await loadTelegramConfig();
 
-  // Banner (matches Banner.tsx)
-  const LOGO = [
-    " \u2588\u2580\u2580\u2580 \u2580\u2580\u2580\u2588",
-    " \u2588\u2580\u2580   \u2584\u2580 ",
-    " \u2588\u2584\u2584\u2584 \u2588\u2584\u2584\u2584",
-  ];
-  const GRADIENT = [
-    "#60a5fa",
-    "#6da1f9",
-    "#7a9df7",
-    "#8799f5",
-    "#9495f3",
-    "#a18ff1",
-    "#a78bfa",
-    "#a18ff1",
-    "#9495f3",
-    "#8799f5",
-    "#7a9df7",
-    "#6da1f9",
-  ];
-  function gradientText(text: string): string {
-    let colorIdx = 0;
-    return text
-      .split("")
-      .map((ch) => {
-        if (ch === " ") return ch;
-        const color = GRADIENT[colorIdx++ % GRADIENT.length]!;
-        return chalk.hex(color)(ch);
-      })
-      .join("");
-  }
-  const GAP = "   ";
+  // Banner
   console.log();
-  console.log(
-    `  ${gradientText(LOGO[0]!)}${GAP}` +
-      chalk.hex("#60a5fa").bold("EZ Coder") +
+  for (const row of renderLogoBlock([
+    chalk.hex("#60a5fa").bold("EZ Coder") +
       chalk.hex("#6b7280")(` v${CLI_VERSION}`) +
       chalk.hex("#6b7280")(" · By ") +
       chalk.white.bold("Nolan Grout"),
-  );
-  console.log(`  ${gradientText(LOGO[1]!)}${GAP}` + chalk.hex("#a78bfa")("Telegram Setup"));
-  console.log(`  ${gradientText(LOGO[2]!)}${GAP}` + chalk.hex("#6b7280")("Remote Control"));
+    chalk.hex("#a78bfa")("Telegram Setup"),
+    chalk.hex("#6b7280")("Remote Control"),
+  ])) {
+    console.log(row);
+  }
   console.log();
 
   if (existing) {
@@ -1238,7 +1296,7 @@ async function runTelegramSetup(): Promise<void> {
     }
 
     // Validate token format (roughly: digits:alphanumeric)
-    if (!/^\d+:[A-Za-z0-9_-]+$/.test(botToken)) {
+    if (!isValidBotTokenFormat(botToken)) {
       console.log(chalk.hex("#ef4444")("\n  Invalid token format. Expected: 123456789:ABCdef..."));
       return;
     }
@@ -1342,7 +1400,6 @@ async function runServe(): Promise<void> {
   }
 
   const saved3 = loadSavedSettings();
-  const thinkingLevel: ThinkingLevel | undefined = saved3.thinkingEnabled ? "medium" : undefined;
 
   const paths = await ensureAppDirs();
   const authStorage = new AuthStorage(paths.authFile);
@@ -1355,6 +1412,11 @@ async function runServe(): Promise<void> {
     preferredProvider,
     serveValues.model ?? saved3.model,
   );
+
+  const thinkingLevel: ThinkingLevel | undefined = saved3.thinkingEnabled
+    ? (saved3.thinkingLevel ??
+      getDefaultThinkingLevel(model, { baseUrl: authStorage.getStoredBaseUrl(provider) }))
+    : undefined;
 
   initLogger(paths.logFile, {
     version: CLI_VERSION,
@@ -1371,6 +1433,60 @@ async function runServe(): Promise<void> {
     version: CLI_VERSION,
     thinkingLevel,
     telegram: { botToken, userId },
+  });
+}
+
+// ── ACP (Agent Client Protocol over stdio) ───────────────
+
+/**
+ * Serve ezcoder as an ACP agent on stdio, for editors and remote clients that
+ * speak the protocol (Zed, pew2, anything from the ACP registry).
+ *
+ * The client spawns this process and owns its lifetime, so there is no banner,
+ * no prompt and no exit of our own choosing. stdout is the protocol stream:
+ * NOTHING else may write to it, which is why every diagnostic here goes to the
+ * log file or stderr.
+ */
+async function runAcp(): Promise<void> {
+  const { values: acpValues } = parseArgs({
+    options: {
+      provider: { type: "string" },
+      model: { type: "string" },
+      cwd: { type: "string" },
+    },
+    strict: true,
+  });
+
+  const savedAcp = loadSavedSettings();
+  const paths = await ensureAppDirs();
+  const authStorage = new AuthStorage(paths.authFile);
+  await authStorage.load();
+
+  const preferredProvider: Provider =
+    (acpValues.provider as Provider | undefined) ?? savedAcp.provider ?? "anthropic";
+  const { provider, model } = await resolveActiveProvider(
+    authStorage,
+    preferredProvider,
+    acpValues.model ?? savedAcp.model,
+  );
+
+  const thinkingLevel: ThinkingLevel | undefined = savedAcp.thinkingEnabled
+    ? (savedAcp.thinkingLevel ??
+      getDefaultThinkingLevel(model, { baseUrl: authStorage.getStoredBaseUrl(provider) }))
+    : undefined;
+
+  initLogger(paths.logFile, { version: CLI_VERSION, provider, model });
+  setEstimatorModel(model);
+
+  await runAcpModeCli({
+    provider,
+    model,
+    // ACP clients pass the project directory per session; until `session/new`
+    // honours it, the process's own cwd is the project, which is exactly how a
+    // client that spawns one agent per workspace already behaves.
+    cwd: acpValues.cwd ?? process.cwd(),
+    version: CLI_VERSION,
+    thinkingLevel,
   });
 }
 
@@ -1400,7 +1516,7 @@ async function saveAgentHomeConfig(config: AgentHomeConfig): Promise<void> {
 }
 
 async function runAgentHomeLogin(): Promise<void> {
-  process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
+  clearVisibleScreen();
   const paths = await ensureAppDirs();
   initLogger(paths.logFile, { version: CLI_VERSION });
   log("INFO", "agent-home", "Agent Home login started");
@@ -1408,35 +1524,17 @@ async function runAgentHomeLogin(): Promise<void> {
   const existing = await loadAgentHomeConfig();
 
   // Banner
-  const LOGO = [
-    " \u2588\u2580\u2580\u2580 \u2580\u2580\u2580\u2588",
-    " \u2588\u2580\u2580   \u2584\u2580 ",
-    " \u2588\u2584\u2584\u2584 \u2588\u2584\u2584\u2584",
-  ];
-  function gradientTextLocal(text: string): string {
-    let colorIdx = 0;
-    return text
-      .split("")
-      .map((ch) => {
-        if (ch === " ") return ch;
-        const color = GRADIENT[colorIdx++ % GRADIENT.length]!;
-        return chalk.hex(color)(ch);
-      })
-      .join("");
-  }
-  const GAP = "   ";
   console.log();
-  console.log(
-    `  ${gradientTextLocal(LOGO[0]!)}${GAP}` +
-      chalk.hex("#60a5fa").bold("EZ Coder") +
+  for (const row of renderLogoBlock([
+    chalk.hex("#60a5fa").bold("EZ Coder") +
       chalk.hex("#6b7280")(` v${CLI_VERSION}`) +
       chalk.hex("#6b7280")(" \u00b7 By ") +
       chalk.white.bold("Nolan Grout"),
-  );
-  console.log(`  ${gradientTextLocal(LOGO[1]!)}${GAP}` + chalk.hex("#a78bfa")("Agent Home Setup"));
-  console.log(
-    `  ${gradientTextLocal(LOGO[2]!)}${GAP}` + chalk.hex("#6b7280")("Remote Control via iOS"),
-  );
+    chalk.hex("#a78bfa")("Agent Home Setup"),
+    chalk.hex("#6b7280")("Remote Control via iOS"),
+  ])) {
+    console.log(row);
+  }
   console.log();
 
   if (existing) {
@@ -1518,7 +1616,6 @@ async function runAgentHome(): Promise<void> {
   }
 
   const saved4 = loadSavedSettings();
-  const thinkingLevel: ThinkingLevel | undefined = saved4.thinkingEnabled ? "medium" : undefined;
 
   const paths = await ensureAppDirs();
   const authStorage = new AuthStorage(paths.authFile);
@@ -1531,6 +1628,11 @@ async function runAgentHome(): Promise<void> {
     preferredProvider,
     ahValues.model ?? saved4.model,
   );
+
+  const thinkingLevel: ThinkingLevel | undefined = saved4.thinkingEnabled
+    ? (saved4.thinkingLevel ??
+      getDefaultThinkingLevel(model, { baseUrl: authStorage.getStoredBaseUrl(provider) }))
+    : undefined;
 
   initLogger(paths.logFile, {
     version: CLI_VERSION,
@@ -1552,197 +1654,44 @@ async function runAgentHome(): Promise<void> {
 
 // ── Pixel ──────────────────────────────────────────────────
 
-async function runPixel(): Promise<void> {
-  const sub = process.argv[3];
-  const rest = process.argv.slice(4);
-
-  if (sub === "install") {
-    const { runPixelInstall } = await import("./core/pixel.js");
-    const opts = parsePixelInstallArgs(rest);
-    await runPixelInstall(opts);
-    return;
-  }
-
-  if (sub === "fix") {
-    const errorId = rest[0];
-    if (!errorId) {
-      process.stderr.write("Usage: ezcoder pixel fix <error_id>\n");
-      process.exit(1);
-    }
-    const { fixError } = await import("./core/pixel-fix.js");
-    const result = await fixError(errorId);
-    if (result.outcome === "awaiting_review") {
-      console.log(chalk.hex("#4ade80")(`✓ ${result.reason}`));
-    } else {
-      console.log(chalk.hex("#ef4444")(`✗ ${result.reason}`));
-      process.exit(1);
-    }
-    return;
-  }
-
-  if (sub === "run") {
-    const { runQueue } = await import("./core/pixel-fix.js");
-    const result = await runQueue();
-    console.log(
-      chalk.bold(`${result.fixed} fixed · ${result.failed} failed · ${result.total} total`),
-    );
-    if (result.failed > 0) process.exit(1);
-    return;
-  }
-
-  if (sub === "--help" || sub === "-h") {
-    printPixelHelp();
-    return;
-  }
-
-  if (sub === "list") {
-    const { listAllErrors } = await import("./core/pixel.js");
-    await listAllErrors();
-    return;
-  }
-
-  if (sub) {
-    process.stderr.write(`Unknown pixel subcommand: ${sub}\n`);
-    printPixelHelp();
-    process.exit(1);
-  }
-
-  // No subcommand → launch the Ink TUI with the pixel overlay open. The fix
-  // flow runs through the same agent loop as a Task, streaming live in the
-  // chat instead of spawning a subprocess.
-  // Non-TTY (CI, piped) → fall back to text list.
-  if (!process.stdin.isTTY) {
-    const { listAllErrors } = await import("./core/pixel.js");
-    await listAllErrors();
-    return;
-  }
-
-  const saved = loadSavedSettings();
-  const provider: Provider = saved.provider ?? "anthropic";
-  const model: string = saved.model ?? defaultModelFor(provider);
-  await runInkTUI({
-    provider,
-    model,
-    cwd: process.cwd(),
-    thinkingLevel: saved.thinkingEnabled ? "medium" : undefined,
-    theme: saved.theme,
-    initialOverlay: "pixel",
-  });
-}
-
-function defaultModelFor(p: string): string {
-  if (p === "openai") return "gpt-5.5";
-  if (p === "glm") return "glm-5.1";
-  if (p === "moonshot") return "kimi-k2.6";
-  if (p === "minimax") return "MiniMax-M2.7";
-  if (p === "deepseek") return "deepseek-v4-pro";
-  if (p === "openrouter") return "qwen/qwen3.6-plus";
-  return "claude-opus-4-7";
-}
-
-interface ParsedInstall {
-  ingestUrl?: string;
-  name?: string;
-  skipPackageInstall: boolean;
-}
-
-function parsePixelInstallArgs(args: string[]): ParsedInstall {
-  const out: ParsedInstall = { skipPackageInstall: false };
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--ingest-url") out.ingestUrl = args[++i];
-    else if (a === "--name") out.name = args[++i];
-    else if (a === "--skip-install") out.skipPackageInstall = true;
-  }
-  return out;
-}
-
-function printPixelHelp(): void {
-  console.log(`ezcoder pixel — error tracking + auto-fix queue
-
-Usage:
-  ezcoder pixel                  List open errors across every registered project
-  ezcoder pixel install          Register the current project and wire up the SDK
-  ezcoder pixel fix <error_id>   Fix one specific error end-to-end
-  ezcoder pixel run              Auto-fix every open error across all projects
-
-  ezcoder pixel install --name <name>      Override the project name
-  ezcoder pixel install --ingest-url <url> Use a custom backend URL
-  ezcoder pixel install --skip-install     Don't run the package manager
-`);
-}
-
 // ── Helpers ────────────────────────────────────────────────
-
-/**
- * Resolve the provider and model to start with. If the preferred provider isn't
- * one the user is logged into, fall back to the first provider they ARE
- * logged into (in `allProviders` order). Throws if nothing is logged in.
- *
- * This prevents the CLI from crashing with "Not logged in" on startup just
- * because settings.json remembers a provider the user later logged out of.
- */
-async function resolveActiveProvider(
-  authStorage: AuthStorage,
-  preferred: Provider,
-  savedModel: string | undefined,
-): Promise<{ provider: Provider; model: string; loggedInProviders: Provider[] }> {
-  const allProviders: Provider[] = [
-    "anthropic",
-    "xiaomi",
-    "openai",
-    "glm",
-    "moonshot",
-    "minimax",
-    "deepseek",
-    "openrouter",
-  ];
-  const loggedInProviders: Provider[] = [];
-  for (const p of allProviders) {
-    if (await authStorage.getCredentials(p)) loggedInProviders.push(p);
-  }
-
-  if (loggedInProviders.length === 0) {
-    throw new Error('Not logged in to any provider. Run "ezcoder login" to authenticate.');
-  }
-
-  if (loggedInProviders.includes(preferred)) {
-    return {
-      provider: preferred,
-      model: savedModel ?? getDefaultModel(preferred).id,
-      loggedInProviders,
-    };
-  }
-
-  // Preferred provider isn't authenticated — fall back to the first one
-  // that is, and use that provider's default model (the saved model
-  // belonged to a provider the user can no longer reach).
-  const provider = loggedInProviders[0]!;
-  return { provider, model: getDefaultModel(provider).id, loggedInProviders };
-}
-
-function displayName(provider: Provider): string {
-  if (provider === "anthropic") return "Anthropic";
-  if (provider === "xiaomi") return "Xiaomi (MiMo)";
-  if (provider === "glm") return "Z.AI (GLM)";
-  if (provider === "moonshot") return "Moonshot";
-  if (provider === "minimax") return "MiniMax";
-  if (provider === "deepseek") return "DeepSeek";
-  if (provider === "openrouter") return "OpenRouter";
-  return "OpenAI";
-}
 
 function extractText(content: string | Array<{ type: string; text?: string }>): string {
   if (typeof content === "string") return content;
-  return content
-    .filter((b) => b.type === "text" && b.text)
-    .map((b) => b.text!)
-    .join("\n");
+  return content.flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("\n");
 }
 
-function messagesToHistoryItems(msgs: Message[]): CompletedItem[] {
+function restoredPromptCommandDisplayText(text: string): string | null {
+  const match = matchPromptCommand(text, PROMPT_COMMANDS);
+  if (!match) return null;
+  return `/${match.command.name}${match.args ? ` ${match.args}` : ""}`;
+}
+
+export function messagesToHistoryItems(msgs: Message[]): CompletedItem[] {
   const items: CompletedItem[] = [];
   let id = 0;
+
+  const pushRestoredAssistantText = (text: string) => {
+    const segments = segmentDisplayText(text, []);
+    if (segments.length === 0) {
+      const stripped = stripDoneMarkers(text);
+      if (stripped) items.push({ kind: "assistant", text: stripped, id: `restore-${id++}` });
+      return;
+    }
+    for (const segment of segments) {
+      if (segment.kind === "text") {
+        const stripped = stripDoneMarkers(segment.text).trimStart();
+        if (stripped) items.push({ kind: "assistant", text: stripped, id: `restore-${id++}` });
+      } else {
+        items.push({
+          kind: "step_done",
+          stepNum: segment.stepNum,
+          description: segment.description,
+          id: `restore-${id++}`,
+        });
+      }
+    }
+  };
 
   // Index tool results by toolCallId for pairing with tool calls
   const toolResults = new Map<string, { content: string; isError: boolean }>();
@@ -1771,11 +1720,16 @@ function messagesToHistoryItems(msgs: Message[]): CompletedItem[] {
 
     if (msg.role === "user") {
       const text = extractText(msg.content);
-      if (text) items.push({ kind: "user", text, id: `restore-${id++}` });
+      if (!text) continue;
+      items.push({
+        kind: "user",
+        text: restoredPromptCommandDisplayText(text) ?? text,
+        id: `restore-${id++}`,
+      });
     } else if (msg.role === "assistant") {
       const content = msg.content;
       if (typeof content === "string") {
-        if (content) items.push({ kind: "assistant", text: content, id: `restore-${id++}` });
+        if (content) pushRestoredAssistantText(content);
         continue;
       }
       for (const block of content) {
@@ -1798,7 +1752,7 @@ function messagesToHistoryItems(msgs: Message[]): CompletedItem[] {
       let textBuf = "";
       const flushText = () => {
         if (textBuf) {
-          items.push({ kind: "assistant", text: textBuf, id: `restore-${id++}` });
+          pushRestoredAssistantText(textBuf);
           textBuf = "";
         }
       };
@@ -1810,15 +1764,41 @@ function messagesToHistoryItems(msgs: Message[]): CompletedItem[] {
           case "tool_call": {
             flushText();
             const result = toolResults.get(block.id);
-            items.push({
-              kind: "tool_done",
-              name: block.name,
-              args: block.args,
-              result: result?.content ?? "",
-              isError: result?.isError ?? false,
-              durationMs: 0,
-              id: `restore-${id++}`,
-            });
+            if (block.name === "subagent" || block.name === "spawn_agent") {
+              // One row per child: a batch spawn_agent call starts several.
+              const spawned: SpawnedTaskArgs[] =
+                block.name === "spawn_agent" ? spawnedTasks(block.args) : [{}];
+              items.push({
+                kind: "subagent_group",
+                agents: spawned.map((spawn, index) => ({
+                  toolCallId: spawned.length > 1 ? `${block.id}:${index}` : block.id,
+                  task: String(
+                    block.name === "spawn_agent"
+                      ? (spawn.task_name ?? spawn.task ?? "Async agent")
+                      : (block.args.task ?? "Sub-agent"),
+                  ),
+                  agentName: String(
+                    (block.name === "spawn_agent" ? spawn.agent : block.args.agent) ?? "default",
+                  ),
+                  status: result?.isError ? "error" : "done",
+                  toolUseCount: 0,
+                  tokenUsage: { input: 0, output: 0 },
+                  result: result?.content ?? "",
+                  durationMs: 0,
+                })),
+                id: `restore-${id++}`,
+              });
+            } else {
+              items.push({
+                kind: "tool_done",
+                name: block.name,
+                args: block.args,
+                result: result?.content ?? "",
+                isError: result?.isError ?? false,
+                durationMs: 0,
+                id: `restore-${id++}`,
+              });
+            }
             break;
           }
           case "server_tool_call": {
@@ -1854,13 +1834,14 @@ function messagesToHistoryItems(msgs: Message[]): CompletedItem[] {
   return items;
 }
 
-function openBrowser(url: string): void {
-  const cmd =
-    process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-
-  execFile(cmd, [url], () => {
-    // Ignore errors — user can copy URL manually
+if (
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === fs.realpathSync(path.resolve(process.argv[1]))
+) {
+  main()?.catch((err) => {
+    log("ERROR", "fatal", err instanceof Error ? err.message : String(err));
+    closeLogger();
+    process.stderr.write(formatUserError(err) + "\n");
+    process.exit(1);
   });
 }
-
-main();

@@ -3,7 +3,7 @@ import { resolve as resolvePath } from "node:path";
 import { z } from "zod";
 import type { AgentTool } from "@prestyj/agent";
 import { compact, err, summarizeList } from "../core/format.js";
-import type { Transcript } from "../core/whisper.js";
+import { parseTranscript } from "../core/whisper.js";
 
 const ReadTranscriptParams = z.object({
   path: z.string().describe("Path to a transcript JSON file written by `transcribe`."),
@@ -16,7 +16,7 @@ const ReadTranscriptParams = z.object({
     .optional()
     .describe(
       "Filter to one speaker label (case-insensitive). Only meaningful for transcripts that " +
-        "include speaker labels (whisperx / AssemblyAI / manual). ez-editor's bundled transcribe does not.",
+        "include speaker labels (whisperx / AssemblyAI / manual). ezeditor's bundled transcribe does not.",
     ),
   /** Maximum segments to return inline. Default 50. */
   limit: z.number().int().min(1).optional(),
@@ -41,7 +41,7 @@ export function createReadTranscriptTool(cwd: string): AgentTool<typeof ReadTran
     async execute({ path, startSec, endSec, contains, speaker, limit = 50, includeWords }) {
       try {
         const abs = resolvePath(cwd, path);
-        const t = JSON.parse(readFileSync(abs, "utf8")) as Transcript;
+        const t = parseTranscript(readFileSync(abs, "utf8"));
         const needle = contains?.toLowerCase();
 
         const wantSpeaker = speaker?.toLowerCase();

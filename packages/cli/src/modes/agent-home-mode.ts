@@ -2,16 +2,17 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
 import { AgentHomeClient, type AgentSession as AHSession } from "@kenkaiiii/agent-home-sdk";
-import { AgentSession } from "../core/agent-session.js";
+import { AgentSession, paidModelRefusal } from "@prestyj/engine/internal/core/agent-session.js";
 import { isAbortError } from "@prestyj/agent";
 import chalk from "chalk";
 import { formatUserError } from "../utils/error-handler.js";
-import { log, closeLogger } from "../core/logger.js";
-import { getAppPaths } from "../config.js";
-import { MODELS, getContextWindow } from "../core/model-registry.js";
-import { estimateConversationTokens } from "../core/compaction/token-estimator.js";
-import { PROMPT_COMMANDS } from "../core/prompt-commands.js";
-import { loadCustomCommands } from "../core/custom-commands.js";
+import { log, closeLogger, MODELS, getContextWindow, getListedModels } from "@prestyj/core";
+import { installTerminationHandlers } from "@prestyj/engine/internal/core/shutdown.js";
+import { getAppPaths } from "@prestyj/engine/internal/config.js";
+import { estimateConversationTokens } from "@prestyj/engine/internal/core/compaction/token-estimator.js";
+import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
+import { loadCustomCommands } from "@prestyj/engine/internal/core/custom-commands.js";
+import { renderLogoBlock } from "../cli/shared.js";
 
 export const AGENT_HOME_RELAY_URL = "wss://agent-home-relay.buzzbeamaustralia.workers.dev/ws";
 
@@ -121,10 +122,7 @@ export async function runAgentHomeMode(options: AgentHomeModeOptions): Promise<v
   // ── Session lifecycle ──────────────────────────────────
 
   function resolveProjectPath(sessionId?: string): string {
-    if (sessionId && sessionProjects.has(sessionId)) {
-      return sessionProjects.get(sessionId)!;
-    }
-    return defaultCwd;
+    return (sessionId ? sessionProjects.get(sessionId) : undefined) ?? defaultCwd;
   }
 
   async function createSession(sessionId: string, cwd: string): Promise<SessionState> {
@@ -292,6 +290,10 @@ export async function runAgentHomeMode(options: AgentHomeModeOptions): Promise<v
         return;
       }
       const selected = pendingModels[num - 1]!;
+      if (selected.billing?.paid) {
+        reply(stream, paidModelRefusal(selected.name), isNewSession, targetSessionId);
+        return;
+      }
       const state = await getOrCreateSession(targetSessionId);
       await state.session.switchModel(selected.provider, selected.id);
       pushSessions();
@@ -332,7 +334,10 @@ export async function runAgentHomeMode(options: AgentHomeModeOptions): Promise<v
 
         const sessionState = state.session.getState();
         const modelInfo = MODELS.find((m) => m.id === sessionState.model);
-        const contextWindow = getContextWindow(sessionState.model);
+        const contextWindow = getContextWindow(sessionState.model, {
+          provider: sessionState.provider,
+          accountId: sessionState.accountId,
+        });
         const contextTokens = estimateConversationTokens(state.session.getMessages());
         const pctRaw = (contextTokens / contextWindow) * 100;
         const contextStr = pctRaw > 0 && pctRaw < 1 ? "<1" : String(Math.round(pctRaw));
@@ -383,8 +388,12 @@ export async function runAgentHomeMode(options: AgentHomeModeOptions): Promise<v
         if (args) {
           // Direct switch: /m 3 (number) or /m opus (name fragment)
           const num = parseInt(args, 10);
-          if (!isNaN(num) && num >= 1 && num <= MODELS.length) {
-            const selected = MODELS[num - 1]!;
+          if (!isNaN(num) && num >= 1 && num <= getListedModels().length) {
+            const selected = getListedModels()[num - 1]!;
+            if (selected.billing?.paid) {
+              reply(stream, paidModelRefusal(selected.name), isNewSession, targetSessionId);
+              return;
+            }
             const s = await getOrCreateSession(targetSessionId);
             await s.session.switchModel(selected.provider, selected.id);
             pushSessions();
@@ -393,10 +402,14 @@ export async function runAgentHomeMode(options: AgentHomeModeOptions): Promise<v
           }
           // Try matching by name fragment
           const lower = args.toLowerCase();
-          const match = MODELS.find(
+          const match = getListedModels().find(
             (m) => m.name.toLowerCase().includes(lower) || m.id.toLowerCase().includes(lower),
           );
           if (match) {
+            if (match.billing?.paid) {
+              reply(stream, paidModelRefusal(match.name), isNewSession, targetSessionId);
+              return;
+            }
             const s = await getOrCreateSession(targetSessionId);
             await s.session.switchModel(match.provider, match.id);
             pushSessions();
@@ -414,7 +427,7 @@ export async function runAgentHomeMode(options: AgentHomeModeOptions): Promise<v
 
         // No args — show numbered list
         let listText = `**Models**\n\n`;
-        const modelList = [...MODELS];
+        const modelList = getListedModels();
         modelList.forEach((m, i) => {
           const active = m.id === currentModel ? " \u2190" : "";
           listText += `${i + 1}. ${m.name}${active}\n`;
@@ -555,8 +568,12 @@ export async function runAgentHomeMode(options: AgentHomeModeOptions): Promise<v
 
       const finalText = state.textBuffer.trim() || "Done.";
 
-      const modelId = state.session.getState().model;
-      const contextWindow = getContextWindow(modelId);
+      const sessionState = state.session.getState();
+      const modelId = sessionState.model;
+      const contextWindow = getContextWindow(modelId, {
+        provider: sessionState.provider,
+        accountId: sessionState.accountId,
+      });
       const contextTokens = estimateConversationTokens(state.session.getMessages());
       const contextPctRaw = (contextTokens / contextWindow) * 100;
       const contextStr =
@@ -616,49 +633,17 @@ export async function runAgentHomeMode(options: AgentHomeModeOptions): Promise<v
     const displayPath =
       home && options.cwd.startsWith(home) ? "~" + options.cwd.slice(home.length) : options.cwd;
 
-    const LOGO = [
-      " \u2588\u2580\u2580\u2580 \u2580\u2580\u2580\u2588",
-      " \u2588\u2580\u2580   \u2584\u2580 ",
-      " \u2588\u2584\u2584\u2584 \u2588\u2584\u2584\u2584",
-    ];
-    const GRADIENT = [
-      "#60a5fa",
-      "#6da1f9",
-      "#7a9df7",
-      "#8799f5",
-      "#9495f3",
-      "#a18ff1",
-      "#a78bfa",
-      "#a18ff1",
-      "#9495f3",
-      "#8799f5",
-      "#7a9df7",
-      "#6da1f9",
-    ];
-
-    function gradientText(text: string): string {
-      let colorIdx = 0;
-      return text
-        .split("")
-        .map((ch) => {
-          if (ch === " ") return ch;
-          const color = GRADIENT[colorIdx++ % GRADIENT.length]!;
-          return chalk.hex(color)(ch);
-        })
-        .join("");
-    }
-
-    const GAP = "   ";
     console.log();
-    console.log(
-      `  ${gradientText(LOGO[0]!)}${GAP}` +
-        chalk.hex("#60a5fa").bold("EZ Coder") +
+    for (const row of renderLogoBlock([
+      chalk.hex("#60a5fa").bold("EZ Coder") +
         chalk.hex("#6b7280")(` v${options.version}`) +
         chalk.hex("#6b7280")(" \u00b7 By ") +
         chalk.white.bold("Nolan Grout"),
-    );
-    console.log(`  ${gradientText(LOGO[1]!)}${GAP}` + chalk.hex("#a78bfa")(modelName));
-    console.log(`  ${gradientText(LOGO[2]!)}${GAP}` + chalk.hex("#6b7280")(displayPath));
+      chalk.hex("#a78bfa")(modelName),
+      chalk.hex("#6b7280")(displayPath),
+    ])) {
+      console.log(row);
+    }
     console.log();
     console.log(
       chalk.hex("#6b7280")("  Mode      ") +
@@ -670,17 +655,20 @@ export async function runAgentHomeMode(options: AgentHomeModeOptions): Promise<v
     console.log(chalk.hex("#6b7280")("  Connecting to relay..."));
     console.log();
 
-    const shutdown = async () => {
-      console.log("\nShutting down...");
-      client.disconnect();
-      for (const state of sessionStates.values()) {
-        await state.session.dispose();
-      }
-      closeLogger();
-      process.exit(0);
-    };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
+    // Sessions dispose MCP/LSP/extension resources that can hang; without a
+    // deadline one wedged server keeps this process attached to the relay after
+    // the user quit. SIGHUP is the terminal-close case, which arrives once.
+    installTerminationHandlers({
+      scope: "agent-home",
+      onShutdownStart: () => console.log("\nShutting down..."),
+      teardown: async () => {
+        client.disconnect();
+        for (const state of sessionStates.values()) {
+          await state.session.dispose();
+        }
+        closeLogger();
+      },
+    });
 
     client.connect();
   } catch (err) {

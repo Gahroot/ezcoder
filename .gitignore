@@ -1,20 +1,29 @@
 node_modules/
 dist/
+out/
+release/
+coverage/
+.eslintcache
 *.tgz
-
-# Python
-__pycache__/
-*.pyc
-*.egg-info/
-
-# Cloudflare wrangler local state
-.wrangler/
 
 # Auth & secrets
 .env
 .env.*
-~/.ezcoder/
+.npmrc
+
+# Local agent config and maintainer-only notes
 .ezcoder/
+/.claude/
+.claude/*.lock
+CLAUDE.md
+
+# Private Motion authoring pipeline (not required by runtime builds)
+/packages/cli/scripts/after-effects/
+/packages/cli/assets/motion/references/authoring/
+*.[aA][eE][pP]
+*.[aA][eE][pP][xX]
+# Working exports, provenance, previews and parser environments belong under
+# .ezcoder/artifacts/ (already ignored), never in the shipped motion assets.
 
 # Scratch / ad-hoc test files
 test_*.mjs
@@ -28,5 +37,80 @@ Thumbs.db
 .vscode/
 .idea/
 
+
+# Local deployment metadata
+.vercel/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Rust / Swift build outputs
+target/
+.build/
+
 # npm
 .npmrc
+
+# editor: local roadmap and generated skill bundle
+packages/editor/ROADMAP.md
+packages/editor/src/skills.ts
+
+# Goal audit generated evidence
+.goal-artifacts/
+.goal-evidence/
+artifacts/
+packages/cli/.goal-evidence/
+.ezcoder/ideal-sim/
+packages/cli/ideal-sim/
+
+# Signing key material / personal secrets (never commit)
+*update_key*.rtf
+*.rtf
+*.key
+*.key.pub
+
+# Local agent config, benchmarks and one-off tooling. These are personal working
+# directories, not shipped source, EXCEPT the CI size/startup gates below: no
+# package build or npm script reads them, so a fresh clone is unaffected by
+# their absence.
+/.claude/
+/docs/
+/experiments/
+# Private benchmarks and experiments: never in the repo. CI's size and
+# startup gates live in .github/ci/.
+/bench/
+/benchmarks/
+/experiments/
+/scripts/
+packages/*/.bench-*.mjs
+
+# Temporary A/B sidecar builder; private harness and outputs live under /bench/.
+/ezcoder-app/scripts/.review-control-bundle.mjs
+
+# Local research/strategy notes
+# Dated agent audit / study reports are maintainer notes, not public docs.
+/docs/*-audit-*.md
+/*-vs-*.md
+/*-report.md
+/fixes.md
+/*coding-agent*.md
+
+# Challenge feature: design sandbox and dev-only preview harness.
+#
+# Neither ships. `mockups/` is the standalone HTML/CSS/JS sandbox the fight's
+# visual language was designed in; `dev/` is a browser harness that mounts the
+# real ActivityBar so the offer can be eyeballed without the Tauri runtime.
+# Vite builds a single entry (index.html), so a production build never sees
+# them — a clean build emits dist/index.html and nothing else. Ignored so
+# `git add -A` cannot sweep 216KB of scratch into a release.
+/ezcoder-app/mockups/
+/ezcoder-app/dev/
+
+# agent-race: local race harness (Claude Code vs EZ Coder), see agent-race/README.md
+/agent-race/
+
+# Steady skill reports
+.steady/

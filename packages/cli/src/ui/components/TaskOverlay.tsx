@@ -1,67 +1,21 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Text, useInput } from "ink";
-import { useTheme } from "../theme/theme.js";
-import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
-
-// ── Types ────────────────────────────────────────────────
-
-interface Task {
-  id: string;
-  title: string;
-  prompt: string;
-  /** @deprecated Old field — migrated to title+prompt on load */
-  text?: string;
-  details?: string;
-  status: "pending" | "in-progress" | "done";
-  createdAt: string;
-}
-
-// ── Persistence (inline — avoids cross-package dep) ──────
-
-const TASKS_BASE = join(homedir(), ".ezcoder-tasks", "projects");
-
-function hashPath(cwd: string): string {
-  return createHash("sha256").update(cwd).digest("hex").slice(0, 16);
-}
-
-async function loadTasks(cwd: string): Promise<Task[]> {
-  try {
-    const data = await readFile(join(TASKS_BASE, hashPath(cwd), "tasks.json"), "utf-8");
-    const raw = JSON.parse(data) as Task[];
-    // Migrate old tasks that only have `text` (no title/prompt split)
-    return raw.map((t) => {
-      if (!t.prompt && t.text) {
-        return { ...t, title: t.text, prompt: t.text, text: undefined };
-      }
-      return t;
-    });
-  } catch {
-    return [];
-  }
-}
-
-async function saveTasks(cwd: string, tasks: Task[]): Promise<void> {
-  const dir = join(TASKS_BASE, hashPath(cwd));
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "tasks.json"), JSON.stringify(tasks, null, 2) + "\n", "utf-8");
-
-  // Also write meta so ezcoder-tasks standalone can find this project
-  const metaPath = join(dir, "meta.json");
-  const meta = JSON.stringify({ path: cwd, name: basename(cwd) }, null, 2) + "\n";
-  await writeFile(metaPath, meta, "utf-8");
-}
-
-// ── Banner ───────────────────────────────────────────────
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
+import { useTheme } from "../theme/theme.js";
+import {
+  loadTasks,
+  saveTasks,
+  type TaskListItem,
+  type TaskStatus,
+} from "@prestyj/engine/internal/core/task-store.js";
 
 const TASK_LOGO = [
-  " \u2588\u2580\u2580\u2580 \u2580\u2580\u2580\u2588",
-  " \u2588\u2580\u2580   \u2584\u2580 ",
-  " \u2588\u2584\u2584\u2584 \u2588\u2584\u2584\u2584",
+  " \u2584\u2580\u2580\u2580 \u2584\u2580\u2580\u2580",
+  " \u2588 \u2580\u2588 \u2588 \u2580\u2588",
+  " \u2580\u2584\u2584\u2580 \u2580\u2584\u2584\u2580",
 ];
 
 const GRADIENT = [
@@ -78,6 +32,7 @@ const GRADIENT = [
 const GAP = "   ";
 const LOGO_WIDTH = 9;
 const SIDE_BY_SIDE_MIN = LOGO_WIDTH + GAP.length + 20;
+const MAX_VISIBLE_TASKS = 15;
 
 function TaskGradientText({ text }: { text: string }) {
   const chars: React.ReactNode[] = [];
@@ -99,14 +54,21 @@ function TaskGradientText({ text }: { text: string }) {
   return <Text>{chars}</Text>;
 }
 
-// ── Component ────────────────────────────────────────────
-
 interface TaskOverlayProps {
   cwd: string;
   onClose: () => void;
   onWorkOnTask: (title: string, prompt: string, id: string) => void;
   onRunAllTasks: () => void;
   agentRunning?: boolean;
+}
+
+function countTasksByStatus(tasks: readonly TaskListItem[], status: TaskStatus): number {
+  return tasks.filter((task) => task.status === status).length;
+}
+
+function displayPathForCwd(cwd: string): string {
+  const home = homedir();
+  return home && cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
 }
 
 export function TaskOverlay({
@@ -118,46 +80,48 @@ export function TaskOverlay({
 }: TaskOverlayProps) {
   const theme = useTheme();
   const { columns } = useTerminalSize();
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasks, setTasks] = useState<TaskListItem[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mode, setMode] = useState<"normal" | "adding" | "editing">("normal");
   const [inputText, setInputText] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState("");
   const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showStatus = useCallback((msg: string) => {
-    setStatus(msg);
+  const showStatus = useCallback((message: string) => {
+    setStatus(message);
     if (statusTimer.current) clearTimeout(statusTimer.current);
-    statusTimer.current = setTimeout(() => setStatus(""), 2500);
+    statusTimer.current = setTimeout(() => setStatus(""), 2_500);
   }, []);
 
-  // Load tasks on mount and poll for external changes (e.g. from the tasks tool)
+  useEffect(() => {
+    return () => {
+      if (statusTimer.current) clearTimeout(statusTimer.current);
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    };
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     const load = () => {
-      void loadTasks(cwd).then((t) => {
+      void loadTasks(cwd).then((loadedTasks) => {
         if (cancelled) return;
         setTasks((prev) => {
-          // Only update if the data actually changed (avoid clobbering user edits mid-flight)
-          const prevJson = JSON.stringify(prev);
-          const newJson = JSON.stringify(t);
-          if (prevJson === newJson) return prev;
-          return t;
+          if (JSON.stringify(prev) === JSON.stringify(loadedTasks)) return prev;
+          return loadedTasks;
         });
         setLoaded(true);
       });
     };
     load();
-    const interval = setInterval(load, 1000);
+    const interval = setInterval(load, 1_000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
   }, [cwd]);
 
-  // Persist on user-initiated change (debounced to avoid racing with poll)
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!loaded) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -166,7 +130,6 @@ export function TaskOverlay({
     }, 100);
   }, [tasks, cwd, loaded]);
 
-  // Clamp index
   useEffect(() => {
     if (tasks.length === 0) {
       setSelectedIndex(0);
@@ -176,7 +139,6 @@ export function TaskOverlay({
   }, [tasks.length, selectedIndex]);
 
   useInput((input, key) => {
-    // ── Input mode ──
     if (mode === "adding" || mode === "editing") {
       if (key.escape) {
         setMode("normal");
@@ -187,7 +149,7 @@ export function TaskOverlay({
         const text = inputText.trim();
         if (text) {
           if (mode === "adding") {
-            const newTask: Task = {
+            const newTask: TaskListItem = {
               id: randomUUID(),
               title: text,
               prompt: text,
@@ -198,7 +160,11 @@ export function TaskOverlay({
             setSelectedIndex(tasks.length);
           } else {
             setTasks((prev) =>
-              prev.map((t, i) => (i === selectedIndex ? { ...t, title: text } : t)),
+              prev.map((task, index) =>
+                index === selectedIndex
+                  ? { ...task, title: text, prompt: task.prompt || text }
+                  : task,
+              ),
             );
           }
         }
@@ -216,21 +182,18 @@ export function TaskOverlay({
       return;
     }
 
-    // ── Normal mode ──
-
-    // Close overlay
     if (key.escape) {
       onClose();
       return;
     }
 
     if (key.upArrow || input === "k") {
-      setSelectedIndex((i) => Math.max(0, i - 1));
+      setSelectedIndex((index) => Math.max(0, index - 1));
       return;
     }
 
     if (key.downArrow || input === "j") {
-      setSelectedIndex((i) => Math.min(tasks.length - 1, i + 1));
+      setSelectedIndex((index) => Math.min(tasks.length - 1, index + 1));
       return;
     }
 
@@ -250,22 +213,21 @@ export function TaskOverlay({
     }
 
     if (input === "d" && tasks.length > 0) {
-      setTasks((prev) => prev.filter((_, i) => i !== selectedIndex));
+      setTasks((prev) => prev.filter((_, index) => index !== selectedIndex));
       showStatus("Deleted");
       return;
     }
 
     if (input === "t" && tasks.length > 0) {
       setTasks((prev) =>
-        prev.map((t, i) => {
-          if (i !== selectedIndex) return t;
-          return { ...t, status: t.status === "done" ? "pending" : "done" };
+        prev.map((task, index) => {
+          if (index !== selectedIndex) return task;
+          return { ...task, status: task.status === "done" ? "pending" : "done" };
         }),
       );
       return;
     }
 
-    // Work on it — send to agent loop and close overlay
     if (key.return && tasks.length > 0) {
       if (agentRunning) {
         showStatus("Agent is busy — wait for it to finish");
@@ -274,42 +236,38 @@ export function TaskOverlay({
       const task = tasks[selectedIndex];
       if (task) {
         setTasks((prev) =>
-          prev.map((t, i) => (i === selectedIndex ? { ...t, status: "in-progress" } : t)),
+          prev.map((item, index) =>
+            index === selectedIndex ? { ...item, status: "in-progress" } : item,
+          ),
         );
         onWorkOnTask(task.title, task.prompt, task.id);
       }
       return;
     }
 
-    // Run all pending tasks sequentially
     if (input === "r") {
       if (agentRunning) {
         showStatus("Agent is busy — wait for it to finish");
         return;
       }
-      const hasPending = tasks.some((t) => t.status === "pending");
+      const hasPending = tasks.some((task) => task.status === "pending");
       if (!hasPending) {
         showStatus("No pending tasks to run");
         return;
       }
       onRunAllTasks();
-      return;
     }
   });
 
-  const maxVisible = 15;
-  const startIdx = Math.max(0, selectedIndex - maxVisible + 1);
-  const visibleTasks = tasks.slice(startIdx, startIdx + maxVisible);
-
-  const home = process.env.HOME ?? "";
-  const displayPath = home && cwd.startsWith(home) ? "~" + cwd.slice(home.length) : cwd;
-  const doneCount = tasks.filter((t) => t.status === "done").length;
-  const pendingCount = tasks.filter((t) => t.status === "pending").length;
-  const inProgressCount = tasks.filter((t) => t.status === "in-progress").length;
+  const startIdx = Math.max(0, selectedIndex - MAX_VISIBLE_TASKS + 1);
+  const visibleTasks = tasks.slice(startIdx, startIdx + MAX_VISIBLE_TASKS);
+  const displayPath = displayPathForCwd(cwd);
+  const doneCount = countTasksByStatus(tasks, "done");
+  const pendingCount = countTasksByStatus(tasks, "pending");
+  const inProgressCount = countTasksByStatus(tasks, "in-progress");
 
   return (
     <Box flexDirection="column">
-      {/* Banner */}
       {columns < SIDE_BY_SIDE_MIN ? (
         <Box flexDirection="column" marginTop={1} marginBottom={1} width={columns}>
           <TaskGradientText text={TASK_LOGO[0]} />
@@ -319,7 +277,7 @@ export function TaskOverlay({
             <Text color="#4ade80" bold>
               Task Pane
             </Text>
-            {agentRunning && <Text color="#fbbf24"> (agent running)</Text>}
+            {agentRunning ? <Text color="#fbbf24"> (agent running)</Text> : null}
           </Box>
           <Text color={theme.textDim} wrap="truncate">
             {displayPath}
@@ -340,7 +298,7 @@ export function TaskOverlay({
             <Text color="#4ade80" bold>
               Task Pane
             </Text>
-            {agentRunning && <Text color="#fbbf24"> (agent running)</Text>}
+            {agentRunning ? <Text color="#fbbf24"> (agent running)</Text> : null}
           </Box>
           <Box>
             <TaskGradientText text={TASK_LOGO[1]} />
@@ -363,17 +321,17 @@ export function TaskOverlay({
         </Box>
       )}
 
-      {tasks.length === 0 && mode === "normal" && (
+      {tasks.length === 0 && mode === "normal" ? (
         <Text color={theme.textDim}>
           {"  No tasks. Press "}
           <Text color={theme.primary}>a</Text>
           {" to add one."}
         </Text>
-      )}
+      ) : null}
 
-      {visibleTasks.map((task, vi) => {
-        const realIdx = startIdx + vi;
-        const selected = realIdx === selectedIndex;
+      {visibleTasks.map((task, visibleIndex) => {
+        const realIndex = startIdx + visibleIndex;
+        const selected = realIndex === selectedIndex;
         const prefix = selected ? "❯ " : "  ";
         const check = task.status === "done" ? "✓" : task.status === "in-progress" ? "~" : " ";
         const color = selected
@@ -390,15 +348,15 @@ export function TaskOverlay({
         );
       })}
 
-      {mode !== "normal" && (
+      {mode !== "normal" ? (
         <Box>
           <Text color={theme.primary}>{mode === "adding" ? " + " : " ✎ "}</Text>
           <Text>{inputText}</Text>
           <Text color={theme.textDim}>█</Text>
         </Box>
-      )}
+      ) : null}
 
-      {status && <Text color="#4ade80">{" " + status}</Text>}
+      {status ? <Text color="#4ade80">{" " + status}</Text> : null}
 
       <Box marginTop={1}>
         <Text color={theme.textDim}>
