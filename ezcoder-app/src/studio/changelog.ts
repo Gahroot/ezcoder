@@ -22,6 +22,40 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.157.2",
+    date: "2026-12-16",
+    items: [
+      "Bounce from `Chat` to `Code` and back without losing your thread. I made sure you return to the same conversation with the right agent, even if a specialist took over while you were away.",
+      "Queue a screenshot without typing a word. I moved `Send now` and `Send next` above the preview and ditched the empty bubble underneath. Your image stays put when it sends.",
+    ],
+  },
+  {
+    version: "0.157.1",
+    date: "2026-12-16",
+    items: [
+      "Pick up your work without making another copy. I kept the original `Claude Code` and `Codex` chats out of your project history and search. Anything you already imported is still there, and `Pick up where you left off` only shows projects with a saved session.",
+    ],
+  },
+  {
+    version: "0.157.0",
+    date: "2026-12-15",
+    items: [
+      "Drop in a screen recording and ask where the glitch starts, or send a voice note and ask for the highlights. I gave `GPT-6.3 Astra` and `Astra Fast` eyes and ears for clips when you use an `OpenAI API key`.",
+      "Hit `Stop` without losing a single screenshot. I put your queued messages and their original attachments right back beside the draft you're typing.",
+      "I got you back into long chats faster. EZ Coder gets out of the launch animation as soon as it's ready, opens at your `newest message` and keeps your place if you scroll up while the rest loads.",
+      "I put the controls right where you finish reading. Switch from a preview to its source underneath it, or copy a whole data table as `CSV` or `Markdown` in one click.",
+      "I tucked a little `Digital Sand` into the corner of every conversation. Each chat gets its own dunes, ripples or swirls, and the same pattern greets you when you come back.",
+    ],
+  },
+  {
+    version: "0.156.0",
+    date: "2026-12-15",
+    items: [
+      "Your `GPT` sessions just got cheaper and snappier. I tuned how EZ Coder talks to OpenAI so nearly every step of a long chat is served straight from the prompt cache, which stretches your plan or credits much further and gets replies started sooner.",
+      "EZ Coder now keeps an eye on your spend for you. If any model's prompt cache, from `Claude` to `GLM`, ever stops pulling its weight mid-chat, a heads-up lands right in the conversation so you can switch models before it eats into your plan. I also test every provider's cache live before each release, so it stays fast and cheap.",
+    ],
+  },
+  {
     version: "0.155.2",
     date: "2026-12-14",
     items: [

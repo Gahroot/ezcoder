@@ -1,5 +1,5 @@
 import type { UserAwayReason } from "@prestyj/engine/internal/system-prompt.js";
-import type { RunProgress } from "@prestyj/protocol";
+import type { RunProgress, StoppedDraft } from "@prestyj/protocol";
 import type { JiwaStore } from "../chat-agents/jiwa.js";
 import type { MemoryStore } from "../chat-agents/memory.js";
 import type {
@@ -138,7 +138,7 @@ export interface SessionRouteContext {
   taskRunAll: boolean;
   nolanAutoAbort: AbortController;
   nolanAutoSession: AgentSession | null;
-  pendingCancelDrain: { generation: number; text: string } | null;
+  pendingCancelDrain: { generation: number; text: string; draft?: StoppedDraft } | null;
   readonly CANCEL_TIMEOUT_MS: number;
   /** The global Stop also ends a Fix all run (between steps too). */
   readonly stopFixAll: () => void;

@@ -47,9 +47,8 @@ A session is one conversation with GG in one window. This page covers starting, 
 
 ## Claude Code and Codex conversations
 
-- Projects and sessions from Claude Code and Codex show up in the same lists, with a **Claude Code** or **Codex** badge.
-- Hovering over one of these sessions says it opens as a EZ Coder session.
-- Clicking it imports the conversation and opens it as a normal EZ Coder session.
+- EZ Coder can find projects you've worked on in Claude Code or Codex. Their original conversations don't appear in the sidebar, **All sessions** or search.
+- Copies you already imported are saved EZ Coder sessions. Click one to resume it without importing another copy.
 
 ## Hiding and deleting
 
@@ -113,8 +112,9 @@ In a Code window, the **Tools** key beside the ⋯ key opens the **Tools** popov
 - Time markers: a thin line with the time sits above the first message ("Started 9:41 AM") and above any message sent 2 hours or more after the one before, or on a new day ("3 hours later · 11:18 AM"). Point at your message, or at the end of GG's answer, to see the time. Older conversations from before times were recorded show none.
 - Your messages and GG's replies, rendered as Markdown. Replies stream in as they are written; new words resolve out of ░▒▓ dust.
 - Code blocks have a **Copy** button (it shows **Copied** after clicking) and a key to wrap long lines. Long blocks scroll inside the reply.
-- A ` ```chart ` block (or one named `line`, `area`, `bar` or `pie`) is drawn as a chart once it finishes. Switch between **Preview** and **Code**, or click **Expand preview** for a large view. A chart that can't be drawn says why above its code.
-- An ` ```html ` block shows the same **Preview** and **Code** tabs. The preview runs no scripts and loads nothing from the internet.
+- A ` ```chart ` block (or one named `line`, `area`, `bar` or `pie`) is drawn as a chart once it finishes. Below it, switch between **Preview** and **Code**, copy the source, or click **Expand preview** for a large view. A chart that can't be drawn says why above its code.
+- An ` ```html ` block opens inline as soon as it finishes, even in a long reply. Below the preview, switch between **Preview** and **Code**, copy the HTML, or click **Expand preview** for a large view. The preview runs no scripts and loads nothing from the internet.
+- Below a data table, **Markdown** and **CSV** each copy the table in that format. Comparison tables and tables in lists or quotes have no copy controls.
 - Math in a reply (`$…$`, `$$…$$`, `\(…\)`, `\[…\]` or a ` ```math ` block) is shown as a typeset formula.
 - Files you referenced with `@` are listed with the message they were sent with.
 - Images you attached appear above your message, on the right. GG's and tools' images show on their own, rounded, with the file name as a tooltip; hover one for its save button. Click any image in the chat (yours, GG's or a tool's), or a link GG gives to a picture file, to see it full size inside the app over a dimmed, blurred window; it grows out of its spot. Screen captures load at full quality in the chat when the original is available. Images open fitted to the window, no larger than their original size. Click outside it, press Escape or click the x (**Close image**) to shrink it back.
@@ -180,7 +180,7 @@ Q: What happens to a working session when I open another one?
 A: It keeps working in the background, with a turning ring on its row. Click the row to go back to it. If it was already open in another window, that window comes to the front instead.
 
 Q: Can I continue a Claude Code or Codex conversation in EZ Coder?
-A: Yes. Those sessions appear in the project's list with a **Claude Code** or **Codex** badge; clicking one imports it and opens it as a EZ Coder session.
+A: If you already imported it, open the saved copy under **All sessions**. Otherwise, open the original in Claude Code or Codex, or start a new EZ Coder session in the same project.
 
 Q: How do I delete a session?
 A: There's no delete button in the app. Saved sessions are files in `~/.ezcoder/sessions`; delete them there with EZ Coder closed.

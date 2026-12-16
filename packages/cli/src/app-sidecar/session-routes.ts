@@ -1,5 +1,5 @@
 import type http from "node:http";
-import { getModel, getSupportedThinkingLevels } from "@prestyj/core";
+import { getSupportedThinkingLevels } from "@prestyj/core";
 import {
   goalNeedsKickoff,
   goalPhase,
@@ -51,7 +51,7 @@ export function resumeExtras(ctx: SessionRouteContext) {
     runProgress: ctx.runProgress(),
     ...ctx.liveRun(),
     nolanRunning: ctx.nolanRunning,
-    queued: { count: ctx.session.getQueuedCount(), messages: ctx.session.listQueuedMessages() },
+    queued: { count: ctx.session.getQueuedCount(), messages: ctx.session.listQueuedMessages(true) },
   };
 }
 
@@ -91,7 +91,6 @@ export function handleSessionRoutes(
       ready: true,
       thinkingLevel: ctx.session.getThinkingLevel() ?? null,
       supportedThinkingLevels: getSupportedThinkingLevels(st.provider, st.model),
-      supportsVideo: getModel(st.model)?.supportsVideo ?? false,
       autopilot: ctx.autopilot,
       tldr: ctx.tldr,
       ...ctx.nolanStatePayload(),
@@ -197,7 +196,6 @@ export function handleSessionRoutes(
           runState: ctx.runLifecycle.state,
           thinkingLevel: ctx.session.getThinkingLevel() ?? null,
           supportedThinkingLevels: getSupportedThinkingLevels(st.provider, st.model),
-          supportsVideo: getModel(st.model)?.supportsVideo ?? false,
           autopilot: ctx.autopilot,
           tldr: ctx.tldr,
           ...ctx.nolanStatePayload(),

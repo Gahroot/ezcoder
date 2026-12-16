@@ -1,5 +1,38 @@
 import type { ChatAgentId } from "./chat.js";
 
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  delivering?: boolean;
+  next?: boolean;
+  // Resume snapshots include the bubble media; ordinary queue updates stay small.
+  images?: string[];
+  attachments?: Array<{ kind: "file" | "video"; name: string }>;
+}
+
+export interface StoppedDraft {
+  ids: string[];
+  attachments: Array<{
+    kind: "image" | "file" | "video";
+    name: string;
+    mediaType: string;
+    chunks: string[];
+  }>;
+}
+
+export interface AnsweredQuestion {
+  prompt: {
+    id: string;
+    questions: Array<{
+      id: string;
+      question: string;
+      kind: "text" | "confirm" | "choice" | "multi";
+    }>;
+  };
+  answers: Record<string, string>;
+  answeredBy?: "ken";
+}
+
 // A compaction changes the file, not the conversation, in every window.
 export interface SessionContinuation {
   from: string;
@@ -206,4 +239,23 @@ export interface RunProgress {
     | { kind: "thinking" }
     | { kind: "writing" }
     | null;
+}
+
+/**
+ * A chat's prompt cache keeps missing for no reason EZ Coder knows about: the
+ * `cache_warning` event, sent at most once per chat per model.
+ */
+export interface CacheWarning {
+  /** Provider id of the model whose cache is missing. */
+  provider: string;
+  /** Model id. */
+  model: string;
+  /** The model's display name, for the warning text. */
+  modelName: string;
+  /** Share of the last `turns` requests' prompt tokens read from cache, 0-100 (rounded). */
+  reusePercent: number;
+  /** How many requests in a row missed. */
+  turns: number;
+  /** Prompt size of the latest request, in tokens. */
+  promptTokens: number;
 }

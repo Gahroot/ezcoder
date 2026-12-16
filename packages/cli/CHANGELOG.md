@@ -1,5 +1,55 @@
 # @prestyj/cli
 
+## 8.3.2
+
+### Patch Changes
+
+- Fix resuming the same Chat conversation after an agent handoff or compaction, including when switching between desktop and phone.
+  - @prestyj/ai@8.3.2
+  - @prestyj/agent@8.3.2
+  - @prestyj/core@8.3.2
+  - @prestyj/engine@8.3.2
+  - @prestyj/protocol@8.3.2
+
+## 8.3.1
+
+### Patch Changes
+
+- Prevent duplicate imports by showing only saved EZ Coder conversations in project history, search and resume suggestions. Previously imported Claude Code and Codex conversations remain available.
+  - @prestyj/ai@8.3.1
+  - @prestyj/agent@8.3.1
+  - @prestyj/core@8.3.1
+  - @prestyj/engine@8.3.1
+  - @prestyj/protocol@8.3.1
+
+## 8.3.0
+
+### Minor Changes
+
+- Add audio and video analysis for GPT-6.3 Astra and Astra Fast with an OpenAI API key, restore original queued attachments on Stop, and preserve conversation history across reconnects and compaction.
+
+### Patch Changes
+
+- @prestyj/ai@8.3.0
+- @prestyj/agent@8.3.0
+- @prestyj/core@8.3.0
+- @prestyj/engine@8.3.0
+- @prestyj/protocol@8.3.0
+
+## 8.2.0
+
+### Minor Changes
+
+- Keep OpenAI GPT chats in the prompt cache for their whole length, so long sessions cost less and reply faster; show a warning in the chat when a provider's prompt cache keeps missing; add provider cache contracts and `pnpm cache:check`, a live prompt-cache check per signed-in provider
+
+### Patch Changes
+
+- @prestyj/ai@8.2.0
+- @prestyj/agent@8.2.0
+- @prestyj/core@8.2.0
+- @prestyj/engine@8.2.0
+- @prestyj/protocol@8.2.0
+
 ## 8.1.7
 
 ### Patch Changes

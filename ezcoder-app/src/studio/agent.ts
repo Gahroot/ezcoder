@@ -21,6 +21,7 @@ import { isGitHubPage, isGitOverview } from "./git-overview";
 import { parsePlayMemorySnapshot } from "./play-memory";
 import type {
   BackgroundSession,
+  CacheWarning,
   BackgroundSessionEnd,
   SessionContinuation,
   LivePreviewActivity,
@@ -107,6 +108,9 @@ import type {
   AgentStreamInput,
   AgentStreamOwner,
   VisualMedia,
+  QueuedMessage,
+  StoppedDraft,
+  AnsweredQuestion,
   PhoneStatus,
 } from "@prestyj/protocol";
 export type {
@@ -280,6 +284,29 @@ export function isMemoryChangeEvent(event: SidecarEvent): event is MemoryChangeE
   );
 }
 
+export type { CacheWarning } from "@prestyj/protocol";
+
+export interface CacheWarningEvent extends SidecarEvent {
+  type: "cache_warning";
+  data: CacheWarning;
+}
+
+/** A `cache_warning` event carrying every field the chat row needs. */
+export function isCacheWarningEvent(event: SidecarEvent): event is CacheWarningEvent {
+  if (event.type !== "cache_warning" || typeof event.data !== "object" || !event.data) {
+    return false;
+  }
+  const data = event.data as Record<string, unknown>;
+  return (
+    typeof data.provider === "string" &&
+    typeof data.model === "string" &&
+    typeof data.modelName === "string" &&
+    Number.isFinite(data.reusePercent) &&
+    Number.isFinite(data.turns) &&
+    Number.isFinite(data.promptTokens)
+  );
+}
+
 export interface JiwaChangeEvent extends SidecarEvent {
   type: "jiwa_change";
   data: { count: number };
@@ -345,6 +372,8 @@ export interface AgentState {
   chatAgent?: ChatAgentId;
   /** The session's first user prompt; a chat window's title. Absent until there is one. */
   sessionTitle?: string;
+  /** Stable across checkpoint files. Older sidecars only supply the path. */
+  conversationId?: string;
   /** The open session's file; empty until its first message is saved. */
   sessionPath?: string;
   running: boolean;
@@ -1147,6 +1176,7 @@ export interface CancelResult {
   cancelled: boolean;
   runState: "idle" | "running" | "cancelling";
   drained: string;
+  draft?: StoppedDraft;
 }
 
 export interface CancelFailure {
@@ -1155,6 +1185,7 @@ export interface CancelFailure {
   runState?: "running" | "cancelling";
   message?: string;
   drained?: string;
+  draft?: StoppedDraft;
 }
 
 export class AgentCancelError extends Error {
@@ -1184,7 +1215,7 @@ export async function cancel(source: StopSource): Promise<CancelResult> {
     return await invoke<CancelResult>("agent_cancel", { source });
   } catch (error) {
     const failure = parseCancelFailure(error);
-    await logError(`agent_cancel failed: ${JSON.stringify(failure)}`);
+    await logError(`agent_cancel failed: ${failure.reason ?? failure.error}`);
     throw new AgentCancelError(failure);
   }
 }
@@ -1302,6 +1333,7 @@ export async function acceptPlan(
  *  `hook` is set, this user message is an injected self-correction hook prompt
  *  and should render as the short hook notice, not the raw prompt body. */
 export interface HistoryEntry {
+  ask?: AnsweredQuestion;
   role: "user" | "assistant";
   text: string;
   /** Epoch ms the message was recorded, when known. */
@@ -1739,15 +1771,7 @@ export async function setRadioVolume(volume: number): Promise<number> {
   return Number.isFinite(res.volume) ? res.volume : volume;
 }
 
-/** One user message waiting to be injected into the running turn. */
-export interface QueuedMessage {
-  id: string;
-  text: string;
-  /** Already handed to the agent, which reads it at its next turn: no longer cancellable. */
-  delivering?: boolean;
-  /** Held for the next turn instead of steering the running one. */
-  next?: boolean;
-}
+export type { QueuedMessage, StoppedDraft };
 
 /** Switch a queued message between steering this turn and waiting for the next. */
 export async function setQueuedMode(id: string, mode: "steer" | "next"): Promise<boolean> {
