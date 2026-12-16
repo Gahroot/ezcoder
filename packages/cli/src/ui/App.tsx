@@ -60,7 +60,7 @@ import type { ProcessManager } from "@prestyj/engine/internal/core/process-manag
 import { useTheme, useSetTheme, type ThemeName } from "./theme/theme.js";
 import { useTerminalTitle } from "./hooks/useTerminalTitle.js";
 import { getGitBranch } from "@prestyj/engine/internal/utils/git.js";
-import { getAuthStorageKeys, getModel, getVideoByteLimit, log } from "@prestyj/core";
+import { getAuthStorageKeys, getModel, getModelMedia, log } from "@prestyj/core";
 import {
   SessionManager,
   type TurnMetricPayload,
@@ -1316,7 +1316,7 @@ export function App(props: AppProps) {
       webSearch: props.webSearch,
       maxTokens: props.maxTokens,
       supportsImages: getModel(currentModel)?.supportsImages ?? true,
-      supportsVideo: getModel(currentModel)?.supportsVideo ?? false,
+      supportsVideo: getModelMedia(currentModel, activeAccountId, activeBaseUrl).supportsVideo,
       thinking: thinkingLevel,
       apiKey: activeApiKey,
       baseUrl: activeBaseUrl,
@@ -2868,6 +2868,8 @@ export function App(props: AppProps) {
 
       if (
         await submitPromptCommand({
+          accountId: activeAccountId,
+          baseUrl: activeBaseUrl,
           trimmed,
           inputImages,
           currentModel,
@@ -2910,14 +2912,14 @@ export function App(props: AppProps) {
       const videoCount = inputImages.filter((img) => img.kind === "video").length;
       const modelInfo = getModel(currentModel);
       const modelSupportsImages = modelInfo?.supportsImages ?? true;
-      const modelSupportsVideo = modelInfo?.supportsVideo ?? false;
+      const media = getModelMedia(currentModel, activeAccountId, activeBaseUrl);
       const userContent = buildUserContentWithAttachments(
         input,
         inputImages,
         modelSupportsImages,
-        modelSupportsVideo,
+        media.supportsVideo,
         modelInfo?.provider,
-        modelInfo?.supportsAudio,
+        media.supportsAudio,
       );
 
       // ── Queue message if agent is already running ──
@@ -3016,6 +3018,8 @@ export function App(props: AppProps) {
       }
     },
     [
+      activeAccountId,
+      activeBaseUrl,
       agentLoop,
       compactConversation,
       currentModel,
@@ -3183,28 +3187,16 @@ export function App(props: AppProps) {
         })();
       }
 
-      // The `read` tool's video capability (its description + native-video
-      // execute path) is baked in at creation from the model's `maxVideoBytes`.
-      // Switching to/from a video-capable model (e.g. text-only DeepSeek V4 Pro
-      // → omnimodal MiMo-V2.6-Pro) must rebuild it, or the tool keeps telling
-      // the model it can't watch video. Rebuild reuses the read tracker, so
-      // read-before-edit history survives. Provider-change rebuilds the prompt
-      // above; this covers same-provider model switches too.
-      setCurrentModel((prevModel) => {
-        if (
-          props.rebuildReadTool &&
-          getVideoByteLimit(prevModel) !== getVideoByteLimit(newModelId)
-        ) {
-          const newReadTool = props.rebuildReadTool(newModelId);
-          setCurrentTools((prev) => {
-            const next = prev.map((tool) => (tool.name === "read" ? newReadTool : tool));
-            currentToolsRef.current = next;
-            void replaceSystemPrompt({ tools: next });
-            return next;
-          });
-        }
-        return newModelId;
-      });
+      // Equal video limits don't imply equal audio support or credential requirements.
+      if (props.rebuildReadTool && prevModelId !== newModelId) {
+        const read = props.rebuildReadTool(newModelId);
+        setCurrentTools((prev) => {
+          const next = prev.map((tool) => (tool.name === "read" ? read : tool));
+          rebuildPromptWithTools(next);
+          return next;
+        });
+      }
+      setCurrentModel(newModelId);
       const modelInfo = getModel(newModelId);
       const displayName = modelInfo?.name ?? newModelId;
       setLiveItems((prev) => [

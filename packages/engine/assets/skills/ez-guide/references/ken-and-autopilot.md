@@ -12,11 +12,7 @@
 - Radio
 - Common questions
 
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/ken-and-autopilot.md
 Nolan is EZ Coder's second agent in a Code window. EZ Coder does the building; Nolan is a mentor and reviewer who reads what EZ Coder has been doing and gives you a second opinion. This page also covers helper agents (critters), trophies, your level, the radio and celebrations.
-=======
-Nolan is EZ Coder's second agent in a Code window. EZ Coder does the building; Nolan is a mentor and reviewer who reads what EZ Coder has been doing and gives you a second opinion. This page also covers helper agents (critters) and the radio.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/ken-and-autopilot.md
 
 ## Who Nolan is
 
@@ -51,11 +47,7 @@ Nolan is EZ Coder's second agent in a Code window. EZ Coder does the building; N
 
 ## Autopilot
 
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/ken-and-autopilot.md
 - Autopilot makes Nolan review EZ Coder's work automatically. Turn it on or off with the **Autopilot** switch in the **More** panel, the ⋯ key on the bottom bar. Its small switch shows on or off. Its tooltip says: **Autopilot: after each run, Nolan reviews the work and EZ Coder continues if it needs changes**.
-=======
-- Autopilot makes Nolan review EZ Coder's work automatically. Turn it on or off with the **Autopilot** switch in the **Tools** popover, the **Tools** key on the bottom bar. Its small switch shows on or off. Its tooltip says: **Autopilot: after each run, Nolan reviews the work and EZ Coder continues if it needs changes**.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/ken-and-autopilot.md
 - The setting is saved per project and only exists in Code windows.
 - You can't flip the switch while EZ Coder is running or Nolan is reviewing.
 - Flipping it says so over the chat in big ASCII letters, "KEN IS ON" or "KEN IS OFF", which gather in, rest a moment and crumble away.

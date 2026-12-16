@@ -1,6 +1,6 @@
 import type React from "react";
 import type { ImageAttachment } from "@prestyj/engine/internal/utils/image.js";
-import { getModel, log } from "@prestyj/core";
+import { getModel, getModelMedia, log } from "@prestyj/core";
 import {
   PROMPT_COMMANDS,
   getPromptCommand,
@@ -93,6 +93,8 @@ interface PromptCommandSubmitOptions {
   trimmed: string;
   inputImages: ImageAttachment[];
   currentModel: string;
+  accountId?: string;
+  baseUrl?: string;
   customCommands: CustomCommand[];
   setLastUserMessage: (message: string) => void;
   setDoneStatus: (status: { verb: string; durationMs: number; toolsUsed: string[] } | null) => void;
@@ -111,6 +113,8 @@ export async function submitPromptCommand({
   trimmed,
   inputImages,
   currentModel,
+  accountId,
+  baseUrl,
   customCommands,
   setLastUserMessage,
   setDoneStatus,
@@ -135,14 +139,14 @@ export async function submitPromptCommand({
 
   const modelInfo = getModel(currentModel);
   const modelSupportsImages = modelInfo?.supportsImages ?? true;
-  const modelSupportsVideo = modelInfo?.supportsVideo ?? false;
+  const media = getModelMedia(currentModel, accountId, baseUrl);
   const userContent = buildUserContentWithAttachments(
     fullPrompt,
     inputImages,
     modelSupportsImages,
-    modelSupportsVideo,
+    media.supportsVideo,
     modelInfo?.provider,
-    modelInfo?.supportsAudio,
+    media.supportsAudio,
   );
 
   const userItem: UserItem = {

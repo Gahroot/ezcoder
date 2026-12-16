@@ -59,14 +59,10 @@ it("routes attached sound and video through read and returns the requested synch
       model.provider,
       model.supportsAudio,
     );
-    const read = createReadTool(
-      cwd,
-      undefined,
-      undefined,
-      undefined,
-      getVideoByteLimit(model.id),
-      model.supportsAudio,
-    );
+    const read = createReadTool(cwd, undefined, undefined, undefined, () => ({
+      videoByteLimit: getVideoByteLimit(model.id),
+      supportsAudio: !!model.supportsAudio,
+    }));
     const calls = attachments.map(({ filePath }, i) => ({
       type: "tool_call" as const,
       id: `call_${i}|fc_${i}`,

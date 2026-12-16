@@ -1,4 +1,9 @@
-import type { Provider, ThinkingLevel } from "@prestyj/ai";
+import {
+  acceptsOpenAIMedia,
+  resolveFastModeModel,
+  type Provider,
+  type ThinkingLevel,
+} from "@prestyj/ai";
 import { isKimiCodingEndpoint } from "./oauth/kimi.js";
 import { GEMINI_API_KEY, MOONSHOT_OAUTH_KEY, XIAOMI_CREDITS_KEY } from "./auth-storage.js";
 import { isHiddenProvider } from "./hidden-providers.js";
@@ -28,8 +33,8 @@ export interface ModelInfo {
    */
   defaultThinkingLevel?: ThinkingLevel;
   supportsImages: boolean;
-  supportsVideo: boolean;
   supportsAudio?: boolean;
+  supportsVideo: boolean;
   /**
    * Max video payload (bytes) this model's transport accepts, used to decide
    * when an attached/read video must be compressed before sending. Differs by
@@ -301,8 +306,8 @@ export const MODELS: ModelInfo[] = [
     supportsThinking: true,
     defaultThinkingLevel: "low",
     supportsImages: true,
-    supportsVideo: true,
     supportsAudio: true,
+    supportsVideo: true,
     costTier: "high",
     maxThinkingLevel: "ultra",
   },
@@ -320,8 +325,8 @@ export const MODELS: ModelInfo[] = [
     supportsThinking: true,
     defaultThinkingLevel: "low",
     supportsImages: true,
-    supportsVideo: true,
     supportsAudio: true,
+    supportsVideo: true,
     costTier: "high",
     maxThinkingLevel: "ultra",
     billing: CODEX_FAST_BILLING,
@@ -1210,6 +1215,24 @@ export function getVideoByteLimit(modelId: string): number | undefined {
   const model = getModel(modelId);
   if (!model?.supportsVideo) return undefined;
   return model.maxVideoBytes ?? DEFAULT_MAX_VIDEO_BYTES;
+}
+
+export function getModelMedia(modelId: string, accountId?: string, baseUrl?: string) {
+  const model = getModel(modelId);
+  const enabled =
+    model?.provider !== "openai" ||
+    acceptsOpenAIMedia({
+      provider: model.provider,
+      model: resolveFastModeModel(model.provider, modelId).model,
+      accountId,
+      baseUrl,
+    });
+  const videoByteLimit = enabled ? getVideoByteLimit(modelId) : undefined;
+  return {
+    supportsVideo: videoByteLimit !== undefined,
+    videoByteLimit,
+    supportsAudio: enabled && model?.supportsAudio === true,
+  };
 }
 
 /** Default model per hosted provider. Providers not listed default to Anthropic's. */

@@ -1,9 +1,10 @@
-import type { Message, MessageProvenanceKind, StreamOptions } from "./types.js";
+import type { Message, MessageProvenanceKind, StreamOptions, ToolResultContent } from "./types.js";
 import { EZCoderAIError, VideoUnsupportedError } from "./errors.js";
 import type { StreamResult } from "./utils/event-stream.js";
 import { streamAnthropic } from "./providers/anthropic.js";
 import { streamOpenAI } from "./providers/openai.js";
 import { streamOpenAICodex } from "./providers/openai-codex.js";
+import { acceptsOpenAIMedia } from "./providers/openai-media.js";
 import { streamOpenAIResponses } from "./providers/openai-responses.js";
 import { streamXaiResponses } from "./providers/xai-responses.js";
 import { streamGemini } from "./providers/gemini.js";
@@ -426,12 +427,7 @@ export function stream(requested: StreamOptions): StreamResult {
   // model can't watch it (e.g. a video read under Kimi/Gemini left in history,
   // then the user switched to a text-only model). Without this, the provider
   // rejects the video block with an opaque "invalid tag 'video'" API error.
-  const astra =
-    options.provider === "openai" &&
-    options.model === "gpt-6.3-astra" &&
-    (!options.baseUrl ||
-      options.baseUrl.replace(/\/+$/, "") ===
-        (options.accountId ? "https://chatgpt.com/backend-api" : "https://api.openai.com/v1"));
+  const astra = acceptsOpenAIMedia(options);
   if (!astra && messagesContain(options.messages, "audio")) {
     throw new EZCoderAIError("This model or endpoint can't analyze audio.", {
       source: "capability",

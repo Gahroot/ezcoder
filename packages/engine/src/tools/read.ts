@@ -30,9 +30,8 @@ import {
 export const BINARY_EXTENSIONS = new Set([
   ".ico",
   ".svg",
-  ".mp3",
+  ...Object.keys(AUDIO_MEDIA_TYPES),
   ".mp4",
-  ".wav",
   ".avi",
   ".mov",
   ".mkv",
@@ -128,24 +127,21 @@ export function createReadTool(
   readFiles?: ReadTracker,
   ops: ToolOperations = localOperations,
   onFileRead?: (filePath: string) => void | Promise<void>,
-  /** Max video payload (bytes) the active model accepts, or `undefined` for
-   *  models without video support. When set, video files are returned as a
-   *  native `video` content part (compressed to fit this cap); when undefined
-   *  they fall through to the generic binary-file notice. */
-  videoByteLimit?: number,
-  supportsAudio = false,
+  media?: number | (() => { videoByteLimit?: number; supportsAudio: boolean }),
 ): AgentTool<typeof ReadParams> {
-  const returnVideoNatively = videoByteLimit !== undefined;
+  const capabilities =
+    typeof media === "function" ? media : () => ({ videoByteLimit: media, supportsAudio: false });
+  const initial = capabilities();
   return {
     name: "read",
     description:
       "Read a file as numbered lines (max 2000 lines/50KB; page with offset/limit). Reads images" +
-      (returnVideoNatively
+      (initial.supportsAudio ? ", audio (.wav/.mp3/.m4a/.ogg/.weba)" : "") +
+      (initial.videoByteLimit !== undefined
         ? " and video (.mp4/.mov/.webm/.mkv/.avi) natively — you can watch videos"
         : " natively") +
-      (supportsAudio ? "; listen to audio (.wav/.mp3)" : "") +
       "." +
-      (supportsAudio && returnVideoNatively
+      (initial.supportsAudio && initial.videoByteLimit !== undefined
         ? " For a local video, including its soundtrack, read the file directly without asking for an upload. If given a folder, locate the requested file with ls or find first. Use video_read on the returned reference for the intervals you need."
         : ""),
     parameters: ReadParams,
@@ -201,20 +197,25 @@ export function createReadTool(
         }
       }
 
+      const { videoByteLimit, supportsAudio } = capabilities();
       const audioType = AUDIO_MEDIA_TYPES[ext];
       if (supportsAudio && audioType) {
         try {
           const bytes = await readFileBounded(resolved, 20 * 1024 * 1024);
+          if (!bytes.length) return `Empty audio file: ${resolved}`;
           return {
             content: [
               { type: "text", text: `Read audio file ${resolved} [${audioType}]` },
               { type: "audio", mediaType: audioType, data: bytes.toString("base64") },
             ],
           };
-        } catch (err) {
+        } catch (error) {
+          if (error instanceof FileTooLargeError) {
+            return `${error.message}. Use ffmpeg to split the recording into shorter clips (up to about 20 minutes each).`;
+          }
           return (
-            describeBoundedReadError(err) ??
-            `Could not read audio ${resolved}: ${err instanceof Error ? err.message : String(err)}`
+            describeBoundedReadError(error) ??
+            `Could not read audio ${resolved}: ${error instanceof Error ? error.message : String(error)}`
           );
         }
       }
@@ -223,7 +224,7 @@ export function createReadTool(
       // as a `video` content part. Each provider's transport delivers it (Kimi
       // uploads + references; Gemini inlineData; MiniMax base64). Otherwise fall
       // through to the binary notice. The byte cap is per-model (videoByteLimit).
-      if (returnVideoNatively && videoByteLimit !== undefined && VIDEO_EXTENSIONS.has(ext)) {
+      if (videoByteLimit !== undefined && VIDEO_EXTENSIONS.has(ext)) {
         let compressedPath: string | undefined;
         try {
           // Clips over the model's cap can't be sent directly (and reading multi-GB
@@ -254,7 +255,7 @@ export function createReadTool(
               `${(result.compressedBytes / (1024 * 1024)).toFixed(0)} MB for analysis)`;
           }
           const rawBuffer = await readFileBounded(videoPath, videoByteLimit);
-          const mediaType = VIDEO_MEDIA_TYPES[ext] ?? "video/mp4";
+          const mediaType = compressedPath ? "video/mp4" : (VIDEO_MEDIA_TYPES[ext] ?? "video/mp4");
           return {
             content: [
               {

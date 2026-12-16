@@ -12,6 +12,7 @@ import {
   clearRuntimeModels,
   getAllModels,
   getModel,
+  getModelMedia,
   registerRuntimeModels,
   getAuthStorageKey,
   getAuthStorageKeys,
@@ -386,6 +387,28 @@ describe.each([
     expect(getAuthStorageKeys("openai", id)).toEqual(["openai"]);
     expect(getAuthStorageKeys("openai", `${id}-fast`)).toEqual(["openai"]);
   });
+});
+
+describe("getModelMedia", () => {
+  it.each(["gpt-6.3-astra", "gpt-6.3-astra-fast"])(
+    "enables Astra media on the public API and ChatGPT plan routes for %s",
+    (model) => {
+      const enabled = {
+        supportsAudio: true,
+        supportsVideo: true,
+        videoByteLimit: 20 * 1024 * 1024,
+      };
+      const disabled = { supportsAudio: false, supportsVideo: false, videoByteLimit: undefined };
+      expect(getModelMedia(model)).toEqual(enabled);
+      expect(getModelMedia(model, undefined, "https://api.openai.com/v1/")).toEqual(enabled);
+      expect(getModelMedia(model, "acct", "https://chatgpt.com/backend-api")).toEqual(enabled);
+      expect(getModelMedia(model, undefined, "https://proxy.example/v1")).toEqual(disabled);
+      expect(getModelMedia("gpt-6.2-sol")).toMatchObject({
+        supportsAudio: false,
+        supportsVideo: false,
+      });
+    },
+  );
 });
 
 describe("model registry context windows", () => {

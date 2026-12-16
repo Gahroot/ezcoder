@@ -42,6 +42,7 @@ import {
   loadBundledSkill,
 } from "@prestyj/engine/internal/core/skills.js";
 import {
+  chatSessionOwner,
   chatWorkspaceDir,
   createChatAgent,
   parseChatAgentId,
@@ -164,7 +165,7 @@ import { ASK_USER_TIMEOUT_MS } from "@prestyj/engine/internal/core/ask-user.js";
 import { createUsageService } from "./app-sidecar/usage.js";
 import { daemonReadBody, daemonJson, json } from "./app-sidecar/http.js";
 import { runJsonModeIfRequested } from "./app-sidecar/json-mode.js";
-import { createDetachedSessions, reattachConversation } from "./app-sidecar/detached-sessions.js";
+import { createDetachedSessions } from "./app-sidecar/detached-sessions.js";
 import {
   type SseClient,
   type WorkspaceMode,
@@ -1386,12 +1387,10 @@ async function main(): Promise<void> {
       })),
     headless: headlessPlay,
     channelIdOfDir: (cwd) => channelIdOfDir(paths.agentDir, cwd),
-    reattach: (sessionPath, mode, chatAgent, cwd) =>
-      reattachConversation(detached, sessionPath, mode, chatAgent, (stale) =>
-        new SessionManager(paths.sessionsDir).resolveCanonicalSession(stale, cwd),
-      ),
-    findHeld: (sessionPath, mode, chatAgent, opts) =>
-      holds.findHeld(sessionPath, mode, chatAgent, opts),
+    newestCheckpoint: (file, cwd) =>
+      new SessionManager(paths.sessionsDir).resolveCanonicalSession(file, cwd),
+    reattach: detached.reattach,
+    findHeld: holds.findHeld,
   });
   /** Open a conversation for a window or phone: hand back a live one, else create it. */
   const openClientSession = async (
@@ -1406,7 +1405,7 @@ async function main(): Promise<void> {
         : (process.env.GG_APP_CWD ?? process.cwd());
     const sessionPath =
       typeof body.sessionPath === "string" && body.sessionPath ? body.sessionPath : undefined;
-    const liveId = await liveSessionFor(mode, chatAgent, requestedCwd, sessionPath, client);
+    const liveId = await liveSessionFor(mode, requestedCwd, sessionPath, client);
     const live = liveId ? sessions.get(liveId) : undefined;
     if (live) {
       // A client has it now: it lets go like any other, never as a headless Play session.
@@ -2182,6 +2181,9 @@ async function createSession(
     onEvent: (type, data) => runProgress.note(type, data),
   });
   function broadcast(type: string, data: unknown): void {
+    if (type === "session_reset" && data && typeof data === "object") {
+      data = { ...data, conversationId: session.getState().conversationId };
+    }
     sendEvent(type, data);
     if (type === "session_reset" && playChannel) {
       refreshCaptainTail?.();
@@ -2491,6 +2493,10 @@ async function createSession(
       return { skills: guide ? [...found.skills, guide] : found.skills, blocked: found.blocked };
     };
     const chatSkills = await loadChatSkills();
+    // Start with the folder's agent; a saved handoff takes over once the transcript loads.
+    if (resumeSessionPath) {
+      chatAgent = chatSessionOwner(paths.sessionsDir, resumeSessionPath) ?? chatAgent;
+    }
     session = createChatAgent(chatAgent, {
       ...baseSessionOptions,
       sessionsDir: paths.sessionsDir,
@@ -3255,6 +3261,7 @@ async function createSession(
   session.eventBus.on("security_notice", (d) => broadcast("security_notice", d));
   session.eventBus.on("security_block", (d) => broadcast("security_block", d));
   session.eventBus.on("checkout_notice", (d) => broadcast("checkout_notice", d));
+  session.eventBus.on("cache_warning", (d) => broadcast("cache_warning", d));
   // Fires BEFORE the candidate final answer streams. The webview holds assistant
   // text back while armed, so an injected follow-up supersedes a draft that was never
   // painted instead of deleting one the user already started reading.
@@ -3334,7 +3341,7 @@ async function createSession(
     },
   );
   const cancelledRunEndGenerations = new Set<number>();
-  let pendingCancelDrain: { generation: number; text: string } | null = null;
+  let pendingCancelDrain: SessionRouteContext["pendingCancelDrain"] = null;
   // Bumped by /cancel — a run whose cancel generation changed mid-flight was
   // canceled and earns no XP.
   let cancelGeneration = 0;

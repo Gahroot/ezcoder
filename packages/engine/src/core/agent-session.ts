@@ -1,3 +1,4 @@
+import type { QueuedMessage } from "@prestyj/protocol";
 import {
   agentLoop,
   isAbortError,
@@ -65,6 +66,7 @@ import {
   usesOpenAICodexTransport,
   getListedModels,
   getModel,
+  getModelMedia,
   log,
   clampThinkingForPlanMode,
 } from "@prestyj/core";
@@ -181,7 +183,8 @@ import {
   isInternalDiagnosticsEnabled,
   SessionDiagnosticsRecorder,
 } from "./internal-diagnostics.js";
-import { CacheDiagnostics } from "./cache-diagnostics.js";
+import { CacheDiagnostics, type CacheUsageReport } from "./cache-diagnostics.js";
+import { CacheWatch } from "./cache-watch.js";
 import {
   assessCacheExpiry,
   CLAUDE_CODE_CACHE_TTL,
@@ -631,9 +634,12 @@ export interface AgentSessionState {
   model: string;
   cwd: string;
   sessionId: string;
+  conversationId: string;
   sessionPath: string;
   messageCount: number;
   planMode: boolean;
+  supportsVideo: boolean;
+  supportsAudio: boolean;
   /** accountId from the most recently resolved credentials, if any — lets
    *  callers compute the transport-specific context window (e.g. OpenAI Codex
    *  OAuth) without re-resolving credentials. */
@@ -757,6 +763,9 @@ export class AgentSession {
     () => this.sessionPath,
   );
   private readonly cacheDiagnostics = new CacheDiagnostics();
+  private readonly cacheWatch = new CacheWatch();
+  /** Claude Code is sending this run's requests (no cache diagnostics report). */
+  private claudeCodeRunActive = false;
   /** Internal-only (EZ_INTERNAL): live per-session cost/reliability recorder.
    * Absent entirely in public builds — see core/internal-diagnostics.ts. */
   private diagnosticsRecorder?: SessionDiagnosticsRecorder;
@@ -895,7 +904,12 @@ export class AgentSession {
   private askAnswerSteering = new WeakSet<Message>();
   // Taken into the run but not yet in the transcript. Claude Code takes queued
   // messages at once but reads them at its next turn, so they still show as queued.
-  private deliveringQueue: Array<{ id: string; text: string; content: unknown }> = [];
+  private deliveringQueue: Array<{
+    id: string;
+    text: string;
+    content: unknown;
+    attachments: SessionAttachment[];
+  }> = [];
   private queueSeq = 0;
   /** Monotonic count of human-originated prompts; idle-wake budgets reset on it. */
   private humanPromptSeq = 0;
@@ -1003,14 +1017,7 @@ export class AgentSession {
   private sessionPath = "";
   private sessionHeader?: SessionHeader;
   private lastPersistedIndex = 0;
-  /**
-   * The array `agentLoop` is currently mutating, while a run is in flight.
-   *
-   * Normally identical to `this.messages`, but a mid-loop compaction rebinds
-   * `this.messages` to the compacted result while the loop keeps appending to
-   * its own array. Step-boundary flushes must follow the loop's array or they
-   * would silently persist nothing for the rest of the run.
-   */
+  // Step-boundary flushes follow the loop's array even when compact() temporarily rebinds this.messages.
   private activeLoopMessages: Message[] | null = null;
 
   /**
@@ -1080,6 +1087,14 @@ export class AgentSession {
       threshold: this.settingsManager.get("compactThreshold"),
       compactAtTokens: this.settingsManager.get("compactAtTokens"),
     };
+  }
+
+  private currentMedia() {
+    return getModelMedia(
+      this.model,
+      this.lastAccountId,
+      this.baseUrl ?? this.authStorage?.getStoredBaseUrl(this.provider),
+    );
   }
 
   private compactionPolicy(accountId?: string, claudeCode = false) {
@@ -1993,6 +2008,7 @@ export class AgentSession {
     });
 
     this.activeLoopMessages = loopMessages;
+    this.claudeCodeRunActive = true;
     try {
       for await (const event of generator) {
         await this.trackHookEvent(event);
@@ -2037,6 +2053,7 @@ export class AgentSession {
         this.eventBus.forwardAgentEvent(event);
       }
     } finally {
+      this.claudeCodeRunActive = false;
       // The SDK counts maxTurns per process, so a capped session runs one process per run.
       if (live !== this.claudeCodeLive?.session) live.close("one-shot");
       this.activeLoopMessages = null;
@@ -2447,7 +2464,7 @@ export class AgentSession {
     const parts: Array<TextContent | ImageContent | VideoContent> = [];
     const fileNotes: string[] = [];
     const modelInfo = getModel(this.model);
-    const modelSupportsVideo = modelInfo?.supportsVideo ?? false;
+    const media = this.currentMedia();
     // GLM only: GLM models have no native image input, but the GLM session is
     // the only one with the zai_vision MCP server connected (core/mcp/defaults.ts).
     // Point at the real tool instead of an inline image the provider layer would
@@ -2476,7 +2493,7 @@ export class AgentSession {
         // model's byte cap and delivers it in the provider's required shape.
         // Non-video models get a plain note so they know to use ffmpeg. The file
         // was already saved to disk by prepareAttachments in the sidecar.
-        if (modelSupportsVideo && a.path) {
+        if (media.supportsVideo && a.path) {
           parts.push({
             type: "text",
             text:
@@ -2498,7 +2515,7 @@ export class AgentSession {
           });
         }
       } else if (AUDIO_MEDIA_TYPES[path.extname(a.path ?? a.name).toLowerCase()]) {
-        parts.push({ type: "text", text: audioAttachmentNote(a.path, !!modelInfo?.supportsAudio) });
+        parts.push({ type: "text", text: audioAttachmentNote(a.path, media.supportsAudio) });
       } else if (a.path) {
         fileNotes.push(`- ${a.name} (saved at ${a.path})`);
       } else {
@@ -2684,7 +2701,7 @@ export class AgentSession {
     const target = messages.length;
     try {
       for (let i = this.lastPersistedIndex; i < target; i++) {
-        await this.persistMessage(messages[i]);
+        await this.persistMessage(messages[i], { strict: true });
         this.lastPersistedIndex = i + 1;
       }
     } catch (err) {
@@ -2791,9 +2808,9 @@ export class AgentSession {
         return { role: "user", content: parts, provenance };
       });
       const delivery = steeringMessages.flatMap((message, index) => {
-        const { id, text, answeredAsk, fromPhone } = queued[index]!;
+        const { id, text, attachments, answeredAsk, fromPhone } = queued[index]!;
         if (answeredAsk) this.askAnswerSteering.add(message);
-        this.deliveringQueue.push({ id, text, content: message.content });
+        this.deliveringQueue.push({ id, text, content: message.content, attachments });
         return fromPhone ? [message, buildPhonePromptNote()] : [message];
       });
       const userShell = this.takeUserShellContext();
@@ -3537,7 +3554,7 @@ export class AgentSession {
           }
         },
         supportsImages: modelInfo?.supportsImages,
-        supportsVideo: modelInfo?.supportsVideo,
+        supportsVideo: getModelMedia(this.model, accountId, effectiveBaseUrl).supportsVideo,
         userAgent,
         // Codex caps each tool output at 10K tokens. Other transports retain the
         // generic 30%-of-context allowance used before this provider policy.
@@ -3656,6 +3673,10 @@ export class AgentSession {
           // so the current tool results are included in the summary.
           this.messages = messages;
           try {
+            // Steering lands after the step checkpoint. Save it before a summary can replace it.
+            await this.flushPendingMessages();
+            if (this.lastPersistedIndex < messages.length)
+              throw new Error("Could not save the pending messages before compaction.");
             await this.compact(
               {
                 accessToken: apiKey,
@@ -3687,7 +3708,10 @@ export class AgentSession {
 
           this.compactionRetryAfter = 0;
           this.markCompacted();
-          return this.messages;
+          // The loop copies the result into its own array. Keep live history on that array.
+          const compacted = this.messages;
+          this.messages = messages;
+          return compacted;
         },
       });
 
@@ -3700,11 +3724,7 @@ export class AgentSession {
       } finally {
         this.activeLoopMessages = null;
         this.settleDeliveredMessages(() => true);
-        // An in-flight compaction rebinds `this.messages` to the compacted array
-        // while the loop keeps appending to `loopMessages`. Resync on every exit
-        // — a failed or aborted run included — or the session silently drops
-        // this run's post-compaction messages (they are still on disk) and the
-        // next prompt replays a history the provider may reject.
+        // Keep the loop's final history even on failure or abort.
         this.messages = loopMessages;
       }
     };
@@ -3886,8 +3906,8 @@ export class AgentSession {
     this.eventBus.emit("model_change", {
       provider: this.provider,
       model: this.model,
-      supportsVideo: getModel(this.model)?.supportsVideo ?? false,
-      supportsAudio: getModel(this.model)?.supportsAudio ?? false,
+      supportsVideo: this.currentMedia().supportsVideo,
+      supportsAudio: this.currentMedia().supportsAudio,
     });
 
     // Rebuild the read tool for the new model's video byte cap. The tool's
@@ -4471,6 +4491,7 @@ export class AgentSession {
 
     if (this.lastCompactionCompacted) {
       this.cacheDiagnostics.noteEdit("compaction");
+      this.cacheWatch.noteCompaction();
       this.recordPlanStepCompaction(contextTokensBefore);
     }
     this.eventBus.emit("compaction_end", {
@@ -4501,6 +4522,8 @@ export class AgentSession {
     this.closeClaudeCodeLive("new session");
     this.closeAgyLive("new session");
     this.cacheDiagnostics.reset();
+    if (preserveConversation) this.cacheWatch.reset();
+    else this.cacheWatch.newChat();
     // Approved-plan execution is a clean checkpoint of the same conversation;
     // explicit new sessions reset the conversation identity.
     if (!preserveConversation) {
@@ -4556,6 +4579,7 @@ export class AgentSession {
     this.closeAgyLive("session loaded");
     await this.loadExistingSession(sessionPath);
     this.cacheDiagnostics.reset();
+    this.cacheWatch.newChat();
     if (this.sessionId) await this.subAgentManager?.hydrate(this.sessionId);
     this.eventBus.emit("session_start", { sessionId: this.sessionId });
   }
@@ -4591,6 +4615,7 @@ export class AgentSession {
     const systemMsg = this.messages[0];
     this.messages = [systemMsg, ...branchMessages];
     this.cacheDiagnostics.reset();
+    this.cacheWatch.reset();
     this.lastPersistedIndex = this.messages.length;
     // Reads made in the dropped messages are no longer in the model's context.
     this.clearReadTracker?.();
@@ -4791,14 +4816,18 @@ export class AgentSession {
   }
 
   getState(): AgentSessionState {
+    const media = this.currentMedia();
     return {
       provider: this.provider,
       model: this.model,
       cwd: this.cwd,
       sessionId: this.sessionId,
+      conversationId: this.conversationId,
       sessionPath: this.sessionPath,
       messageCount: this.messages.length,
       planMode: this.planModeRef.current,
+      supportsVideo: media.supportsVideo,
+      supportsAudio: media.supportsAudio,
       accountId: this.lastAccountId,
     };
   }
@@ -4957,16 +4986,24 @@ export class AgentSession {
     await this.persistMessage(message);
   }
 
-  /** Pending queued messages (id + text), oldest first, for client display.
-   *  `delivering` ones are already with the agent and can no longer be cancelled. */
-  listQueuedMessages(): Array<{ id: string; text: string; delivering?: true; next?: true }> {
+  listQueuedMessages(includeMedia = false): QueuedMessage[] {
+    const bubble = ({
+      id,
+      text,
+      attachments,
+    }: Pick<(typeof this.userQueue)[number], "id" | "text" | "attachments">): QueuedMessage => {
+      const row: QueuedMessage = { id, text };
+      if (includeMedia) {
+        for (const a of attachments) {
+          if (a.kind === "image") (row.images ??= []).push(`data:${a.mediaType};base64,${a.data}`);
+          else (row.attachments ??= []).push({ kind: a.kind, name: a.name });
+        }
+      }
+      return row;
+    };
     return [
-      ...this.deliveringQueue.map((m) => ({ id: m.id, text: m.text, delivering: true as const })),
-      ...this.userQueue.map((m) => ({
-        id: m.id,
-        text: m.text,
-        ...(m.next ? { next: true as const } : {}),
-      })),
+      ...this.deliveringQueue.map((m) => ({ ...bubble(m), delivering: true as const })),
+      ...this.userQueue.map((m) => ({ ...bubble(m), ...(m.next ? { next: true as const } : {}) })),
     ];
   }
 
@@ -5007,12 +5044,12 @@ export class AgentSession {
     };
   }
 
-  /** Clear the queue, returning the combined text (to restore to the composer).
-   *  Queued attachments are dropped on cancel — the composer only restores text. */
-  drainQueue(): string {
-    return this.userQueue
-      .splice(0)
+  drainQueue(collect?: (id: string, attachments: SessionAttachment[]) => void): string {
+    const pending = this.userQueue.splice(0);
+    for (const entry of pending) collect?.(entry.id, entry.attachments);
+    return pending
       .map((m) => m.text)
+      .filter(Boolean)
       .join("\n\n");
   }
 
@@ -5711,6 +5748,7 @@ export class AgentSession {
         data: JSON.stringify(cache),
       });
     }
+    if (event.stopReason !== "error") this.watchCache(event, cache);
     const payload: TurnMetricPayload = {
       version: 1,
       turn: event.turn,
@@ -5729,6 +5767,29 @@ export class AgentSession {
     // one source of truth, and the record flushes to disk every turn.
     this.diagnosticsRecorder?.recordTurnMetric(payload);
     await this.markers.persistTurnMetric(payload);
+  }
+
+  /** Warn the chat (once per model) when the prompt cache keeps missing for no known reason. */
+  private watchCache(event: AgentTurnEndEvent, report: CacheUsageReport | undefined): void {
+    const warning = this.cacheWatch.observe({
+      provider: this.provider,
+      model: this.model,
+      modelName: getModel(this.model)?.name,
+      at: Date.now(),
+      usage: event.usage,
+      route: this.claudeCodeRunActive ? "claude_code" : "api",
+      ...(report ? { report } : {}),
+    });
+    if (!warning) return;
+    log("WARN", "cache", "Prompt cache keeps missing", {
+      sessionId: this.sessionId || this.transportSessionId,
+      provider: warning.provider,
+      model: warning.model,
+      reusePercent: warning.reusePercent,
+      turns: warning.turns,
+      promptTokens: warning.promptTokens,
+    });
+    this.eventBus.emit("cache_warning", warning);
   }
 
   /** Nolan Grout (mentor) turns recorded against this session, in record order. Used
@@ -6316,7 +6377,8 @@ export class AgentSession {
         cacheRetention,
         promptCacheKey: this.getPromptCacheKey(),
         supportsImages: modelInfo?.supportsImages,
-        supportsVideo: modelInfo?.supportsVideo,
+        supportsVideo: getModelMedia(this.model, creds.accountId, this.baseUrl ?? creds.baseUrl)
+          .supportsVideo,
         userAgent: await getClaudeCliUserAgent(),
         prewarm: true,
         signal: controller.signal,
@@ -6696,7 +6758,7 @@ export class AgentSession {
     return this.messages;
   }
 
-  private async persistMessage(message: Message): Promise<void> {
+  private async persistMessage(message: Message, options?: { strict: boolean }): Promise<void> {
     if (
       !this.sessionPreview &&
       message.role === "user" &&
@@ -6717,7 +6779,7 @@ export class AgentSession {
       timestamp: new Date(stampMessage(message, Date.now())).toISOString(),
       message: stored as Message,
     };
-    await this.sessionManager.appendEntry(this.sessionPath, entry);
+    await this.sessionManager.appendEntry(this.sessionPath, entry, options);
     this.currentLeafId = entryId;
     await this.sessionManager.updateLeaf(this.sessionPath, entryId);
   }

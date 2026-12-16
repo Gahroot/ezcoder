@@ -40,13 +40,8 @@ General opens first. It has no Save button: every change saves as soon as you ma
 
 ### Effects
 
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/settings.md
 - **Sound**: a switch for all of the app's sound effects: soft terminal-style ticks and short muffled tones, such as the few quick ticks and soft chime when EZ Coder finishes a turn. It is on by default. Turning it back on plays a click to confirm.
 - **Home animation**: a switch for the dissolving title on Home. With it off, Home shows a still frame. It is on by default.
-=======
-- **Sound**: a switch for all of the app's sound effects, including a low, soft click for buttons and sessions, a warm chord when EZ Coder finishes a turn, and a pick-up, a light tick for each place passed and a soft set-down when you drag a section, project, pinned row or Play channel into a new place. It is on by default. Turning it back on plays a click to confirm.
-- **Home animation**: turns Yaa’s gestures and the dissolving headings on or off across start pages. It is on by default.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/settings.md
 - Both choices are kept on this computer and last after a restart.
 
 ### Power

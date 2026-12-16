@@ -113,6 +113,9 @@ export const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".avi", ".mkv"
 export const AUDIO_MEDIA_TYPES: Record<string, string> = {
   ".wav": "audio/wav",
   ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  ".weba": "audio/webm",
 };
 
 export function audioAttachmentNote(filePath: string | undefined, supported: boolean): string {

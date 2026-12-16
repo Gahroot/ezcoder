@@ -1,4 +1,4 @@
-import type { Proof, VisualMedia } from "@prestyj/protocol";
+import type { AnsweredQuestion, Proof, VisualMedia } from "@prestyj/protocol";
 import type { AppErrorPayload } from "@prestyj/engine/internal/app-error.js";
 import type { ToolDetail } from "@prestyj/engine/internal/core/session-export.js";
 import type { PlayBubble, PrAnswer, PrCardData } from "@prestyj/protocol";
@@ -9,6 +9,7 @@ export interface HistoryEntryForWire {
   text: string;
   /** Epoch ms the message was recorded (user and assistant text rows only). */
   at?: number;
+  ask?: AnsweredQuestion;
   images?: string[];
   /** Attached files and videos, by name (images ride `images`). */
   attachments?: Array<{ kind: "file" | "video"; name: string }>;

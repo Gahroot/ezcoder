@@ -19,7 +19,6 @@
 
 ## First run and setup
 
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/getting-started.md
 - While the app loads, an "EZ Coder" splash forms from coral dust, then dissolves as the window appears. With reduced motion, a background window or the **Home animation** switch off (**Settings** › **General** › **Effects**), it shows a still "EZ Coder" and swaps straight to the app.
 - A new window opens on Home, with "New session" in its title row.
 - Two things must be set up before you can start a session: a workspace folder and a connected AI provider. Until then, Home shows a suggestion card for the missing step:
@@ -28,16 +27,6 @@
 - Clicking a mode on the icon rail (**Code**, **Chat**, **Goal**, **Motion**) before setup is done also sends you to the missing step:
   - With no folder set, it says "Set a workspace folder first." and opens **General**.
   - With a folder but no provider, it says "Connect an AI provider first." and opens **AI Providers**.
-=======
-- On macOS, open the `.dmg` and follow the arrow under Yaa: drag the blue EZ Coder icon with red cheeks into Applications. On Windows, run the `.exe` or `.msi` and follow the setup wizard.
-- While the app loads, a face forms from blue dots, then dissolves as the window appears. With reduced motion, a background window or the **Home animation** switch off (**Settings** › **General** › **Effects**), it shows the still face and swaps straight to the app.
-- If there's no window to restore and you haven't set a projects folder, EZ Coder opens a small setup window. **Welcome to EZ Coder** appears on a dotted background that fills the window. Yaa moves with you through four steps:
-  1. Click **Start now**. The speaker at the top right mutes the setup music and remembers your choice.
-  2. **Optional permissions** lets you allow notifications. On macOS, **Open** takes you to System Settings for Full Disk Access, Screen Recording, Accessibility or Automation. Opening a pane doesn't grant access. You can click **Continue** without granting anything. Some prompts appear only when you first use a feature.
-  3. **Choose a projects folder**: type a path or click **Browse**, then **Use this folder**. This saves the folder, so you won't need to repeat setup.
-  4. **Connect AI** with a provider or local model, or click **Skip**. Setup fades out and Home fades in at its full size. With reduced motion, the switch is instant. If you skipped, use **Connect AI** on Home when you're ready.
-- A new window without a session to restore opens on Home. After **Skip**, all five mode buttons still open their own pages. Chat and Motion use your projects folder for drafts. If you try to send a message without a connection, EZ Coder opens **Settings** › **AI Providers** and keeps your draft. Code's start page shows any missing setup step.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/getting-started.md
 - On **General**, the **Project folder** section sets where new projects are created. Click **Choose…** or type a path. It saves straight away.
 - **AI Providers** lists every supported provider. Sign in with OAuth, an API key, or both, depending on the provider.
 - Home re-checks setup whenever its window gets focus, so you don't need to restart after signing in.
@@ -45,6 +34,8 @@
 ## The window: rail, sidebar and title row
 
 Every window has the same layout: a narrow icon rail on the left, the session sidebar beside it, and the main panel with a title row on top. On macOS the window buttons sit on the title row's line; drag the title row (or the strip above the sidebar) to move the window, and double-click it to zoom. Settings keeps the icon rail too, with its own list in place of the session sidebar. On macOS the window is frosted glass. A new window opens at 1280×820.
+
+Digital Sand is the faint ASCII pattern in the bottom-right corner of a conversation. Each new session gets its own dunes, ripples or eddies. The same pattern returns when you reopen the conversation. It rests in background windows and stays still with reduced motion.
 
 The icon rail, top to bottom (point at a button for its name):
 
@@ -58,32 +49,21 @@ The icon rail, top to bottom (point at a button for its name):
   - **Motion**: a fresh video session, straight away.
   - Each mode's earlier sessions are listed in the sidebar. If this window already has a session of that mode open, its own mode button goes back to it; a session you leave keeps working in the background.
 - A divider, then **Project checklist**: the open project's Checklist. It only works in a code project.
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/getting-started.md
 - The rail looks the same whether the sidebar is shown or hidden. In a narrow window, the sidebar key slides the session sidebar out from the rail, over the chat; click outside it or press Esc to close it.
-=======
-- The rail looks the same on every screen while a sidebar is beside it; with the sidebar hidden it adds the **+** at the top. In a narrow window, the sidebar key slides the session sidebar out from the rail, over the chat; click outside it or press Esc to close it.
-- **EZ Coder for iPhone**, the phone key above **What's new**. It has a coral dot until you first open it, and opens **Settings** › **Phone**, where you can get the iPhone app.
-- **What's new**, the gift key just above Settings: opens the release notes window (below).
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/getting-started.md
 - **Settings**, at the bottom. Pressing it again while in Settings goes back to the page you were on.
 
 The session sidebar, top to bottom:
 
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/getting-started.md
 - The mode's name sits in the title row, just right of the sidebar toggle: **EZ Coder**, **EZ Chat**, **EZ Goals**, **EZ Motion** or EZ Play, in pixel letters, following the mode the sidebar shows. In a very narrow window it hides while the sidebar is hidden, to leave room for the session's title.
 - A **Search** field (**Search sessions**), always open, level with the **+** on the icon rail. It filters projects and sessions by name. Escape clears it, and a second Escape leaves the field.
 - To start something new, use the **+** at the top of the icon rail. A window too narrow for the rail has the same **+** in its title row.
-=======
-- The mode's name sits in the title row, just right of the sidebar toggle: **EZ Home**, **EZ Coder**, **EZ Chat**, **EZ Goals**, **EZ Motion** or **EZ Play**. The animated EZ Coder face stays on the **EZ Home** button in the rail. In a very narrow window it hides while the sidebar is hidden, to leave room for the session's title.
-- At the top, a **New** row named for the mode (**New session**, **New chat**, **New goal**, **New video** or, in Play, **New channel**) with its shortcut, Cmd/Ctrl+N, shown on the right. It does what the rail's **+** does, and is highlighted on the new-session page. With the sidebar hidden, use the **+** on the icon rail; a window too narrow for the rail has the same **+** in its title row.
-- Under it, a **Search** field (**Search sessions**; **Search channels and coders** in Play), always open, with Cmd/Ctrl+K shown on the right until you type. It filters projects and sessions by name. Cmd/Ctrl+K jumps to it from anywhere, showing the sidebar first if it's hidden. Escape clears it, and a second Escape leaves the field.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/getting-started.md
 - What follows depends on the mode picked on the icon rail, or the open session's mode:
   - **Chat**: **Chats**, your chats newest first.
   - **Goal**: **Goals**, by name, each with its state (working, needs you, done).
   - **Motion**: **Videos**, your video sessions.
   - **Code** (and Home or Settings): **Now**, **Pinned**, your own sections, **Projects** and **Quiet**, below.
     Each row opens like a session row. A window that has one open shows its live state on that row.
+- A session opens at the newest message. If you scroll up while its history is still loading, the chat keeps your place instead of jumping back to the bottom.
 - Each session row is one line: its title, then one slot on the right. The slot shows the status mark while it matters (working, needs you, plan ready, hit a limit, or done or failed while you weren't looking), with a word for working and waiting ones; otherwise how long ago, short ("5m", "now"). When a title or that slot changes, the old one fades out as the new one fades in, so the row never jumps.
 - **Now** (Code only) shows at the top when something is live or recent in any project: sessions working, waiting on you, finished while you weren't looking (bright until you open them), new sessions not saved yet, and any session worked in during the last 2 hours. Needs you comes first, then working, then the most recently worked in. Each row starts with its project's critter (point at the row to see the project's name). The count beside **Now** turns coral when something needs you. It shows 8 at first; **Show more** lists the rest. When nothing is live, **Now** isn't shown.
 - A session sits in one place only: in **Now** while it's live or worked in during the last 2 hours, else in **Pinned** if pinned, else in the section you moved it to, else under its project. A session goes back to its project 2 hours after you last sent it something or it last ran, even if you've read it (a pinned session goes back to **Pinned** as soon as it's done). Opening a session doesn't move it; sending it a message moves it to **Now** straight away.
@@ -162,7 +142,7 @@ If setup is missing, a card offers **Choose folder** or **Connect AI**. Below it
 
 On Code's start page:
 
-- The setup cards above if setup isn't done. Once it is, up to three "Pick up where you left off in <project>." cards, one per recent project.
+- The setup cards above if setup isn't done. Once it is, up to three "Pick up where you left off in <project>." cards, one per recent project with a saved EZ Coder session.
 - A start key at the bottom, **Open a project to start a session**, which asks for a project folder.
 
 In an empty code session:
@@ -177,7 +157,7 @@ In an empty code session:
 - A project's full session list: right-click it in the sidebar and choose **All sessions**.
   - **+ New session** starts fresh, and "Search sessions…" searches its whole history.
   - Clicking an earlier session resumes it.
-  - A Claude Code or Codex conversation is quietly imported and opens as a EZ Coder session.
+  - The list and search show EZ Coder sessions, including any copies you already imported from Claude Code or Codex.
 - To make a new project, create its folder in the folder picker (or in Finder or Explorer), then open it.
 - Each project also appears in the sidebar under **Projects** with its own critter mark and recent sessions. The critter is picked from the project's folder, so it stays the same in every window. Click the project's row to fold or show its sessions, or the + that appears when you point at it to open its session list.
 

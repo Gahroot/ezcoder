@@ -5,13 +5,7 @@
 - The composer
 - Mentioning files with @
 - Attaching images and files
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/code-mode.md
 - Sending while EZ Coder is busy
-=======
-- Sending while EZ Coder is busy
-- Quoting or attaching text from the chat
-- Background tasks
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/code-mode.md
 - Stopping a run
 - Running your own commands with !
 - Working across more than one folder
@@ -62,6 +56,7 @@ A Code-mode window is one session on one project folder. You type in the compose
 - Attachments show above the input: images as square previews, other files as a named pill. Each has an x in its corner to remove it. Click an image to see it full size inside the app.
 - Images and videos are recognised by type. Anything else, such as a PDF or a text file, is sent as a file.
 - All attachments in one message can add up to 100 MB. Above that you get "Attachments are too big to send" and nothing is sent.
+- GPT-6.3 Astra and Astra Fast can listen to WAV, MP3, M4A, OGG and WEBA recordings and inspect video, with an OpenAI API key or **Continue with ChatGPT**. Attach the file and ask about it. Keep audio and video clips under 20 MB. EZ Coder sends audio as is and reads video on your computer, passing Astra only the frames and sound it asks for.
 - If the current model can't watch video, the transcript notes that EZ Coder can still pull frames or audio out of it, and suggests switching to a video-capable model.
 - Send stays disabled while attachments are loading. Its tooltip reads **Loading attachments…**.
 
@@ -74,7 +69,7 @@ A Code-mode window is one session on one project folder. You type in the compose
   - **Send now** stops the run and sends this message straight away as a new turn. The chat notes that you stopped the run to send it.
   - **Send next** holds it until EZ Coder finishes, then sends it as its own turn instead of steering the current one. Its label changes to **next turn**. **Steer** switches it back.
   - **Edit** takes it off the queue and puts its text back in the message box. It isn't offered for a message with attachments.
-- If you press Stop, every queued message, including held ones, goes back into the message box.
+- If you press Stop, queued messages and their attachments, including held ones, go back into the message box alongside your draft. Messages already being delivered stay in the chat.
 
 ## Quoting or attaching text from the chat
 
@@ -155,7 +150,6 @@ A Code-mode window is one session on one project folder. You type in the compose
 
 - Ask EZ Coder to test your web app in the browser (for example "check the signup flow works"). It opens pages in its own browser, clicks, fills in forms and takes screenshots, and reports console errors and failed or slow requests.
 - It runs on this computer, so it can only reach pages this computer can reach, such as your local dev server.
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/code-mode.md
 - Workbench lets EZ Coder test a web app without a browser when the screen doesn't matter. When EZ Coder builds or changes a web app it adds a small dev-only Workbench adapter that runs the app's own features (the same code, logins and checks the pages use), lists them in `.ezcoder/workbench.json`, and calls them directly to check behaviour, which is faster and cheaper than clicking through pages. The adapter refuses to run in production or without its sandbox key. A direct check only proves the feature works, not that the page looks or behaves right, so changes you can see still get a real browser test, and EZ Coder says which kind of proof it has. Goal workers and Fleet machines use it the same way, on the machine where the app is running.
 - EZ Coder can also drive a phone app on a booted iOS Simulator or Android emulator, or a desktop app's window. Taps on the iOS Simulator need idb (`pip install fb-idb`). On macOS, desktop windows need EZ Coder allowed under System Settings → Privacy & Security → Screen Recording and Accessibility.
 - After a change you can see, EZ Coder takes a screenshot before saying it's done. For layout or theme changes it can show every width and light/dark in one grid, and for a visual fix a before/after side by side.
@@ -165,19 +159,6 @@ A Code-mode window is one session on one project folder. You type in the compose
 - For a flow or an animation, EZ Coder records a short video: a cursor, a ripple where it clicks, zoom toward the action, captions for each step, and a title and end slide. Idle moments are cut short. The video shows in the chat with its poster and length; click it to play.
 - A **Proof** is EZ Coder's verdict on a change you can see: the checks it planned, each step's result, and the screenshots and recordings that show it. It shows as one card in the chat that moves from **Planned** to **Passed**, **Failed** or **Partly passed**. **Open report** opens a single HTML page with everything in it, saved in the project's `.ezcoder/proof` folder.
 - EZ Coder makes a Proof when you're away (a scheduled run, Telegram, your phone, Play, a Goal or Fix all), before opening a pull request, or when you ask. While you're watching it just shows screenshots. With Telegram serving, a Proof arrives there when the run ends: the verdict, a few screenshots and the clip.
-=======
-- EZ Coder can also drive a phone app on a booted iOS Simulator or Android emulator, or a desktop app's window. Taps on the iOS Simulator need idb (`pip install fb-idb`). On macOS, desktop windows need EZ Coder allowed under System Settings → Privacy & Security → Screen Recording and Accessibility.
-- EZ Coder checks visible changes and can use screenshots as needed. For layout or theme changes it can show every width and light/dark in one grid, and for a visual fix a before/after side by side.
-
-## Recordings and Proofs
-
-- Click a screenshot or a linked picture to open it in chat. Other local file links open in your default app. If the file can't be found, the app tells you.
-- On macOS 15 or newer, native window recordings include the selected app's sound, not the microphone. Screenshot-based recordings have no audio. Older silent recordings stay silent.
-
-- EZ Coder can record a flow or animation as a short video: a cursor, a ripple where it clicks, zoom toward the action, captions for each step, and a title and end slide. Idle moments are cut short. The video shows in the chat with its poster and length; click it to play.
-- A **Proof** is EZ Coder's verdict on a change you can see: the checks it planned, each step's result, and the screenshots and recordings that show it. It shows as one card in the chat that moves from **Planned** to **Passed**, **Failed** or **Partly passed**. **Open report** opens a single HTML page with everything in it, saved in the project's `.ezcoder/proof` folder.
-- EZ Coder automatically makes a Proof for visible changes only when you message from your paired phone. It uses screenshots unless the behaviour needs video. Otherwise, including scheduled runs and pull requests, EZ Coder makes a Proof or records video only when you ask for it.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/code-mode.md
 - A Proof only passes when every step passed and it has evidence; otherwise it says what failed.
 - After the first passing Proof in a project, EZ Coder may ask to save how it started and tested the app as a `test-this-app` skill, so the next run starts faster. It never writes passwords or keys into it.
 
@@ -220,21 +201,12 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 ## Plan mode and plan review
 
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/code-mode.md
 - In plan mode EZ Coder reads and plans but edits nothing. A **Plan mode** line appears in the chat with EZ Coder's reason for planning under it. Once you decide, the line reads APPROVED, REVISED or SHELVED.
 - There is no plan-mode switch for the user. EZ Coder enters plan mode itself for larger or riskier changes, and you can ask it to plan first.
 - When EZ Coder finishes a plan, the **Plan review** screen opens with the plan and the status **Your call on the plan**.
   - **Accept plan**: EZ Coder leaves plan mode and carries the plan out.
   - **Reject**: turns the plan down. EZ Coder doesn't start the work.
   - Type in the **Tell EZ Coder what to change in the plan…** box and press Enter (or click send) to ask for a revision. EZ Coder revises and shows the plan again.
-=======
-- In plan mode EZ Coder reads and plans but edits nothing. A **Plan mode** line appears in the chat with EZ Coder's reason for planning under it. Once you decide, the line reads APPROVED, REVISED or SHELVED.
-- There is no plan-mode switch for the user. EZ Coder enters plan mode itself for larger or riskier changes, and you can ask it to plan first.
-- When EZ Coder finishes a plan, the **Plan review** screen opens with the plan and the status **Your call on the plan**.
-  - **Accept plan**: EZ Coder leaves plan mode and carries the plan out. Whether you or Autopilot approve it, the planning messages stay in the same conversation, including when you reopen it. EZ Coder starts the work with the approved plan in a fresh context.
-  - **Reject**: turns the plan down. EZ Coder doesn't start the work.
-  - Type in the **Tell EZ Coder what to change in the plan…** box and press Enter (or click send) to ask for a revision. EZ Coder revises and shows the plan again.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/code-mode.md
   - A few critters walk a floor marked with one numbered stake per step. One keeps pace as you scroll, they react when you point at Accept or Reject, and they play out your decision before the screen closes. They're decoration.
   - Switching to another conversation doesn't lose the plan. Open that conversation again and the Plan review screen comes back.
 - While Autopilot is on, Nolan may review the plan as well. The status then reads **Nolan is reviewing it. Your call still wins**.
@@ -248,20 +220,12 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 ## Autopilot
 
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/code-mode.md
 - Turn **Autopilot** on or off in the **More** panel (the ⋯ key on the bottom bar). After each run, Nolan reviews the work and EZ Coder continues if it needs changes. Busywork such as commits or status checks is skipped.
-=======
-- Turn **Autopilot** on or off in the **Tools** popover (the **Tools** key on the bottom bar, beside ⋯). After each run, Nolan reviews the work and EZ Coder continues if it needs changes. Busywork such as commits or status checks is skipped.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/code-mode.md
 - You can't change the switch during a run or a review.
 
 ## TLDR
 
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/code-mode.md
 - Turn **TLDR** on or off in the **More** panel (the ⋯ key on the bottom bar), right after **Autopilot**. Its tooltip says: **TLDR: EZ Coder's replies say only what you need to know, in every Code session**. You'll see "TLDR IS ON" or "TLDR IS OFF" over the chat for a moment.
-=======
-- Turn **TLDR** on or off in the **Tools** popover (the **Tools** key on the bottom bar, beside ⋯), right after **Autopilot**. Its tooltip says: **TLDR: EZ Coder's replies say only what you need to know, in every Code session**. You'll see "TLDR IS ON" or "TLDR IS OFF" over the chat for a moment.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/code-mode.md
 - With it on, EZ Coder's reply is just the outcome in one line, then a few bullets for anything you must do or decide. Ask for more detail any time.
 - It's one setting for the whole app: turning it on in one window turns it on in every Code window, and it's remembered after a restart. It's off until you turn it on.
 - It doesn't change Goals, Play, Chat or Motion, or Nolan's reviews.
@@ -300,7 +264,6 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
   - Click **Initialize** (or press Enter in the name field), and EZ Coder does the setup as a normal run. **Cancel** closes the dialog.
 - In a repository with uncommitted changes, the title row shows **Commit** with the number of changed files. Clicking it runs `/commit`.
 - When there is nothing to commit it shows **Clean** (tooltip **Nothing to commit**).
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/code-mode.md
 - These buttons are disabled while EZ Coder is running.
 - The deck's **Git** panel shows the branch, uncommitted files, and pull requests and issues for GitHub projects.
 - The ship key at the top right of the title bar (where Commit used to be) offers the next step for the repo, with the changed-file count inside it, or **Clean** when there's nothing to do: the confirm's title names the branch: "Commit & push to main" on the default branch, "Commit & push to feat/x, open PR" on another branch (without the PR part when one is already open, or `gh` isn't signed in), "Push to …" (optionally with "open PR") for unpushed commits, "Pull from …" when only the remote moved (runs at once, fast-forward only), or "Commit to …" without a remote. It confirms first with the target, the changed-file count (with a link to the Git panel's Changes) and an AI-written commit message you can edit (the first line becomes the PR title). On the default branch, **Open a PR instead** commits on a new `gg/…` branch and opens a PR (needs `gh` signed in, and no other window on the folder). When the project has a recent Proof, **Add the Proof to the pull request** (off by default, remembered per project) puts its verdict, steps and screenshots in the PR description; the screenshots and clip go to a `ez-proof` branch on GitHub (up to about 10 MB per PR), never into your branch. It waits while the agent works, runs the repo's hooks, and never force-pushes. When it can't go through (diverged branch, detached HEAD) or git fails, it shows why with **Ask EZ Coder to fix**.
@@ -308,15 +271,6 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 - Each window can be on its own branch. The Git panel's Branches tab filters, creates and picks branches. If no other window uses the folder, picking a branch switches it there. If other windows share the folder, this window moves to its own git worktree for that branch (under `~/.ezcoder/worktrees`, with ignored `.env` files copied over) and keeps its conversation; the project's setup (for example its install) runs there once as a background task.
 - A reopened conversation comes back where its branch is checked out. If the branch isn't checked out anywhere, the chat says so; pick the branch in the Branches tab to continue on it.
 - A project's session list (the + next to the project in the sidebar, or **Code** on the icon rail) lists its worktrees with their branch and status. You can open one, or remove one EZ Coder made (the branch stays). EZ Coder asks first when removing would lose uncommitted changes or commits no branch has, and waits for a setup that is still running.
-=======
-- **Initialize Git** is disabled while EZ Coder is running.
-- The **Git** tab shows the branch and how many files are uncommitted, CI progress while it runs, and a globe key to **Open on GitHub**. Under that is the ship key, full width, then tabs for **Changes** (each changed file with its folder, the lines added and removed, and its status letter), **Branches**, and for GitHub projects **Pull requests** and **Issues**. The last two show the full open counts and list 50 at a time, newest first. Use **Previous page** and **Next page** at the bottom to browse, or click an item to open it on GitHub.
-- The Git tab's ship key offers the next step for the repo, with the changed-file count inside it, or **Clean** when there's nothing to do: the confirm's title names the branch: "Commit & push to main" on the default branch, "Commit & push to feat/x, open PR" on another branch (without the PR part when one is already open, or `gh` isn't signed in), "Push to …" (optionally with "open PR") for unpushed commits, "Pull from …" when only the remote moved (runs at once, fast-forward only), or "Commit to …" without a remote. It confirms first with the target, the changed-file count and an AI-written commit message you can edit (the first line becomes the PR title). On the default branch, **Open a PR instead** commits on a new `gg/…` branch and opens a PR (needs `gh` signed in, and no other window on the folder). When the project has a recent Proof, **Add the Proof to the pull request** (off by default, remembered per project) puts its verdict, steps and screenshots in the PR description; the screenshots and clip go to a `ez-proof` branch on GitHub (up to about 10 MB per PR), never into your branch. It waits while the agent works, runs the repo's hooks, and never force-pushes. When it can't go through (diverged branch, detached HEAD) or git fails, it shows why with **Ask EZ Coder to fix**.
-- A GitHub pull request gets a card after the reply of the run that opened it, with the PR's title, `owner/repo#N` and **Open on GitHub**. Cards come for PRs opened by the agent (`gh pr create`, including one that says the PR already exists, `gh api` to `/pulls`, or a GitHub MCP tool), by its sub-agents and background workers, and by the ship key's "open PR". A worker that finishes after its run adds its card at once. PRs opened with `gh pr create --web` or on GitLab and other hosts get no card. **Ship it** tells the agent to merge it; **Request changes** puts "Changes for owner/repo#N: " in the message box for you to finish (you can rewrite those words; the reply still counts). Once answered, merged (**Shipped**) or closed, the card folds to one line. An answered card moves below the reply of the run your answer started; if the merge didn't happen, it says **Not merged yet** and keeps its buttons. The card re-checks GitHub when you come back to the window and every couple of minutes while EZ Coder is idle. Reopened sessions show each card where it was.
-- Each window can be on its own branch. The Git tab's **Branches** section filters, creates and picks branches. If no other window uses the folder, picking a branch switches it there. If other windows share the folder, this window moves to its own git worktree for that branch (under `~/.ezcoder/worktrees`, with ignored `.env` files copied over) and keeps its conversation; the project's setup (for example its install) runs there once as a background task.
-- A reopened conversation comes back where its branch is checked out. If the branch isn't checked out anywhere, the chat says so; pick the branch in the **Branches** section to continue on it.
-- A project's session list (the + next to the project in the sidebar, or **Code** on the icon rail) lists its worktrees with their branch and status. You can open one, or remove one EZ Coder made (the branch stays). EZ Coder asks first when removing would lose uncommitted changes or commits no branch has, and waits for a setup that is still running.
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/code-mode.md
 
 ## CI indicator
 
@@ -339,9 +293,9 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 ## Notices in the transcript
 
 - Tool calls in a reply are grouped in a block with a one-line summary. Each row opens to the call and its output (long output shows its first lines, then "Show all N lines"). The block stays open while the run is live and folds when it ends, unless you opened or folded it yourself.
-- A `mermaid` diagram in a reply is drawn as box art, with its source and a copy key underneath. Kinds it can't draw stay as code.
+- A `mermaid` diagram in a reply is drawn as box art. Below it, switch between **Diagram** and **Source** or copy the source. Unsupported kinds stay as code.
 
-- Compaction: when the context is compacted, a line led by a critter silhouette shows it working and then done.
+- Compaction: when the context is compacted, a line led by a critter silhouette shows it working and then done. If you switch away and back while GG is working, the chat still shows queued images, answered questions and messages you sent after compaction.
 - Hooks: when a project hook steps in, a shimmering line led by a critter says what it's doing, for example "A critter is running the project's checks…". Others cover reviewing the work, re-checking new edits, checking that tests weren't weakened, breaking out of a loop, or re-reading the request after compaction. They are informational; no action is needed.
 
 ## Model switches in the chat
@@ -381,17 +335,7 @@ Q: Does EZ Coder see my command output?
 A: Yes, with your next message. The block shows **Shared with EZ Coder** once it has been sent.
 Q: Can I send a message while EZ Coder is working?
 A: Yes. It is queued and delivered at the next turn boundary. Click its x to cancel it.
-<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/code-mode.md
 Q: How do I stop EZ Coder?
-=======
-Q: Can I make a queued message wait until EZ Coder is done, or send it right away?
-A: Point at it and click **Send next** to hold it for its own turn, or **Send now** to stop the run and send it at once.
-Q: How do I reply to one part of EZ Coder's answer?
-A: Select that text in the chat and click **Quote**. It goes into your message as a quote.
-Q: How do I stop a dev server EZ Coder started?
-A: Click the key under the message box that counts background tasks, then click **Stop** next to it in the **Background tasks** list.
-Q: How do I stop EZ Coder?
->>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/code-mode.md
 A: Click the square send button (**Stop the run**) or press Esc.
 Q: How do I reference a file?
 A: Type `@` and part of the file name, then pick it with Enter or Tab.

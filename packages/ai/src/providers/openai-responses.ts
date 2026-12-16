@@ -22,6 +22,7 @@ import { makeStrictToolSchema, UnsupportedStrictSchemaError } from "../utils/str
 import { normalizePromptCacheKey } from "./prompt-cache-key.js";
 import {
   downgradeUnsupportedImages,
+  downgradeUnsupportedVideos,
   toCodexReasoningEffort,
   planDeferredTools,
   supportsResponsesToolSearch,
@@ -91,7 +92,8 @@ async function* runStream(
   const baseUrl = (options.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const url = `${baseUrl}/responses`;
 
-  const downgraded = downgradeUnsupportedImages(options.messages, options.supportsImages);
+  const downgradedImages = downgradeUnsupportedImages(options.messages, options.supportsImages);
+  const downgraded = downgradeUnsupportedVideos(downgradedImages, options.supportsVideo);
   // Client tool search (GPT-5.4+, API keys only — the plan route rejects
   // `tool_search`): a promoted tool is loaded by a tool_search_output in the
   // transcript instead of growing `tools`, which would miss the cached prefix.
@@ -127,8 +129,11 @@ async function* runStream(
     model: options.model,
     store: false,
     stream: true,
-    instructions: system,
-    input,
+    // GPT-6.2+ append top-level `instructions` after input and bill them uncached
+    // on every call; as the first developer message the prompt joins the cached prefix.
+    input: system
+      ? [{ role: "developer", content: [{ type: "input_text", text: system }] }, ...input]
+      : input,
     tool_choice: toResponsesToolChoice(options.toolChoice, liveTools),
     parallel_tool_calls: true,
     include: ["reasoning.encrypted_content"],
@@ -185,11 +190,16 @@ async function* runStream(
     Authorization: `Bearer ${options.apiKey}`,
     "User-Agent": getAppIdentity().userAgent,
   };
+  // Cache affinity: without a stable per-conversation session header, the
+  // ChatGPT plan route scatters a session's requests and misses the prompt cache.
+  const session = options.transportSessionId ?? options.promptCacheKey;
+  const sessionHeader = session ? normalizePromptCacheKey(session) : "";
+  if (/^[\x20-\x7e]+$/.test(sessionHeader)) headers["session-id"] = sessionHeader;
 
   const json = JSON.stringify(mergeProviderOptions(body, options.providerOptions));
   providerDiag("openai_responses_request_body", { rawBytes: json.length, plan });
 
-  const response = await providerFetch(url, {
+  const response = await (options.fetch ?? providerFetch)(url, {
     method: "POST",
     headers,
     body: json,

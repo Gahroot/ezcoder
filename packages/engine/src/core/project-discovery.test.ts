@@ -553,6 +553,7 @@ describe("discoverProjects (ezcoder store)", () => {
     expect(sessions).toHaveLength(1);
     expect(sessions[0]?.path).toBe(newestPath);
     expect(sessions[0]?.preview).toBe("Legacy session title");
+    expect(sessions[0]?.conversationId).toBe("conversation-root");
   });
 
   it("lists an accepted plan's empty build file as its conversation, in place of the plan", async () => {
