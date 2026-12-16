@@ -60,3 +60,53 @@ describe("release platform matrix", () => {
     expect(workflow).not.toMatch(/--bundles [^"\n]*appimage/i);
   });
 });
+
+describe("release macOS signing", () => {
+  const step = (name) =>
+    workflow.split(/(?=^ {6}- )/m).find((s) => s.includes(`- name: ${name}\n`)) ?? "";
+  const appleSecrets = [
+    "APPLE_CERTIFICATE",
+    "APPLE_CERTIFICATE_PASSWORD",
+    "APPLE_SIGNING_IDENTITY",
+    "KEYCHAIN_PASSWORD",
+    "APPLE_ID",
+    "APPLE_PASSWORD",
+    "APPLE_TEAM_ID",
+  ];
+
+  it("stops the release before building when any Apple signing secret is missing", () => {
+    const check = step("Require macOS signing secrets");
+    const createRelease = workflow.slice(
+      workflow.indexOf("  create-release:"),
+      workflow.indexOf("\n  release:"),
+    );
+    expect(createRelease).toContain(check);
+    for (const name of appleSecrets) {
+      expect(check).toContain(`${name}: \${{ secrets.${name} }}`);
+    }
+    expect(check).toMatch(/Missing macOS signing secrets/);
+    expect(check).toMatch(/exit 1/);
+  });
+
+  it("never falls back to an ad-hoc signature", () => {
+    expect(workflow).not.toMatch(/APPLE_SIGNING_IDENTITY=-/);
+    expect(workflow).not.toMatch(/HAS_APPLE_CERT/);
+    for (const name of [
+      "Import Apple Developer certificate (macOS)",
+      "Sign nested bundle binaries (macOS)",
+    ]) {
+      expect(step(name)).toMatch(/^ {8}if: runner\.os == 'macOS'\r?$/m);
+    }
+  });
+
+  it("checks the built app passes Gatekeeper before the draft can publish", () => {
+    const verify = step("Verify Developer ID signature and notarization (macOS)");
+    expect(verify).toContain('grep -qx "TeamIdentifier=$APPLE_TEAM_ID"');
+    expect(verify).toContain('xcrun stapler validate "$app"');
+    expect(verify).toContain("spctl --assess --type execute");
+    expect(workflow.indexOf("uses: tauri-apps/tauri-action")).toBeLessThan(
+      workflow.indexOf("- name: Verify Developer ID signature and notarization (macOS)"),
+    );
+    expect(workflow).toMatch(/publish:\r?\n {4}needs: \[create-release, release\]/);
+  });
+});

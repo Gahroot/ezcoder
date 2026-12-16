@@ -135,20 +135,28 @@ Updater signing (every OS):
 If the updater key is lost, rotate both the key and the `pubkey` in
 `tauri.conf.json` (old installs won't auto-update across the rotation).
 
-macOS code signing + notarization (only consumed by the macOS matrix legs;
-leave unset to ship an unsigned build — the workflow stays green):
+macOS code signing + notarization (required). `create-release` stops the whole
+release if any are missing, and the macOS leg fails unless the built app carries
+our Developer ID, a stapled notarization ticket and passes `spctl`. Gatekeeper
+rejects ad-hoc builds, so the workflow never ships one:
 
 | Secret                       | Purpose                                                                    |
 | ---------------------------- | -------------------------------------------------------------------------- |
 | `APPLE_CERTIFICATE`          | base64 of the exported **Developer ID Application** `.p12`.                |
 | `APPLE_CERTIFICATE_PASSWORD` | the password chosen when exporting that `.p12`.                            |
-| `APPLE_SIGNING_IDENTITY`     | full identity name, e.g. `Developer ID Application: NAME (396M7LY29W)`.    |
+| `APPLE_SIGNING_IDENTITY`     | `Developer ID Application: Nolan Grout (JYPR97N8T4)`.                      |
 | `KEYCHAIN_PASSWORD`          | any throwaway password for the ephemeral CI keychain.                      |
 | `APPLE_ID`                   | Apple ID email used for notarization.                                      |
 | `APPLE_PASSWORD`             | an **app-specific** password for that Apple ID (not the account password). |
-| `APPLE_TEAM_ID`              | Apple Team ID — `396M7LY29W`.                                              |
+| `APPLE_TEAM_ID`              | Apple Team ID — `JYPR97N8T4`.                                              |
 
 ## macOS signing setup (one-time)
+
+The quick way: run `ezcoder-app/scripts/setup-macos-signing.sh` in your own
+Terminal. It exports the Developer ID identity from your keychain (or takes a
+`.p12` you exported), test-signs with it exactly as CI will, checks the
+notarization login with Apple, and only then stores all seven secrets with `gh`.
+Rerun it when the certificate is renewed. The manual steps below do the same.
 
 1. **Create a Developer ID Application certificate.** On your Mac, Keychain
    Access → Certificate Assistant → _Request a Certificate From a Certificate
@@ -159,7 +167,7 @@ leave unset to ship an unsigned build — the workflow stays green):
 2. **Find the identity string:**
    ```bash
    security find-identity -v -p codesigning
-   # → "Developer ID Application: NAME (396M7LY29W)"  → APPLE_SIGNING_IDENTITY
+   # → "Developer ID Application: Nolan Grout (JYPR97N8T4)"  → APPLE_SIGNING_IDENTITY
    ```
 3. **Export the cert to a `.p12`** (Keychain Access → My Certificates →
    right-click the cert → Export), set a password (→ `APPLE_CERTIFICATE_PASSWORD`),
