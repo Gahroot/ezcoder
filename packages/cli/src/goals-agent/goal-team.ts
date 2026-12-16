@@ -108,7 +108,7 @@ export const GOAL_TEAM: readonly AgentDefinition[] = [
   member(
     "researcher",
     "Finds things out on the web: facts, options, docs, current information, with sources.",
-    ["read", "find", "grep", "ls", "web_fetch", "web_search", "steroids"],
+    ["read", "find", "grep", "ls", "web_fetch", "web_search"],
     RESEARCHER_ROLE,
   ),
   member(

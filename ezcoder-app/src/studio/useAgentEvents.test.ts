@@ -109,7 +109,6 @@ function setup(
     setThinkingAccumMs: noop as unknown as AgentEventsDeps["setThinkingAccumMs"],
     setPlanTotal: noop as unknown as AgentEventsDeps["setPlanTotal"],
     setPlanDone: noop as unknown as AgentEventsDeps["setPlanDone"],
-    setPlanSteps: noop as unknown as AgentEventsDeps["setPlanSteps"],
     setPlanReview: ((u: string | null | ((p: string | null) => string | null)) => {
       planReview = typeof u === "function" ? u(planReview) : u;
     }) as AgentEventsDeps["setPlanReview"],
@@ -699,11 +698,26 @@ describe("useAgentEvents", () => {
     expect(getState()?.sessionPath).toBe("/s/new.jsonl");
   });
 
-  it("keeps the conversation's title when an accepted plan's build resets the session", () => {
-    const { hook, getState } = setup(undefined, {
+  it("keeps planning messages and the approval when Autopilot starts the build", () => {
+    const { hook, getItems, pushUserItem } = setup();
+    pushUserItem("Plan the release", false);
+    act(() => {
+      hook.result.current.handleEvent(ev("autopilot_plan_accepted"));
+      hook.result.current.handleEvent(ev("session_reset", { planTotal: 0 }));
+    });
+    expect(getItems()).toMatchObject([
+      { kind: "user", text: "Plan the release" },
+      { kind: "autopilot", phase: "plan_approved" },
+    ]);
+  });
+
+  it("keeps the conversation and title when an accepted plan's build resets the context", () => {
+    const { hook, deps, getItems, pushUserItem, getState } = setup(undefined, {
       sessionTitle: "plan the thing",
       sessionPath: "/s/plan.jsonl",
     });
+    pushUserItem("plan the thing", false);
+    deps.pendingPlanDecisionRef.current = "accepted";
 
     act(() =>
       hook.result.current.handleEvent(
@@ -714,6 +728,10 @@ describe("useAgentEvents", () => {
         }),
       ),
     );
+    expect(getItems()).toMatchObject([
+      { kind: "user", text: "plan the thing" },
+      { kind: "plan_decision", decision: "accepted" },
+    ]);
     expect(getState()?.sessionTitle).toBe("plan the thing");
     // Regression: the build's file only arrived at the run's end, so the sidebar listed it twice.
     expect(getState()?.sessionPath).toBe("/s/build.jsonl");
@@ -1062,15 +1080,13 @@ describe("useAgentEvents", () => {
   it("retains an evidence limitation on an approved plan marker", () => {
     const { hook, getItems } = setup();
     act(() =>
-      hook.result.current.handleEvent(
-        ev("autopilot_plan_accepted", { reason: "Corpus unavailable." }),
-      ),
+      hook.result.current.handleEvent(ev("autopilot_plan_accepted", { reason: "Limited review." })),
     );
     expect(getItems()).toContainEqual(
       expect.objectContaining({
         kind: "autopilot",
         phase: "plan_approved",
-        reason: "Corpus unavailable.",
+        reason: "Limited review.",
       }),
     );
   });

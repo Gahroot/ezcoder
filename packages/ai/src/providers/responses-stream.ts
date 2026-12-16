@@ -99,8 +99,8 @@ export async function* consumeResponsesEvents(
   >();
   let inputTokens = 0;
   let outputTokens = 0;
-  let cacheRead = 0;
-  let cacheWrite = 0;
+  let cacheRead: number | undefined;
+  let cacheWrite: number | undefined;
   // Whether any visible reasoning text has streamed yet — a section break is
   // only needed between sections, never before the first one.
   let thinkingTextEmitted = false;
@@ -444,9 +444,9 @@ export async function* consumeResponsesEvents(
           })
         | undefined;
       if (usage) {
-        cacheRead = usage.input_tokens_details?.cached_tokens ?? 0;
-        cacheWrite = usage.input_tokens_details?.cache_write_tokens ?? 0;
-        inputTokens = (usage.input_tokens ?? 0) - cacheRead - cacheWrite;
+        cacheRead = usage.input_tokens_details?.cached_tokens;
+        cacheWrite = usage.input_tokens_details?.cache_write_tokens;
+        inputTokens = (usage.input_tokens ?? 0) - (cacheRead ?? 0) - (cacheWrite ?? 0);
         outputTokens = usage.output_tokens ?? 0;
       }
     }
@@ -570,6 +570,9 @@ export async function* consumeResponsesEvents(
         ? "tool_use"
         : "end_turn";
 
+  // OpenAI distinguishes a reported zero from an absent counter; keep xAI's sparse usage.
+  const reportCounter = (value: number | undefined) =>
+    typeof value === "number" && (value > 0 || (ctx.provider === "openai" && value === 0));
   const streamResponse: StreamResponse = {
     message: {
       role: "assistant",
@@ -579,8 +582,8 @@ export async function* consumeResponsesEvents(
     usage: {
       inputTokens,
       outputTokens,
-      ...(cacheRead > 0 && { cacheRead }),
-      ...(cacheWrite > 0 && { cacheWrite }),
+      ...(reportCounter(cacheRead) && { cacheRead }),
+      ...(reportCounter(cacheWrite) && { cacheWrite }),
     },
   };
 

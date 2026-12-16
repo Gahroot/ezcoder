@@ -8,7 +8,7 @@
 - Play
 - Common questions
 
-The icon rail on the left has a button for each mode: **Play**, **Code**, **Chat**, **Goal** and **Motion**. **Play** opens your channels. **Code** shows its start page, with your projects in the sidebar. **Chat** and **Motion** open a fresh chat or video straight away, and **Goal** opens the **New goal** page. If this window already has a session of that mode open, its own mode button goes back to it. Earlier chats, videos and goals are listed in the sidebar. Code is for working in a project folder. The other three are covered here. Chat and Motion both need a projects folder: set one in **Settings** first. You can switch modes while this window is working: the session you leave keeps working in the background.
+The icon rail on the left has a button for each mode: **Play**, **Code**, **Chat**, **Goal** and **Motion**. **Play** opens your channels. **Code** shows its start page, with your projects in the sidebar. **Chat** and **Motion** open a fresh chat or video straight away, and **Goal** opens the Goals start page. If this window already has a session of that mode open, its own mode button goes back to it. Earlier chats, videos and goals are listed in the sidebar. Code is for working in a project folder. The other three are covered here. Chat and Motion both need a projects folder: set one in **Settings** first. You can switch modes while this window is working: the session you leave keeps working in the background.
 
 ## Chat
 
@@ -16,7 +16,7 @@ Chat is for talking things through. You don't need a project.
 
 How do I open Chat?
 
-- Click **Chat** on the icon rail, or the **+** (**New chat**) at the top of the icon rail. A fresh chat opens straight away. If this window already has a chat open, the button goes back to it; use **New chat** in the **More** panel to start another.
+- Click **Chat** on the icon rail, or **New chat** at the top of the sidebar (Cmd/Ctrl+N). A fresh chat opens straight away. If this window already has a chat open, the button goes back to it; use **New chat** in the **More** panel to start another.
 - Earlier chats are listed in the sidebar while Chat is picked. Click one to pick it up again.
 - If no projects folder is set, you're taken to **Settings** to choose one first.
 
@@ -74,14 +74,11 @@ Motion makes short videos and animations from a request: product launches, app w
 
 How do I start a video?
 
-- Click **Motion** on the icon rail, or the **+** (**New video**) at the top of the icon rail. A fresh video session opens straight away (or, if this window already has one open, the button goes back to it). Earlier video sessions are listed in the sidebar.
-- On a fresh video's page, starter cards under the animated title fill in the start of a request, and you finish the sentence before sending (point at one to see what it's for):
+- Click **Motion** on the icon rail, or **New video** at the top of the sidebar (Cmd/Ctrl+N). A fresh video session opens straight away (or, if this window already has one open, the button goes back to it). Earlier video sessions are listed in the sidebar.
+- On a fresh video's page, up to three starter cards under the animated title fill in the start of a request, and you finish the sentence before sending (point at one to see what it's for):
   - **Make a product launch**
   - **Make an app walkthrough**
   - **Make a website video**
-  - **Make a before and after**
-  - **Make a developer tool video**
-  - **Make one like my example**
 - You can also just type what you want and attach a logo, photos, screenshots, footage or an example video.
 
 What will I be asked?
@@ -106,7 +103,7 @@ How is it made and rendered?
 
 Where are videos saved?
 
-- **Motion** sessions are listed like chats. The **More** panel has **New session**, **Notes**, **Radio**, **Export chat** and **Arrange**. Earlier videos are in the sidebar.
+- **Motion** sessions are listed like chats. The **More** panel has **Notes**, **Radio**, **Export chat** and **Arrange**. Earlier videos are in the sidebar.
 
 - Each video gets its own folder inside the `EZ Motion` folder in your projects folder.
 - Finished files go in that video's `renders/` folder as versioned `.mp4` files, such as `name-v1.mp4`. Earlier exports are never overwritten.
@@ -125,7 +122,7 @@ A goal is a long-running objective that's too big for one session, for example "
 
 How do I create a goal?
 
-- Click **Goal** on the icon rail, or the **+** (**New goal**) at the top of the icon rail. The **New goal** page opens (if this window already has a goal open, the button goes back to it instead). Fill in:
+- Click **Goal** on the icon rail, then **New goal** below Yaa and the animated heading. If a goal is already open, the rail takes you back to it. You can always use **New goal** in the Goals sidebar or Cmd/Ctrl+N in Goals. In the dialog, fill in:
   - **Name**: up to 15 characters.
   - **Goal**: the objective, up to 2000 characters.
   - **Context** (optional): click **Add**, then **Add folders** or **Add files**. Up to 20 items, such as repos, specs or mockups. Remove one with its x button.
@@ -150,7 +147,7 @@ Goal settings:
 
 - In the **More** panel, click **Goal settings** to change the goal's standing instructions and its attached folders and files, then click **Save**.
 - You can't change settings while the goal is working. Pause it first. EZ Goals picks up the change on its next step.
-- Goals also have **Radio**, but no **Notes**, **New session** or **Export chat**. Use the sidebar to switch to another goal.
+- Goals also have **Radio**, but no **Notes** or **Export chat**. Use the sidebar to switch to another goal.
 
 Critters model:
 
@@ -171,13 +168,13 @@ Play is where you run your projects through **channels**. Each channel has its o
 
 Opening Play:
 
-- Click **Play** at the top of the icon rail. It opens the channel you were last in, or your newest one. With no channels yet, it offers **New channel**.
+- Click **Play** at the top of the icon rail. It opens the channel you were last in, or your newest one. With no channels yet, click **New channel** below Yaa and the animated heading.
 - The sidebar shows each channel as its own group (click the group's name to fold it): the captain's row first, then a row for each coder that's working right now, marked **Coder**, with its job's title (or **Needs you**, or "Waiting:" and the title for a job waiting its turn). The captain's line says what it's doing: "Leading 2 coders" while coders run (with a dot in each running coder's colour), "Thinking" while it works alone, or **Idle**. A running row has a turning ring and a moving shine on its line; a `?` marks **Needs you**. A coder never wears its captain's colour, or one close to it. Click the captain to open the channel's conversation; click a coder to open its conversation, watch it work and type to steer it. When its job ends, the coder's row goes away.
 - A coral number counts the open questions on that row. **Search** filters by channel, captain or project name.
 
 Starting a channel:
 
-- Click **+** at the top of the icon rail. Type a **Channel name**: one word of letters, digits and dashes, up to 10 characters (like `clients` or `web-app`), then click **Create**. The channel gets its own captain straight away.
+- Click **New channel** at the top of Play's sidebar (or press Cmd/Ctrl+N). Type a **Channel name**: one word of letters, digits and dashes, up to 10 characters (like `clients` or `web-app`), then click **Create**. The channel gets its own captain straight away.
 - A new channel has no projects yet. It shows its captain and **Add projects**: pick the folders it works in (up to 20). You can also ask the captain to add one; it asks you to confirm.
 - Each project is read once and described in two or three lines. While that happens the channel shows "Reading…" with the projects being read, and it opens by itself when they're done. Reading uses a small model and only looks at files.
 
@@ -185,15 +182,16 @@ Jobs:
 
 - Tell the captain what you need ("fix the video editor"). It picks the project by its description and sends the job to that project's coder.
 - Only one job works in a project at a time, and one more can wait behind it.
+- To stop a coder, tell the captain which project to stop. It stops that coder and cancels any job waiting for that project in this channel. Other channels and projects keep working. This doesn't undo changes already made.
 - A coder's thread opens with a "Message from" the captain line. The job itself isn't shown there; the coder gets the whole job, and the sidebar shows its short title. When the coder finishes, its answer always goes back to the captain's conversation, shown there as a "Reply from" the project line with an Open work link to the coder's thread, and the captain decides what's next: it tells you, sends a follow-up, or starts work in another project.
 - Each reply has an **Open work** link to the conversation of the coder that did it, so a finished job's work stays one click away.
 - The captain checks before it tells you something is done or in place.
-- For routine work the captain can use one of EZ's recipes (CI fixes, pull request reviews, releases, dependency updates and issue triage), which give the coder standing instructions for that kind of job.
+- For routine work the captain can use one of EZ Coder's recipes (CI fixes, pull request reviews, releases, dependency updates and issue triage), which give the coder standing instructions for that kind of job.
 
 What the captain remembers:
 
 - Each captain keeps a short memory for its channel: rules and preferences you've given it, decisions, lessons learned and lasting facts, one line each, at most 80. Every captain also reads up to 20 facts about you (your name, time zone, how you like to work), so you only say them once.
-- It saves only what will matter later, never the details of a job. Rules, preferences and facts about you come only from what you say: a coder's reply or a EZ watch notice can't add them.
+- It saves only what will matter later, never the details of a job. Rules, preferences and facts about you come only from what you say: a coder's reply or a EZ Coder watch notice can't add them.
 - It's context, not orders: what you say now always wins. Decisions, lessons and facts that haven't been confirmed for 30 days get checked again before the captain relies on them, and are dropped after 120. An entry can also be saved until a date.
 - See it on the **Memory** tab of **Space**: this channel's entries, then the facts every captain shares, each with its kind and age. Hover an entry and click the bin to delete it; the captain hears about it at its next turn. Deleting a channel deletes its memory too.
 - The captain also has a log of every job the channel's coders ran, with the date, project, title and how it went, so it can check what was done before it redoes anything.
@@ -201,7 +199,7 @@ What the captain remembers:
 Watching CI and pull requests:
 
 - Each channel watches its projects' CI runs and your open pull requests every 5 minutes with GitHub's `gh` tool. Both are on for a new channel. Turn either off or on from the captain row's right-click menu: **Stop watching CI** / **Watch CI** and **Stop watching PRs** / **Watch PRs**.
-- When a CI run fails, or a pull request gets a review asking for changes, new comments or merge conflicts, the captain gets a notice "from EZ watch". It decides whether to start a job for it or just tell you; nothing starts on its own. Failures and reviews from before the first check are skipped, and each one is noticed once.
+- When a CI run fails, or a pull request gets a review asking for changes, new comments or merge conflicts, the captain gets a notice "from EZ Coder watch". It decides whether to start a job for it or just tell you; nothing starts on its own. Failures and reviews from before the first check are skipped, and each one is noticed once.
 - Each project also has its own CI and PRs keys, when you add projects and on the **Projects** tab of **Space**, to turn its watchers on or off.
 - This needs `gh` installed and signed in (`gh auth login`); without it, watching stays off and the rest of Play works as usual.
 
@@ -252,9 +250,9 @@ Q: How do I go back to an old chat?
 A: Click it in the sidebar. It reopens with the agent that was last active.
 Q: How do I switch to the Therapist or Research agent?
 A: There's no picker. Ask in the chat, or just talk about what you need. The agent hands the whole conversation over when the need changes.
-Q: How do I make EZ forget something?
+Q: How do I make EZ Coder forget something?
 A: Say "forget …" in a chat, or open **Brain** from the **More** panel and click the bin icon on that entry.
-Q: How do I see what EZ remembers about me?
+Q: How do I see what EZ Coder remembers about me?
 A: Open **Brain** in a chat. The **Memories** tab holds facts about you, and **Jiwa** holds instructions on how the agents should behave.
 Q: How do I make the chat agents stop doing something?
 A: Say "stop doing …" in a chat. It's saved to Jiwa and all three agents follow it.
@@ -273,7 +271,7 @@ A: Reopen its session from the sidebar and say what to change. Only that part ch
 Q: Can Motion make up images or facts?
 A: No. It uses your real product, words and assets, asks for missing ones, and only generates images if you ask.
 Q: How do I create a goal?
-A: Click **Goal** on the icon rail. Fill in **Name** and **Goal**, optionally add context and instructions, and click **Create goal**.
+A: Click **Goal** on the icon rail, then **New goal**. Fill in **Name** and **Goal**, optionally add context and instructions, and click **Create goal**.
 Q: Why isn't my goal doing any work?
 A: New goals start in briefing, where EZ Goals only asks questions. Choose the start option or type "start the goal now".
 Q: How do I pause a goal?
@@ -296,7 +294,7 @@ A: Yes. Click **Add folder** in the **More** panel (the ⋯ key on the bottom ba
 Q: What is Play?
 A: Channels on the icon rail. Each channel has a captain you talk to, and a coder for each of its projects. The captain sends the coders work and reads their answers; it never writes code itself.
 Q: How do I start a channel?
-A: Click **+** on the icon rail in Play, type a one-word **Channel name** (letters, digits and dashes, up to 10 characters) and click **Create**. Then click **Add projects**.
+A: Click **New channel** at the top of Play's sidebar, type a one-word **Channel name** (letters, digits and dashes, up to 10 characters) and click **Create**. Then click **Add projects**.
 Q: How does the captain know which project I mean?
 A: Each project in a channel has a short description, written when it was added. Check or fix them on the **Projects** tab of **Space** (right-click the captain's row, or the **Space** key in the title row).
 Q: Why is a job waiting?

@@ -42,7 +42,6 @@ allowBuilds:
   electron: true
   electron-winstaller: true
   esbuild: true
-  onnxruntime-node: true
   # Upstream explicitly skips these install scripts (binary download,
   # version notice, and an unnecessary source build respectively).
   opensrc: false

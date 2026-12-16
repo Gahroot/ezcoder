@@ -393,6 +393,7 @@ describe("model registry context windows", () => {
     ["gpt-6.3-astra", 1_050_000],
     ["gpt-6.2-astra", 1_050_000],
     ["gpt-6.2-sol", 1_050_000],
+    ["gpt-6.1-terra", 1_050_000],
     ["gpt-6-luna", 1_050_000],
   ] as const)("uses the %s public API context window without an OAuth account", (model, limit) => {
     expect(getContextWindow(model, { provider: "openai" })).toBe(limit);

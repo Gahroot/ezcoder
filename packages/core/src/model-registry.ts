@@ -412,7 +412,7 @@ export const MODELS: ModelInfo[] = [
   },
   {
     // GPT-6.1 Terra (Codex priority 7, default low, client >= 0.153.0). $1/$5
-    // MTok, cached input $0.05. Unlike Sol/Astra the Codex route gets a 500K
+    // MTok, cached input $0.05. Like Sol, the Codex route gets a 500K
     // window (catalog `context_window`). Same ladder and Ultra preset as Sol.
     id: "gpt-6.1-terra",
     name: "GPT-6.1 Terra",

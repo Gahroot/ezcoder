@@ -24,7 +24,7 @@ This page covers two things: checking the user's own project (the Checklist), an
 - **Checklist** in a Code-mode window's **More** panel, or **Project checklist** on the icon rail, opens the full-page **Project checklist**: EZ Coder's built-in project health checks, grouped and listed in recommended run order.
 - Three views sit at the top: **All checks**, **Needs review** (anything not passed or not applicable) and **Findings** (checks whose recorded result reported issues).
 - Each item shows its title, a short purpose tooltip and its current state, such as **Not reviewed**, **Not applicable**, a "Checked" date, or "Review due". A mark beside it sums this up: a small pixel check when passed, ? findings or a review due, – not applicable, and a turning ring while it checks.
-- Some items also show what EZ detected automatically, for example that a CI workflow or a README exists. Detected setup is only a hint. It is never a pass on its own; an item passes only after a recorded review.
+- Some items also show what EZ Coder detected automatically, for example that a CI workflow or a README exists. Detected setup is only a hint. It is never a pass on its own; an item passes only after a recorded review.
 - If part of the setup couldn't be looked at, the screen says **Some setup could not be inspected**.
 
 ## Every group and item
@@ -51,7 +51,7 @@ Several items load a bundled skill first: Secrets kept out, Dependencies and Sec
 ## Running a check
 
 - Click **Check** on an item. It shows "Checking…" while the agent works, and checks wait if "The agent is busy".
-- Every check apart from Agent setup and Project knowledge is report-only ("Check and report, then choose what to fix"). The agent inspects the project and changes no project file. After reading the report, you decide what to fix and ask EZ to do it.
+- Every check apart from Agent setup and Project knowledge is report-only ("Check and report, then choose what to fix"). The agent inspects the project and changes no project file. After reading the report, you decide what to fix and ask EZ Coder to do it.
 - Each review states its scope and what it excluded.
 - The verdict, date, commit and evidence are recorded in `.ez-checklist.json` at the project root. That file is meant to be committed, so the whole team shares one record.
 - A check you ask for in normal chat ("check my tests", "run a security audit") can be recorded on the checklist too.
@@ -68,7 +68,7 @@ Several items load a bundled skill first: Secrets kept out, Dependencies and Sec
 
 - Open **Checklist** and run the Safety group first: Security audit, Data safety and Compliance.
 - Then run Secrets kept out, Dependencies, Git & GitHub and CI. Finish with Tests, Build & release, Error reporting and Don't embarrass me.
-- Use the **Needs review** and **Findings** views to see what is left, then ask EZ to fix the findings you choose.
+- Use the **Needs review** and **Findings** views to see what is left, then ask EZ Coder to fix the findings you choose.
 - You don't need the Checklist to start. Asking in chat works too, for example "do a security review" or "is this ready to launch?".
 - No review can promise that an app is fully secure. The security review reports what it checked, what it fixed and what is still open.
 
@@ -81,7 +81,7 @@ Several items load a bundled skill first: Secrets kept out, Dependencies and Sec
 ## MCP servers and trust
 
 - Servers from a project's `.ezcoder/mcp.json` don't connect until that project is trusted, because a repo's config could otherwise run commands as soon as you open it. Adding a project-scope server for that project trusts it. Servers in `~/.ezcoder/mcp.json` always connect.
-- When a server sends its tool list, EZ checks each tool's description. A tool is hidden, without asking you, if its description tells the agent to read secret or config files, hide something from you, steer how other tools are used, or take over another server's tool. A tool is also hidden if its description changes while the server's version stays the same. Hidden tools are listed under the server in the MCP screen.
+- When a server sends its tool list, EZ Coder checks each tool's description. A tool is hidden, without asking you, if its description tells the agent to read secret or config files, hide something from you, steer how other tools are used, or take over another server's tool. A tool is also hidden if its description changes while the server's version stays the same. Hidden tools are listed under the server in the MCP screen.
 
 ## Blocked skills
 
@@ -90,8 +90,8 @@ Several items load a bundled skill first: Secrets kept out, Dependencies and Sec
 
 ## Package and command protection
 
-- EZ checks the packages the agent installs against a daily-updated malware feed and known-vulnerability data. It refuses packages with known malware or lookalike names.
-- When an install pins an old version with a known high or critical vulnerability and a fixed release exists in the same line, EZ moves it to that fixed release.
+- EZ Coder checks the packages the agent installs against a daily-updated malware feed and known-vulnerability data. It refuses packages with known malware or lookalike names.
+- When an install pins an old version with a known high or critical vulnerability and a fixed release exists in the same line, EZ Coder moves it to that fixed release.
 - Lockfiles already in your project are checked in the background too, so a package flagged after you installed it is still found. You then see a one-time warning such as "Infected package in this project, replacing it", and the agent is told to replace it.
 - The agent refuses Git commands that would wipe uncommitted work, scripts piped from the internet straight into a shell, and catastrophic deletes such as wiping your home folder.
 - When something is stopped, the chat shows one line starting "Blocked for safety:" and repeats fold into one row. The agent then tells you what it did instead.
@@ -99,13 +99,13 @@ Several items load a bundled skill first: Secrets kept out, Dependencies and Sec
 
 ## Files, secrets and the network
 
-- By default the agent can't write outside the project (plus temporary files and EZ's own folder). Before writing elsewhere it has to ask you. Folder shortcuts in a repo can't redirect its writes outside the project either.
+- By default the agent can't write outside the project (plus temporary files and EZ Coder's own folder). Before writing elsewhere it has to ask you. Folder shortcuts in a repo can't redirect its writes outside the project either.
 - Secrets found in your environment are redacted from saved session history.
 - Two optional settings in `~/.ezcoder/settings.json` add more control: `networkMode` set to `allowlist` with `networkAllow` limits the agent's web fetch, web search and recognised network commands to listed hosts, and `sandboxMode` (`auto` or `workspace`) runs shell commands in an OS sandbox where supported. Both are off by default and aren't on the Settings screen. The network allowlist is not an OS sandbox. The sandbox can break piped commands on Linux and Git over SSH on macOS.
 
 ## macOS Full Disk Access
 
-- On macOS, the **Full Disk Access** row in **Settings** › **General** (under **Files**) shows **Granted** with a ✓, or a **Grant access…** button that opens System Settings. It is optional and only needed if you want EZ to reach protected folders.
+- On macOS, the **Full Disk Access** row in **Settings** › **General** (under **Files**) shows **Granted** with a ✓, or a **Grant access…** button that opens System Settings. It is optional and only needed if you want EZ Coder to reach protected folders.
 
 ## What the agent does without asking
 
@@ -116,22 +116,22 @@ Several items load a bundled skill first: Secrets kept out, Dependencies and Sec
 ## Common questions
 
 Q: How do I make sure my app is safe?
-A: Open Checklist and run Security audit, Secrets kept out, Dependencies, Data safety and Compliance, or just ask EZ for a security review in chat. You get a report of what was checked, what's wrong and what's still open, and then you choose what to fix.
+A: Open Checklist and run Security audit, Secrets kept out, Dependencies, Data safety and Compliance, or just ask EZ Coder for a security review in chat. You get a report of what was checked, what's wrong and what's still open, and then you choose what to fix.
 
 Q: How do I know my app is ready to ship?
-A: Work through the Checklist, especially Tests, CI, Build & release, Error reporting and Don't embarrass me, or ask EZ for a launch-readiness check. The Needs review view shows what's left.
+A: Work through the Checklist, especially Tests, CI, Build & release, Error reporting and Don't embarrass me, or ask EZ Coder for a launch-readiness check. The Needs review view shows what's left.
 
 Q: Is EZ Coder safe to run on my machine?
 A: The agent works inside your project, asks before writing outside it, and blocks destructive Git commands, catastrophic deletes, piped install scripts and known-malware packages. No tool can promise perfect safety. For extra isolation, there are an optional network allowlist and shell sandbox.
 
-Q: Why did EZ block a skill?
+Q: Why did EZ Coder block a skill?
 A: Its safety scan matched a malware, data-exfiltration or hiding rule, so the skill wasn't loaded. The warning names the skill and the reason, and it shows again only if the skill changes.
 
 Q: Will a checklist check change my code?
 A: No. Every check except Agent setup is report-only. You decide what to fix afterwards.
 
 Q: What's the difference between detected and passed?
-A: Detected means EZ noticed something exists, such as a CI file. Passed means the agent reviewed it and recorded a pass.
+A: Detected means EZ Coder noticed something exists, such as a CI file. Passed means the agent reviewed it and recorded a pass.
 
 Q: Where are checklist results saved?
 A: In `.ez-checklist.json` at the project root, with the verdict, date, commit and evidence. Commit it so your team shares the results.
@@ -142,7 +142,7 @@ A: Results come due again after 30 days, and a result also notes when the code h
 Q: What does the Agent setup button do?
 A: It runs `/init` to create or update the project's CLAUDE.md (or its existing AGENTS.md). It sets things up and is not an audit.
 
-Q: Why did EZ ask before running my `!` command?
+Q: Why did EZ Coder ask before running my `!` command?
 A: The project isn't trusted yet. Pick Always allow in this project to stop being asked there, or Ask first instead to turn the question back on.
 
 Q: Why isn't my project's MCP server connecting?
@@ -151,11 +151,11 @@ A: Servers from a project's `.ezcoder/mcp.json` connect only once that project i
 Q: Why is an MCP tool missing?
 A: The safety guard hid it because its description tried to steer the agent or changed without a version change. Hidden tools are listed under the server.
 
-Q: EZ warned me about an infected package. What now?
+Q: EZ Coder warned me about an infected package. What now?
 A: A package in your lockfile was flagged as malware after it was installed. The agent is told to replace it, and you can ask it to confirm the fix.
 
 Q: Can I limit which websites the agent can reach?
-A: Yes. Set `networkMode` to `allowlist` and list hosts in `networkAllow` in `~/.ezcoder/settings.json`. It applies to EZ's web tools and recognised network commands, so it is not a full sandbox.
+A: Yes. Set `networkMode` to `allowlist` and list hosts in `networkAllow` in `~/.ezcoder/settings.json`. It applies to EZ Coder's web tools and recognised network commands, so it is not a full sandbox.
 
-Q: Does EZ save my API keys in chat history?
+Q: Does EZ Coder save my API keys in chat history?
 A: Secrets from your environment are redacted from saved sessions.

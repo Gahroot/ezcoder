@@ -21,7 +21,7 @@ The references describe the optional Studio layout. The classic layout is the de
 
 ## Quick answers
 
-- New session: **New session** in the **More** panel (the ⋯ key on the bottom bar), **New session** in the sidebar, or **+ New session** in the project's session list. See `references/sessions-and-history.md`.
+- New session: the **New** row at the top of the sidebar (Cmd/Ctrl+N), the **+** on the icon rail, or **New session here** on a project in the sidebar. See `references/sessions-and-history.md`.
 - Play, Code, Chat, Goal and Motion: the five mode buttons on the icon rail (left of every window, Settings too). They are not in the sidebar. See `references/getting-started.md`.
 - Play (channels, captains, coders, jobs, watching, requests): see `references/chat-motion-goals.md`.
 - Change model or thinking: click the model readout in a session to open the **Model** panel. See `references/models-and-sign-in.md`.
@@ -35,12 +35,16 @@ The references describe the optional Studio layout. The classic layout is the de
 | The question is about                                                                                                                                                                                                                   | Read                                     |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | First run, the icon rail (modes, checklist, Settings) and session sidebar (projects, folding), session status marks, the title row, Home, projects, windows and layout, tray menu, updates, What's new, About, zoom, keyboard shortcuts | `references/getting-started.md`          |
-| Sessions: new, resume, import, export, the transcript, answering EZ's questions, context and compaction, errors in the chat                                                                                                             | `references/sessions-and-history.md`     |
+| Sessions: new, resume, import, export, the transcript, answering EZ Coder's questions, context and compaction, errors in the chat                                                                                                             | `references/sessions-and-history.md`     |
 | Code windows: composer, `@` files, attachments, queued messages, `!` commands, `/` commands, schedules, Enhance, plan review, tasks, notes, git and commits, CI                                                                         | `references/code-mode.md`                |
+<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/SKILL.md
 | Nolan, Autopilot, sub-agents and critters, trophies, Radio                                                                                                                                                                              | `references/ken-and-autopilot.md`        |
+=======
+| Nolan, Autopilot, sub-agents and critters, Radio                                                                                                                                                                                          | `references/ken-and-autopilot.md`        |
+>>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/SKILL.md
 | Checklist, project health, making an app safe or ready to ship, and how EZ Coder keeps the user safe                                                                                                                                    | `references/checklist-and-safety.md`     |
 | Providers and sign-in, plans and keys, choosing a model, thinking levels, local models, usage                                                                                                                                           | `references/models-and-sign-in.md`       |
-| Every Settings tab: General, Phone, AI Providers, MCP, Steroids, About                                                                                                                                                                  | `references/settings.md`                 |
+| Every Settings tab: General, Phone, AI Providers, MCP, About                                                                                                                                                                            | `references/settings.md`                 |
 | MCP servers (panel and `!claude mcp …`), skills, blocked skills                                                                                                                                                                         | `references/mcp-and-skills.md`           |
 | Chat (agents, Brain memory), Motion (videos), Goals and Play (channels, captains, coders)                                                                                                                                               | `references/chat-motion-goals.md`        |
 | Files on disk, logs, errors, sign-in and update problems, reporting a bug                                                                                                                                                               | `references/troubleshooting-and-data.md` |

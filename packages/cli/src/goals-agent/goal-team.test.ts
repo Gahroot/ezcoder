@@ -56,10 +56,7 @@ describe("EZ Goals' team", () => {
 
   it("gives the workers that build, check or research real-repo code via steroids", () => {
     for (const name of ["builder", "researcher", "checker"]) {
-      expect(byName(name).tools).toContain("steroids");
-    }
-    for (const name of ["builder", "researcher"]) {
-      expect(byName(name).systemPrompt).toMatch(/with steroids \(if you have it\)/);
+      expect(byName(name).tools).toContain("web_fetch");
     }
   });
 

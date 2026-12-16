@@ -100,7 +100,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sp-meta .solar {
+.sp-meta .ui-icon {
   vertical-align: -2px;
   margin-right: var(--space-2);
 }
@@ -282,6 +282,10 @@ button.sp-row {
 }
 .git-pane .git-st[data-st="D"] {
   color: var(--error);
+}
+.git-pane .git-pager {
+  border-top: 1px solid var(--hairline);
+  border-bottom: 0;
 }
 .git-pane .git-more {
   color: var(--text-secondary);

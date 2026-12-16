@@ -19,7 +19,7 @@ import {
   GEMINI_API_KEY,
   GEMINI_API_KEY_BASE_URL,
 } from "@prestyj/core";
-import { outputCapForRequest } from "./agent-session.js";
+import { outputCapForRequest } from "./compaction/policy.js";
 import { getAllMcpServers } from "./mcp/index.js";
 
 vi.mock("@prestyj/ai", async (importOriginal) => ({
@@ -89,7 +89,13 @@ beforeEach(async () => {
         expiresAt: Date.now() + 3_600_000,
       },
       anthropic: { accessToken: "t", refreshToken: "t", expiresAt: Date.now() + 3_600_000 },
-      openai: { accessToken: "t", refreshToken: "t", expiresAt: Date.now() + 3_600_000 },
+      openai: {
+        accessToken: "t",
+        refreshToken: "t",
+        expiresAt: Date.now() + 3_600_000,
+        accountId: "user-sub",
+      },
+      deepseek: { accessToken: "t", refreshToken: "", expiresAt: Date.now() + 3_600_000 },
       moonshot: { accessToken: "t", refreshToken: "", expiresAt: Date.now() + 3_600_000 },
       glm: {
         accessToken: "glm-plan-key",
@@ -143,6 +149,19 @@ function cachedPrefix(content: string): string {
 }
 
 describe("AgentSession model switch", () => {
+  it("shows the plan window before the first request and across switches", async () => {
+    const session = await createSession();
+    try {
+      expect(session.getContextUsage().size).toBe(500_000);
+      await session.switchModel("anthropic", "claude-sonnet-5-5");
+      expect(session.getState().accountId).toBeUndefined();
+      await session.switchModel("openai", "gpt-6.3-astra");
+      expect(session.getContextUsage().size).toBe(272_000);
+    } finally {
+      await session.dispose();
+    }
+  });
+
   it("connects Z.AI's MCP servers for GLM-5.3 only, never for GLM-5.4", async () => {
     const { AgentSession } = await import("./agent-session.js");
     const session = new AgentSession({
@@ -232,6 +251,35 @@ describe("AgentSession model switch", () => {
     }
   }, 30_000);
 
+  it("reserves the configured trigger on the live model after switching", async () => {
+    await fs.writeFile(
+      path.join(tempHome, ".ezcoder", "settings.json"),
+      JSON.stringify({ compactAtTokens: 800_000 }),
+    );
+    const session = await createSession();
+    try {
+      await session.switchModel("deepseek", "deepseek-v4-pro");
+      agentLoopMock.mockImplementation(async function* () {
+        yield { type: "agent_done" };
+      });
+      await session.prompt("go");
+      expect(agentLoopMock.mock.lastCall![1].maxTokens).toBe(200_000);
+      await session.enhancePrompt("test");
+      expect(vi.mocked(stream).mock.lastCall![0].maxTokens).toBe(200_000);
+      const request = {
+        provider: "deepseek",
+        model: "deepseek-v4-pro",
+        maxTokens: 500_000,
+      } as const;
+      expect(outputCapForRequest(request)).toBe(384_000);
+      expect(outputCapForRequest({ ...request, compactAtTokens: 800_000, maxTokens: 500 })).toBe(
+        500,
+      );
+    } finally {
+      await session.dispose();
+    }
+  });
+
   it("caps output against the model's total window, not the Codex route's input budget", () => {
     const threshold = 0.85;
     // Kimi K2.7 Code: its 262,144 ceiling would fill the whole window.
@@ -243,7 +291,7 @@ describe("AgentSession model switch", () => {
         threshold,
       }),
     ).toBe(39_321);
-    // GPT-6 on the ChatGPT/Codex route: 272K is an input budget, so the 128K
+    // Sol on the ChatGPT plan: 500K is an input budget, so the 128K
     // output stays (the total window is 1.05M).
     expect(
       outputCapForRequest({

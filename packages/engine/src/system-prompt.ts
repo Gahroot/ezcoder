@@ -145,10 +145,10 @@ export function renderPlanModeSection(reachableTools?: readonly string[]): strin
   const researchList = `${research.slice(0, -1).join(", ")} and ${research.at(-1)}`;
   return (
     `## Plan Mode (ACTIVE)\n\n` +
-    `- Research first: the code involved, its callers and tests. Use ${researchList}; no code edits outside \`.ezcoder/plans/\`, no mutating bash, and only read-only helper agents. Repository indexing needs user approval even in plan mode.\n` +
-    `- If a requirement or tradeoff is unclear, ask the user before planning; don't guess.\n` +
-    `- Write the plan to \`.ezcoder/plans/<name>.md\`, not in chat: goal, approach, exact files and functions, risks, verification commands. Keep it short.\n` +
-    `- End it with a heading exactly \`## Steps\` and a numbered list of concrete steps, each checkable on its own (no notes or questions).\n` +
+    `- Already planning. Defer implementation until approval. Use ${researchList}; no code edits outside \`.ezcoder/plans/\`, no mutating bash; only read-only helpers. Repository indexing needs user approval even in plan mode.\n` +
+    `- Trace relevant code, callers and tests. For bugs, distinguish confirmed causes from hypotheses. Ask only for blocking decisions.\n` +
+    `- Write the plan to \`.ezcoder/plans/<name>.md\`, not chat. Briefly cover goal, simplest viable approach, exact files and functions, regression risks, verification commands and expected results.\n` +
+    `- End it with a heading exactly \`## Steps\` and a flat numbered list of independently checkable actions only.\n` +
     `- Then call \`exit_plan\` with that path and stop.`
   );
 }
@@ -196,13 +196,13 @@ export async function renderApprovedPlanSection(
   // against content that isn't a task list.
   const hasSteps = extractPlanSteps(planContent).length > 0;
   const stepInstruction = hasSteps
-    ? `\n- After each step from \`## Steps\`, write \`[DONE:n]\` (e.g. \`[DONE:1]\`) in your reply text to update the progress widget, then continue with step n+1 in the same turn. Write it the moment that step is finished, before starting another; never save markers up for the end of a later reply. The widget reads only your reply text: a marker inside a tool call, such as \`echo "[DONE:1]"\`, is never counted.`
+    ? `\n- For each step, write \`[DONE:n]\` (e.g. \`[DONE:1]\`) in your reply text for the progress widget. Write it the moment that step is finished, then continue in the same turn. Never batch markers; a marker inside a tool call is invisible.`
     : "";
   return (
     `## Approved Plan\n\n` +
     `Follow this plan. File: ${approvedPlanPath}\n\n` +
     `<approved_plan>\n${planContent.trim()}\n</approved_plan>\n\n` +
-    `- Follow step order. If a step turns out wrong or blocked, ask the user rather than improvising. Run the plan's verification before finishing.` +
+    `- Follow steps in order. If wrong or blocked, ask before deviating. Run the planned verification before finishing.` +
     stepInstruction
   );
 }
@@ -283,7 +283,7 @@ function renderToolsSection(
       ? "not loaded yet: run `tool_search` with the name first, then call it"
       : "call by name";
     parts.push(
-      `On demand (${how}; \`tool_search\` finds more, so check it before saying you can't):\n${deferredLines.join("\n")}`,
+      `On demand (${how}; \`tool_search\` finds more; check before declining):\n${deferredLines.join("\n")}`,
     );
   } else if (discoveryOnly && activeTools.includes("tool_search")) {
     parts.push("Call `tool_search` before concluding a capability is missing.");
@@ -379,7 +379,7 @@ export async function collectProjectContext(
 // call (often `find ..`, which can walk a whole home directory) hunting for
 // instruction files this resolver already loaded — or established are absent.
 const CONTEXT_PRELOADED_NOTE =
-  "AGENTS.md-style files from this directory and its parents are preloaded here; do not search for them.";
+  "AGENTS.md-style files here and in ancestors are preloaded; do not search for them.";
 
 function renderProjectContextSection(contextParts: readonly string[]): string {
   if (contextParts.length === 0) {
@@ -436,7 +436,7 @@ export const TLDR_RULES =
 
 /** Extra Environment-section facts that vary per session rather than per host. */
 /** Why nobody is watching a run; only ever told to the model as an env-delta note. */
-export type UserAwayReason = "scheduled" | "telegram" | "phone" | "play" | "goal" | "fix_all";
+export type UserAwayReason = "scheduled" | "play" | "goal" | "fix_all";
 
 export interface SystemPromptEnvironment {
   /**
@@ -445,7 +445,7 @@ export interface SystemPromptEnvironment {
    */
   userAway?: UserAwayReason;
   /**
-   * TLDR mode (app ⋯ panel, Code sessions). Never rendered into the prompt, so
+   * TLDR mode (app Tools popover, Code sessions). Never rendered into the prompt, so
    * toggling it keeps the cache; the env-delta note carries `TLDR_RULES`.
    */
   tldr?: boolean;

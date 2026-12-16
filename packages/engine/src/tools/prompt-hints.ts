@@ -37,8 +37,7 @@ export const TOOL_PROMPT_HINTS: Record<string, string> = {
   wait_agent: "Await children.",
   list_agents: "List children.",
   interrupt_agent: "Interrupt a child.",
-  checklist:
-    "Read/record project checks with evidence and scope; re-record an item after fixing it. No unasked audits.",
+  checklist: "Read/record scoped checks with evidence; update after fixes. No unasked audits.",
   tasks: "Task list; only if asked.",
   validate:
     "Async tests on workers against a commit; returns at once, notifies when done. Merge/release gate.",
@@ -77,7 +76,7 @@ export const TOOL_STEERING_CLAUSES: ReadonlyArray<{
     // otherwise reaches for GNU `sed -i`, which fails on macOS.
     needs: ["bash"],
     oneCommandChanges: true,
-    text: "Make each change in one `bash` command that writes only what's new: `cat > file <<'EOF'` for a small file that mostly changes, a `python3` replace asserting exactly one match for a few lines of a bigger file, `cat >>` for added tests; end it with the test command.",
+    text: "For implementation: Make each change in one `bash` command that writes only what's new: `cat > file <<'EOF'` for small rewrites, `python3` replace asserting exactly one match for patches, `cat >>` to append tests; test last.",
   },
   {
     needs: ["edit", "write"],
@@ -107,16 +106,20 @@ export const TOOL_STEERING_CLAUSES: ReadonlyArray<{
   {
     // Planning costs a review round-trip, so it is for work that needs it.
     needs: ["enter_plan"],
-    text: "Call `enter_plan` first only when the request needs research and careful step-by-step work (several files, real risk, or an unclear approach). Go straight to work on small or clear changes; planning slows them down. Never while the user is still asking or discussing.",
+    text: "Outside Plan Mode: Call `enter_plan` first only when the request needs research and sequencing (risk, scope, ambiguity). Go straight to work on small or clear changes.",
   },
   {
     needs: ["browser", "proof"],
     without: ["device"],
-    text: "After a change a user can see, look at it before saying done (`browser` screenshot; record a flow). When the user is away or before a PR, end with `proof`; the proof skill has the rules.",
+    text: "Check visible changes with `browser` before saying done. Use screenshots as needed.",
   },
   {
     needs: ["browser", "proof", "device"],
-    text: "After a change a user can see, look at it before saying done (`browser` for pages, `device` for phone and desktop apps; record a flow). When the user is away or before a PR, end with `proof`; the proof skill has the rules.",
+    text: "Check visible changes before saying done: `browser` for web, `device` for phone/desktop. Screenshot as needed.",
+  },
+  {
+    needs: ["proof"],
+    text: "Use `proof` or record video only on explicit request or when an environment note says the message came from the user's phone.",
   },
   {
     needs: ["read", "grep"],

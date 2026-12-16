@@ -62,6 +62,7 @@ import {
   getAuthStorageKeys,
   getClaudeCliUserAgent,
   getContextWindow,
+  usesOpenAICodexTransport,
   getListedModels,
   getModel,
   log,
@@ -83,6 +84,7 @@ import { kimiCodingHeaders, isKimiCodingEndpoint } from "./oauth/kimi.js";
 import { isGrokCliEndpoint } from "./oauth/xai.js";
 import {
   SessionManager,
+  type SessionHeader,
   messageTime,
   processIsAlive,
   stampMessage,
@@ -105,8 +107,11 @@ import {
   type CompactionContextSelection,
   type CompactionResult,
 } from "./compaction/compactor.js";
-import { getHistoryMessageVisibility } from "./session-history.js";
-import { sourceFingerprint as computeSourceFingerprint } from "./session-compaction.js";
+import { restoreDisplayHistory, type TranscriptSource } from "./session-transcript.js";
+import {
+  sourceFingerprint as computeSourceFingerprint,
+  visibleRetainedCount,
+} from "./session-compaction.js";
 import {
   discoverSkillsWithBlocked,
   type BlockedSkill,
@@ -189,7 +194,7 @@ import {
   estimateConversationTokens,
 } from "./compaction/token-estimator.js";
 import { calculateActiveContextTokens } from "./compaction/active-context.js";
-import { resolveCompactionPolicy } from "./compaction/policy.js";
+import { outputCapForRequest, resolveCompactionPolicy } from "./compaction/policy.js";
 import {
   decidePlanStepCompaction,
   DEFAULT_CACHE_WRITE_READ_RATIO,
@@ -244,6 +249,7 @@ import {
   buildEnvDeltaMessage,
   buildKnowledgeUpdateMessage,
   buildLanguageUpdateMessage,
+  buildPhonePromptNote,
 } from "./env-delta.js";
 import { buildUserShellContextText } from "./user-shell-context.js";
 import { buildPlanStateMessage, samePlanState, type PlanPromptState } from "./plan-delta.js";
@@ -288,40 +294,6 @@ import { TranscriptMarkers } from "./agent-session/transcript-markers.js";
 
 /** Tools that change files in place: a preview rebuild waits until none is mid-call. */
 const FILE_WRITE_TOOLS = new Set(["edit", "write", "ui_adopt"]);
-
-// ── Output cap ─────────────────────────────────────────────
-
-/**
- * The output cap to send on a request. A model's output ceiling can equal its
- * whole window (Kimi K2.7 Code: 262,144 of 262,144), and providers that count
- * prompt + max_tokens against the window reject every request with a real
- * prompt. Cap it at the room the model's TOTAL window leaves once the context
- * reaches this session's compaction trigger — the largest prompt it lets build
- * up. The total window, not the route's: the ChatGPT/Codex route's 272K
- * window is an input budget, and GPT-6's 128K output sits outside it.
- */
-
-export function outputCapForRequest(options: {
-  provider: Provider;
-  model: string;
-  maxTokens: number;
-  threshold: number;
-  accountId?: string;
-}): number {
-  const totalWindow = getContextWindow(options.model, { provider: options.provider });
-  const { targetTokens } = resolveCompactionPolicy({
-    provider: options.provider,
-    model: options.model,
-    contextWindow: getContextWindow(options.model, {
-      provider: options.provider,
-      accountId: options.accountId,
-    }),
-    threshold: options.threshold,
-    accountId: options.accountId,
-  });
-  const room = totalWindow - targetTokens;
-  return room > 0 ? Math.min(options.maxTokens, room) : options.maxTokens;
-}
 
 // ── Paid models ────────────────────────────────────────────
 
@@ -374,6 +346,7 @@ export interface SessionAttachment {
 
 /** Per-prompt run controls. */
 export interface PromptRunOptions {
+  fromPhone?: boolean;
   /** Offer the model no tools for this prompt. */
   disableTools?: boolean;
   /** Hold reasoning effort at the plan-mode ceiling for this prompt. */
@@ -914,6 +887,7 @@ export class AgentSession {
     text: string;
     attachments: SessionAttachment[];
     answeredAsk?: boolean;
+    fromPhone?: boolean;
     // Held for the next turn: never steered into the running one.
     next?: true;
   }> = [];
@@ -1027,6 +1001,7 @@ export class AgentSession {
    *  children need one even though they intentionally have no persisted session. */
   private readonly transportSessionId = crypto.randomUUID();
   private sessionPath = "";
+  private sessionHeader?: SessionHeader;
   private lastPersistedIndex = 0;
   /**
    * The array `agentLoop` is currently mutating, while a run is in flight.
@@ -1100,13 +1075,32 @@ export class AgentSession {
     return modelInfo?.maxOutputTokens ?? 16384;
   }
 
-  /** {@link outputCapForRequest} for this session's live model and settings. */
+  private compactionSettings() {
+    return {
+      threshold: this.settingsManager.get("compactThreshold"),
+      compactAtTokens: this.settingsManager.get("compactAtTokens"),
+    };
+  }
+
+  private compactionPolicy(accountId?: string, claudeCode = false) {
+    const route = { provider: this.provider, accountId, claudeCode };
+    const contextWindow = getContextWindow(this.model, route);
+    const policy = resolveCompactionPolicy({
+      ...route,
+      ...this.compactionSettings(),
+      model: this.model,
+      contextWindow,
+      approvedPlanPath: this.approvedPlanPath,
+    });
+    return { contextWindow, ...policy };
+  }
+
   private requestMaxTokens(accountId?: string): number {
     return outputCapForRequest({
       provider: this.provider,
       model: this.model,
       maxTokens: this.maxTokens,
-      threshold: this.settingsManager.get("compactThreshold"),
+      ...this.compactionSettings(),
       accountId,
     });
   }
@@ -1139,6 +1133,7 @@ export class AgentSession {
 
     this.authStorage = new AuthStorage(paths.authFile);
     await this.authStorage.load();
+    this.lastAccountId = this.authStorage.getStoredAccountId(this.provider);
 
     // Session manager. Agent-specific roots keep chat and coder histories isolated.
     this.sessionManager = new SessionManager(this.opts.sessionRootDir ?? paths.sessionsDir);
@@ -1858,19 +1853,8 @@ export class AgentSession {
       // settle first: it usually already compacted this history, so the
       // decision below turns into a no-op instead of duplicate work.
       if (this.postTurnCompaction) await this.postTurnCompaction;
-      const contextWindow = getContextWindow(this.model, {
-        provider: this.provider,
-        accountId: creds?.accountId,
-      });
-      const policy = resolveCompactionPolicy({
-        provider: this.provider,
-        model: this.model,
-        contextWindow,
-        threshold: this.settingsManager.get("compactThreshold"),
-        compactAtTokens: this.settingsManager.get("compactAtTokens"),
-        accountId: creds?.accountId,
-        approvedPlanPath: this.approvedPlanPath,
-      });
+      const policy = this.compactionPolicy(creds?.accountId, !creds);
+      const { contextWindow } = policy;
       const activeTokens = this.idleActiveContextTokens();
       log("INFO", "compaction", "Pre-run compaction decision", {
         provider: this.provider,
@@ -1936,7 +1920,9 @@ export class AgentSession {
 
   private compactionTransport(creds?: { accountId?: string }): string {
     if (!creds) return "claude_code";
-    return this.provider === "openai" && creds.accountId ? "codex_oauth" : "public_api";
+    return usesOpenAICodexTransport({ provider: this.provider, accountId: creds.accountId })
+      ? "codex_oauth"
+      : "public_api";
   }
 
   /** One run on the Claude subscription route: Claude Code drives the loop with our prompt and tools. */
@@ -2417,7 +2403,11 @@ export class AgentSession {
    * agent can open them with its tools. Slash-command parsing is skipped —
    * attachments are always a direct conversational turn.
    */
-  async promptWithAttachments(text: string, attachments: SessionAttachment[]): Promise<void> {
+  async promptWithAttachments(
+    text: string,
+    attachments: SessionAttachment[],
+    options: PromptRunOptions = {},
+  ): Promise<void> {
     this.prewarmController?.abort();
     this.humanPromptSeq += 1;
     await this.settlePostTurnCompaction();
@@ -2435,7 +2425,7 @@ export class AgentSession {
     this.messages.push(userMessage);
     await this.persistMessage(userMessage);
     this.lastPersistedIndex = this.messages.length;
-    await this.runLoop();
+    await this.runLoop(options);
   }
 
   /** A typed reply's attachments as blocks for the question it answers (ask_user). */
@@ -2800,10 +2790,11 @@ export class AgentSession {
         ];
         return { role: "user", content: parts, provenance };
       });
-      steeringMessages.forEach((message, index) => {
-        const { id, text, answeredAsk } = queued[index]!;
+      const delivery = steeringMessages.flatMap((message, index) => {
+        const { id, text, answeredAsk, fromPhone } = queued[index]!;
         if (answeredAsk) this.askAnswerSteering.add(message);
         this.deliveringQueue.push({ id, text, content: message.content });
+        return fromPhone ? [message, buildPhonePromptNote()] : [message];
       });
       const userShell = this.takeUserShellContext();
       markEnvironmentTold();
@@ -2812,7 +2803,7 @@ export class AgentSession {
         ...(planNotice ? [planNotice] : []),
         ...(mcpNotice ? [mcpNotice] : []),
         ...(userShell ? [userShell] : []),
-        ...steeringMessages,
+        ...delivery,
         ...(notificationMessage ? [notificationMessage] : []),
       ];
     }
@@ -3141,7 +3132,7 @@ export class AgentSession {
     // one per stop cost a separate model round-trip each.
     const processFollowUp =
       buildProcessCompletionFollowUp(
-        this.processManager?.list() ?? [],
+        (await this.processManager?.listForCompletion(this.runStartedAt)) ?? [],
         this.runStartedAt,
         this.processGateInjected,
       ) ?? [];
@@ -3377,6 +3368,14 @@ export class AgentSession {
       .find((m) => m.role === "user" && m.provenance?.kind !== "notification");
     this.resetHookState(requestTextForRegrounding(lastUser));
 
+    // Claude Code sends the initial input before polling steering.
+    if (options.fromPhone) {
+      const note = buildPhonePromptNote();
+      this.messages.push(note);
+      await this.persistMessage(note);
+      this.lastPersistedIndex = this.messages.length;
+    }
+
     // agy runs its own loop and manages its own context: no EZ Coder compaction.
     if (this.provider === "antigravity") {
       await this.runAgyLoop(options);
@@ -3474,6 +3473,7 @@ export class AgentSession {
             storageKeys: this.currentAuthStorageKeys(),
             model: this.model,
           });
+          creds = live;
           this.lastAccountId = live.accountId;
           lastResolvedAccessToken = live.accessToken;
           return {
@@ -3509,7 +3509,7 @@ export class AgentSession {
             model: this.model,
             at: Date.now(),
             cacheRetention: this.isSpeedOptimized() ? "long" : "short",
-            route: { baseUrl: effectiveBaseUrl, accountId: this.lastAccountId ?? accountId },
+            route: { baseUrl: effectiveBaseUrl, accountId: this.lastAccountId },
             settings: {
               thinking:
                 this.planModeRef.current || options.capThinking
@@ -3591,19 +3591,10 @@ export class AgentSession {
           if (!force) {
             if (!this.settingsManager.get("autoCompact")) return messages;
 
-            const contextWindow = getContextWindow(this.model, {
-              provider: this.provider,
-              accountId,
-            });
-            const policy = resolveCompactionPolicy({
-              provider: this.provider,
-              model: this.model,
-              contextWindow,
-              threshold: this.settingsManager.get("compactThreshold"),
-              compactAtTokens: this.settingsManager.get("compactAtTokens"),
-              accountId,
-              approvedPlanPath: this.approvedPlanPath,
-            });
+            const route = { provider: this.provider, accountId: creds.accountId };
+            const codex = usesOpenAICodexTransport(route);
+            const policy = this.compactionPolicy(creds.accountId);
+            const { contextWindow } = policy;
             // Provider usage when there is some, else an estimate of the history.
             const measureActiveTokens = (): number => {
               let usage = transformOpts.usage;
@@ -3621,16 +3612,11 @@ export class AgentSession {
             };
             let activeTokens = measureActiveTokens();
 
-            // Cheap stale-tool-output pruning before the expensive LLM
-            // compaction check (see pruneToolOutputsIfDue). First move the
-            // cache anchor the last prune left pending, never in the request
-            // that pruned: that one still reads through the previous anchor.
-            // The new anchor's cache entry is created by reading the previous
-            // request's tail, so a prune in this same step (which edits history
-            // before that tail) waits one step.
-            const freedTokens = this.applyPendingCacheAnchor(messages)
-              ? 0
-              : this.pruneToolOutputsIfDue(messages, activeTokens, policy.targetTokens);
+            // Leave Codex history intact; other routes move the cache anchor one request after pruning.
+            const freedTokens =
+              codex || this.applyPendingCacheAnchor(messages)
+                ? 0
+                : this.pruneToolOutputsIfDue(messages, activeTokens, policy.targetTokens);
             // The measured size counted the pruned content, so take the freed
             // tokens off it. Never swap the provider's count for a
             // whole-history estimate here: that estimate rides a shared
@@ -3641,7 +3627,9 @@ export class AgentSession {
             if (Date.now() < this.compactionRetryAfter) return messages;
             // An approved plan runs as ONE run, so step boundaries are only
             // visible here, between model steps — not after the run ends.
-            const planStep = this.observePlanStepProgress(messages, contextWindow, activeTokens);
+            const planStep = codex
+              ? undefined
+              : this.observePlanStepProgress(messages, contextWindow, activeTokens);
             // The decision line carries the outcome (compact=) next to its inputs.
             const overLimit = shouldCompact(
               messages,
@@ -3653,7 +3641,7 @@ export class AgentSession {
             log("INFO", "compaction", "In-flight compaction decision", {
               provider: this.provider,
               model: this.model,
-              transport: this.provider === "openai" && accountId ? "codex_oauth" : "public_api",
+              transport: this.compactionTransport(creds),
               contextWindow: String(contextWindow),
               activeTokens: String(activeTokens),
               triggerLimit: String(policy.targetTokens),
@@ -3882,6 +3870,7 @@ export class AgentSession {
     const changed = model !== prevModel || (Boolean(provider) && provider !== prevProvider);
     if (provider) this.provider = provider as Provider;
     this.model = model;
+    this.lastAccountId = this.authStorage.getStoredAccountId(this.provider);
     this.providerContext = null;
     // Keep host-provided option closures (notably chat delegation) aligned with
     // the live selection after an in-session model switch.
@@ -4030,6 +4019,7 @@ export class AgentSession {
   private async adoptCompactionCheckpoint(
     loaded: Awaited<ReturnType<SessionManager["load"]>>,
   ): Promise<void> {
+    const from = this.sessionPath;
     const systemMessage = this.messages[0];
     const loadedMessages = this.sessionManager.getMessages(loaded.entries, loaded.header.leafId);
     this.messages = [systemMessage, ...loadedMessages];
@@ -4037,12 +4027,19 @@ export class AgentSession {
     this.conversationId = loaded.header.conversationId ?? loaded.header.id;
     this.checkpointGeneration = loaded.header.generation ?? 0;
     this.currentLeafId = loaded.header.leafId;
-    this.setSessionPath(loaded.path);
+    this.setSessionPath(loaded.path, loaded.header);
     this.markers.restore(loaded.entries, loaded.header.leafId);
     this.checkoutRecord = latestCheckoutRecord(loaded.entries) ?? this.checkoutRecord;
     this.lastPersistedIndex = this.messages.length;
     this.providerContext = null;
     await this.subAgentManager?.rebindParentSession(this.sessionId);
+    this.notifyCheckpointMove(from);
+  }
+
+  // A deferred resume can adopt another window's checkpoint without running compact().
+  private notifyCheckpointMove(from: string): void {
+    if (from && this.sessionPath && from !== this.sessionPath)
+      this.eventBus.emit("session_continued", { from, to: this.sessionPath });
   }
 
   /** Canonicalize a deferred restore before a new prompt can fork stale history. */
@@ -4063,25 +4060,21 @@ export class AgentSession {
     sourceFingerprint: string,
     result: CompactionResult,
   ): Promise<void> {
+    const from = this.sessionPath;
     const parentSessionId = this.sessionId || undefined;
     const session = await this.sessionManager.create(this.cwd, this.provider, this.model, {
       conversationId: this.conversationId || undefined,
       generation: this.checkpointGeneration + 1,
       parentSessionId,
       sourceFingerprint,
-      retainedMessageCount:
-        result.retainedCount === 0
-          ? 0
-          : this.messages
-              .slice(-result.retainedCount)
-              .filter((message) => getHistoryMessageVisibility(message) !== "hidden").length,
+      retainedMessageCount: visibleRetainedCount(this.messages, result.retainedCount),
       preview: this.sessionPreview || undefined,
     });
     this.sessionId = session.id;
     this.checkpointGeneration = session.header.generation ?? 0;
     this.conversationId = session.header.conversationId ?? session.id;
     this.currentLeafId = null;
-    this.setSessionPath(session.path);
+    this.setSessionPath(session.path, session.header);
     await this.subAgentManager?.rebindParentSession(this.sessionId);
 
     for (const message of this.messages) {
@@ -4096,6 +4089,7 @@ export class AgentSession {
       originalCount: result.originalCount,
       newCount: result.newCount,
     });
+    this.notifyCheckpointMove(from);
   }
 
   /**
@@ -4222,14 +4216,14 @@ export class AgentSession {
     baseUrl?: string;
   }): void {
     if (!this.settingsManager.get("autoCompact")) return;
+    // Codex defaults model_post_turn_compact_threshold_percent to zero: wait for the next request.
+    if (usesOpenAICodexTransport({ provider: this.provider, accountId: creds?.accountId })) return;
     if (this.opts.signal?.aborted) return;
     if (this.userQueue.length > 0) return;
     if (this.postTurnCompaction) return;
     if (Date.now() < this.compactionRetryAfter) return;
-    const contextWindow = getContextWindow(this.model, {
-      provider: this.provider,
-      accountId: creds?.accountId,
-    });
+    const policy = this.compactionPolicy(creds?.accountId, !creds);
+    const { contextWindow } = policy;
     // One compaction per turn boundary: a pre-run, in-flight or overflow
     // compaction already shrank this run's history — re-probing right after
     // the final response would only re-derive that decision. Still record the
@@ -4238,15 +4232,6 @@ export class AgentSession {
       this.observePlanStepProgress(this.messages, contextWindow, undefined);
       return;
     }
-    const policy = resolveCompactionPolicy({
-      provider: this.provider,
-      model: this.model,
-      contextWindow,
-      threshold: this.settingsManager.get("compactThreshold"),
-      compactAtTokens: this.settingsManager.get("compactAtTokens"),
-      accountId: creds?.accountId,
-      approvedPlanPath: this.approvedPlanPath,
-    });
     let activeTokens: number | undefined;
     if (this.providerContext) {
       const anchorIndex = this.messages.lastIndexOf(this.providerContext.anchor);
@@ -4356,19 +4341,8 @@ export class AgentSession {
               storageKeys: this.currentAuthStorageKeys(),
               model: this.model,
             });
-    const contextWindow = getContextWindow(this.model, {
-      provider: this.provider,
-      accountId: creds.accountId,
-    });
-    const policy = resolveCompactionPolicy({
-      provider: this.provider,
-      model: this.model,
-      contextWindow,
-      threshold: this.settingsManager.get("compactThreshold"),
-      compactAtTokens: this.settingsManager.get("compactAtTokens"),
-      accountId: creds.accountId,
-      approvedPlanPath: this.approvedPlanPath,
-    });
+    const policy = this.compactionPolicy(creds.accountId, Boolean(claudeCode));
+    const { contextWindow } = policy;
     const originalCount = this.messages.length;
     const contextTokensBefore = estimateConversationTokens(this.messages);
     this.eventBus.emit("compaction_start", { messageCount: originalCount });
@@ -4383,20 +4357,12 @@ export class AgentSession {
         projectId: creds.projectId,
         baseUrl: this.baseUrl ?? creds.baseUrl,
         contextWindow,
+        claudeCode: Boolean(claudeCode),
         targetTokens: policy.targetTokens,
         signal: compactionSignal,
         approvedPlanPath: this.approvedPlanPath,
         focus,
-        ...(claudeCode
-          ? {
-              complete: (req: {
-                model: string;
-                messages: Message[];
-                signal: AbortSignal;
-                onActivity: () => void;
-              }) => claudeCodeComplete({ ...claudeCode, ...req }),
-            }
-          : {}),
+        complete: claudeCode ? (req) => claudeCodeComplete({ ...claudeCode, ...req }) : undefined,
       });
       contextSelection = output.result.contextSelection;
       return output;
@@ -4549,10 +4515,7 @@ export class AgentSession {
     this.approvedPlanPath = undefined;
     // A fresh prompt picks up the current knowledge index.
     this.knowledgeIndex = undefined;
-    // Display-only history belongs to the OLD session. Without this, stale Nolan
-    // turns / autopilot verdicts / app markers linger in memory, show up in the
-    // new session's /history, and get re-persisted into the new file by the
-    // next compaction — the cross-session duplicate-marker propagation bug.
+    // Anchors restart at zero in the new file; display replay joins the old ones back in.
     this.markers.clear();
     if (!preserveConversation) await this.refreshSkills();
     // Detect languages before the first render so the opening prompt already
@@ -4577,7 +4540,12 @@ export class AgentSession {
       this.setSessionPath("");
       this.lastPersistedIndex = this.messages.length;
     } else {
+      const from = this.sessionPath;
       await this.createNewSession();
+      if (preserveConversation) {
+        this.notifyCheckpointMove(from);
+        await this.persistCheckoutRecord();
+      }
       await this.subAgentManager?.resetParentSession(this.sessionId);
     }
     this.eventBus.emit("session_start", { sessionId: this.sessionId });
@@ -4602,7 +4570,7 @@ export class AgentSession {
   async branch(stepsBack = 2): Promise<{ branchedFrom: number; messagesKept: number }> {
     // Load the full session to access the DAG
     const loaded = await this.sessionManager.load(this.sessionPath);
-    this.setSessionPath(loaded.path);
+    this.setSessionPath(loaded.path, loaded.header);
     const branch = this.sessionManager.getBranch(loaded.entries, this.currentLeafId);
 
     // Walk back stepsBack message entries
@@ -4643,7 +4611,7 @@ export class AgentSession {
    */
   async listBranches(): Promise<BranchInfo[]> {
     const loaded = await this.sessionManager.load(this.sessionPath);
-    this.setSessionPath(loaded.path);
+    this.setSessionPath(loaded.path, loaded.header);
     return this.sessionManager.listBranches(loaded.entries);
   }
 
@@ -4914,7 +4882,7 @@ export class AgentSession {
   queueMessage(
     text: string,
     attachments: SessionAttachment[] = [],
-    opts: { answeredAsk?: boolean; next?: boolean } = {},
+    opts: { answeredAsk?: boolean; next?: boolean; fromPhone?: boolean } = {},
   ): number {
     this.queueSeq += 1;
     this.userQueue.push({
@@ -4922,6 +4890,7 @@ export class AgentSession {
       text,
       attachments,
       ...(opts.answeredAsk ? { answeredAsk: true } : {}),
+      fromPhone: opts.fromPhone,
       ...(opts.next ? { next: true as const } : {}),
     });
     if (!opts.next) this.fireSteeringListeners();
@@ -5021,13 +4990,21 @@ export class AgentSession {
    *  Used by the sidecar to run a message that queued while autopilot was
    *  reviewing (no run in flight to steer it into) — unlike {@link drainQueue},
    *  attachments survive so queued media isn't silently dropped. */
-  takeNextQueuedMessage(): { text: string; attachments: SessionAttachment[] } | null {
+  takeNextQueuedMessage(): {
+    text: string;
+    attachments: SessionAttachment[];
+    fromPhone?: boolean;
+  } | null {
     const next = this.userQueue.shift();
     if (next === undefined) return null;
     // Strip the internal queue id: it exists only so clients can cancel a
     // specific pending message, and callers here feed the result straight into
     // a run.
-    return { text: next.text, attachments: next.attachments };
+    return {
+      text: next.text,
+      attachments: next.attachments,
+      ...(next.fromPhone ? { fromPhone: true } : {}),
+    };
   }
 
   /** Clear the queue, returning the combined text (to restore to the composer).
@@ -5421,16 +5398,12 @@ export class AgentSession {
     return environment;
   }
 
-  /**
-   * Whether the user is watching. The sidecar sets it per run (scheduled,
-   * Telegram, phone, Play, Goal, Fix all); the model hears a change as an
-   * appended env-delta note at its next turn, never a prompt rebuild.
-   */
+  // Unattended runs use an env-delta note, independent of individual phone messages.
   setUserAway(reason: UserAwayReason | null): void {
     this.userAway = reason ?? undefined;
   }
 
-  /** TLDR mode (app ⋯ panel); heard as an env-delta note at the next turn, like `setUserAway`. */
+  /** TLDR mode (app Tools popover); heard as an env-delta note at the next turn, like `setUserAway`. */
   setTldr(on: boolean): void {
     this.tldr = on;
   }
@@ -5713,6 +5686,11 @@ export class AgentSession {
     return this.messages;
   }
 
+  // Never put the expanded display transcript back into the model's context.
+  getDisplayHistory(): Promise<TranscriptSource> {
+    return restoreDisplayHistory(this.sessionManager, this.sessionPath, this.sessionHeader, this);
+  }
+
   /** Epoch ms the message was recorded, when known. */
   getMessageTime(message: Message): number | undefined {
     return messageTime(message);
@@ -5966,7 +5944,8 @@ export class AgentSession {
     // Keep credentials and settings on the model selected at click time, even
     // if the user switches models while credential resolution is pending.
     const { provider, model, thinkingLevel, baseUrl } = this;
-    const threshold = this.settingsManager.get("compactThreshold");
+    const settings = this.compactionSettings();
+    const requestedTokens = this.maxTokens;
     const claudeCode = await this.claudeCodeProcess();
     const creds: { accessToken: string; accountId?: string; projectId?: string; baseUrl?: string } =
       claudeCode
@@ -5978,8 +5957,9 @@ export class AgentSession {
     const maxTokens = outputCapForRequest({
       provider,
       model,
-      maxTokens: this.maxTokens,
-      threshold,
+      maxTokens: requestedTokens,
+      ...settings,
+      claudeCode: Boolean(claudeCode),
       accountId: creds.accountId,
     });
     // Cheap, best-effort stack detection from the project root so terminology is
@@ -6022,7 +6002,8 @@ export class AgentSession {
   async writeCommitMessage(diff: string): Promise<CommitMessage> {
     this.refuseOnAgy("Writing a commit message");
     const { provider, model, thinkingLevel, baseUrl } = this;
-    const threshold = this.settingsManager.get("compactThreshold");
+    const settings = this.compactionSettings();
+    const requestedTokens = this.maxTokens;
     const claudeCode = await this.claudeCodeProcess();
     const creds: { accessToken: string; accountId?: string; baseUrl?: string } = claudeCode
       ? { accessToken: "" }
@@ -6033,8 +6014,9 @@ export class AgentSession {
     const maxTokens = outputCapForRequest({
       provider,
       model,
-      maxTokens: this.maxTokens,
-      threshold,
+      maxTokens: requestedTokens,
+      ...settings,
+      claudeCode: Boolean(claudeCode),
       accountId: creds.accountId,
     });
     return writeCommitMessage({
@@ -6219,19 +6201,8 @@ export class AgentSession {
     if (!this.settingsManager.get("autoCompact")) return "ready";
     // A post-turn compaction is about to replace this history.
     if (this.postTurnCompaction) return "compaction_due";
-    const contextWindow = getContextWindow(this.model, {
-      provider: this.provider,
-      accountId: this.lastAccountId,
-    });
-    const policy = resolveCompactionPolicy({
-      provider: this.provider,
-      model: this.model,
-      contextWindow,
-      threshold: this.settingsManager.get("compactThreshold"),
-      compactAtTokens: this.settingsManager.get("compactAtTokens"),
-      accountId: this.lastAccountId,
-      approvedPlanPath: this.approvedPlanPath,
-    });
+    const policy = this.compactionPolicy(this.lastAccountId);
+    const { contextWindow } = policy;
     const activeTokens = this.idleActiveContextTokens();
     if (
       Date.now() >= this.compactionRetryAfter &&
@@ -6479,7 +6450,8 @@ export class AgentSession {
 
   // ── Private ────────────────────────────────────────────
 
-  private setSessionPath(nextPath: string): void {
+  private setSessionPath(nextPath: string, header?: SessionHeader): void {
+    this.sessionHeader = header;
     if (this.sessionPath === nextPath) return;
     if (this.sessionPath) this.sessionManager.unregisterActivePath(this.sessionPath);
     this.sessionPath = nextPath;
@@ -6492,12 +6464,13 @@ export class AgentSession {
       conversationId: this.conversationId || undefined,
       generation: continuingConversation ? this.checkpointGeneration + 1 : 0,
       parentSessionId: continuingConversation ? this.sessionId : undefined,
+      retainedMessageCount: continuingConversation ? 0 : undefined,
       preview: this.sessionPreview || undefined,
     });
     this.sessionId = session.id;
     this.checkpointGeneration = session.header.generation ?? 0;
     this.conversationId = session.header.conversationId ?? session.id;
-    this.setSessionPath(session.path);
+    this.setSessionPath(session.path, session.header);
     this.lastPersistedIndex = this.messages.length;
   }
 
@@ -6605,44 +6578,38 @@ export class AgentSession {
     // window). A missing login must not make the old conversation unopenable —
     // the user can switch to a model they're signed in to once it's loaded;
     // the first prompt still fails cleanly through the run's auth handling.
-    const creds = await this.authStorage
-      .resolveCredentials(this.provider, {
-        storageKeys: this.currentAuthStorageKeys(),
-        model: this.model,
-      })
-      .catch((err: unknown) => {
-        if (!(err instanceof NotLoggedInError)) throw err;
-        log("WARN", "session", "Resuming without credentials for the session model", {
-          provider: this.provider,
-          model: this.model,
-        });
-        return undefined;
-      });
+    // Don't start Claude Code on resume unless a summary is actually needed.
+    const claudeCode =
+      this.provider === "anthropic" && (await this.authStorage.hasClaudeCodeLogin());
+    const creds = claudeCode
+      ? undefined
+      : await this.authStorage
+          .resolveCredentials(this.provider, {
+            storageKeys: this.currentAuthStorageKeys(),
+            model: this.model,
+          })
+          .catch((err: unknown) => {
+            if (!(err instanceof NotLoggedInError)) throw err;
+            log("WARN", "session", "Resuming without credentials for the session model", {
+              provider: this.provider,
+              model: this.model,
+            });
+            return undefined;
+          });
     // Cache for sync callers (see field doc) so the app-sidecar's footer shows
     // the right context window immediately on resume, before any prompt runs
     // runLoop() and would otherwise be the first to set this.
     this.lastAccountId = creds?.accountId;
-    const contextWindow = getContextWindow(this.model, {
-      provider: this.provider,
-      accountId: creds?.accountId,
-    });
+    const loadPolicy = this.compactionPolicy(creds?.accountId, claudeCode);
+    const { contextWindow } = loadPolicy;
     this.sessionId = loaded.header.id;
-    this.setSessionPath(loaded.path);
+    this.setSessionPath(loaded.path, loaded.header);
     this.lastPersistedIndex = this.messages.length;
 
-    const loadPolicy = resolveCompactionPolicy({
-      provider: this.provider,
-      model: this.model,
-      contextWindow,
-      threshold: this.settingsManager.get("compactThreshold"),
-      compactAtTokens: this.settingsManager.get("compactAtTokens"),
-      accountId: creds?.accountId,
-      approvedPlanPath: this.approvedPlanPath,
-    });
     log("INFO", "compaction", "Restore compaction decision", {
       provider: this.provider,
       model: this.model,
-      transport: this.provider === "openai" && creds?.accountId ? "codex_oauth" : "public_api",
+      transport: this.compactionTransport(creds),
       contextWindow: String(contextWindow),
       activeTokens: "estimated",
       triggerLimit: String(loadPolicy.targetTokens),
@@ -6658,7 +6625,11 @@ export class AgentSession {
       );
     // Without credentials the summary call can't run now; defer it to the first
     // prompt, by which point the user has picked a model they're signed in to.
-    if (needsLoadCompaction && (this.opts.deferLoadCompaction || !creds)) {
+    const defer =
+      this.opts.deferLoadCompaction ||
+      (!creds && !claudeCode) ||
+      usesOpenAICodexTransport({ provider: this.provider, accountId: creds?.accountId });
+    if (needsLoadCompaction && defer) {
       // Canonicalize again immediately before the first prompt is persisted:
       // another process may create the shared checkpoint after this load.
       this.deferredCompactionPending = true;
@@ -6683,7 +6654,7 @@ export class AgentSession {
     // session was merely reopened (e.g. app/window restart) with zero new
     // messages in between — the duplicate entries seen in the session list.
     this.sessionId = loaded.header.id;
-    this.setSessionPath(loaded.path);
+    this.setSessionPath(loaded.path, loaded.header);
     this.lastPersistedIndex = this.messages.length;
     await this.recordInterruptedRuns(interruptedRuns);
   }

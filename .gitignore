@@ -81,6 +81,7 @@ packages/cli/ideal-sim/
 /experiments/
 # Private benchmarks and experiments: never in the repo. CI's size and
 # startup gates live in .github/ci/.
+/.bench/
 /bench/
 /benchmarks/
 /experiments/

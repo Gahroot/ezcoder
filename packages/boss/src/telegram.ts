@@ -5,5 +5,4 @@ export {
   type TelegramUpdate,
   type InlineButton,
   type TelegramMessage,
-  type TelegramVoiceMessage,
 } from "@prestyj/engine/internal/core/telegram.js";

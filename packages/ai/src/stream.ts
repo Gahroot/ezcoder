@@ -357,6 +357,22 @@ function isOpenAIHost(baseUrl: string | undefined): boolean {
   }
 }
 
+/** Whether a route reports OpenAI Responses-style usage (API key or ChatGPT plan). */
+export function usesOpenAIResponses(route: {
+  provider: string;
+  baseUrl?: string;
+  accountId?: string;
+}): boolean {
+  if (route.provider !== "openai") return false;
+  const { baseUrl, accountId } = route;
+  if (accountId || !baseUrl) return true;
+  try {
+    return new URL(baseUrl).hostname === "api.openai.com";
+  } catch {
+    return false;
+  }
+}
+
 function requireLocalBaseUrl(baseUrl: string | undefined): string {
   if (!baseUrl) {
     throw new EZCoderAIError(

@@ -870,6 +870,8 @@ function isRecentSummary(value: unknown, directory: string): value is RecentSumm
     path.dirname(path.resolve(v.path)) === directory &&
     typeof v.preview === "string" &&
     typeof v.lastActiveMs === "number" &&
+    // Required, so entries cached before it existed are parsed again once.
+    typeof v.createdMs === "number" &&
     typeof v.messageCount === "number" &&
     (v.lastRun === undefined || LAST_RUNS.has(v.lastRun))
   );
@@ -1115,6 +1117,8 @@ interface ParsedRecentSession extends RecentSession {
   conversationId: string;
   /** The last message's time (else the header's), for ordering. */
   lastActiveMs: number;
+  /** The header's time: when this file (the conversation's tip) was started. */
+  createdMs: number;
 }
 
 /** Single-pass parse of one session file: identity + count + activity + preview. */
@@ -1126,6 +1130,7 @@ async function readSessionSummary(file: string): Promise<RecentSummary | null> {
     let conversationId = "";
     let messageCount = 0;
     let lastActivity = "";
+    let created = "";
     let headerPreview = "";
     let preview = "";
     let label = "";
@@ -1158,7 +1163,10 @@ async function readSessionSummary(file: string): Promise<RecentSummary | null> {
             if (typeof entry.preview === "string") {
               headerPreview = entry.preview.replace(/\s+/g, " ").trim().slice(0, 80);
             }
-            if (entry.timestamp) lastActivity = entry.timestamp;
+            if (entry.timestamp) {
+              lastActivity = entry.timestamp;
+              created = entry.timestamp;
+            }
             continue;
           }
           if (entry.type === "custom" && entry.data?.version === 1) {
@@ -1204,6 +1212,7 @@ async function readSessionSummary(file: string): Promise<RecentSummary | null> {
           path: resolvedPath,
           preview: label || headerPreview || preview,
           lastActiveMs: Date.parse(lastActivity) || 0,
+          createdMs: Date.parse(created) || 0,
           messageCount,
           ...(lastRun ? { lastRun } : {}),
         }

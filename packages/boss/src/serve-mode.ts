@@ -10,22 +10,13 @@ import { loadLinks } from "./links.js";
 import { tasksStore } from "./tasks-store.js";
 import { saveSettings } from "./settings.js";
 import {
-  transcribeVoice,
-  isModelLoaded,
-  setProgressCallback,
-} from "@prestyj/engine/internal/core/voice-transcriber.js";
-import {
   subscribeToBossStore,
   getBossState,
   bossStore,
   type HistoryItem,
   type BossUiState,
 } from "./boss-store.js";
-import {
-  TelegramBot,
-  type TelegramMessage,
-  type TelegramVoiceMessage,
-} from "@prestyj/engine/internal/core/telegram.js";
+import { TelegramBot, type TelegramMessage } from "@prestyj/engine/internal/core/telegram.js";
 import { initLogger, log, closeLogger } from "./logger.js";
 import { VERSION, BRAND, AUTHOR, LOGO_LINES, LOGO_GAP, GRADIENT, COLORS } from "./branding.js";
 
@@ -46,7 +37,7 @@ import { VERSION, BRAND, AUTHOR, LOGO_LINES, LOGO_GAP, GRADIENT, COLORS } from "
  *    worker_event, and info row the user would see in the TUI also lands in
  *    the chat.
  *
- * Voice notes, multi-chat /link, and project-switching from Telegram are
+ * Multi-chat /link, and project-switching from Telegram are
  * intentionally out of scope for v1: the boss is tied to its linked projects
  * for the lifetime of the process.
  */
@@ -505,56 +496,6 @@ export async function runBossServeMode(options: BossServeOptions): Promise<void>
     boss.enqueueUserMessage(text);
   });
 
-  // ── Voice notes ──────────────────────────────────────────────
-  //
-  // Mirrors `ezcoder serve`: download the OGG Opus blob from Telegram, decode
-  // + transcribe locally with Whisper-tiny.en, then route the transcribed text
-  // through the same scope-prefix path as a typed message. Whisper model is
-  // ~75MB and downloaded on first use; we surface that as a one-time hint so
-  // the user understands the initial silence.
-  bot.onVoice(async (msg: TelegramVoiceMessage) => {
-    const { chatId } = msg;
-    if (chatId !== allowedChatId) return;
-
-    try {
-      if (!isModelLoaded()) {
-        await bot.send(
-          chatId,
-          "Setting up voice transcription — downloading Whisper model. This only happens once.",
-        );
-        setProgressCallback((info) => {
-          if (info.status === "progress" && info.progress !== undefined) {
-            const pct = Math.round(info.progress);
-            // Keep the typing indicator alive while a long download streams.
-            if (pct % 25 === 0 && pct > 0) {
-              bot.sendTyping(chatId).catch(() => {});
-            }
-          }
-        });
-      }
-      await bot.sendTyping(chatId);
-
-      const fileUrl = await bot.getFileUrl(msg.fileId);
-      const transcribed = await transcribeVoice(fileUrl);
-      if (!transcribed) {
-        await bot.send(chatId, "_Could not transcribe voice note._");
-        return;
-      }
-
-      await bot.send(chatId, `_Voice: "${transcribed}"_`);
-      const scoped = scopePrefix(getBossState().scope) + transcribed;
-      boss.enqueueUserMessage(scoped);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      log("ERROR", "voice", message);
-      // Common failure: optional dep missing on user's install.
-      const hint = /Cannot find module|Cannot resolve|MODULE_NOT_FOUND/.test(message)
-        ? "\n\nVoice transcription needs the optional `@huggingface/transformers` and `ogg-opus-decoder` packages. Reinstall with `npm i -g @prestyj/boss` and ensure optional deps installed."
-        : "";
-      await bot.send(chatId, `_Voice transcription failed: ${message}_${hint}`);
-    }
-  });
-
   // ── Boot banner ─────────────────────────────────────────────
 
   process.stdout.write("\x1b[2J\x1b[H");
@@ -610,7 +551,6 @@ function buildTelegramHelpText(): string {
     "/cancel — abort the current boss turn",
     "/help — this message",
     "",
-    "Voice notes are transcribed locally with Whisper and sent as prompts.",
     "Send any message to talk to the boss.",
   ].join("\n");
 }

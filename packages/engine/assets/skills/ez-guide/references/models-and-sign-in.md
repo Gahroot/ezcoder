@@ -18,7 +18,7 @@
 - Nolan's and the Critters' model
 - Local models
 - Downloading from Hugging Face
-- Usage meter and Usage panel
+- Usage rings
 - Common questions
 
 How to connect AI providers in the EZ Coder desktop app, choose a model and thinking level, use local models, and read your plan usage.
@@ -125,8 +125,8 @@ Click **Connect** (or **Manage**) on a provider's row to open its "Connect" wind
 
 ## Nolan's and the Critters' model
 
-- In a code window the top of the Model panel has two targets: **EZ** and **Nolan**.
-- Under Nolan, choose "Follow EZ" to use EZ's model, or pick a model to pin Nolan to it. The pin is saved for the project. Nolan's model can't change while EZ or Nolan is working.
+- In a code window the top of the Model panel has two targets: **EZ Coder** and **Nolan**.
+- Under Nolan, choose "Follow EZ Coder" to use EZ Coder's model, or pick a model to pin Nolan to it. The pin is saved for the project. Nolan's model can't change while EZ Coder or Nolan is working.
 - In a Goal the second target is "Critters", which follow "EZ Goals" unless you pin a model.
 - Paid fast models show "main chat only" here and can't be picked.
 
@@ -145,12 +145,13 @@ Click **Connect** (or **Manage**) on a provider's row to open its "Connect" wind
 - Progress is shown. **Hide** closes the window without stopping the download; **Cancel download** stops it.
 - When it finishes it says it is installed in Ollama and ready to pick. **Download another** starts a new search.
 
-## Usage meter and Usage panel
+## Usage rings
 
-- On a Claude sign-in or a Kimi Code plan key, the bottom of the session sidebar shows your plan usage, for example "5h usage 42%".
-- Claude figures update after each request, so they appear once you have sent one.
-- The context key in the bar under the message box shows how full the conversation is. Click it for the **Usage** panel: **Context**, the 5-hour window and **Week**, plus your level and trophies.
-- If usage can't be fetched, the last known figures stay up, marked as last known.
+- Two small rings sit at the right end of the bar under the message box, after the model name. Hover one, or Tab to it, for its card.
+- The plan ring shows on a Claude sign-in or a Kimi Code plan key. It fills to whichever limit is most used. Its card is headed with the plan (for example "Anthropic plan") and has a row per limit (5-hour and weekly): a bar, the percentage and when it resets ("Resets in 2h 14m"). It turns amber from 80% and red from 95%.
+- Claude figures update after each request, so the plan ring appears once you have sent one.
+- The context ring shows how full the conversation is: its card has **Context**, the percentage, the tokens used out of the model's window and how many are left. It turns amber from 75% and red from 90%.
+- If usage can't be fetched, the last known figures stay up, and the card says "Last known".
 
 ## Common questions
 
@@ -178,8 +179,8 @@ A: Models and thinking can't change while the agent is working. Stop it or wait 
 Q: How do I change how hard the model thinks?
 A: Click the model button under the message box and move the **Reasoning** slider at the foot of the panel. The levels offered depend on the model.
 
-Q: Can Nolan use a different model from EZ?
-A: Yes. In the Model panel choose the Nolan target and pin a model, or "Follow EZ" to match EZ.
+Q: Can Nolan use a different model from EZ Coder?
+A: Yes. In the Model panel choose the Nolan target and pin a model, or "Follow EZ Coder" to match EZ Coder.
 
 Q: What do In use and Standby mean?
 A: With both a sign-in and a key connected, In use is the one requests go through and Standby is the backup.
@@ -197,7 +198,7 @@ Q: How do I download a model from Hugging Face?
 A: Click **Browse** on the **Hugging Face** row, search, and click a result. It downloads into Ollama and then appears in the Model panel.
 
 Q: Where do I see how much of my plan I've used?
-A: The usage line at the bottom of the session sidebar (Claude sign-in or Kimi Code plan), or the **Usage** panel from the context key.
+A: Hover the plan ring at the right end of the bar under the message box (Claude sign-in or Kimi Code plan). Its card shows each limit and when it resets.
 
 Q: It says my old sign-in no longer works.
 A: Click **Reconnect** on the notice in **AI Providers** and connect again, or **Dismiss** to remove the dead sign-in.

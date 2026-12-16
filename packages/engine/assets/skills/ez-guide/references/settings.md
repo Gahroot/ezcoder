@@ -3,24 +3,22 @@
 ## Contents
 
 - Opening Settings
-- The tray Settings dialog
 - General
 - AI Providers
 - Phone
 - MCP
-- Steroids
 - About
 - What is not in Settings
 - Common questions
 
-Settings is where you set up EZ Coder: how it looks, sounds and behaves, your project folder, your AI providers, your phone, extra tools (MCP servers) and Steroids. It also has an About page.
+Settings is where you set up EZ Coder: how it looks, sounds and behaves, your project folder, your AI providers, your phone and extra tools (MCP servers). It also has an About page.
 
 ## Opening Settings
 
-- Click **Settings** at the bottom of the icon rail on the left of any window. On macOS and Windows the tray menu also has a **Settings** item.
+- Click **Settings** at the bottom of the icon rail on the left of any window. On macOS and Windows the tray menu also has a **Settings** item, which opens the same page.
 - Settings fills the window. The icon rail stays on the left, and beside it the Settings list takes the place of the session sidebar: **Settings** at the top, a **Search** field (**Search settings**) that filters the list, then the pages in groups:
   - **App**: **General**, **Phone**
-  - **Agent**: **AI Providers**, **MCP**, **Steroids**
+  - **Agent**: **AI Providers**, **MCP**
   - **EZ Coder**: **About**
 - The installed version sits at the bottom of the list, for example "EZ Coder 0.122.0".
 - Click a page to open it, or use the Up and Down arrow keys to move through the list. In the search field, Enter opens the first match.
@@ -29,12 +27,6 @@ Settings is where you set up EZ Coder: how it looks, sounds and behaves, your pr
 - Click **Back** (the arrow at the top of the list) to return to where you were, or use any button on the icon rail. Home then re-checks your folder and providers.
 - Settings has no sidebar toggle; its list always shows.
 - EZ Coder opens Settings for you when something is missing. Starting a session without a project folder shows "Set a workspace folder first." and opens General. With no AI provider connected it shows "Connect an AI provider first." and opens AI Providers.
-
-## The tray Settings dialog
-
-- On macOS and Windows, the menu-bar (tray) menu has a **Settings** item. It opens a smaller dialog titled **Settings** over the current window.
-- It has the same settings as the General page, in the same rows: **Full Disk Access** (**Grant access…** until it's granted), **Appearance** (Light, Dark or Auto), the **Sound**, **Home animation** and **Keep awake** switches, and **Project folder** with **Choose…**. Appearance, Effects and Power apply as soon as you change them.
-- In this dialog the project folder is only saved when you click **Save**. **Cancel** closes it without saving the folder.
 
 ## General
 
@@ -48,8 +40,13 @@ General opens first. It has no Save button: every change saves as soon as you ma
 
 ### Effects
 
-- **Sound**: a switch for all of the app's sound effects: soft terminal-style ticks and short muffled tones, such as the few quick ticks and soft chime when EZ finishes a turn. It is on by default. Turning it back on plays a click to confirm.
+<<<<<<< HEAD:packages/engine/assets/skills/ez-guide/references/settings.md
+- **Sound**: a switch for all of the app's sound effects: soft terminal-style ticks and short muffled tones, such as the few quick ticks and soft chime when EZ Coder finishes a turn. It is on by default. Turning it back on plays a click to confirm.
 - **Home animation**: a switch for the dissolving title on Home. With it off, Home shows a still frame. It is on by default.
+=======
+- **Sound**: a switch for all of the app's sound effects, including a low, soft click for buttons and sessions, a warm chord when EZ Coder finishes a turn, and a pick-up, a light tick for each place passed and a soft set-down when you drag a section, project, pinned row or Play channel into a new place. It is on by default. Turning it back on plays a click to confirm.
+- **Home animation**: turns Yaa’s gestures and the dissolving headings on or off across start pages. It is on by default.
+>>>>>>> snap-0155:packages/engine/assets/skills/gg-guide/references/settings.md
 - Both choices are kept on this computer and last after a restart.
 
 ### Power
@@ -100,7 +97,7 @@ Phone pairs EZ Coder on your phone with this computer, so you can drive its sess
 
 ### Telegram
 
-- The Telegram bot is no longer set up in Settings. Run `ezcoder telegram` in a terminal to set it up. On macOS and Windows the tray menu's **Remote** item still turns it on and off, and reads "Remote · Turn off" while it's running.
+- The Telegram bot is no longer set up in Settings. Run `ezcoder telegram` in a terminal to set it up and run it. The app doesn't turn it on or off.
 
 ## MCP
 
@@ -120,16 +117,6 @@ MCP servers are extra tools your agent can use.
 - Click **Add server** (or press Enter in the command box).
 - Windows that are already open load a new server right away.
 
-## Steroids
-
-Steroids lets your agent read current code from real repositories on your computer before it writes code. It is free and works offline.
-
-- **Corpus** section:
-  - **Status** shows **Connected** with a ✓ (with the version, number of repos and files, and disk space used), **Not installed** with an **Install Steroids** button, **Broken** with a × and the error, or **Empty corpus** with a ? when it is installed but has no repos.
-  - **Add repos**: ask the agent to "curate a Steroids corpus for this project".
-  - **How it works**: **Read the README** opens the Steroids documentation.
-- When Steroids is not connected, a **?** appears next to **Steroids** in the Settings list.
-
 ## About
 
 - At the top, a line from Nolan types itself out. Click it to finish the line or go to the next one.
@@ -144,7 +131,7 @@ Steroids lets your agent read current code from real repositories on your comput
 - Model and thinking level: the Model panel in each session, saved per project.
 - Nolan's model: the Nolan target in the Model panel.
 - Autopilot is switched on per project inside a code window.
-- **TLDR** is switched on in the **More** panel of a code window; it applies to every Code session.
+- **TLDR** and **Double-check** are switched on in the **Tools** popover of a code window; each applies to every Code session.
 - Other agent behaviour (for example compaction) has no switch in the app.
 
 ## Common questions
@@ -153,7 +140,7 @@ Q: Where is Settings?
 A: Click **Settings** at the bottom of the icon rail on the left of any window. On macOS and Windows the tray menu also has a **Settings** item.
 
 Q: Do I need to press Save?
-A: Not on the Settings screen; every change saves as you make it. Only the tray Settings dialog has a **Save** button, and it only saves the project folder.
+A: No. Every change saves as you make it.
 
 Q: How do I switch to light mode?
 A: In **General**, under **Appearance**, click **Light**, or **Auto** to follow your computer. It applies to every window at once.
@@ -185,9 +172,6 @@ A: Open **Phone**, click **Show code**, and scan the QR code with EZ Coder on yo
 Q: How do I add an MCP server?
 A: In **MCP**, paste a `claude mcp add` command into **Command**, choose **Global** or **Project** under **Where**, and click **Add server**.
 
-Q: Why is there a dot next to Steroids?
-A: Steroids isn't connected. Open the page to install it or to see why it isn't working.
-
 Q: Where is Full Disk Access?
 A: In **General**, under **Files**. It only appears on macOS. Click **Grant access…** to open System Settings; once it's on the row shows **Granted**.
 
@@ -197,5 +181,5 @@ A: Type in the **Search** field at the top of the Settings list. It filters the 
 Q: How do I see what changed in each release?
 A: Open **About**, point at a day in the release calendar, or click **Read every release**.
 
-Q: Is the Telegram bot running?
-A: On macOS and Windows, the tray menu's item reads "Remote · Turn off" while it's running and "Remote" while it's off; click it to switch.
+Q: How do I turn the Telegram bot on or off?
+A: Run `ezcoder telegram` in a terminal; stop it there. The app no longer has a switch for it.

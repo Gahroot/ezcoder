@@ -38,7 +38,6 @@ Work and history:
 - `~/.ezcoder/tool-output`: full tool outputs kept for recovery. The app deletes them after 48 hours.
 - `~/.ezcoder/diagnostics/sessions`: diagnostic records. The app deletes them after 30 days.
 - `~/.ezcoder/skills`: the user's global skills.
-- `~/.ezcoder/progress.json` and `~/.ezcoder/trophies.json`: progress and earned trophies.
 
 Logs and housekeeping:
 
@@ -85,7 +84,7 @@ Model errors in a chat:
 
 Common error headlines and what to do:
 
-- "<provider> usage limit reached": wait for the reset shown in **Details**, or switch to another provider or model with the picker next to the notice. If the provider also has an API key saved, EZ uses the key until the subscription resets.
+- "<provider> usage limit reached": wait for the reset shown in **Details**, or switch to another provider or model with the picker next to the notice. If the provider also has an API key saved, EZ Coder uses the key until the subscription resets.
 - "<provider> is limiting requests": wait a moment, then try again.
 - "<provider> sign-in needs attention": reconnect the account in the AI Providers settings.
 - "Couldn't reach the provider": check your internet connection, then try again.
@@ -143,8 +142,8 @@ Quit and relaunch:
 Q: Where are the logs?
 A: The desktop app's agent log is `~/.ezcoder/ezcoder-app-sidecar.log`. It starts fresh each launch, so copy it before relaunching. The CLI writes `~/.ezcoder/debug.log` instead.
 
-Q: EZ says I'm out of usage, what now?
-A: Wait for the reset time shown under **Details**, or pick another provider or model from the picker next to the notice. If you also saved an API key for that provider, EZ uses the key until the subscription resets.
+Q: EZ Coder says I'm out of usage, what now?
+A: Wait for the reset time shown under **Details**, or pick another provider or model from the picker next to the notice. If you also saved an API key for that provider, EZ Coder uses the key until the subscription resets.
 
 Q: Where does EZ Coder keep my data?
 A: In `~/.ezcoder/` in your home folder, shared by the app and the CLI. Each project can also have its own `.ezcoder/` folder for MCP servers, skills and commands.
@@ -167,7 +166,7 @@ A: Click **Retry** at the foot of the sidebar. Hover **Update failed** to see wh
 Q: Will my windows come back after I quit?
 A: Yes. The app reopens each window with its project, chat and position on the next launch, including after an update.
 
-Q: Why does EZ ask before running a `!` command?
+Q: Why does EZ Coder ask before running a `!` command?
 A: The project isn't set to always allow shell commands. Choose **Run once**, **Always allow in this project** or **Cancel**.
 
 Q: What does the error **Details** button show?

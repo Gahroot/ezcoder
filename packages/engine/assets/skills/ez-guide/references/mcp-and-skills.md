@@ -16,7 +16,6 @@
 - Blocked skills
 - Built-in skills
 - Making a new skill
-- Steroids
 - Common questions
 
 ## What MCP servers are
@@ -110,7 +109,7 @@ Where to put your own skills:
 
 - Global, for all projects: `~/.ezcoder/skills/`
 - This project only: `.ezcoder/skills/` in the project. A project skill replaces a global one with the same name.
-- Skills shared with other coding agents load too: `~/.agents/skills/` for all projects and `.agents/skills/` in the project. If two skills share a name, the one in EZ's own `.ezcoder/skills/` folder wins.
+- Skills shared with other coding agents load too: `~/.agents/skills/` for all projects and `.agents/skills/` in the project. If two skills share a name, the one in EZ Coder's own `.ezcoder/skills/` folder wins.
 - A skill with `disable-model-invocation: true` (or `hidden: true`) in its frontmatter never loads on its own. Ask for it by name to use it.
 - Layout: either `<name>/SKILL.md` or a single `<name>.md` file, with `name` and `description` frontmatter. Adding `hidden: true` leaves it out of the list the agent sees, but it can still be loaded by name.
 
@@ -145,13 +144,9 @@ A user skill with the same name as a built-in one replaces it in Coder mode.
 
 ## Making a new skill
 
-Ask EZ to make one, for example "make a skill for writing our release notes". The agent knows where each mode keeps skills, writes the `SKILL.md` with a name and description, and in Coder asks whether it is for this project or every project. Start a new chat to use it.
+Ask EZ Coder to make one, for example "make a skill for writing our release notes". The agent knows where each mode keeps skills, writes the `SKILL.md` with a name and description, and in Coder asks whether it is for this project or every project. Start a new chat to use it.
 
 You can also write one by hand in the folders above. Keep the description short and say when to use it, because the agent decides from the description alone whether to load the skill.
-
-## Steroids
-
-Steroids is a separate tab in Settings with extra agent options. See `references/settings.md`.
 
 ## Common questions
 
@@ -167,8 +162,8 @@ A: No. Added or removed servers load into all open windows right away.
 Q: Where is my MCP config saved?
 A: Global servers are in `~/.ezcoder/mcp.json`; project servers are in the project's `.ezcoder/mcp.json`. EZ Coder's list is separate from Claude Code's.
 
-Q: I ran `claude mcp add` in a terminal and EZ can't see the server. Why?
-A: That changes Claude Code's config, not EZ Coder's. Run it with `!` in the EZ chat input or paste it into the MCP panel instead.
+Q: I ran `claude mcp add` in a terminal and EZ Coder can't see the server. Why?
+A: That changes Claude Code's config, not EZ Coder's. Run it with `!` in the EZ Coder chat input or paste it into the MCP panel instead.
 
 Q: My server says Requires login. What do I do?
 A: Click **Sign in** on its row and finish the login in your browser.
@@ -192,7 +187,7 @@ Q: What skills come built in?
 A: In Coder: `bulletproof`, `compliance-guard`, `durable`, `lean` and `ez-guide`. Motion has its own video skills.
 
 Q: How do I make my own skill?
-A: Ask EZ to make one. It puts the skill in the right folder for the mode you are in.
+A: Ask EZ Coder to make one. It puts the skill in the right folder for the mode you are in.
 
 Q: I added a skill but the agent doesn't use it.
 A: Skills load when a session starts, so open a new chat. Also make sure it is in the right mode's folder and has `name` and `description` frontmatter.

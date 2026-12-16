@@ -248,6 +248,7 @@ pub fn run() {
             commands::agent::agent_fix_all_start,
             commands::agent::agent_fix_all_control,
             commands::agent::agent_git_overview,
+            commands::agent::agent_git_github_page,
             commands::agent::agent_git_branches,
             commands::agent::agent_git_switch_branch,
             commands::agent::agent_git_ship_state,
@@ -283,6 +284,7 @@ pub fn run() {
             settings::list_monitors,
             settings::app_set_target_monitor,
             windows::reveal_window,
+            windows::finish_onboarding,
             windows::select_project,
             commands::agent_admin::agent_projects,
             commands::agent_admin::agent_goals,
@@ -370,7 +372,6 @@ pub fn run() {
             close_guard::quit_app,
             close_guard::running_agent_count,
             tray::set_update_available,
-            tray::set_remote_active,
             tray::set_tray_background
         ])
         .setup(|app| {

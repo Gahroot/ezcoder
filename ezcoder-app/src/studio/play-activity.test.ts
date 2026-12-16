@@ -44,6 +44,7 @@ describe("toolActivity", () => {
       "Starting a job in ezcoder-app",
     ],
     ["start_job", {}, "delegating", "Starting a job"],
+    ["stop_job", { project: "/work/site" }, "delegating", "Stopping the coder in site"],
     ["channel_status", {}, "searching", "Checking on the coders"],
   ])("%s %j → %s", (name, args, activity, text) => {
     expect(toolActivity(row(name, args))).toEqual({ activity, text });

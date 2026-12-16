@@ -48,10 +48,7 @@ export default defineConfig({
     // dead-code path ever did fire it'd error clearly rather than ship broken
     // bytecode. None of these will ever be invoked by ezboss's flow.
     "sharp",
-    "@huggingface/transformers",
-    "onnxruntime-node",
     "better-sqlite3",
-    "ogg-opus-decoder",
     // Optional Ink integration; only loaded when DEV=true (devtools panel).
     "react-devtools-core",
   ],

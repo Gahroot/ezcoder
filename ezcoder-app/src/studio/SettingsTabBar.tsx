@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { viewportScale } from "./motion-geometry";
-import { SolarIcon } from "./SolarIcon";
-import type { SolarIconName } from "./solar-icons";
+import { Icon } from "./Icon";
+import type { IconName } from "./icons";
 
 /**
  * The Settings screen's floating capsule of tabs, ported from yaatuber's
@@ -18,9 +18,7 @@ import type { SolarIconName } from "./solar-icons";
 export interface SettingsTab<Id extends string> {
   id: Id;
   label: string;
-  icon: SolarIconName;
-  /** A small red dot on the icon: something on this tab needs attention. */
-  alert?: boolean;
+  icon: IconName;
 }
 
 interface Props<Id extends string> {
@@ -336,8 +334,7 @@ export function SettingsTabBar<Id extends string>({
               onClick={() => select(tab.id)}
             >
               <span className="settings-tab-icon">
-                <SolarIcon name={tab.icon} />
-                {tab.alert && <span className="settings-tab-alert" aria-hidden="true" />}
+                <Icon name={tab.icon} />
               </span>
               <span className="settings-tab-label">
                 <span className="settings-tab-label-text">{tab.label}</span>

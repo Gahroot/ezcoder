@@ -661,13 +661,9 @@ export async function renderApp(config: RenderAppConfig): Promise<void> {
       fullscreen: String(fullscreen),
     });
 
+    // Plan approval replaces the model context, not the terminal scrollback.
+    if (options?.wipeSession || options?.messages) config.clearReadTracker?.();
     if (options?.wipeSession) {
-      // Wipe everything session-scoped FIRST. Other options below can then
-      // re-seed specific fields (e.g. plan accept wipes the chat then sets
-      // approvedPlanPath + planSteps for the implementation phase).
-      // Every wipe replaces the conversation (/clear, /rewind, new task, plan
-      // accept), so the reads it recorded are gone from the model's context.
-      config.clearReadTracker?.();
       terminalHistoryPrinter.clear();
       sessionStore.history = [{ kind: "banner", id: "banner" }];
       sessionStore.turnMetrics = [];
