@@ -94,19 +94,26 @@ security find-identity -v -p codesigning "$keychain" | grep -qF "\"$IDENTITY\"" 
   fail "the exported .p12 does not hold '$IDENTITY'"
 cp /usr/bin/true "$work/probe"
 codesign --force --options runtime --keychain "$keychain" --sign "$IDENTITY" "$work/probe"
-codesign -dv "$work/probe" 2>&1 | grep -qx "TeamIdentifier=$TEAM_ID" ||
-  fail "test signature is not from team $TEAM_ID"
+# Capture first: grep -q exits early and pipefail would report codesign's SIGPIPE.
+probe_info=$(codesign -dv "$work/probe" 2>&1)
+grep -qx "TeamIdentifier=$TEAM_ID" <<<"$probe_info" ||
+  fail "test signature is not from team $TEAM_ID:
+$probe_info"
 echo "Signed a test binary as team $TEAM_ID."
 
 say "Notarization login"
-read -rp "Apple ID email for team $TEAM_ID: " apple_id
+read -rp "Apple ID email that signs in to developer.apple.com for team $TEAM_ID: " apple_id
 [[ -n "$apple_id" ]] || fail "Apple ID is required"
 echo "Create an app-specific password at https://account.apple.com (Sign-In and Security > App-Specific Passwords)."
 read -rsp "App-specific password (input hidden): " apple_pw
 echo
 [[ -n "$apple_pw" ]] || fail "app-specific password is required"
-xcrun notarytool history --apple-id "$apple_id" --password "$apple_pw" --team-id "$TEAM_ID" >/dev/null 2>&1 ||
-  fail "Apple rejected that Apple ID / app-specific password for team $TEAM_ID"
+notary_out=$(xcrun notarytool history --apple-id "$apple_id" --password "$apple_pw" \
+  --team-id "$TEAM_ID" 2>&1) || fail "Apple rejected the notarization login for $apple_id on team $TEAM_ID.
+Apple said: $notary_out
+Check: the email is the Apple ID you sign in to developer.apple.com with, the
+password is an app-specific one made for that same Apple ID, and any pending
+agreement at developer.apple.com/account is accepted."
 echo "Apple accepted the notarization login."
 
 if [[ "$DRY_RUN" == 1 ]]; then
