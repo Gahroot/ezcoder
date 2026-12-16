@@ -49,7 +49,9 @@ else
   source_pw=$("$OPENSSL" rand -hex 24)
   security export -k "$HOME/Library/Keychains/login.keychain-db" -t identities \
     -f pkcs12 -P "$source_pw" -o "$source_p12" ||
-    fail "keychain export was refused; export '$IDENTITY' from Keychain Access and pass the .p12"
+    fail "macOS refused the command-line export. In Keychain Access > login > My Certificates,
+right-click '$IDENTITY' > Export, save it as a .p12 with a password, then run:
+  $0 ~/Desktop/Certificates.p12"
 fi
 
 say "Keeping only '$IDENTITY'"
