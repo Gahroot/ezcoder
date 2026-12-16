@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.149.2",
+    date: "2026-12-16",
+    items: [
+      "EZ Coder for Mac is now signed with my Apple `Developer ID` and notarized by Apple. It opens with a normal double-click, even on locked-down work Macs, with no security warnings and no workarounds.",
+    ],
+  },
+  {
     version: "0.149.1",
     date: "2026-12-13",
     items: [
