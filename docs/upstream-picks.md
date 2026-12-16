@@ -238,3 +238,26 @@ reported `default` at completion. The official 0.177.1 client also sent
 `priority` and received `default` when its live Fast request and completion were
 observed. No priority delivery is claimed; a requested tier is not proof of an
 effective tier. The release gate remains open.
+
+## v0.157.2 snapshot integration
+
+Pinned `KenKaiii/gg-framework` commit
+`f5e7aa5f5a355b2a5aa3a91b301b741ac9233cd2`, rebranded snapshot `f98b82f9a`,
+previous snapshot `ee6b4f6aa` (v0.155.2), fork baseline `361ed0881`.
+
+- Took the OpenAI prompt-cache fixes and cache guard, Chat resume and
+  duplicate-import fixes, and the queued-image fix. Upstream Tauri changes in
+  this range were version bumps; fork versions are kept.
+- Kept the fork Astra media transport (client-side audio/video sampling,
+  20 MB cap, API-key and ChatGPT-plan routes) behind one `acceptsOpenAIMedia`
+  check. Did not take upstream's server-side `video_read` upload path.
+- Kept Steroids, trophies, XP ranks, Scorecard, the tray Settings dialog and
+  the tray Remote toggle in Classic. The tray keeps upstream's per-mode and Quit
+  items, adds Remote next to Settings, and keeps `set_remote_active`. Classic
+  handles the new `play`, `new-goal` and `new-motion` tray intents. Studio
+  stays as upstream ships it, with `ken` answers shown as Nolan.
+- Replaced the app icon with an EZ monogram, regenerated `src-tauri/icons`
+  and `installer/logo.png`, and added EZ-branded WiX banner and dialog art
+  that `installer/build-art.mjs` writes as BMPs.
+
+No push, tag or release was made.

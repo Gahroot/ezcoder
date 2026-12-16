@@ -14,6 +14,7 @@ import {
 } from "./agent";
 import type { EntryView } from "./app-entry-view";
 import { toast } from "./toast";
+import { trayModeTarget } from "./tray-mode-target";
 import { useAppUpdate } from "./update";
 
 /**
@@ -88,11 +89,14 @@ export function useTrayIntents({
         // Route to the session picker for the requested mode. On Home that's the
         // entry view; over an open workspace it's the picker overlay, which keeps
         // the running session intact until a different one is chosen.
+        case "play":
         case "new-chat":
-        case "new-code": {
-          const mode = intent === "new-chat" ? "chat" : "code";
+        case "new-code":
+        case "new-goal":
+        case "new-motion": {
+          const { mode, entryView } = trayModeTarget(intent);
           setWorkspaceMode(mode);
-          if (needsProject) setEntryView(mode === "chat" ? "chats" : "projects");
+          if (needsProject) setEntryView(entryView);
           else setShowPicker(true);
           break;
         }

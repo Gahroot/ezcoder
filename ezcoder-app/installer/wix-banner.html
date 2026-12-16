@@ -1,0 +1,48 @@
+<!doctype html>
+<!--
+  Source for the WiX (MSI) top banner (final BMP is 493×58; rendered here at
+  2× = 986×116 then downscaled). WiX draws the page title and description in
+  black over the left 420px, so everything left of x=840 (2×) stays white;
+  build-art.mjs also forces that region to pure white after resizing.
+  Regenerate with: pnpm --filter ezcoder-app installer:art
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 986px;
+        height: 116px;
+        overflow: hidden;
+        background: #fff;
+      }
+      .mark {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 130px;
+        height: 116px;
+        background:
+          radial-gradient(90% 140% at 100% 0%, rgba(77, 157, 255, 0.2), transparent 60%),
+          linear-gradient(180deg, #141720 0%, #0e1015 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .logo {
+        width: 76px;
+        height: 76px;
+        filter: drop-shadow(0 4px 12px rgba(77, 157, 255, 0.45));
+      }
+    </style>
+  </head>
+  <body>
+    <div class="mark"><img class="logo" src="logo.png" alt="" /></div>
+  </body>
+</html>

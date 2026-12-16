@@ -591,7 +591,7 @@ pub(crate) fn auth_status_snapshot(creds: Option<&serde_json::Value>) -> serde_j
                     .map(|v| {
                         serde_json::json!({
                             "key": v.key,
-                            "connected": has_usable(v.key),
+                            "connected": has_key(v.key),
                             "label": v.label,
                             "baseUrl": v.base_url,
                         })

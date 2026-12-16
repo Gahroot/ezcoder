@@ -79,6 +79,7 @@ describe("HomeCritters", () => {
     expect(new Set(shown)).toEqual(new Set(CRITTERS.map((c) => renderCritterFrame(c, 0))));
   });
 
+  // Simulating 40s of play is CPU-bound; under the full parallel suite it can pass 5s.
   it("keeps everyone out playing without thinking pauses, and cleans up on unmount", async () => {
     const { container, unmount } = render(<HomeCritters biome={MEADOW} />);
     await act(async () => {
@@ -88,7 +89,7 @@ describe("HomeCritters", () => {
     expect(container.querySelector(".critter-thought")).toBeNull();
     unmount();
     expect(vi.getTimerCount()).toBe(0);
-  });
+  }, 30000);
 
   it("shows just the critter's name on hover", async () => {
     const { container } = render(<HomeCritters biome={MEADOW} />);

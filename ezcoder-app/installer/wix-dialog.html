@@ -1,0 +1,99 @@
+<!doctype html>
+<!--
+  Source for the WiX (MSI) Welcome/Finish dialog (final BMP is 493×312;
+  rendered here at 2× = 986×624 then downscaled). WiX draws its text in black
+  from x=164, so only the left 164px (328px at 2×) carries art and the rest
+  stays white; build-art.mjs also forces that region to pure white.
+  Regenerate with: pnpm --filter ezcoder-app installer:art
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 986px;
+        height: 624px;
+        overflow: hidden;
+        background: #fff;
+        font-family:
+          -apple-system,
+          "SF Pro Display",
+          Segoe UI,
+          system-ui,
+          sans-serif;
+      }
+      .panel {
+        position: relative;
+        width: 328px;
+        height: 624px;
+        background:
+          radial-gradient(120% 50% at 50% 0%, rgba(77, 157, 255, 0.22), transparent 60%),
+          radial-gradient(120% 50% at 50% 100%, rgba(155, 140, 247, 0.18), transparent 60%),
+          linear-gradient(180deg, #141720 0%, #0c0e13 100%);
+        color: #f4f6f8;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .panel::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+        background-size: 26px 26px;
+        mask-image: radial-gradient(80% 60% at 50% 38%, #000 20%, transparent 75%);
+      }
+      .logo {
+        margin-top: 148px;
+        width: 132px;
+        height: 132px;
+        filter: drop-shadow(0 14px 36px rgba(77, 157, 255, 0.4));
+        position: relative;
+        z-index: 1;
+      }
+      .name {
+        margin-top: 34px;
+        font-size: 38px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        z-index: 1;
+      }
+      .name .g {
+        background: linear-gradient(135deg, #4d9dff, #9b8cf7);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .tag {
+        margin-top: 12px;
+        font-size: 19px;
+        color: #9aa3b2;
+        z-index: 1;
+      }
+      .rule {
+        margin-top: 26px;
+        width: 64px;
+        height: 3px;
+        border-radius: 2px;
+        background: linear-gradient(90deg, #4d9dff, #9b8cf7);
+        z-index: 1;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="panel">
+      <img class="logo" src="logo.png" alt="" />
+      <div class="name"><span class="g">EZ</span> Coder</div>
+      <div class="tag">the coding agent</div>
+      <div class="rule"></div>
+    </div>
+  </body>
+</html>

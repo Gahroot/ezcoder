@@ -18,7 +18,7 @@ copies already received under those terms keep them.
 --------------------------------------------------------------------------------
 Contributions under the MIT License
 
-The WSL-to-Windows-host audio playback in packages/ggcoder/src/core/radio.ts
+The WSL-to-Windows-host audio playback in packages/engine/src/core/radio.ts
 (isWsl and tryPlayOnWindowsHost) is derived from contributions by
 creativeprofit22 (pull requests #15 and #16, May 2026), made under these terms:
 
@@ -46,7 +46,7 @@ creativeprofit22 (pull requests #15 and #16, May 2026), made under these terms:
 Third-party components
 
 Bundled third-party code, fonts and media keep their own licenses, listed in:
-  gg-app/src/assets/fonts/THIRD-PARTY.md
-  packages/ggcoder/assets/motion/THIRD-PARTY.md
+  ezcoder-app/src/studio/assets/fonts/THIRD-PARTY.md
+  packages/cli/assets/motion/THIRD-PARTY.md
 and in the LICENSE / OFL.txt files beside each component. npm and Cargo
 dependencies are installed under their own licenses.

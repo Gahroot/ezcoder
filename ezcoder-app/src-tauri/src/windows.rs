@@ -221,7 +221,7 @@ pub(crate) fn build_app_window(
     build_app_window_with_visibility(app, label, true)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Reveal {
     Show {
         focus: bool,

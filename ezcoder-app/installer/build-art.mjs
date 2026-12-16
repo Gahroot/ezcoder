@@ -4,8 +4,10 @@
 //     takes PNG directly, so we just copy/normalize it.
 //   - nsis-sidebar.bmp   : 24-bit BMP, 164×314 (NSIS Welcome/Finish).
 //   - nsis-header.bmp    : 24-bit BMP, 150×57  (NSIS page header).
+//   - wix-dialog.bmp     : 24-bit BMP, 493×312 (WiX Welcome/Finish).
+//   - wix-banner.bmp     : 24-bit BMP, 493×58  (WiX page banner).
 //
-// NSIS requires uncompressed BMP and neither sharp nor sips writes BMP, so we
+// NSIS and WiX require uncompressed BMP and neither sharp nor sips writes BMP, so we
 // resize with sharp → raw RGB and pack the BMP (BITMAPINFOHEADER, bottom-up,
 // 4-byte row padding) by hand. Run via: pnpm --filter ezcoder-app installer:art
 // (after regenerating the PNGs with the screenshot step — see README in
@@ -16,14 +18,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(
-  join(
-    dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "..",
-    "packages",
-    "cli",
-    "package.json",
-  ),
+  join(dirname(fileURLToPath(import.meta.url)), "..", "..", "packages", "cli", "package.json"),
 );
 const sharp = require("sharp");
 
@@ -63,12 +58,20 @@ function encodeBmp(rgb, width, height) {
   return buf;
 }
 
-async function toBmp(srcPng, width, height, outName) {
+// `white` is an [x0, x1) column range WiX draws its own text over; resampling
+// can bleed neighbouring art into it, so it is forced back to pure white.
+async function toBmp(srcPng, width, height, outName, white) {
   const { data } = await sharp(srcPng)
     .resize(width, height, { fit: "fill" })
     .removeAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
+  if (white) {
+    const [x0, x1] = white;
+    for (let y = 0; y < height; y++) {
+      data.fill(255, (y * width + x0) * 3, (y * width + x1) * 3);
+    }
+  }
   const bmp = encodeBmp(data, width, height);
   writeFileSync(join(outDir, outName), bmp);
   console.log(`wrote ${outName} (${width}×${height}, ${bmp.length} bytes)`);
@@ -93,6 +96,8 @@ async function main() {
 
   await toBmp(join(here, "nsis-sidebar.png"), 164, 314, "nsis-sidebar.bmp");
   await toBmp(join(here, "nsis-header.png"), 150, 57, "nsis-header.bmp");
+  await toBmp(join(here, "wix-dialog.png"), 493, 312, "wix-dialog.bmp", [164, 493]);
+  await toBmp(join(here, "wix-banner.png"), 493, 58, "wix-banner.bmp", [0, 420]);
 }
 
 main().catch((err) => {

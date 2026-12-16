@@ -67,7 +67,6 @@ export async function stopActiveRun(
     ctx.nolanAutoAbort = new AbortController();
     ctx.nolanAutoSession?.setSignal(ctx.nolanAutoAbort.signal);
   }
-  let drained = "";
   if (!opts.keepQueue) {
     const generation = ctx.runLifecycle.generation;
     if (!ctx.pendingCancelDrain || ctx.pendingCancelDrain.generation !== generation) {
@@ -89,8 +88,6 @@ export async function stopActiveRun(
         ...(draft.ids.length ? { returnedIds: draft.ids } : {}),
       });
     }
-    // Settlement can start a new generation and clear the shared drain.
-    drained = ctx.pendingCancelDrain.text;
   }
   const pending = opts.keepQueue ? null : ctx.pendingCancelDrain;
   const result = await ctx.runLifecycle.cancel(ctx.CANCEL_TIMEOUT_MS);

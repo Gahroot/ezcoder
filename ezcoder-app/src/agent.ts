@@ -2300,7 +2300,8 @@ export async function openWhatsNewWindow(mode: "hype" | "calm"): Promise<void> {
 // ── macOS menu-bar tray ────────────────────────────────────────────────────
 
 /** An action picked from the macOS menu-bar menu. */
-export type TrayIntent = "update" | "new-chat" | "new-code" | "remote" | "settings";
+export type TrayIntent =
+  "update" | "play" | "new-chat" | "new-code" | "new-goal" | "new-motion" | "remote" | "settings";
 
 /**
  * Subscribe THIS window to tray actions routed to it. Returns an unlisten fn.

@@ -29,6 +29,7 @@
 #   Studio (src/studio) then merges 3-way with our edits; the classic UI
 #   (everything else in ezcoder-app/src) is never touched by upstream.
 #   Previous snapshots: 1fbb738a (v0.109), the second parent of the v0.133 merge.
+#   Latest snapshot: f98b82f9a (v0.157.2, upstream f5e7aa5f5); parent ee6b4f6aa (v0.155.2).
 #
 # Fork-owned desktop UI — upstream NEVER changes it:
 #   The ezcoder-app frontend (layout, components, styles and their CSS guard

@@ -1,4 +1,4 @@
-import type { Message, MessageProvenanceKind, StreamOptions, ToolResultContent } from "./types.js";
+import type { Message, MessageProvenanceKind, StreamOptions } from "./types.js";
 import { EZCoderAIError, VideoUnsupportedError } from "./errors.js";
 import type { StreamResult } from "./utils/event-stream.js";
 import { streamAnthropic } from "./providers/anthropic.js";
