@@ -1,6 +1,6 @@
 [package]
 name = "ezcoder-app"
-version = "0.157.2"
+version = "0.162.1"
 # Shown as the Linux deb/rpm package description and maintainer.
 description = "EZ Coder desktop workspace for code, chat and motion agents"
 authors = ["Nolan Grout"]

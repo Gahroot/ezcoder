@@ -1,8 +1,9 @@
 import { stoppedText, type StopSource } from "./run-stopped";
 import { Icon } from "./Icon";
+import { DotCritter } from "./DotCritter";
+import { dotLookFor } from "./CritterMark";
 import {
   Suspense,
-  cloneElement,
   lazy,
   useState,
   useRef,
@@ -82,6 +83,7 @@ import {
   workspaceProductName,
   type AgentState,
   type HistoryEntry,
+  type HistoryPreview,
   type WorkspaceMode,
   type ModelOption,
   type SlashCommand,
@@ -144,11 +146,12 @@ import { resumedQueue, withQueuedRows } from "./queued-bubble";
 import { keepShownRows, withLiveRows } from "./live-rows";
 import { mergeProofRows } from "./proof-items";
 import { LatestToolsContext, latestToolsId } from "./ToolActivity";
-import { WorkingLineSlot, type WorkingState } from "./WorkingLine";
+import { WorkingLineSlot, type WorkingLineProps, type WorkingState } from "./WorkingLine";
 import { useTaskActivity } from "./useTaskActivity";
 import { useNolanMentor } from "./useNolanMentor";
 import { useAutopilot } from "./useAutopilot";
-import { parseQueued, useAgentEvents } from "./useAgentEvents";
+import { parseRunProgress, runStepLabel } from "./task-activity";
+import { parsePlanProgress, parseQueued, useAgentEvents } from "./useAgentEvents";
 import { collectFloorAgents, type CritterGroup } from "./floor-agents";
 import { AsciiLane } from "./AsciiLane";
 import { DigitalSand } from "./DigitalSand";
@@ -256,19 +259,22 @@ const PENDING_OPEN_GRACE_MS = 3000;
 const SENDING_GIVE_UP_MS = 15_000;
 /** How long after a session opens the dock's growth is followed, not glided (past revealWhenSettled's cap). */
 const DOCK_OPEN_SETTLE_MS = 800;
-// Longest a switch keeps showing the previous session's deck while the next loads.
-const DECK_FREEZE_MAX_MS = 1000;
 /** How long a Play thread's switch waits on its chat once the session is selected. */
 const PLAY_PREVIEW_WAIT_MS = 400;
 /** How long after a session starts opening each frame re-checks the chat sits at the bottom. */
 const OPEN_PIN_MS = 1200;
-import { prefetchPreview, readyPreview } from "./session-preview";
+import { forgetPreview, prefetchPreview, readyPreview } from "./session-preview";
 import { useStableProps } from "./stable-props";
 import { showsQueuedBubble, submitDisposition } from "./submit-disposition";
 import { Toaster } from "./Toaster";
 import { useWindowFocused } from "./useWindowFocused";
 import { formatWorkspaceTitle } from "./workspace-title";
-import { IMPLEMENT_PLAN_PROMPT, chatTitle, firstPromptTitle, firstUserPrompt } from "./chat-title";
+import {
+  IMPLEMENT_PLAN_PROMPT,
+  firstPromptTitle,
+  firstUserPrompt,
+  sessionTitleOf,
+} from "./chat-title";
 import { SettingsScreen, type SettingsTabId } from "./SettingsScreen";
 import { markPhoneAppSeen, phoneAppSeen } from "./phone-app";
 import { PromptSendProvider, warmMarkdown } from "./Markdown";
@@ -329,8 +335,8 @@ import { fixAllBadge } from "./fix-all";
 import { useFixAll } from "./useFixAll";
 import { AppPreview, type PickedOnPage } from "./AppPreview";
 import { AgentBrowserPane } from "./AgentBrowserPane";
-import { GitPane } from "./GitPane";
-import { CodePanelTabs } from "./SidePanelTabs";
+import { GitPane, type GitPaneState, type GitSection } from "./GitPane";
+import { CodePanelTabs, type CodeView } from "./SidePanelTabs";
 import {
   closePanel,
   openTab,
@@ -345,10 +351,10 @@ import { devUrlFor, pickedLabel } from "./preview-pages";
 import { sessionKey, setProjectPinned, useSessionMarks } from "./session-marks";
 import { railUnread, usePlayUnreadTracking, useUnreadSnapshot } from "./session-unread";
 import { draftKey, useSessionDrafts } from "./session-drafts";
-import { useSessionAttachments } from "./session-attachments";
+import { useSessionAttachments, useSessionSelection } from "./session-attachments";
 import { dockGlides, nextDockHeight } from "./dock-height";
 import { captureAnchor, restoreAnchor, type ScrollAnchor } from "./scroll-anchor";
-import { Deck, type DeckPanelId, type DeckProps } from "./Deck";
+import { Deck, type DeckPanelId } from "./Deck";
 import { doubleCheckPrompt, setDoubleCheck, useDoubleCheck } from "./double-check";
 import { useChecklist } from "./useChecklist";
 import { useProjectNotes } from "./useProjectNotes";
@@ -424,7 +430,44 @@ const RENAME_COMMAND: MenuCommand = {
 
 export type { Item, TranscriptImage } from "./transcript-item";
 
-/** A session's title for the sidebar and title row: its first prompt, one line. */
+type OpeningReadout = NonNullable<HistoryPreview["readout"]> & {
+  taskCount?: number;
+};
+
+function readoutOf(
+  state: AgentState,
+  tokens = state.contextTokens ?? 0,
+  tasks = state.tasks,
+): OpeningReadout {
+  return {
+    provider: state.provider,
+    model: state.model,
+    thinkingLevel: state.thinkingLevel ?? null,
+    supportedThinkingLevels: state.supportedThinkingLevels ?? [],
+    planMode: state.planMode === true,
+    contextWindow: state.contextWindow ?? 0,
+    contextTokens: tokens,
+    taskCount: Array.isArray(tasks) ? tasks.filter((task) => task.exitCode === null).length : 0,
+    running: state.running,
+    nolanRunning: state.nolanRunning === true,
+    reviewPending: state.reviewPending === true,
+  };
+}
+
+type RunBoundary = { startedAt: number | null };
+
+function reconcileRun(state: AgentState, change: RunBoundary | null): AgentState {
+  if (!change) return state;
+  const running = change.startedAt !== null;
+  return {
+    ...state,
+    running,
+    runState: running ? "running" : "idle",
+    runProgress: running ? change : undefined,
+    streamingReply: undefined,
+  };
+}
+
 /** What the title row shows of a clicked session before its state loads. */
 interface OpeningHead {
   conversationId?: string;
@@ -432,25 +475,41 @@ interface OpeningHead {
   sessionPath: string | null;
   title: string | null;
   chatAgent?: SidebarSession["chatAgent"];
+  git?: GitPaneState;
+  workingStatus?: SessionStatus;
+  readout?: HistoryPreview["readout"];
 }
 
-/** None for a goal: its row reads "Goal" and its own name once it loads. */
-function openingHeadOf(session: SidebarSession, project: SidebarProject): OpeningHead | undefined {
-  if (session.goal) return undefined;
+function gitHeaderOf({
+  isGitRepo,
+  gitBranch,
+  gitDirtyFileCount,
+  gitHubRepoUrl,
+  gitHubPRs,
+  gitHubIssues,
+  gitHubCI,
+}: GitPaneState): GitPaneState {
+  return {
+    isGitRepo,
+    gitBranch,
+    gitDirtyFileCount,
+    gitHubRepoUrl,
+    gitHubPRs,
+    gitHubIssues,
+    gitHubCI,
+  };
+}
+
+function openingHeadOf(session: SidebarSession, project: SidebarProject): OpeningHead {
   return {
     cwd: project.path,
     conversationId: session.conversationId,
     sessionPath: session.path,
     title: session.title || null,
+    workingStatus: isWorking(session.status) ? session.status : undefined,
+    readout: session.readout,
     chatAgent: session.chatAgent,
   };
-}
-
-function sessionTitleOf(prompt: string | null | undefined): string {
-  const text = prompt?.replace(/\s+/g, " ").trim() ?? "";
-  if (!text) return "New session";
-  const chars = Array.from(text);
-  return chars.length <= 60 ? text : `${chars.slice(0, 60).join("").trimEnd()}\u2026`;
 }
 
 /** " in <folder>" for a suggestion's wording, or nothing. */
@@ -462,6 +521,7 @@ function folderNameOf(cwd: string | undefined): string {
 /** A mode's last session in a window: where its rail key goes back to. */
 interface LastModeSession {
   conversationId?: string;
+  title: string;
   mode: WorkspaceMode;
   cwd: string;
   sessionPath: string;
@@ -478,6 +538,8 @@ const transcriptCache = createTranscriptCache<Item>(5);
 function itemsFromHistory(
   history: readonly HistoryEntry[],
   pendingShellRuns: Parameters<typeof shellItemFromHistory>[2],
+  runStartedAt: number | null,
+  runChanged = false,
 ): Item[] {
   const rows = collapseSecurityRows(
     history.map((h): Item => {
@@ -495,8 +557,10 @@ function itemsFromHistory(
       // A run of tool calls, folded as a finished live block would be.
       if (h.tools && h.tools.calls.length > 0) {
         const last = h.tools.calls[h.tools.calls.length - 1];
-        // A call still going keeps its block open, as live, until its end event or the run's.
-        const going = h.tools.calls.some((c) => c.running);
+        // A run stays live between calls, even when every command has returned.
+        const inRun = (at?: number) =>
+          runStartedAt !== null && at !== undefined && at >= runStartedAt;
+        const going = h.tools.calls.some((c) => (!runChanged && c.running) || inRun(c.at));
         return {
           kind: "tools",
           id: nextId(),
@@ -504,7 +568,8 @@ function itemsFromHistory(
             toolCallId: c.id,
             name: c.name,
             args: c.args,
-            status: c.running ? ("running" as const) : ("done" as const),
+            status:
+              c.running && (!runChanged || inRun(c.at)) ? ("running" as const) : ("done" as const),
             isError: c.isError,
             ...(c.result !== undefined ? { result: c.result } : {}),
             ...(c.at !== undefined ? { at: c.at } : {}),
@@ -636,6 +701,18 @@ function itemsFromHistory(
   return mergeModelSwitches(mergeProofRows(latestPrCards(rows)));
 }
 
+function previewWorkingLine(progress: HistoryPreview["progress"]): WorkingLineProps | null {
+  const run = parseRunProgress(progress?.runProgress);
+  if (!run) return null;
+  const { total, completed, steps } = parsePlanProgress(progress?.planProgress);
+  return {
+    startedAt: run.startedAt,
+    activity: runStepLabel(run.step),
+    updates: run.updates,
+    plan: total > 0 ? { done: completed.size, total, steps } : null,
+  };
+}
+
 function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactElement {
   const scrollRef = useRef<HTMLDivElement>(null);
   const liveRegionRef = useRef<HTMLDivElement>(null);
@@ -649,6 +726,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     [],
   );
   const [items, updateItems] = useState<Item[]>([]);
+  const pendingPreview = useRef<Promise<HistoryPreview | null> | null>(null);
   // Until a session opening has settled (Infinity while it loads), its rows
   // land where they belong: nothing on screen is news yet, so nothing glides.
   const openSettleUntilRef = useRef(Infinity);
@@ -683,8 +761,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // shared setItems/nextId pattern as useNolanMentor.
   const { autopilotReviewing, handleAutopilotEvent } = useAutopilot({ setItems, nextId });
   const [input, setInput] = useState("");
-  // An element picked in the preview panel: a chip in the composer until the next send.
-  const [previewPick, setPreviewPick] = useState<PickedOnPage | null>(null);
+  const [composerFull, setComposerFull] = useState(false);
   const [shellSuggestions, setShellSuggestions] = useState<ShellSuggestion[]>([]);
   const [shellIndex, setShellIndex] = useState(0);
   // The input the `!` picker was closed for (Esc or a pick); it reopens on edit.
@@ -738,10 +815,12 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // Pending queued messages, so each can be cancelled individually. Kept
   // alongside the count because the sidecar is the source of truth for both.
   const queueUpdateRef = useRef<ReturnType<typeof parseQueued>>(null);
+  const runBoundaryRef = useRef<RunBoundary | null>(null);
   const [queuedMessages, updateQueuedMessages] = useState<QueuedMessage[]>([]);
   const [state, setState] = useState<AgentState | null>(null);
   // The clicked session's folder and title, for the title row while its state loads.
   const [openingHead, setOpeningHead] = useState<OpeningHead | null>(null);
+  const projectHeaders = useRef(new Map<string, GitPaneState>());
   // Its row's title, the last word on what the opened session is called: some
   // (a Fix all step Nolan sent) have no prompt or saved title of their own.
   const openedTitle =
@@ -838,7 +917,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // to bake the plan's `## Steps` into the agent's system prompt so it emits
   // `[DONE:n]` progress markers (drives the activity bar's Plan Steps widget).
   const planReviewPathRef = useRef<string | null>(null);
-  // Approved-plan progress for the activity bar: total steps + completed set.
+  const [planSteps, setPlanSteps] = useState<string[]>([]);
   const [planTotal, setPlanTotal] = useState(0);
   const [planDone, setPlanDone] = useState<Set<number>>(new Set());
   // Refs mirror the plan progress state for the memoized SSE event handler,
@@ -905,10 +984,6 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // ones (chips, named to the agent on send).
   const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [skillIndex, setSkillIndex] = useState(0);
-  const [pickedSkills, setPickedSkills] = useState<string[]>([]);
-  // Files referenced via `@`, tracked as chips (NOT left in the input text).
-  // Their paths are appended to the prompt on submit.
-  const [mentionedPaths, setMentionedPaths] = useState<string[]>([]);
   // Footer extras mirrored from the sidecar: live background tasks and the
   // running context-window usage (input-side tokens of the latest turn).
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
@@ -950,10 +1025,32 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   const [homeBrowsing, setHomeBrowsing] = useState(false);
   const homeKept = homeBrowsing && (needsProject ? entryView === "play" : !showPicker);
   const homeList = homeShown || homeKept;
-  // Each session keeps its own unsent message box text.
-  const owner = needsProject ? null : draftKey(state, windowLabel);
-  const restoreStoppedText = useSessionDrafts(owner, input, setInput);
-  const restoreStoppedFiles = useSessionAttachments(owner, attachments, setAttachments);
+  // Switch drafts with the preview, before the session's history is ready.
+  const [openingDraft, setOpeningDraft] = useState<string | null>(null);
+  const owner = needsProject ? null : (draftKey(state, windowLabel) ?? openingDraft);
+  const restoreStoppedText = useSessionDrafts(owner, input, setInput, localStorage, state === null);
+  const restoreStoppedFiles = useSessionAttachments(
+    owner,
+    attachments,
+    setAttachments,
+    undefined,
+    state === null,
+  );
+  const [pickedSkills, setPickedSkills, restoreSkills] = useSessionSelection<string[]>(
+    owner,
+    state === null,
+    [],
+  );
+  const [mentionedPaths, setMentionedPaths, restoreMentions] = useSessionSelection<string[]>(
+    owner,
+    state === null,
+    [],
+  );
+  const [previewPick, setPreviewPick, restorePick] = useSessionSelection<PickedOnPage | null>(
+    owner,
+    state === null,
+    null,
+  );
   const lastDrain = useRef<string | null>(null);
   const requestCancel = useCallback(
     (source: StopSource) => {
@@ -1016,27 +1113,21 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   });
   // Initialize-git modal (shown via the top-right button when not yet a repo).
   const [showInitGit, setShowInitGit] = useState(false);
-  // True once the initial hydrate (state + models + commands + history) has
-  // settled for the current project/session. Gates the footer + chrome so they
-  // reveal fully-formed in one pass instead of popping in piecemeal (cwd, git,
-  // thinking, model each arriving separately would reflow the bar mid-load).
+  // Previews can paint the session, but only the live session can take actions.
   const [hydrated, setHydrated] = useState(false);
-  // While a switch loads the next session, the deck shown for the one being left
-  // (see keepDeck): its rail and status line change once, when the next lands.
-  const [frozenDeck, setFrozenDeck] = useState<{
-    deck: React.ReactElement<DeckProps>;
-    doubleCheck: string | null;
-  } | null>(null);
-  const freezeSeqRef = useRef(0);
-  const freezeTimerRef = useRef<number | undefined>(undefined);
-  // An unmounted window must not run the deck's release timer.
-  useEffect(() => () => window.clearTimeout(freezeTimerRef.current), []);
+  const [previewLine, setPreviewLine] = useState<WorkingLineProps | null>(null);
+  const [openingReadout, setOpeningReadout] = useState<OpeningReadout | null>(null);
+  const readouts = useRef(new Map<string, OpeningReadout>());
+  const previewReadout = !hydrated && !state ? openingReadout : null;
+  const listedModel = openingHead?.readout;
+  const previewName =
+    previewReadout?.modelName ??
+    (listedModel?.model === previewReadout?.model ? listedModel?.modelName : undefined);
   // The session opening has no messages (its preview said so): its empty view
   // shows at once instead of a skeleton.
   const [openingEmpty, setOpeningEmpty] = useState(false);
   // The restored session's chat is on screen from its preview (the splash can lift).
   const [bootShown, setBootShown] = useState(false);
-  const bootPreviewPending = useRef(false);
   // This window's code session while nothing's been sent in it: its file has no
   // messages yet, so no sidebar list has it once the window leaves.
   const unsentSession: ParkedSession | null =
@@ -1148,7 +1239,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     },
     transcriptFilled,
   );
-  const finalReplyTimes = useFinalReplies(items, running);
+  const opening = state === null && !needsProject && workspaceMode === "code";
+  const openingLine = opening && !running ? previewLine : null;
+  // The preview's working line already occupies the turn's time lane.
+  const finalReplyTimes = useFinalReplies(items, running || openingLine !== null);
   const newestToolsId = useMemo(() => latestToolsId(items), [items]);
   // The chat's last row ends in its own time lane (a finished turn's reply or tool
   // block), so the working line's slot can fold away.
@@ -1351,6 +1445,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   useLayoutEffect(() => {
     restoredRowsRef.current = items.length > 0;
     shownItemsRef.current = items;
+    // A ready frame can reconcile an empty transcript without actually adding a row.
+    if (items.length > 0) pendingPreview.current = null;
   }, [items]);
   // A long restore mounts its older rows a couple of frames late (useTailFirst).
   const tailPendingRef = useRef(false);
@@ -1433,7 +1529,6 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // map keep their place: unmounting and remounting them on every switch
   // stalled the very frame the new session appeared in.
   const previewNow = livePreviewAvailable(workspaceMode, needsProject, state);
-  const opening = state === null && !needsProject && workspaceMode === "code";
   const [canLivePreview, setCanLivePreview] = useState(previewNow);
   if (!opening && previewNow !== canLivePreview) setCanLivePreview(previewNow);
   const livePreview = useLivePreview(canLivePreview);
@@ -1451,7 +1546,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // the transcript's covers a new chat before the next state refresh.
   const chatHeaderTitle =
     workspaceMode === "chat"
-      ? chatTitle(state?.sessionTitle ?? firstUserPrompt(items) ?? openedTitle)
+      ? sessionTitleOf(state?.sessionTitle ?? firstUserPrompt(items) ?? openedTitle, "New chat")
       : null;
 
   // Keep the native window title aligned with the visible title-bar context.
@@ -1494,9 +1589,15 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // halves matter).
   const autosizeInput = useCallback(
     (instant = false) => {
-      chatLayout.still(() =>
-        autosizeComposer(inputRef.current, scrollRef.current, stickToBottomRef.current, instant),
-      );
+      chatLayout.still(() => {
+        const full = autosizeComposer(
+          inputRef.current,
+          scrollRef.current,
+          stickToBottomRef.current,
+          instant,
+        );
+        setComposerFull(full);
+      });
     },
     [chatLayout, stickToBottomRef],
   );
@@ -1511,8 +1612,14 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // the animation (stretched to the overlay's height), so a measurement taken
   // then is wrong; re-running once it clears sizes the now-in-flow textarea.
   useLayoutEffect(() => {
-    autosizeInput();
-  }, [input, enhanceAnim, autosizeInput]);
+    autosizeInput(!hydrated);
+  }, [input, enhanceAnim, hydrated, autosizeInput]);
+
+  // The first paint of a session must reserve the incoming draft's full height.
+  useLayoutEffect(() => {
+    if (hydrated) return;
+    if (syncDockHeight()) maybeScrollToBottom();
+  }, [hydrated, input, attachments, syncDockHeight, maybeScrollToBottom]);
 
   // History anchoring and autosizing have landed. Commit the final scroll
   // position before paint; only the displayed positions move, never scrollTop.
@@ -1539,8 +1646,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   //
   // Width is the recurring one: Cmd +/- zoom, a window resize, a sibling bar
   // appearing. Stale is worse than a jump here — overflow is pinned hidden below
-  // the cap, so re-wrapped lines are clipped rather than scrollable. Only width
-  // is acted on; reacting to height would feed our own resize back in as a loop.
+  // the cap, so re-wrapped lines are clipped rather than scrollable.
+  // Watch the viewport for the 40vh cap, not the input's own height (a loop).
   // Attached via a callback ref because the composer unmounts whenever a
   // picker/home view takes over the window.
   //
@@ -1571,11 +1678,14 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       inputRoRef.current = null;
       if (!el || typeof ResizeObserver === "undefined") return;
       let lastWidth = el.clientWidth;
+      let lastViewportHeight = window.innerHeight;
       let frame = 0;
       const ro = new ResizeObserver(() => {
         const width = el.clientWidth;
-        if (width === lastWidth) return;
+        const viewportHeight = window.innerHeight;
+        if (width === lastWidth && viewportHeight === lastViewportHeight) return;
         lastWidth = width;
+        lastViewportHeight = viewportHeight;
         cancelAnimationFrame(frame);
         frame = requestAnimationFrame(() => {
           frame = 0;
@@ -1583,6 +1693,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
         });
       });
       ro.observe(el);
+      ro.observe(document.documentElement);
       inputRoRef.current = { observer: ro, cancel: () => cancelAnimationFrame(frame) };
     },
     [autosizeInput],
@@ -1690,6 +1801,12 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       update();
     });
   }, []);
+  const refreshCommandList = useCallback(() => {
+    const generation = hydrateGenerationRef.current;
+    void listCommands().then((cmds) => {
+      if (hydrateGenerationRef.current === generation && cmds.length > 0) setCommands(cmds);
+    });
+  }, []);
   const { handleEvent, pushItem, endStreamingText } = useAgentEvents({
     setItems,
     nextId,
@@ -1711,11 +1828,12 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     setThinkingAccumMs,
     setPlanTotal,
     setPlanDone,
+    setPlanSteps,
     setPlanReview,
     setQueuedCount,
     setQueuedMessages,
     setAttachments: clearAttachments,
-    setCommands,
+    refreshCommandList,
     setModels,
     stateRef,
     planDoneRef,
@@ -1752,6 +1870,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     setModelsFailed(false);
     try {
       await waitForReady();
+      if (hydrateGenerationRef.current !== generation) return;
       readyRef.current = true;
       // Retries: this is the only unprompted model load, and an empty list
       // disables the picker for the whole session (see loadModelsWithRetry).
@@ -1768,17 +1887,43 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       ).then((ok) => {
         if (!ok && hydrateGenerationRef.current === generation) setModelsFailed(true);
       });
-      // None of these depend on each other: fetched together, applied in one
-      // render. The transcript is fetched explicitly when resuming a session —
-      // the webview only sees live SSE events, so past messages aren't pushed.
-      const [st, cmds, projectTasks, history] = await Promise.all([
-        getState().catch(() => null),
-        listCommands(),
-        // Project task list for the Tasks modal + nav button.
-        listTasks(),
-        listHistory(),
-      ]);
+      // Update the inert controls as soon as state arrives, even on a long transcript.
+      const runAtStart = runBoundaryRef.current;
+      const session = getState().catch(() => null);
+      void session.then((next) => {
+        if (hydrateGenerationRef.current !== generation || !next) return;
+        const change = runAtStart !== runBoundaryRef.current ? runBoundaryRef.current : null;
+        setOpeningReadout(readoutOf(reconcileRun(next, change)));
+        if (next.mode !== "code" || next.play) return;
+        if (next.isGitRepo === undefined && !next.gitBranch) return;
+        const git = gitHeaderOf(next);
+        setOpeningHead((head) => {
+          if (head) return head.cwd === next.cwd ? { ...head, git } : head;
+          if (next.goal) return null;
+          return {
+            cwd: next.cwd,
+            sessionPath: next.sessionPath ?? null,
+            title: next.sessionTitle ?? null,
+            git,
+          };
+        });
+      });
+      // A slow picker must not hold the transcript or controls. A live refresh wins the race.
+      function preload<T>(read: () => Promise<T[]>, set: React.Dispatch<SetStateAction<T[]>>) {
+        const initial: T[] = [];
+        set(initial);
+        void read().then((list) => {
+          if (hydrateGenerationRef.current !== generation || !list.length) return;
+          set((current) => (current === initial ? list : current));
+        });
+      }
+      const transcript = listHistory();
+      preload(listCommands, setCommands);
+      preload(listTasks, setProjectTasks);
+      const [snapshot, history] = await Promise.all([session, transcript]);
       if (hydrateGenerationRef.current !== generation) return;
+      const change = runAtStart !== runBoundaryRef.current ? runBoundaryRef.current : null;
+      const st = snapshot && reconcileRun(snapshot, change);
       // Everything the session brought, applied as one transition with the
       // reveal in `finally`: one commit (rows, state and chrome together, so
       // nothing paints half-loaded), its render split across frames.
@@ -1806,13 +1951,15 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
         } else {
           setConnectError("Couldn't read this session from the agent.");
         }
-        if (cmds.length > 0) setCommands(cmds);
-        setProjectTasks(projectTasks);
         void listSkills().then((list) => {
           if (hydrateGenerationRef.current === generation) setSkills(list);
         });
         const pendingShellRuns = Array.isArray(st?.pendingShellRuns) ? st.pendingShellRuns : [];
         void refreshShellTrust();
+        const shown = shownHistoryRef.current;
+        shownHistoryRef.current = null;
+        // A preview arriving during this read is history too, not a newly sent prompt.
+        const historyThrough = Math.max(liveAfter, shown?.through ?? 0);
         if (history.length > 0) {
           // A reader may already have scrolled up in the preview.
           if (!cachedViewRef.current) stickToBottomRef.current = true;
@@ -1829,14 +1976,17 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
             .filter((t, i, a) => t.length > 0 && a[i - 1] !== t);
           // Already on screen from its preview, unchanged: keep those rows, so
           // nothing redraws (or moves) as the session finishes opening.
-          const shown = shownHistoryRef.current;
-          shownHistoryRef.current = null;
+          const runStart = st?.running
+            ? (parseRunProgress(st.runProgress)?.startedAt ?? null)
+            : null;
           const unchanged =
             shown !== null &&
+            !change &&
+            shown.runStart === runStart &&
             pendingShellRuns.length === 0 &&
-            JSON.stringify(shown) === JSON.stringify(history);
+            JSON.stringify(shown.history) === JSON.stringify(history);
           if (!unchanged) {
-            const loaded = itemsFromHistory(history, pendingShellRuns);
+            const loaded = itemsFromHistory(history, pendingShellRuns, runStart, !!change);
             // A remembered view (another mode's session, say) the load starts the
             // same as keeps its rows mounted, so switching back doesn't redraw it.
             const keepView = cachedViewRef.current;
@@ -1846,12 +1996,12 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
             // header's tally starts again from it (see tallySource).
             if (!reuses) setTranscriptEpoch((epoch) => epoch + 1);
             setItems((prev) => {
-              const next = withLiveRows(loaded, prev, liveText, liveAfter);
+              const next = withLiveRows(loaded, prev, liveText, historyThrough);
               return keepView ? keepShownRows(next, prev) : next;
             });
           }
         } else if (cachedViewRef.current) {
-          setItems((prev) => withLiveRows([], prev, liveText, liveAfter));
+          setItems((prev) => withLiveRows([], prev, liveText, historyThrough));
         }
         // History rebuilds answered questions; only open ones need the live state.
         const openAsks = parseOpenAskPrompts(st?.openAskPrompts);
@@ -1898,12 +2048,13 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       // freezing one, so nothing on screen stutters as a session finishes opening.
       if (hydrateGenerationRef.current === generation) {
         // A late preview must not interrupt the pending history commit.
-        bootPreviewPending.current = false;
+        pendingPreview.current = null;
         startTransition(() => {
           setLiveFromId(lastIssuedId() + 1);
           setOpeningEmpty(false);
           setHydrated(true);
-          setFrozenDeck(null);
+          setPreviewLine(null);
+          setOpeningReadout(null);
         });
       }
     }
@@ -1912,6 +2063,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // A switch underway (its id): the view already shows the session being
   // opened, so the old session's last events are not this view's.
   const switchingRef = useRef<number | null>(null);
+  const [awaitingPreview, setAwaitingPreview] = useState(false);
   const switchSeqRef = useRef(0);
   const warmIntent = useRef(0);
   useEffect(
@@ -1921,14 +2073,43 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     [],
   );
   // The preview history on screen while its session opens, to compare with what loads.
-  const shownHistoryRef = useRef<readonly HistoryEntry[] | null>(null);
-  function showPreview(history: readonly HistoryEntry[]): void {
-    // React can replay an updater while opening. Allocate the row keys only once.
-    const preview = itemsFromHistory(history, []);
-    cachedViewRef.current = true;
-    shownHistoryRef.current = history;
-    setTranscriptEpoch((epoch) => epoch + 1);
-    setItems((prev) => (prev.length === 0 ? preview : prev));
+  const shownHistoryRef = useRef<{
+    history: readonly HistoryEntry[];
+    through: number;
+    runStart: number | null;
+  } | null>(null);
+  function trackPreview(history: HistoryEntry[], line: WorkingLineProps | null): void {
+    shownHistoryRef.current = {
+      history,
+      through: lastIssuedId(),
+      runStart: line?.startedAt ?? null,
+    };
+    setPreviewLine(line);
+  }
+  function showPendingPreview(read: Promise<HistoryPreview | null>, boot = false): void {
+    pendingPreview.current = read;
+    void read.then((preview) => {
+      if (pendingPreview.current !== read) return;
+      pendingPreview.current = null;
+      if (!preview) return;
+      const { readout } = preview;
+      // A late transcript preview must never replace a newer /state readout.
+      if (readout)
+        setOpeningReadout((current) =>
+          current?.running !== undefined ? current : { ...readout, taskCount: current?.taskCount },
+        );
+      if (!preview.history.length) {
+        if (!boot) setOpeningEmpty(true);
+        return;
+      }
+      const line = previewWorkingLine(preview.progress);
+      const rows = itemsFromHistory(preview.history, [], line?.startedAt ?? null);
+      cachedViewRef.current = true;
+      trackPreview(preview.history, line);
+      setTranscriptEpoch((epoch) => epoch + 1);
+      setItems((prev) => (prev.length === 0 ? rows : prev));
+      if (boot) setBootShown(true);
+    });
   }
 
   // The event stream dropped and came back: what happened meanwhile (tool rows,
@@ -1947,15 +2128,20 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
           .filter((item) => item.kind === "user" && item.queued)
           .map((item) => item.id),
       );
-      const [st, history] = await Promise.all([getState().catch(() => null), listHistory()]);
+      const runAtStart = runBoundaryRef.current;
+      const [snapshot, history] = await Promise.all([getState().catch(() => null), listHistory()]);
       if (seq !== resyncSeq.current || hydrateGenerationRef.current !== generation) return;
       streamLostRef.current = null;
-      if (!st) return;
+      if (!snapshot) return;
+      const change = runAtStart !== runBoundaryRef.current ? runBoundaryRef.current : null;
+      const st = reconcileRun(snapshot, change);
       const pendingShellRuns = Array.isArray(st.pendingShellRuns) ? st.pendingShellRuns : [];
       const openAsks = parseOpenAskPrompts(st.openAskPrompts);
       // A queue update (including Stop or cancellation) supersedes the state read.
       const queue = resumedQueue(parseQueued(st.queued), queueAtStart, queueUpdateRef.current);
-      const restored = history.length > 0 ? itemsFromHistory(history, pendingShellRuns) : null;
+      const runStart = st.running ? (parseRunProgress(st.runProgress)?.startedAt ?? null) : null;
+      const restored =
+        history.length > 0 ? itemsFromHistory(history, pendingShellRuns, runStart, !!change) : null;
       if (restored) setTranscriptEpoch((epoch) => epoch + 1);
       setItems((prev) => {
         const loaded = restored
@@ -1971,6 +2157,14 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     const unsub = subscribe((event) => {
       if (switchingRef.current !== null) return;
       if (event.type === "queued") queueUpdateRef.current = parseQueued(event.data);
+      if (event.type === "run_start" || event.type === "run_end") {
+        const startedAt =
+          event.type === "run_start"
+            ? (parseRunProgress(event.data)?.startedAt ?? Date.now())
+            : null;
+        runBoundaryRef.current = { startedAt };
+        setOpeningReadout((current) => current && { ...current, running: startedAt !== null });
+      }
       if (event.type === "connection_lost") {
         resyncSeq.current++;
         streamLostRef.current ??= lastIssuedId();
@@ -1988,13 +2182,11 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // superseded hydrate (project switch) is dropped.
   const refreshCommands = useCallback((): void => {
     const generation = hydrateGenerationRef.current;
-    void listCommands().then((cmds) => {
-      if (hydrateGenerationRef.current === generation && cmds.length > 0) setCommands(cmds);
-    });
+    refreshCommandList();
     void listSkills().then((list) => {
       if (hydrateGenerationRef.current === generation) setSkills(list);
     });
-  }, []);
+  }, [refreshCommandList]);
   // Roots added or removed mid-session (they arrive with the footer extras).
   const rootsKey = (state?.additionalRoots ?? []).join("\n");
   const rootsSeenRef = useRef(rootsKey);
@@ -2014,18 +2206,11 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
         if (target) {
           setWorkspaceMode(target.mode);
           // No crossfade on boot: there's no previous screen to fade from.
-          resetForChosenProject();
+          resetForChosenProject(target.sessionPath ?? undefined);
           // Its chat shows as soon as the daemon can read it, before the
           // window's own session has started.
           const restored = target.sessionPath;
-          if (restored) {
-            bootPreviewPending.current = true;
-            void prefetchPreview(restored, target.cwd, false).then((history) => {
-              if (!history?.length || !bootPreviewPending.current) return;
-              showPreview(history);
-              setBootShown(true);
-            });
-          }
+          if (restored) showPendingPreview(prefetchPreview(restored, target.cwd, false), true);
         }
       })
       .finally(() => setRestoreChecked(true));
@@ -2041,12 +2226,18 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     if (!needsProject) void hydrate();
   }, [needsProject, hydrate, hydrateNonce]);
 
+  const refreshProjectTasks = useCallback((read: Promise<ProjectTask[]>) => {
+    const generation = hydrateGenerationRef.current;
+    void read.then((list) => {
+      if (hydrateGenerationRef.current === generation) setProjectTasks(list);
+    });
+  }, []);
   // Open Tasks in the deck, refreshing the list from the sidecar first so it
   // reflects any tasks the agent just added.
   const openTasks = useCallback(() => {
     setDeckPanel("todo");
-    void listTasks().then(setProjectTasks);
-  }, []);
+    refreshProjectTasks(listTasks());
+  }, [refreshProjectTasks]);
   const closeDeckPanel = useCallback(
     (id: DeckPanelId) => setDeckPanel((open) => (open === id ? null : open)),
     [],
@@ -2082,9 +2273,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     void runAllTasks();
   }, [closeDeckPanel]);
 
-  const handleDeleteTask = useCallback((id: string) => {
-    void deleteTask(id).then(setProjectTasks);
-  }, []);
+  const handleDeleteTask = useCallback(
+    (id: string) => refreshProjectTasks(deleteTask(id)),
+    [refreshProjectTasks],
+  );
 
   const { notes, handleNotesChange } = useProjectNotes(state?.cwd);
 
@@ -2094,7 +2286,9 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   function onSelectNolanModel(modelId: string | null): void {
     if (state && modelId !== null && state.nolanModelOverride && modelId === state.nolanModel) return;
     if (state && modelId === null && !state.nolanModelOverride) return;
+    const generation = hydrateGenerationRef.current;
     void switchNolanModel(modelId).then((res) => {
+      if (hydrateGenerationRef.current !== generation) return;
       if (!res) {
         // Without this the picker just snaps back and the click looks ignored.
         toast("Couldn't switch Nolan's model.", "error");
@@ -2117,8 +2311,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   function onSelectCritterModel(modelId: string | null): void {
     const current = state?.goal?.critterModel ?? null;
     if (modelId === current) return;
+    const generation = hydrateGenerationRef.current;
     void setCritterModel(modelId)
       .then((res) => {
+        if (hydrateGenerationRef.current !== generation) return;
         setState((s) =>
           s?.goal ? { ...s, goal: { ...s.goal, critterModel: res.critterModel } } : s,
         );
@@ -2131,7 +2327,9 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
 
   function onSelectModel(modelId: string, options?: { confirmPaid?: boolean }): void {
     if (state && modelId === state.model) return;
+    const generation = hydrateGenerationRef.current;
     void switchModel(modelId, options).then((res) => {
+      if (hydrateGenerationRef.current !== generation) return;
       if (isSwitchModelError(res)) {
         // The sidecar refuses with a reason worth reading ("Ollama isn't
         // running at …", "has no tool calling"). Show it — otherwise the
@@ -2155,11 +2353,11 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     });
   }
 
-  // The footer's context ring: hidden until the model's window size is known.
-  const contextWindow = state?.contextWindow ?? 0;
+  const contextWindow = state?.contextWindow ?? previewReadout?.contextWindow ?? 0;
+  const shownTokens = previewReadout?.contextTokens ?? contextTokens;
   const context = useMemo(
-    () => (contextWindow > 0 ? { tokens: contextTokens, window: contextWindow } : null),
-    [contextTokens, contextWindow],
+    () => (contextWindow > 0 ? { tokens: shownTokens, window: contextWindow } : null),
+    [shownTokens, contextWindow],
   );
 
   // `/schedule ` (past the command token) swaps the palette for the argument
@@ -2314,7 +2512,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // "Initialize Git" first (modal collects visibility + repo name, then drives
   // the agent). isGitRepo can be undefined on older sidecars / before hydrate;
   // only treat an explicit `false` as "not a repo".
-  const needsGitInit = state?.isGitRepo === false;
+  const gitState = state ?? (opening ? (openingHead?.git ?? null) : null);
+  const needsGitInit = gitState?.isGitRepo === false;
   // Default repo name = the project folder name.
   const defaultRepoName = (state?.cwd ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
 
@@ -2632,6 +2831,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // the agent the same way, leaving the draft alone.
   function askAgentFromGit(prompt: string, label: string): boolean {
     if (!submitText(prompt, label, { keepInput: true })) return false;
+    setExpanded(false);
     setDeckPanel(null);
     return true;
   }
@@ -2777,11 +2977,23 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     return it?.kind === "ask" ? it : null;
   }, [items]);
   const doubleCheckOn = useDoubleCheck();
-  // Switching clears `running` before we know whether the next session is idle.
+  const goalHeader = state ? Boolean(state.goal) : opening && loadingView === "goal";
+  const shownRunning =
+    running ||
+    (!hydrated &&
+      !state &&
+      (previewReadout?.running ?? Boolean(openingHead?.workingStatus || openingLine)));
+  const shownNolan = hydrated || state ? nolanRunning : previewReadout?.nolanRunning === true;
+  const shownReview =
+    hydrated || state ? autopilotReviewing : previewReadout?.reviewPending === true;
   const doubleCheck = doubleCheckPrompt({
-    on: doubleCheckOn && hydrated,
-    code: workspaceMode === "code" && state !== null && !state.goal && !playOn,
-    idle: !running && !sending && !nolanRunning && !autopilotReviewing && openAskItem === null,
+    on: doubleCheckOn,
+    code:
+      workspaceMode === "code" &&
+      Boolean(state || openingHead || openingDraft) &&
+      !goalHeader &&
+      !playOn,
+    idle: !shownRunning && !sending && !shownNolan && !shownReview && openAskItem === null,
     empty:
       input === "" &&
       !attachmentsLoading &&
@@ -2790,10 +3002,6 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       pickedSkills.length === 0 &&
       previewPick === null,
   });
-  // Keep the empty box steady like the rail, without arming Enter or Stop.
-  const frozenKey =
-    sendDisabled && !running && !nolanRunning && !autopilotReviewing ? frozenDeck : null;
-  const shownDoubleCheck = doubleCheck ?? frozenKey?.doubleCheck ?? null;
   const openAskPromptId = openAskItem?.prompt.id ?? null;
   const openAskItemId = openAskItem?.id ?? null;
   const [askFlowState, setAskFlowState] = useState<AskFlow>(() => freshAskFlow(null));
@@ -2899,7 +3107,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   useEffect(() => {
     setRunStartedAt((prev) => (running ? (prev ?? Date.now()) : null));
   }, [running]);
-  const nolanWorking = workspaceMode === "code" && nolanRunning && !autopilotReviewing;
+  const nolanWorking = workspaceMode === "code" && shownNolan && !shownReview;
   const workingState: WorkingState = cancelling
     ? "stopping"
     : barActivity.connectionLost || barActivity.interrupted
@@ -2988,8 +3196,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     pendingEnhanceRef,
     enhancement,
     setEnhancement,
-    // A switch keeps the left session's deck up, so the key stays put with it.
-    hydrated: hydrated || frozenDeck !== null,
+    hydrated: hydrated || owner !== null,
+    sessionEpoch: switchEpochRef,
     slashOpen,
     mentionOpen: mentionOpen || skillOpen,
     scheduleDraft,
@@ -3001,6 +3209,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   function restoreFailedSend(
     failed: {
       bubbleId: number;
+      epoch: number;
+      pick?: PickedOnPage | null;
       draft: string;
       attachments: PendingAttachment[];
       mentionedPaths: string[];
@@ -3009,6 +3219,17 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     },
     error: unknown,
   ): void {
+    if (failed.epoch !== switchEpochRef.current) {
+      // These callbacks captured the sending session, not the newly visible composer.
+      restoreStoppedText(failed.draft);
+      restoreStoppedFiles(failed.attachments);
+      restoreMentions(failed.mentionedPaths);
+      restoreSkills(failed.skills ?? []);
+      restorePick(failed.pick ?? null);
+      if (owner) transcriptCache.remember(owner, []);
+      toast("A message wasn't sent. Check the draft in its original session.", "error");
+      return;
+    }
     setItems((prev) => prev.filter((it) => it.id !== failed.bubbleId));
     pushItem({
       kind: "error",
@@ -3028,6 +3249,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       setAttachments((cur) => (cur.length === 0 ? failed.attachments : cur));
     if (failed.mentionedPaths.length > 0)
       setMentionedPaths((cur) => (cur.length === 0 ? failed.mentionedPaths : cur));
+    restorePick(failed.pick ?? null);
     const failedSkills = failed.skills ?? [];
     if (failedSkills.length > 0) setPickedSkills((cur) => (cur.length === 0 ? failedSkills : cur));
   }
@@ -3035,6 +3257,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // Submit the current input together with any staged attachments. Images are
   // echoed inline in the user's bubble; all media is sent to the agent.
   function submit(): void {
+    if (!hydrated || switchingRef.current !== null) return;
     if (attachmentReadsRef.current > 0) {
       toast("Attachments are still loading. Please wait.");
       return;
@@ -3122,6 +3345,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       const nolanBubbleId = nextId();
       const nolanFailed = {
         bubbleId: nolanBubbleId,
+        epoch: switchEpochRef.current,
         draft: input,
         attachments: [],
         mentionedPaths,
@@ -3189,6 +3413,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     const bubbleId = nextId();
     const failed = {
       bubbleId,
+      epoch: switchEpochRef.current,
+      pick,
       draft: input,
       attachments,
       mentionedPaths,
@@ -3404,23 +3630,59 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   function resetForChosenProject(
     nextSessionPath?: string,
     /** `preview`: the transcript to show at once; `deferLoad`: the caller loads it once the switch lands; `head`: the title row meanwhile. */
-    opts: { preview?: readonly Item[]; deferLoad?: boolean; head?: OpeningHead } = {},
+    opts: {
+      preview?: readonly Item[];
+      readout?: HistoryPreview["readout"];
+      deferLoad?: boolean;
+      head?: OpeningHead;
+    } = {},
   ): void {
     // A load still under way belongs to the session being left: drop its answer.
+    readyRef.current = false;
+    setAwaitingPreview(false);
+    chatLayout.cancel();
+    const path = nextSessionPath ?? opts.head?.sessionPath;
+    const nextOwner = path ? sessionKey(path) : null;
+    setOpeningDraft(nextOwner);
     streamLostRef.current = null;
     queueUpdateRef.current = null;
     hydrateGenerationRef.current++;
-    bootPreviewPending.current = false;
-    setOpeningHead(opts.head ?? null);
-    // Keep the loaded deck on screen until the next session lands, instead of an
-    // empty rail (model "…", no branch, no context key) refilling a moment later.
-    // A slow load lets go after a second rather than show the old session for long.
-    const freeze = ++freezeSeqRef.current;
-    if (hydrated) setFrozenDeck(lastDeck ? { deck: lastDeck, doubleCheck } : null);
-    window.clearTimeout(freezeTimerRef.current);
-    freezeTimerRef.current = window.setTimeout(() => {
-      if (freezeSeqRef.current === freeze) setFrozenDeck(null);
-    }, DECK_FREEZE_MAX_MS);
+    // Keep only the outgoing folder's display data, never its live session or actions.
+    const headers = projectHeaders.current;
+    const outgoing = state ?? openingHead;
+    const git = state
+      ? state.mode === "code" && !state.play
+        ? gitHeaderOf(state)
+        : undefined
+      : openingHead?.git;
+    if (outgoing && git) {
+      headers.delete(outgoing.cwd);
+      headers.set(outgoing.cwd, git);
+      if (headers.size > 12) headers.delete(headers.keys().next().value!);
+    }
+    setOpeningHead(opts.head ? { ...opts.head, git: headers.get(opts.head.cwd) } : null);
+    // Cache data, never a React tree with the last session's actions and props.
+    const saved = readouts.current;
+    const leaving = state?.sessionPath ?? openingDraft;
+    const last = state ? readoutOf(state, contextTokens, tasks) : previewReadout;
+    if (leaving && last) {
+      const key = sessionKey(leaving);
+      if (state || last.running !== undefined) forgetPreview(leaving);
+      // History can still be loading. Save the readout but take run status from the next click.
+      saved.delete(key);
+      saved.set(key, {
+        ...last,
+        running: undefined,
+        nolanRunning: undefined,
+        reviewPending: undefined,
+      });
+      if (saved.size > 16) saved.delete(saved.keys().next().value!);
+    }
+    const remembered = nextOwner ? saved.get(nextOwner) : undefined;
+    const initial = remembered ?? opts.head?.readout;
+    setOpeningReadout(
+      opts.readout ? { ...opts.readout, taskCount: remembered?.taskCount } : (initial ?? null),
+    );
     const left = unsentSession;
     if (left && left.sessionPath !== nextSessionPath)
       setParkedNew((p) => (p.some((s) => s.sessionPath === left.sessionPath) ? p : [...p, left]));
@@ -3429,7 +3691,9 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     const cached =
       opts.preview ?? (nextSessionPath ? transcriptCache.recall(nextSessionPath) : undefined);
     cachedViewRef.current = cached !== undefined;
+    pendingPreview.current = null;
     shownHistoryRef.current = null;
+    setPreviewLine(null);
     openSettleUntilRef.current = Infinity;
     setOpeningEmpty(false);
     // Rows shown before the session loads are history, not news: none rise in,
@@ -3438,7 +3702,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     if (cached && cached.length > 0) setTranscriptEpoch((epoch) => epoch + 1);
     checklistFetchRef.current++;
     checklistRunRef.current = null;
-    setShowChecklist(false);
+    setDeckPanel(null);
     setChecklistRunId(null);
     setChecklistNotice(null);
     setChecklistLoad({ kind: "loading" });
@@ -3457,6 +3721,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     setDoneStatus(null);
     // How the last run here ended belongs to that session, not the next one.
     setRunning(false);
+    setSending(false);
     wasRunning.current = false;
     setHasFinishedRun(false);
     setLastRunStopped(false);
@@ -3464,15 +3729,28 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     setClosingPlan(null);
     pendingPlanDecisionRef.current = null;
     switchEpochRef.current++;
+    pendingEnhanceRef.current = null;
+    setEnhancing(false);
+    setEnhanceAnim(null);
+    setEnhancement(null);
+    setMention(null);
+    setNolanPowerBanner(null);
+    setTldrBanner(null);
     warmIntent.current++;
     planTotalRef.current = 0;
     planDoneRef.current = new Set();
     setPlanTotal(0);
     setPlanDone(new Set());
+    setPlanSteps([]);
     attachmentGenerationRef.current++;
     attachmentReadsRef.current = 0;
     setAttachmentsLoading(false);
-    setAttachments([]);
+    if (!nextOwner || nextOwner !== owner) {
+      setAttachments([]);
+      setMentionedPaths([]);
+      setPickedSkills([]);
+      setPreviewPick(null);
+    }
     setQueuedCount(0);
     updateQueuedMessages([]);
     setHydrated(false);
@@ -3526,7 +3804,25 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     return () => window.clearTimeout(timer);
   }, [bootPageReady, bootDataReady]);
   // A sidebar session clicked open here and still loading.
-  const [pendingOpen, setPendingOpen] = useState<PendingOpen | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<(PendingOpen & { opened: Promise<void> }) | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!pendingOpen) return;
+    let active = true;
+    let timer: number | undefined;
+    const settle = (): void => {
+      if (active) setPendingOpen((p) => (p === pendingOpen ? null : p));
+    };
+    // The window report usually wins. A session that reopened under another file never matches.
+    void pendingOpen.opened.then(() => {
+      if (active) timer = window.setTimeout(settle, PENDING_OPEN_GRACE_MS);
+    }, settle);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [pendingOpen]);
   // Settings puts its pages' list in the window's left column, in place of
   // the rail and the sessions.
   const [settingsNavSlot, setSettingsNavSlot] = useState<HTMLDivElement | null>(null);
@@ -3554,16 +3850,14 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
               : "ok"
             : "idle";
   const firstPrompt = firstPromptTitle(items, state?.sessionTitle);
-  const sessionTitle = state?.goal
-    ? state.goal.name
+  const sessionTitle = goalHeader
+    ? (state?.goal?.name ?? openedTitle ?? "New goal")
     : workspaceMode === "chat"
       ? (chatHeaderTitle ?? "New chat")
       : // The conversation's own first prompt wins: the saved title can lag a
         // new session.
         sessionTitleOf(firstPrompt ?? state?.sessionTitle ?? openedTitle);
-  // The sidebar gets the whole title and truncates it to the row itself: the
-  // header's short forms (a chat's 10 characters) cut it off well before the
-  // row's end.
+  // The sidebar truncates the full title to its own row width.
   const reportTitle = state?.goal
     ? state.goal.name
     : (workspaceMode === "chat"
@@ -3610,6 +3904,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     const view = sessionModeOf({ goal: stateGoal, play: statePlay, mode: state.mode });
     if (state.sessionPath)
       lastSessions.current[view] = {
+        title: sessionTitle,
         mode: state.mode,
         cwd: state.cwd,
         sessionPath: state.sessionPath,
@@ -3620,6 +3915,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     else delete lastSessions.current[view];
   }, [
     sessionOpen,
+    sessionTitle,
     stateGoal,
     statePlay,
     state?.cwd,
@@ -3663,27 +3959,34 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // The preview shows the user's app, or GG's own browser or device live.
   const [agentView, setAgentView] = useState(false);
   const [gitOpen, setGitOpen] = useState(false);
-  // Goals have no preview or map, but their Git still opens here.
-  const canGitPane =
-    workspaceMode === "code" && !needsProject && (canLivePreview || Boolean(state?.goal));
-  const gitTabReady = canGitPane && !needsGitInit && Boolean(state?.gitBranch);
+  const [gitSection, setGitSection] = useState<GitSection>("changes");
+  const [expanded, setExpanded] = useState(false);
+  // Paint the destination's controls immediately; preview services still wait for the session.
+  const previewTools = opening && openingHead ? !goalHeader : canLivePreview;
+  const canGitPane = workspaceMode === "code" && !needsProject && (previewTools || goalHeader);
+  const awaitingGit = previewTools && opening && openingHead !== null && !gitState;
+  const gitTabReady =
+    canGitPane && !needsGitInit && Boolean(gitState?.isGitRepo || gitState?.gitBranch);
   const sideOpen: SidePanelOpen = {
-    preview: canLivePreview && appPreview.open,
+    preview: previewTools && appPreview.open,
     agentView,
-    map: canFeatureMap && featureMap.open,
+    map: previewTools && featureMap.open,
     git: gitTabReady && gitOpen,
   };
   const sideTab = settingsOpen || showPicker ? null : shownTab(sideOpen);
   const previewShown = sideTab === "app" || sideTab === "agent";
   const mapShown = sideTab === "map";
   const gitShown = sideTab === "git";
+  if (state && (gitSection === "pulls" || gitSection === "issues") && !state.gitHubRepoUrl)
+    setGitSection("changes");
   // The preview or map opened some other way: Git steps back rather than waiting under them.
   if (gitOpen && (previewShown || mapShown)) setGitOpen(false);
   const { setAsideOpen } = shell;
   // The panel keeps the last tab it showed, so a closing map doesn't turn into the preview mid-slide.
-  const [lastTab, setLastTab] = useState<SidePanelTab>("app");
+  const [lastTab, setLastTab] = useState<SidePanelTab | null>(null);
   if (sideTab && sideTab !== lastTab) setLastTab(sideTab);
-  const asideTab: SidePanelTab = canLivePreview ? (sideTab ?? lastTab) : "git";
+  const reopenTab = lastTab === "git" && !gitTabReady ? "app" : lastTab;
+  const asideTab: SidePanelTab = previewTools ? (sideTab ?? reopenTab ?? "app") : "git";
   const liveKeyState: LiveKeyState =
     appPreview.phase === "starting"
       ? "starting"
@@ -3714,26 +4017,16 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     (tab: SidePanelTab) => applySide(openTab(sideOpenRef.current, tab)),
     [applySide],
   );
-  const togglePreview = useCallback(() => {
-    const now = sideOpenRef.current;
-    applySide(toggleTab(now, now.agentView ? "agent" : "app"));
-  }, [applySide]);
-  const openMap = useCallback(() => applySide(openTab(sideOpenRef.current, "map")), [applySide]);
-  const closeMap = useCallback(() => {
-    applySide(closePanel(sideOpenRef.current));
-    requestAnimationFrame(() => document.getElementById("map-key")?.focus({ preventScroll: true }));
-  }, [applySide]);
-  const toggleGit = useCallback(
-    () => applySide(toggleTab(sideOpenRef.current, "git")),
-    [applySide],
-  );
-  // The title row's slot for the preview's page tools (TitleBarActions).
-  const closePreview = useCallback(() => {
-    applySide(closePanel(sideOpenRef.current));
-    // The key comes back to the title row as the panel closes.
-    requestAnimationFrame(() =>
-      document.getElementById("live-key")?.focus({ preventScroll: true }),
-    );
+  const selectView = (view: CodeView): void => {
+    if (view === "agent" || view === "app" || view === "map") selectSideTab(view);
+    else {
+      setGitSection(view);
+      selectSideTab("git");
+    }
+  };
+  const toggleGit = useCallback(() => {
+    setGitSection("changes");
+    applySide(toggleTab(sideOpenRef.current, "git"));
   }, [applySide]);
   // The panel's own close key: focus goes back to the title row's key for the tab it showed.
   const closeSidePanel = useCallback(() => {
@@ -3744,7 +4037,9 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
         was === "map"
           ? document.getElementById("map-key")
           : was === "git"
-            ? document.querySelector<HTMLElement>(".wtop .git-ship, .head-trail .git-ship")
+            ? document.querySelector<HTMLElement>(
+                "#changes-key, .wtop .git-ship, .head-trail .git-ship",
+              )
             : document.getElementById("live-key");
       if (key) key.focus({ preventScroll: true });
       else focusComposer();
@@ -3755,10 +4050,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     (picked: PickedOnPage) => {
       setPreviewPick(picked);
       // Over the chat, the panel steps back so the message box shows.
-      if (shell.asideOverlay) hidePreview();
+      if (shell.asideOverlay || expanded) hidePreview();
       requestAnimationFrame(() => focusComposer());
     },
-    [shell.asideOverlay, hidePreview, focusComposer],
+    [shell.asideOverlay, expanded, hidePreview, focusComposer, setPreviewPick],
   );
   // The page Settings opened over, so leaving it goes back there.
   const settingsReturnView = useRef<EntryView>("home");
@@ -3854,7 +4149,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     // Its chat is read alongside the switch, so Play comes in once, with its rows
     // already in place, instead of over the old session and then again empty.
     const preview = sessionPath
-      ? prefetchPreview(sessionPath, cwd, true)
+      ? prefetchPreview(sessionPath, cwd, true).then((p) => p?.history ?? null)
       : Promise.resolve<HistoryEntry[] | null>(null);
     return selectWorkspace("code", cwd, sessionPath)
       .then(async () => {
@@ -3874,9 +4169,9 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
           setSettingsOpen(false);
           resetForChosenProject(
             sessionPath,
-            history ? { preview: itemsFromHistory(history, []) } : {},
+            history ? { preview: itemsFromHistory(history, [], null) } : {},
           );
-          if (history) shownHistoryRef.current = history;
+          if (history) trackPreview(history, null);
           if (history?.length === 0) setOpeningEmpty(true);
         });
       })
@@ -4027,7 +4322,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     const session: SidebarSession = {
       key: listed?.key ?? last.sessionPath,
       conversationId: listed?.conversationId ?? last.conversationId,
-      title: listed?.title ?? "",
+      readout: listed?.readout,
+      title: listed?.title || last.title,
       path: last.sessionPath,
       status: listed?.status ?? "ok",
       windowLabel: null,
@@ -4040,23 +4336,12 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     const project: SidebarProject = { name: "", path: last.cwd, sessions: [session], busy: false };
     // Marked opening like a sidebar click: its row stays as it is (lit, and
     // "Working" if it works) until the window reports it.
-    const pending: PendingOpen = { session, projectPath: last.cwd };
-    const settle = (): void => setPendingOpen((p) => (p === pending ? null : p));
-    setPendingOpen(pending);
-    void openHere(session, project)
-      .then(
-        () => window.setTimeout(settle, PENDING_OPEN_GRACE_MS),
-        (e: unknown) => {
-          settle();
-          throw e;
-        },
-      )
-      .catch((e: unknown) => {
-        if (isSupersededSelection(e)) return;
-        // Gone since (deleted or moved): forget it and start as usual.
-        if (lastSessions.current[mode] === last) delete lastSessions.current[mode];
-        fallback();
-      });
+    void openAndHighlight(session, project).catch((e: unknown) => {
+      if (isSupersededSelection(e)) return;
+      // Gone since (deleted or moved): forget it and start as usual.
+      if (lastSessions.current[mode] === last) delete lastSessions.current[mode];
+      fallback();
+    });
     return true;
   };
   const showHome = (): void => {
@@ -4112,14 +4397,16 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       setShowPicker(false);
       setSettingsOpen(false);
     });
-    if (selfBusy && state?.cwd) {
-      // A fresh session in the same folder; the running one keeps going in
-      // the background (switching detaches it), so nothing waits on it.
+    // Both New buttons start from the last pick in the project, even from an older session.
+    const freshCode = workspaceMode === "code" && !state?.goal && !playOn && items.length > 0;
+    if ((selfBusy || freshCode) && state?.cwd) {
       const cwd = state.cwd;
       void selectWorkspace(workspaceMode, cwd, undefined, state.chatAgent ?? "general")
         .then(onProjectChosen)
         .catch((e: unknown) => {
           if (isSupersededSelection(e)) return;
+          // Rust has already retired the old session. Reconnect or show its retry screen.
+          onProjectChosen();
           toast(
             `Couldn't start a new session: ${e instanceof Error ? e.message : String(e)}`,
             "error",
@@ -4128,6 +4415,11 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       return;
     }
     if (items.length > 0) void startNewSession();
+  };
+  const openAndHighlight = (session: SidebarSession, project: SidebarProject): Promise<void> => {
+    const opened = openHere(session, project);
+    setPendingOpen({ session, projectPath: project.path, opened });
+    return opened;
   };
   const openHere = async (session: SidebarSession, project: SidebarProject): Promise<void> => {
     if (await openAtOnce(session, project)) return;
@@ -4180,8 +4472,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       switchingRef.current = null;
       setHydrateNonce((n) => n + 1);
     };
-    // The session starts opening now; the view switches once the clicked row
-    // has painted its highlight, so the click answers in the very next frame.
+    // Start selecting immediately. A warm session can paint with the row highlight.
     const selecting = selectWorkspace(
       mode,
       project.path,
@@ -4189,44 +4480,55 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       session.chatAgent ?? "general",
     );
     selecting.catch(() => {});
-    await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    pendingPreview.current = null;
+    // Start the read during the click highlight, not a frame afterwards.
+    const cached = working ? undefined : transcriptCache.recall(sessionPath);
+    const read = cached ? null : prefetchPreview(sessionPath, project.path, working);
+    if (read && !readyPreview(sessionPath, working)) {
+      // Unindexed sessions can get a readout from the preview before selection finishes.
+      if (!session.readout && !readouts.current.has(sessionKey(sessionPath))) {
+        let timer: number | undefined;
+        readyRef.current = false;
+        setAwaitingPreview(true);
+        await Promise.race([
+          read,
+          selecting.catch(() => null),
+          new Promise<void>((resolve) => {
+            timer = window.setTimeout(resolve, 200);
+          }),
+        ]);
+        window.clearTimeout(timer);
+      } else {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      }
+    }
     if (switchingRef.current === id) {
       // A working session has moved on since this window showed it: only a fresh preview will do.
       const ahead = readyPreview(sessionPath, working);
-      const shown = ahead
-        ? itemsFromHistory(ahead, [])
-        : working
-          ? undefined
-          : transcriptCache.recall(sessionPath);
+      const line = previewWorkingLine(ahead?.progress);
+      const shown = ahead ? itemsFromHistory(ahead.history, [], line?.startedAt ?? null) : cached;
       showScreen(() => {
         setWorkspaceMode(mode);
         setShowPicker(false);
         setSettingsOpen(false);
         resetForChosenProject(sessionPath, {
           preview: shown ?? [],
+          readout: ahead?.readout,
           deferLoad: true,
           head: openingHeadOf(session, project),
         });
-        if (ahead) shownHistoryRef.current = ahead;
-        if (ahead?.length === 0) setOpeningEmpty(true);
+        if (ahead) trackPreview(ahead.history, line);
+        if (ahead?.history.length === 0) setOpeningEmpty(true);
         if (!shown) cachedViewRef.current = false;
         setLoadingView(sessionView(session));
       });
-      if (!shown) {
-        void prefetchPreview(sessionPath, project.path, working).then((history) => {
-          if (!history || switchingRef.current !== id) return;
-          if (history.length === 0) {
-            setOpeningEmpty(true);
-            return;
-          }
-          showPreview(history);
-        });
-      }
+      if (!shown && read) showPendingPreview(read);
     }
     try {
       await selecting;
     } catch (e) {
       // Still on the session it had (or a newer click's): load what's there.
+      if (switchingRef.current === id) pendingPreview.current = null;
       load();
       throw e;
     }
@@ -4258,7 +4560,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
           setWorkspaceMode("code");
           setShowPicker(false);
           setSettingsOpen(false);
-          resetForChosenProject();
+          resetForChosenProject(undefined, { head: { cwd, sessionPath: null, title: null } });
           setLoadingView("code");
         }),
       )
@@ -4342,19 +4644,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       // update the session lands in, so it never shows in Play's look.
       leavingPlayRef.current = playOn;
       // The row lights up now, not when the agent has the session ready.
-      const pending: PendingOpen = { session, projectPath: project.path };
-      const settle = (): void => setPendingOpen((p) => (p === pending ? null : p));
-      setPendingOpen(pending);
-      void openHere(session, project).then(
-        // The window's own report normally takes over first (see below); a
-        // session that reopened under another file never matches it.
-        () => window.setTimeout(settle, PENDING_OPEN_GRACE_MS),
-        (e: unknown) => {
-          settle();
-          if (!isSupersededSelection(e)) leavingPlayRef.current = false;
-          fail("open that session")(e);
-        },
-      );
+      void openAndHighlight(session, project).catch((e: unknown) => {
+        if (!isSupersededSelection(e)) leavingPlayRef.current = false;
+        fail("open that session")(e);
+      });
     }
   };
   useEffect(() => {
@@ -4464,6 +4757,9 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   const [playPaneWidth, setPlayPaneWidth] = useState<number | null>(null);
   const paneChannel = playThreadChannel ?? pageChannel;
   const playPaneShown = playShown && playPaneOpen && paneChannel !== null && !settingsOpen;
+  if (expanded && (shell.asideOverlay || !(playShown ? playPaneShown : sideTab)))
+    setExpanded(false);
+  const onExpand = shell.asideOverlay ? undefined : () => setExpanded(!expanded);
   useEffect(
     () => setAsideOpen(previewShown || mapShown || gitShown || playPaneShown),
     [previewShown, mapShown, gitShown, playPaneShown, setAsideOpen],
@@ -4545,10 +4841,6 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     <PlaySidebar
       state={play.state}
       footer={sidebarFooter}
-      onNewChannel={() => {
-        shell.closePeek();
-        setNewDialog("channel");
-      }}
       current={
         playPage?.kind === "channel"
           ? { kind: "channel", id: playPage.id }
@@ -4876,10 +5168,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       // A click can still reuse the preview even when another hover cancels its rendering.
       const cancelled = () => intent !== warmIntent.current;
       void prefetchPreview(session.path, project.path, isWorking(session.status)).then(
-        (history) => {
-          if (!history || cancelled()) return;
+        (preview) => {
+          if (!preview || cancelled()) return;
           warmMarkdown(
-            history
+            preview.history
               .slice(-TAIL_FIRST_ROWS * 2)
               .filter((h) => h.role === "assistant" && h.text)
               .map((h) => h.text),
@@ -5043,27 +5335,12 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
         onPick: () => fillComposer(starter.prompt),
       });
 
-  // The deck of the last render that showed a loaded session (resetForChosenProject freezes it).
-  let lastDeck: React.ReactElement<DeckProps> | null = null;
-  // A switch underway: the rail and status line of the session being left stay
-  // (inert) until the next one loads; the message box is always the live one.
-  const keepDeck = (deck: React.ReactElement<DeckProps>): React.ReactElement<DeckProps> => {
-    if (hydrated) lastDeck = deck;
-    return !hydrated && frozenDeck && !connectError
-      ? cloneElement(frozenDeck.deck, {
-          composer: deck.props.composer,
-          top: deck.props.top,
-          panel: deck.props.panel,
-          frozen: true,
-        })
-      : deck;
-  };
-
   const shellView = (
     view: {
       className?: string;
       title: React.ReactNode;
       trail?: React.ReactNode;
+      controlsPending?: boolean;
       mainLabel: string;
       bareHead?: boolean;
       overlayHead?: boolean;
@@ -5071,6 +5348,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       side?: React.ReactNode;
       list?: React.ReactNode;
       aside?: React.ReactNode;
+      openTabs?: React.ReactNode;
+      asideExpanded?: boolean;
       asideOpen?: boolean;
       asideOverlay?: boolean;
       asideWidth?: number | null;
@@ -5278,6 +5557,23 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   const sandPath = selected?.path ?? (state ? openSessionPath : openingHead?.sessionPath);
   const sandIdentity =
     (selected ?? state ?? openingHead)?.conversationId || (sandPath && sessionKey(sandPath));
+  const nolanOnly = !running && !sending && nolanWorking;
+  const workingLine: WorkingLineProps = openingLine ?? {
+    who: nolanOnly ? "ken" : "gg",
+    startedAt: nolanOnly ? nolanRunStartTs : (barActivity.startedAt ?? runStartedAt),
+    state: workingState,
+    sending: running ? barActivity.startedAt === null : sending,
+    activity: reportMode === "code" && !playSkin ? barActivity.label : undefined,
+    updates: barActivity.updates,
+    plan:
+      workspaceMode === "code" && planTotal > 0
+        ? { done: Math.min(planDone.size, planTotal), total: planTotal, steps: planSteps }
+        : null,
+  };
+  const headStatus =
+    !state && !hydrated
+      ? (openingHead?.workingStatus ?? (openingLine ? "run" : "idle"))
+      : selfStatus;
   const headCwd = state ? state.cwd : openingHead?.cwd;
   const headChatAgent = state ? state.chatAgent : openingHead?.chatAgent;
   const folderName = headCwd?.split(/[\\/]/).filter(Boolean).pop() ?? null;
@@ -5290,32 +5586,34 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
           : "General"
       : workspaceMode === "motion"
         ? "Motion"
-        : state?.goal
+        : goalHeader
           ? "Goal"
           : folderName;
   const workspaceTitle = (
     <>
       {/* Idle says nothing worth a mark; working, needs you, failed and done do. */}
-      {selfStatus !== "idle" && <StatusGlyph status={selfStatus} label />}
+      {headStatus !== "idle" && <StatusGlyph status={headStatus} label />}
       {/* Where it lives first, then the session. */}
       {titleSub &&
-        (workspaceMode === "code" && !state?.goal && headCwd ? (
+        (workspaceMode === "code" && !goalHeader && headCwd ? (
           <button
             type="button"
             className="sub trunc head-link"
             title={formatWorkspaceTitle(
               headCwd,
-              state?.gitBranch,
+              gitState?.gitBranch,
               workspaceProductName(workspaceMode, false),
-              state?.gitDirtyFileCount ?? 0,
-              state?.gitHubIssues ?? null,
-              state?.gitHubPRs ?? null,
+              gitState?.gitDirtyFileCount ?? 0,
+              gitState?.gitHubIssues ?? null,
+              gitState?.gitHubPRs ?? null,
               state?.additionalRoots ?? [],
             )}
             aria-label={`${titleSub}. Open the folder`}
             onClick={() => void openProjectPath(headCwd)}
           >
-            {titleSub}
+            <DotCritter critter={dotLookFor(headCwd)} size={20} seed={headCwd} fill />
+            <span className="head-folder">{titleSub}</span>
+            <Icon name="chevr" size={11} />
           </button>
         ) : (
           <span className="sub trunc">{titleSub}</span>
@@ -5328,7 +5626,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // The ship key's wiring, for the title row's key and the Git tab's main action.
   const shipProps: Omit<React.ComponentProps<typeof ShipButton>, "onOpen" | "open" | "wide"> = {
     running,
-    refreshKey: `${state?.gitBranch ?? ""}|${state?.gitDirtyFileCount ?? 0}`,
+    refreshKey: `${gitState?.gitBranch ?? ""}|${gitState?.gitDirtyFileCount ?? 0}`,
     project: headCwd ?? null,
     live: state !== null,
     onShipped: (result) => {
@@ -5344,19 +5642,24 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     onAskAgent: askAgentFromGit,
   };
   const mapSnapshot = featureMap.snapshot;
-  const sideTabs = (
-    <CodePanelTabs
-      tab={asideTab}
-      live={liveKeyState}
-      mapCount={mapSnapshot?.state === "ready" ? needsALook(mapSnapshot.features) : null}
-      gitCount={state?.gitDirtyFileCount ?? null}
-      showPreview={canLivePreview}
-      showMap={canFeatureMap}
-      showGit={gitTabReady}
-      onSelect={selectSideTab}
-      onClose={closeSidePanel}
-    />
-  );
+  const openTabs =
+    previewTools || gitTabReady ? (
+      <CodePanelTabs
+        key={headCwd}
+        selected={asideTab === "git" ? gitSection : asideTab}
+        live={previewTools ? liveKeyState : undefined}
+        mapCount={mapSnapshot?.state === "ready" ? needsALook(mapSnapshot.features) : null}
+        gitCount={gitState?.gitDirtyFileCount ?? null}
+        pullCount={gitState?.gitHubPRs}
+        issueCount={gitState?.gitHubIssues}
+        showGit={gitTabReady}
+        github={Boolean(gitState?.gitHubRepoUrl)}
+        expanded={expanded}
+        onExpand={onExpand}
+        onSelect={selectView}
+        onClose={closeSidePanel}
+      />
+    ) : undefined;
   const closeDeckThen =
     (run: () => void): (() => void) =>
     () => {
@@ -5394,7 +5697,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
             ) : (
               <TitleBarActions
                 workspaceMode={workspaceMode}
-                isGoal={Boolean(state?.goal)}
+                isGoal={goalHeader}
                 goalTally={goalTally}
                 goalState={
                   state?.goal?.paused
@@ -5404,31 +5707,39 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
                       : "stopped"
                 }
                 onGoalPauseChange={state?.goal?.phase === "active" ? setGoalPaused : undefined}
-                running={running}
+                running={shownRunning}
                 needsGitInit={needsGitInit}
                 onInitGit={() => setShowInitGit(true)}
                 shipKey={
-                  <ShipButton
-                    {...shipProps}
-                    onOpen={gitTabReady ? toggleGit : undefined}
-                    open={gitShown}
-                  />
+                  (gitTabReady || awaitingGit) && !gitShown ? (
+                    <ShipButton
+                      {...shipProps}
+                      pending={awaitingGit}
+                      changeCount={gitState?.gitDirtyFileCount}
+                      onOpen={() => selectView("changes")}
+                    />
+                  ) : null
+                }
+                onShowPanel={
+                  previewTools
+                    ? () => selectSideTab(reopenTab ?? (gitTabReady ? "git" : "app"))
+                    : undefined
                 }
                 mapKey={
-                  canFeatureMap
+                  previewTools
                     ? {
                         open: mapShown,
-                        onToggle: mapShown ? closeMap : openMap,
+                        onToggle: () => selectView("map"),
                         inPanel: sideShown,
                       }
                     : undefined
                 }
                 liveKey={
-                  canLivePreview
+                  previewTools
                     ? {
                         state: liveKeyState,
                         open: appPreview.open,
-                        onToggle: togglePreview,
+                        onToggle: () => selectView("app"),
                         inPanel: sideShown,
                       }
                     : undefined
@@ -5436,6 +5747,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
               />
             ),
             mainLabel: sessionTitle,
+            controlsPending: awaitingPreview || (!playShown && opening && openingHead !== null),
             overlayHead: true,
             ...(playShown
               ? paneChannel
@@ -5444,6 +5756,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
                       <PlayProjectsPane
                         channel={paneChannel}
                         open={playPaneShown}
+                        expanded={expanded}
+                        onExpand={onExpand}
                         overlay={shell.asideOverlay}
                         onAdd={() => addPlayProjects(paneChannel.id)}
                         onRemove={async (path) => {
@@ -5472,22 +5786,25 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
                       />
                     ),
                     asideOpen: playPaneShown,
+                    asideExpanded: expanded,
                     asideOverlay: shell.asideOverlay,
                     asideWidth: playPaneWidth,
                     onAsideWidth: setPlayPaneWidth,
                   }
                 : {}
-              : canLivePreview || canGitPane
+              : previewTools || canGitPane
                 ? {
                     aside:
                       asideTab === "git" ? (
                         <GitPane
-                          state={state}
+                          key={`git:${headCwd}`}
+                          state={gitState}
+                          pending={opening}
                           running={running}
                           open={gitShown}
                           overlay={shell.asideOverlay}
-                          tabs={sideTabs}
-                          ship={<ShipButton {...shipProps} wide />}
+                          view={gitSection}
+                          ship={gitShown && <ShipButton {...shipProps} />}
                           onMoveToWorktree={
                             workspaceMode === "code" && !state?.goal ? moveToWorktree : undefined
                           }
@@ -5499,23 +5816,23 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
                           open={mapShown}
                           project={folderName ?? "This project"}
                           overlay={shell.asideOverlay}
-                          tabs={sideTabs}
                           running={running}
                           fixAll={canFeatureMap ? fixAll : null}
-                          onClose={closeMap}
+                          onClose={closeSidePanel}
                         />
                       ) : asideTab === "agent" ? (
-                        <AgentBrowserPane open={previewShown} tabs={sideTabs} />
+                        <AgentBrowserPane open={previewShown} />
                       ) : (
                         <AppPreview
                           preview={appPreview}
                           project={folderName ?? "This project"}
                           overlay={shell.asideOverlay}
-                          tabs={sideTabs}
-                          onClose={closePreview}
+                          onClose={closeSidePanel}
                           onPick={pickIntoComposer}
                         />
                       ),
+                    openTabs,
+                    asideExpanded: expanded,
                     asideOpen: sideShown,
                     asideOverlay: shell.asideOverlay,
                     // One width for every tab, so switching never moves the chat.
@@ -5533,7 +5850,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
           screen. Anchoring to this non-scrolling sibling keeps it pinned to
           what the user is actually looking at, at any scroll position. */}
             {playShown && playPageEl}
-            <div ref={transcriptFrameRef} className="transcript-frame">
+            <div ref={transcriptFrameRef} className="transcript-frame" inert={awaitingPreview}>
               <ModelNamesContext.Provider value={models}>
                 {workspaceMode === "code" && nolanPowerBanner ? (
                   <NolanPowerBanner mode={nolanPowerBanner} onDone={() => setNolanPowerBanner(null)} />
@@ -5581,6 +5898,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
                           <HomeView
                             critters={homeCritters}
                             cards={sessionCards}
+                            composerFull={composerFull}
                             {...(playShown
                               ? { phrases: PLAY_PHRASES, heading: "Let's play" }
                               : state?.goal
@@ -5640,22 +5958,11 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
                         />
                       ) : (
                         <WorkingLineSlot
-                          active={running || sending || nolanWorking}
+                          key={openingDraft}
+                          active={running || sending || nolanWorking || openingLine !== null}
                           // Play's bubbles keep their time in their own foot: there the lane stays as air.
                           folded={tailHasTimeLane && !playSkin}
-                          who={!running && !sending && nolanWorking ? "ken" : "gg"}
-                          startedAt={
-                            !running && !sending && nolanWorking
-                              ? nolanRunStartTs
-                              : (barActivity.startedAt ?? runStartedAt)
-                          }
-                          state={workingState}
-                          sending={running ? barActivity.startedAt === null : sending}
-                          plan={
-                            workspaceMode === "code" && planTotal > 0
-                              ? { done: Math.min(planDone.size, planTotal), total: planTotal }
-                              : null
-                          }
+                          {...workingLine}
                         />
                       )}
                     </>
@@ -5684,364 +5991,371 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
               onQuote={quoteSelection}
               onAttach={attachSelection}
             />
-            <div ref={dockRef} className="dock">
+            <div ref={dockRef} className="dock" inert={awaitingPreview}>
               {sandIdentity && <DigitalSand identity={sandIdentity} />}
               {/* Sub-agents walk on top of the pinned region as critters; the lane
           opens (pushing the chat up) only while one is out. */}
               <AsciiLane groups={critterGroups} />
               <div ref={liveRegionRef} className="liveregion"></div>
-              {keepDeck(
-                <Deck
-                  state={state}
-                  hydrated={hydrated}
-                  top={
-                    playShown ? (
-                      <PlayRequestsTray
-                        state={play.state}
-                        place={
-                          playThread
-                            ? {
-                                channelId: playThread.channel.id,
-                                project: playCoderProject,
-                                sessionPath:
-                                  playThread.kind === "coder" ? playThread.sessionPath : null,
-                              }
-                            : null
-                        }
-                        onView={viewPlayRequest}
-                      />
-                    ) : null
-                  }
-                  // A Goal works in a git repo too: its branch key opens the Git tab.
-                  showGit={workspaceMode === "code"}
-                  onOpenGit={gitTabReady ? toggleGit : undefined}
-                  gitOpen={gitShown}
-                  panel={deckPanel}
-                  onPanelChange={setDeckPanel}
-                  running={running}
-                  context={context}
-                  models={models}
-                  modelsFailed={modelsFailed}
-                  onSelectModel={onSelectModel}
-                  fixes={fixesBadge}
-                  fixesOpen={fixesOpen}
-                  onOpenFixes={() => setFixesOpen(true)}
-                  second={
-                    state?.goal
+              <Deck
+                state={state}
+                hydrated={hydrated}
+                preview={
+                  !hydrated
+                    ? {
+                        ...previewReadout,
+                        modelName: previewName,
+                        cwd: openingHead?.cwd,
+                        ...openingHead?.git,
+                      }
+                    : openingHead?.readout
+                }
+                top={
+                  playShown ? (
+                    <PlayRequestsTray
+                      state={play.state}
+                      place={
+                        playThread
+                          ? {
+                              channelId: playThread.channel.id,
+                              project: playCoderProject,
+                              sessionPath:
+                                playThread.kind === "coder" ? playThread.sessionPath : null,
+                            }
+                          : null
+                      }
+                      onView={viewPlayRequest}
+                    />
+                  ) : null
+                }
+                // A Goal works in a git repo too: its branch key opens the Git tab.
+                showGit={workspaceMode === "code"}
+                onOpenGit={gitTabReady ? toggleGit : undefined}
+                gitOpen={gitShown}
+                panel={deckPanel}
+                onPanelChange={setDeckPanel}
+                running={shownRunning}
+                context={context}
+                models={models}
+                modelsFailed={modelsFailed}
+                onSelectModel={onSelectModel}
+                fixes={fixesBadge}
+                fixesOpen={fixesOpen}
+                onOpenFixes={() => setFixesOpen(true)}
+                second={
+                  state?.goal
+                    ? {
+                        name: "Critters",
+                        followLabel: "EZ Goals",
+                        model: state.goal.critterModel ?? state.model,
+                        following: !state.goal.critterModel,
+                        disabled: false,
+                        onSelect: onSelectCritterModel,
+                      }
+                    : workspaceMode === "code" && state
                       ? {
-                          name: "Critters",
-                          followLabel: "EZ Goals",
-                          model: state.goal.critterModel ?? state.model,
-                          following: !state.goal.critterModel,
-                          disabled: false,
-                          onSelect: onSelectCritterModel,
+                          name: "Nolan",
+                          followLabel: "GG",
+                          model: state.nolanModel ?? state.model,
+                          following: !state.nolanModelOverride,
+                          disabled: running || nolanRunning || autopilotReviewing,
+                          onSelect: onSelectNolanModel,
                         }
-                      : workspaceMode === "code" && state
+                      : null
+                }
+                tasks={tasks}
+                schedules={schedules}
+                onStopSchedule={stopSchedule}
+                tools={{
+                  preview: canLivePreview
+                    ? {
+                        title: "Live preview",
+                        meta: livePreview.status?.running ? "Running" : undefined,
+                        fit: true,
+                        body: (
+                          <LivePreviewPanel
+                            preview={livePreview}
+                            stack={appPreview.stack}
+                            onStartDevServer={() => {
+                              const start = previewStart(appPreview.stack);
+                              if (
+                                submitText(
+                                  start.prompt,
+                                  `${start.request} and open the live preview`,
+                                  {
+                                    keepInput: true,
+                                  },
+                                )
+                              )
+                                setDeckPanel(null);
+                            }}
+                          />
+                        ),
+                      }
+                    : undefined,
+                  folders:
+                    (state?.additionalRoots?.length ?? 0) > 0
+                      ? {
+                          title: "Added folders",
+                          meta: `${state?.additionalRoots?.length ?? 0} added`,
+                          body: (
+                            <FoldersPanel
+                              roots={state?.additionalRoots ?? []}
+                              busy={removingFolder}
+                              onRemove={(root) => void removeFolder(root)}
+                            />
+                          ),
+                        }
+                      : undefined,
+                  notes: {
+                    title: "Notes",
+                    meta: "Saved on this Mac",
+                    body: (
+                      <NotesModal
+                        value={notes}
+                        onChange={handleNotesChange}
+                        onClose={() => closeDeckPanel("notes")}
+                      />
+                    ),
+                  },
+                  todo:
+                    workspaceMode === "code"
+                      ? {
+                          title: "Tasks",
+                          meta: `${projectTasks.filter((t) => t.status !== "done").length} pending`,
+                          body: (
+                            <TasksModal
+                              tasks={projectTasks}
+                              running={running}
+                              onRun={handleRunTask}
+                              onRunAll={handleRunAllTasks}
+                              onDelete={handleDeleteTask}
+                              onClose={() => closeDeckPanel("todo")}
+                            />
+                          ),
+                        }
+                      : undefined,
+                  checklist:
+                    workspaceMode === "code" && !state?.goal
+                      ? {
+                          title: "Checklist",
+                          meta:
+                            checklistLoad.kind === "ready"
+                              ? `${checklistLoad.snapshot.items.filter((i) => i.status === "passed").length} of ${checklistLoad.snapshot.items.length} passing`
+                              : undefined,
+                          body: (
+                            <ChecklistScreen
+                              load={checklistLoad}
+                              running={running || checklistRunId !== null}
+                              activeId={checklistRunId}
+                              notice={checklistNotice}
+                              onRun={handleRunChecklistItem}
+                              knowledgeSwitching={knowledgeSwitching}
+                              onSetKnowledgeOff={(item, off) =>
+                                void handleSetKnowledgeOff(item, off)
+                              }
+                              onRetry={() => {
+                                setChecklistLoad({ kind: "loading" });
+                                void refreshChecklist();
+                              }}
+                            />
+                          ),
+                        }
+                      : undefined,
+                  goal: state?.goal
+                    ? {
+                        title: "Goal settings",
+                        body: (
+                          <GoalSettingsModal
+                            context={state.goal.context ?? []}
+                            instructions={state.goal.instructions ?? ""}
+                            busy={running}
+                            onClose={() => closeDeckPanel("goal")}
+                            onSaved={(next) => {
+                              setState((s) =>
+                                s?.goal ? { ...s, goal: { ...s.goal, ...next } } : s,
+                              );
+                              // Newly attached repos bring their own slash commands.
+                              refreshCommands();
+                            }}
+                          />
+                        ),
+                      }
+                    : undefined,
+                  brain:
+                    workspaceMode === "chat"
+                      ? {
+                          title: "Brain",
+                          body: (
+                            <Suspense fallback={null}>
+                              <MemoryModal onClose={() => closeDeckPanel("brain")} />
+                            </Suspense>
+                          ),
+                        }
+                      : undefined,
+                }}
+                switches={
+                  workspaceMode === "code" && !goalHeader ? (
+                    <DeckSwitches
+                      running={running}
+                      autopilot={state?.autopilot ?? false}
+                      autopilotReviewing={autopilotReviewing}
+                      onAutopilotChange={(next) => {
+                        setState((s) => (s ? { ...s, autopilot: next } : s));
+                        void setAutopilot(next);
+                        setTldrBanner(null);
+                        setNolanPowerBanner(next ? "on" : "off");
+                      }}
+                      tldr={state?.tldr ?? false}
+                      onTldrChange={(next) => {
+                        setState((s) => (s ? { ...s, tldr: next } : s));
+                        void setTldr(next);
+                        setNolanPowerBanner(null);
+                        setTldrBanner(next ? "on" : "off");
+                      }}
+                      doubleCheck={doubleCheckOn}
+                      onDoubleCheckChange={setDoubleCheck}
+                    />
+                  ) : null
+                }
+                menu={
+                  <DeckMenu
+                    workspaceMode={workspaceMode}
+                    isGoal={Boolean(state?.goal)}
+                    onOpenNotes={() => setDeckPanel("notes")}
+                    onOpenMemories={() => setDeckPanel("brain")}
+                    projectTasks={projectTasks}
+                    onOpenTasks={openTasks}
+                    showChecklist={showChecklist}
+                    onOpenChecklist={openChecklist}
+                    onOpenLivePreview={
+                      canLivePreview
+                        ? () => {
+                            setDeckPanel("preview");
+                            void livePreview.start();
+                          }
+                        : undefined
+                    }
+                    livePreviewRunning={livePreview.status?.running ?? false}
+                    onOpenRadio={() => setDeckPanel("radio")}
+                    onOpenGoalSettings={state?.goal ? () => setDeckPanel("goal") : undefined}
+                    onAddFolder={closeDeckThen(() => void addFolder())}
+                    onRemoveFolder={
+                      (state?.additionalRoots?.length ?? 0) > 0
+                        ? () => setDeckPanel("folders")
+                        : undefined
+                    }
+                    canExport={items.length > 0}
+                    exporting={exporting}
+                    onExport={closeDeckThen(() => void exportTranscript())}
+                  />
+                }
+                composer={
+                  <Composer
+                    workspaceMode={workspaceMode}
+                    composerRef={composerRef}
+                    isFileDragOver={isFileDragOver}
+                    scheduleInvalid={scheduleInvalid}
+                    scheduleDraft={scheduleDraft}
+                    running={shownRunning}
+                    nolanRunning={shownNolan}
+                    autopilotReviewing={shownReview}
+                    cancelling={cancelling}
+                    sendDisabled={sendDisabled && doubleCheck === null}
+                    input={input}
+                    setInput={setInput}
+                    caret={caret}
+                    setCaret={setCaret}
+                    fillScheduleInterval={fillScheduleInterval}
+                    slashOpen={slashOpen}
+                    slashMatches={slashMatches}
+                    clampedSlashIndex={clampedSlashIndex}
+                    pickSlashCommand={pickSlashCommand}
+                    setSlashIndex={setSlashIndex}
+                    slashQuery={slashQuery ?? ""}
+                    mentionOpen={mentionOpen}
+                    fileMatches={fileMatches}
+                    fileSearching={fileSearching}
+                    clampedFileIndex={clampedFileIndex}
+                    mention={mention}
+                    setMention={setMention}
+                    pickMentionFile={pickMentionFile}
+                    setFileIndex={setFileIndex}
+                    updateMention={updateMention}
+                    attachments={attachments}
+                    attachmentOwner={openingDraft}
+                    restoringDraft={!hydrated}
+                    attachmentsLoading={attachmentsLoading}
+                    removeAttachment={removeAttachment}
+                    addFiles={addFiles}
+                    fileInputRef={fileInputRef}
+                    mentionedPaths={mentionedPaths}
+                    removeMentionChip={removeMentionChip}
+                    skillMenu={{
+                      open: skillOpen,
+                      query: skillQuery ?? "",
+                      matches: skillMatches,
+                      activeIndex: clampedSkillIndex,
+                      setActiveIndex: setSkillIndex,
+                      pick: pickSkill,
+                    }}
+                    pickedSkills={pickedSkills}
+                    removeSkillChip={removeSkillChip}
+                    commandNames={menuCommandNames}
+                    picked={
+                      previewPick
                         ? {
-                            name: "Nolan",
-                            followLabel: "GG",
-                            model: state.nolanModel ?? state.model,
-                            following: !state.nolanModelOverride,
-                            disabled: running || nolanRunning || autopilotReviewing,
-                            onSelect: onSelectNolanModel,
+                            label: pickedLabel(previewPick.element),
+                            title: `${previewPick.page?.route ?? previewPick.url} · ${previewPick.element.selector}`,
                           }
                         : null
-                  }
-                  tasks={tasks}
-                  schedules={schedules}
-                  onStopSchedule={stopSchedule}
-                  tools={{
-                    preview: canLivePreview
-                      ? {
-                          title: "Live preview",
-                          meta: livePreview.status?.running ? "Running" : undefined,
-                          fit: true,
-                          body: (
-                            <LivePreviewPanel
-                              preview={livePreview}
-                              stack={appPreview.stack}
-                              onStartDevServer={() => {
-                                const start = previewStart(appPreview.stack);
-                                if (
-                                  submitText(
-                                    start.prompt,
-                                    `${start.request} and open the live preview`,
-                                    {
-                                      keepInput: true,
-                                    },
-                                  )
-                                )
-                                  setDeckPanel(null);
-                              }}
-                            />
-                          ),
-                        }
-                      : undefined,
-                    folders:
-                      (state?.additionalRoots?.length ?? 0) > 0
+                    }
+                    onRemovePicked={() => setPreviewPick(null)}
+                    sendCount={sendCount}
+                    enhanceAnim={enhanceAnim}
+                    onEnhanceAnimDone={onEnhanceAnimDone}
+                    enhancement={enhancement}
+                    setEnhancement={setEnhancement}
+                    enhancing={enhancing}
+                    enhanceHintVisible={enhanceHintVisible && !shellMode}
+                    shellMode={shellMode}
+                    shellMenu={shellMenu}
+                    runEnhance={runEnhance}
+                    nolanActive={nolanActive}
+                    nolanInputParts={nolanInputParts}
+                    attachInput={attachInput}
+                    doubleCheck={doubleCheck}
+                    displayPlaceholder={
+                      playShown
+                        ? playChannel
+                          ? `Message #${playChannel.name}`
+                          : `Message ${playSkin?.agent.name ?? "Play"}`
+                        : INPUT_PLACEHOLDER
+                    }
+                    attachable
+                    lastKeystrokeAtRef={lastKeystrokeAtRef}
+                    historyIndex={historyIndex}
+                    setHistoryIndex={setHistoryIndex}
+                    navigateHistory={navigateHistory}
+                    submit={submit}
+                    requestCancel={requestCancel}
+                    ask={
+                      openAskItem
                         ? {
-                            title: "Added folders",
-                            meta: `${state?.additionalRoots?.length ?? 0} added`,
-                            body: (
-                              <FoldersPanel
-                                roots={state?.additionalRoots ?? []}
-                                busy={removingFolder}
-                                onRemove={(root) => void removeFolder(root)}
-                              />
-                            ),
+                            prompt: openAskItem.prompt,
+                            page: askFlow.page,
+                            picks: askQuestion ? (askFlow.picks[askQuestion.id] ?? []) : [],
+                            deferred: openAskItem.deferred,
+                            nolanLeft: openAskItem.nolanLeft,
+                            onPick: pickAskOption,
+                            onBack: askBack,
+                            onClose: closeAsk,
                           }
-                        : undefined,
-                    notes: {
-                      title: "Notes",
-                      meta: "Saved on this Mac",
-                      body: (
-                        <NotesModal
-                          value={notes}
-                          onChange={handleNotesChange}
-                          onClose={() => closeDeckPanel("notes")}
-                        />
-                      ),
-                    },
-                    todo:
-                      workspaceMode === "code"
-                        ? {
-                            title: "Tasks",
-                            meta: `${projectTasks.filter((t) => t.status !== "done").length} pending`,
-                            body: (
-                              <TasksModal
-                                tasks={projectTasks}
-                                running={running}
-                                onRun={handleRunTask}
-                                onRunAll={handleRunAllTasks}
-                                onDelete={handleDeleteTask}
-                                onClose={() => closeDeckPanel("todo")}
-                              />
-                            ),
-                          }
-                        : undefined,
-                    checklist:
-                      workspaceMode === "code" && !state?.goal
-                        ? {
-                            title: "Checklist",
-                            meta:
-                              checklistLoad.kind === "ready"
-                                ? `${checklistLoad.snapshot.items.filter((i) => i.status === "passed").length} of ${checklistLoad.snapshot.items.length} passing`
-                                : undefined,
-                            body: (
-                              <ChecklistScreen
-                                load={checklistLoad}
-                                running={running || checklistRunId !== null}
-                                activeId={checklistRunId}
-                                notice={checklistNotice}
-                                onRun={handleRunChecklistItem}
-                                knowledgeSwitching={knowledgeSwitching}
-                                onSetKnowledgeOff={(item, off) =>
-                                  void handleSetKnowledgeOff(item, off)
-                                }
-                                onRetry={() => {
-                                  setChecklistLoad({ kind: "loading" });
-                                  void refreshChecklist();
-                                }}
-                              />
-                            ),
-                          }
-                        : undefined,
-                    goal: state?.goal
-                      ? {
-                          title: "Goal settings",
-                          body: (
-                            <GoalSettingsModal
-                              context={state.goal.context ?? []}
-                              instructions={state.goal.instructions ?? ""}
-                              busy={running}
-                              onClose={() => closeDeckPanel("goal")}
-                              onSaved={(next) => {
-                                setState((s) =>
-                                  s?.goal ? { ...s, goal: { ...s.goal, ...next } } : s,
-                                );
-                                // Newly attached repos bring their own slash commands.
-                                refreshCommands();
-                              }}
-                            />
-                          ),
-                        }
-                      : undefined,
-                    brain:
-                      workspaceMode === "chat"
-                        ? {
-                            title: "Brain",
-                            body: (
-                              <Suspense fallback={null}>
-                                <MemoryModal onClose={() => closeDeckPanel("brain")} />
-                              </Suspense>
-                            ),
-                          }
-                        : undefined,
-                  }}
-                  switches={
-                    workspaceMode === "code" && !state?.goal ? (
-                      <DeckSwitches
-                        running={running}
-                        autopilot={state?.autopilot ?? false}
-                        autopilotReviewing={autopilotReviewing}
-                        onAutopilotChange={(next) => {
-                          setState((s) => (s ? { ...s, autopilot: next } : s));
-                          void setAutopilot(next);
-                          setTldrBanner(null);
-                          setNolanPowerBanner(next ? "on" : "off");
-                        }}
-                        tldr={state?.tldr ?? false}
-                        onTldrChange={(next) => {
-                          setState((s) => (s ? { ...s, tldr: next } : s));
-                          void setTldr(next);
-                          setNolanPowerBanner(null);
-                          setTldrBanner(next ? "on" : "off");
-                        }}
-                        doubleCheck={doubleCheckOn}
-                        onDoubleCheckChange={setDoubleCheck}
-                      />
-                    ) : null
-                  }
-                  menu={
-                    <DeckMenu
-                      workspaceMode={workspaceMode}
-                      isGoal={Boolean(state?.goal)}
-                      onOpenNotes={() => setDeckPanel("notes")}
-                      onOpenMemories={() => setDeckPanel("brain")}
-                      projectTasks={projectTasks}
-                      onOpenTasks={openTasks}
-                      showChecklist={showChecklist}
-                      onOpenChecklist={openChecklist}
-                      onOpenLivePreview={
-                        canLivePreview
-                          ? () => {
-                              setDeckPanel("preview");
-                              void livePreview.start();
-                            }
-                          : undefined
-                      }
-                      livePreviewRunning={livePreview.status?.running ?? false}
-                      onOpenRadio={() => setDeckPanel("radio")}
-                      onOpenGoalSettings={state?.goal ? () => setDeckPanel("goal") : undefined}
-                      onAddFolder={closeDeckThen(() => void addFolder())}
-                      onRemoveFolder={
-                        (state?.additionalRoots?.length ?? 0) > 0
-                          ? () => setDeckPanel("folders")
-                          : undefined
-                      }
-                      canExport={items.length > 0}
-                      exporting={exporting}
-                      onExport={closeDeckThen(() => void exportTranscript())}
-                    />
-                  }
-                  composer={
-                    <Composer
-                      workspaceMode={workspaceMode}
-                      composerRef={composerRef}
-                      isFileDragOver={isFileDragOver}
-                      scheduleInvalid={scheduleInvalid}
-                      scheduleDraft={scheduleDraft}
-                      running={running}
-                      nolanRunning={nolanRunning}
-                      autopilotReviewing={autopilotReviewing}
-                      cancelling={cancelling}
-                      frozenKey={
-                        frozenKey ? (frozenKey.deck.props.running ? "stop" : "send") : undefined
-                      }
-                      sendDisabled={sendDisabled && shownDoubleCheck === null}
-                      input={input}
-                      setInput={setInput}
-                      caret={caret}
-                      setCaret={setCaret}
-                      fillScheduleInterval={fillScheduleInterval}
-                      slashOpen={slashOpen}
-                      slashMatches={slashMatches}
-                      clampedSlashIndex={clampedSlashIndex}
-                      pickSlashCommand={pickSlashCommand}
-                      setSlashIndex={setSlashIndex}
-                      slashQuery={slashQuery ?? ""}
-                      mentionOpen={mentionOpen}
-                      fileMatches={fileMatches}
-                      fileSearching={fileSearching}
-                      clampedFileIndex={clampedFileIndex}
-                      mention={mention}
-                      setMention={setMention}
-                      pickMentionFile={pickMentionFile}
-                      setFileIndex={setFileIndex}
-                      updateMention={updateMention}
-                      attachments={attachments}
-                      attachmentsLoading={attachmentsLoading}
-                      removeAttachment={removeAttachment}
-                      addFiles={addFiles}
-                      fileInputRef={fileInputRef}
-                      mentionedPaths={mentionedPaths}
-                      removeMentionChip={removeMentionChip}
-                      skillMenu={{
-                        open: skillOpen,
-                        query: skillQuery ?? "",
-                        matches: skillMatches,
-                        activeIndex: clampedSkillIndex,
-                        setActiveIndex: setSkillIndex,
-                        pick: pickSkill,
-                      }}
-                      pickedSkills={pickedSkills}
-                      removeSkillChip={removeSkillChip}
-                      commandNames={menuCommandNames}
-                      picked={
-                        previewPick
-                          ? {
-                              label: pickedLabel(previewPick.element),
-                              title: `${previewPick.page?.route ?? previewPick.url} · ${previewPick.element.selector}`,
-                            }
-                          : null
-                      }
-                      onRemovePicked={() => setPreviewPick(null)}
-                      sendCount={sendCount}
-                      enhanceAnim={enhanceAnim}
-                      onEnhanceAnimDone={onEnhanceAnimDone}
-                      enhancement={enhancement}
-                      setEnhancement={setEnhancement}
-                      enhancing={enhancing}
-                      enhanceHintVisible={enhanceHintVisible && !shellMode}
-                      shellMode={shellMode}
-                      shellMenu={shellMenu}
-                      runEnhance={runEnhance}
-                      nolanActive={nolanActive}
-                      nolanInputParts={nolanInputParts}
-                      attachInput={attachInput}
-                      doubleCheck={shownDoubleCheck}
-                      displayPlaceholder={
-                        playShown
-                          ? playChannel
-                            ? `Message #${playChannel.name}`
-                            : `Message ${playSkin?.agent.name ?? "Play"}`
-                          : INPUT_PLACEHOLDER
-                      }
-                      attachable
-                      lastKeystrokeAtRef={lastKeystrokeAtRef}
-                      historyIndex={historyIndex}
-                      setHistoryIndex={setHistoryIndex}
-                      navigateHistory={navigateHistory}
-                      submit={submit}
-                      requestCancel={requestCancel}
-                      ask={
-                        openAskItem
-                          ? {
-                              prompt: openAskItem.prompt,
-                              page: askFlow.page,
-                              picks: askQuestion ? (askFlow.picks[askQuestion.id] ?? []) : [],
-                              deferred: openAskItem.deferred,
-                              nolanLeft: openAskItem.nolanLeft,
-                              onPick: pickAskOption,
-                              onBack: askBack,
-                              onClose: closeAsk,
-                            }
-                          : null
-                      }
-                    />
-                  }
-                />,
-              )}
+                        : null
+                    }
+                  />
+                }
+              />
             </div>
             {fixesOpen && fixesBadge && fixAll.state && (
               <FixesPanel

@@ -1,4 +1,5 @@
 import type http from "node:http";
+import type { SessionPreviewProgress } from "@prestyj/protocol";
 import { getSupportedThinkingLevels } from "@prestyj/core";
 import {
   goalNeedsKickoff,
@@ -53,6 +54,14 @@ export function resumeExtras(ctx: SessionRouteContext) {
     nolanRunning: ctx.nolanRunning,
     queued: { count: ctx.session.getQueuedCount(), messages: ctx.session.listQueuedMessages(true) },
   };
+}
+
+export function previewProgress(ctx: SessionRouteContext): SessionPreviewProgress | undefined {
+  if (ctx.mode !== "code" || ctx.goal || !ctx.running || ctx.runLifecycle.state === "cancelling")
+    return undefined;
+  if (ctx.pendingPlanPath || ctx.asks.openPrompts().some((ask) => !ask.deferred)) return undefined;
+  const runProgress = ctx.runProgress();
+  return runProgress ? { runProgress, planProgress: ctx.planProgressPayload() } : undefined;
 }
 
 export function handleSessionRoutes(

@@ -53,6 +53,9 @@ import type {
   GoalSummary,
   DiscoveredProject,
   RunProgress,
+  SessionPreviewProgress,
+  SessionPreviewReadout,
+  WorkUpdate,
   RecentSession,
   RadioStation,
   BlockedSkill,
@@ -169,6 +172,7 @@ export type {
   GoalSummary,
   DiscoveredProject,
   RunProgress,
+  WorkUpdate,
   RecentSession,
   RadioStation,
   BlockedSkill,
@@ -377,6 +381,8 @@ export interface AgentState {
   /** The open session's file; empty until its first message is saved. */
   sessionPath?: string;
   running: boolean;
+  nolanRunning?: boolean;
+  reviewPending?: boolean;
   runState?: "idle" | "running" | "cancelling";
   /** Current reasoning level, or null when thinking is off. May be absent on
    * frames from older sidecars / partial model_change spreads. */
@@ -1446,6 +1452,30 @@ export async function listHistory(): Promise<HistoryEntry[]> {
   }
 }
 
+export interface HistoryPreview {
+  history: HistoryEntry[];
+  progress?: SessionPreviewProgress;
+  // Older sidecars omit this: use the session's last readout until /state arrives.
+  readout?: SessionPreviewReadout;
+}
+
+function validReadout(value: SessionPreviewReadout): boolean {
+  return (
+    typeof value.provider === "string" &&
+    typeof value.model === "string" &&
+    (value.modelName === undefined || typeof value.modelName === "string") &&
+    (value.thinkingLevel === null || typeof value.thinkingLevel === "string") &&
+    Array.isArray(value.supportedThinkingLevels) &&
+    value.supportedThinkingLevels.every((level) => typeof level === "string") &&
+    typeof value.planMode === "boolean" &&
+    (value.running === undefined || typeof value.running === "boolean") &&
+    (value.nolanRunning === undefined || typeof value.nolanRunning === "boolean") &&
+    (value.reviewPending === undefined || typeof value.reviewPending === "boolean") &&
+    Number.isFinite(value.contextTokens) &&
+    Number.isFinite(value.contextWindow)
+  );
+}
+
 /**
  * A session's transcript before this window opens it (a hovered or just-clicked
  * sidebar row), so it can show at once. Null when it can't be previewed (an
@@ -1454,15 +1484,18 @@ export async function listHistory(): Promise<HistoryEntry[]> {
 export async function previewHistory(
   sessionPath: string,
   cwd: string,
-): Promise<HistoryEntry[] | null> {
+): Promise<HistoryPreview | null> {
   // No waitForReady: only the daemon serves it (Rust waits for its port), so a
   // launching window can show its chat before its own session has started.
   try {
-    const res = await invoke<{ history?: HistoryEntry[] }>("agent_history_preview", {
+    const res = await invoke<HistoryPreview>("agent_history_preview", {
       path: sessionPath,
       cwd,
     });
-    return res.history ?? null;
+    if (!Array.isArray(res.history)) return null;
+    return res.readout && validReadout(res.readout)
+      ? res
+      : { history: res.history, progress: res.progress };
   } catch {
     return null;
   }
@@ -2466,6 +2499,12 @@ export async function searchFiles(query: string): Promise<FileHit[]> {
   }
 }
 
+function sessionRows(rows: RecentSession[] = []): RecentSession[] {
+  return rows.map((row) =>
+    row.readout && !validReadout(row.readout) ? { ...row, readout: undefined } : row,
+  );
+}
+
 /**
  * List the latest sessions for a project, one chat agent, every chat agent
  * (`"all"`), or EZ Motion (`"motion"`). Throws on failure, so a failed load
@@ -2480,7 +2519,7 @@ export async function listSessions(
       cwd,
       chatAgent: chatAgent ?? null,
     });
-    return res.sessions ?? [];
+    return sessionRows(res.sessions);
   } catch (e) {
     await logError(`agent_sessions failed: ${String(e)}`);
     throw e;
@@ -2508,7 +2547,7 @@ export async function listSessionPage(
       limit: options.limit,
       query: options.query?.trim() || null,
     });
-    return { sessions: res.sessions ?? [], hasMore: res.hasMore === true };
+    return { sessions: sessionRows(res.sessions), hasMore: res.hasMore === true };
   } catch (e) {
     await logError(`agent_sessions page failed: ${String(e)}`);
     throw e;

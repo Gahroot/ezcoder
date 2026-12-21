@@ -36,11 +36,12 @@
 - Moving around the transcript
 - Common questions
 
-A Code-mode window is one session on one project folder. You type in the composer at the bottom. GG works in the transcript above it, and the deck holds the tools.
+A Code-mode window is one session on one project folder. You type in the composer at the bottom. GG works in the transcript above it, and the deck holds the tools. When you switch sessions, the draft, placeholder and footer follow the session you picked. The model and reasoning level can appear from the saved session before its transcript finishes loading. You can type while it opens; Send, Stop and the footer controls wait until it’s ready.
 
 ## The composer
 
 - Enter sends. Shift+Enter adds a new line.
+- In a new session, the project suggestions above the message box fade out when a long draft needs the space. Shorten or clear the draft to bring them back.
 - The placeholder reads **Ask anything, @ to mention, / for commands**. Start a message with `!` to run a command yourself, or with `@Nolan` for a second opinion.
 - Up and Down in an empty composer bring back prompts you sent earlier. In a multi-line draft they move the cursor as usual.
 - Esc stops the current run (or Nolan) when no menu is open. With the slash menu open, Esc clears the input.
@@ -124,7 +125,7 @@ A Code-mode window is one session on one project folder. You type in the compose
 
 ### Preview inside the window
 
-- Click **Live** (or **Preview**) left of **Commit** in the title row to open the side panel on the right, on its **App** tab. Its dot pulses green while the app runs, and the **App** tab carries the same dot. The panel has four tabs across its top, **App**, **GG's view**, **Map** and **Git**: click one (or use the arrow keys) to switch, and click the × at the end of the tabs to close the panel. While it's open, the title row's **Live** and **Map** keys step aside.
+- Click the window icon in the title row to show the **App** tab. A dot shows when the preview is live, starting or stopped. The tab row keeps **App**, **GG's view** and **Map** visible beside the available Git tabs. In a narrow panel, **Pull requests** reads **PRs** and **GG's view** reads GG. Switch tabs with the arrow keys. The diagonal arrows expand the panel or restore split view. The rightmost button hides the panel or reopens it on its last tab.
 - Under the tabs, a row shows the page's address on the left and the page's tools on the right.
 - The open page shows on top, scaled to fit. Every page of the project shows underneath as a live thumbnail, read from your framework's page files (Next, SvelteKit, Astro, Nuxt, Remix, or plain `.html`). Pages with a variable in their address, like `/posts/[id]`, aren't listed. Click a thumbnail, or use the arrow keys, to open that page. The page-strip key hides the thumbnails. A project with a single page shows no thumbnails. For a site served from one of its folders, the pages are listed as that server serves them.
 - The panel updates as GG saves. A thumbnail says **Editing** while GG changes its page, then **Updated**.
@@ -137,7 +138,7 @@ A Code-mode window is one session on one project folder. You type in the compose
 
 ## Feature map
 
-- Click **Map** in the title row to open the side panel on its **Map** tab. The tab counts the boxes that need a look.
+- Click the target icon in the title row, or **+** and **Map** in the open panel. The tab counts the boxes that need a look.
 - The first time, click **Build map**. GG reads the project in this chat and writes the feature list to `.ez-feature-map.json` at the project's root; commit it so everyone shares the same map. Boxes appear as GG writes. Later, **Update map** asks GG to add new features and fix files that moved.
 - Each box is a feature and says in plain words what needs fixing, drawn brighter the more it needs a look. Boxes down the middle are files many features share, and the lines show which features use them. Files no feature lists are placed by their imports, or in **Uncharted**.
 - Click a box to see its findings. Each has a button that sends the exact fix to GG in this chat, and **Explain how it works** asks GG to walk you through the feature.
@@ -214,7 +215,8 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
   - A few critters walk a floor marked with one numbered stake per step. One keeps pace as you scroll, they react when you point at Accept or Reject, and they play out your decision before the screen closes. They're decoration.
   - Switching to another conversation doesn't lose the plan. Open that conversation again and the Plan review screen comes back.
 - While Autopilot is on, Nolan may review the plan as well. The status then reads **Nolan is reviewing it. Your call still wins**.
-- During a run, the working line under the reply shows plan progress as "step X of Y". Each finished step leaves a line in the chat such as "✓ Step 2 completed".
+- After 30 seconds of work, the line below the reply shows Now, with Done and Next when available. When you reopen a running session, its progress appears with the chat preview. GG updates it during the run, even in TLDR mode. When the agent hasn't reported yet, the current activity or plan step shows instead. Long-running tools can delay an update.
+- Click the step count to see the approved plan with completed, current and upcoming steps. Click the update count on a run without a plan to see recent updates. Progress folds away when work ends. Each finished plan step still leaves a line in chat such as "✓ Step 2 completed". The summary keeps its Markdown formatting below that line, including when you reopen the chat.
 
 ## Tools
 
@@ -266,13 +268,13 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
   - Visibility: Private or Public.
   - **Also set up**: **CI workflow + Dependabot**, **Branch protection** and **CLAUDE.md**, each a checkbox. If the project already has an AGENTS.md, that file is updated instead.
   - Click **Initialize** (or press Enter in the name field), and GG does the setup as a normal run. **Cancel** closes the dialog.
-- In a repository with uncommitted changes, the title row shows **Commit** with the number of changed files. Clicking it opens the side panel's **Git** tab, and so does the branch key under the message box; click either again to close it.
-- When there is nothing to commit it shows **Clean** (tooltip **Nothing to commit**).
+- The title row shows the Git key while a session opens. It shows **Commit** with the changed-file count, **Push** for unpushed commits, **Pull** when the remote is ahead, or **Changes** with the code brackets when clean. Narrow windows show just the brackets for **Changes**. Click to open **Changes** without running the action. The branch under the message box also toggles the Git view.
+- When there is nothing to ship, the panel shows **Clean**.
 - **Initialize Git** is disabled while GG is running.
-- The **Git** tab shows the branch and how many files are uncommitted, CI progress while it runs, and a globe key to **Open on GitHub**. Under that is the ship key, full width, then tabs for **Changes** (each changed file with its folder, the lines added and removed, and its status letter), **Branches**, and for GitHub projects **Pull requests** and **Issues**. The last two show the full open counts and list 50 at a time, newest first. Use **Previous page** and **Next page** at the bottom to browse, or click an item to open it on GitHub.
-- The Git tab's ship key offers the next step for the repo, with the changed-file count inside it, or **Clean** when there's nothing to do: the confirm's title names the branch: "Commit & push to main" on the default branch, "Commit & push to feat/x, open PR" on another branch (without the PR part when one is already open, or `gh` isn't signed in), "Push to …" (optionally with "open PR") for unpushed commits, "Pull from …" when only the remote moved (runs at once, fast-forward only), or "Commit to …" without a remote. It confirms first with the target, the changed-file count and an AI-written commit message you can edit (the first line becomes the PR title). On the default branch, **Open a PR instead** commits on a new `gg/…` branch and opens a PR (needs `gh` signed in, and no other window on the folder). When the project has a recent Proof, **Add the Proof to the pull request** (off by default, remembered per project) puts its verdict, steps and screenshots in the PR description; the screenshots and clip go to a `ez-proof` branch on GitHub (up to about 10 MB per PR), never into your branch. It waits while the agent works, runs the repo's hooks, and never force-pushes. When it can't go through (diverged branch, detached HEAD) or git fails, it shows why with **Ask EZ Coder to fix**.
+- **Changes** shows the branch, uncommitted count, CI progress, **Open on GitHub** and the ship key above the changed files. Each file shows its folder, lines added and removed, and status letter. Click **Branches** in the same tab row. GitHub projects also show **Pull requests** and **Issues** with their open counts when available. The last two list 50 at a time, newest first. Use **Previous page** and **Next page** at the bottom to browse, or click an item to open it on GitHub.
+- The ship key offers the next step for the repo, with the changed-file count inside it, or **Clean** when there's nothing to do: the confirm's title names the branch: "Commit & push to main" on the default branch, "Commit & push to feat/x, open PR" on another branch (without the PR part when one is already open, or `gh` isn't signed in), "Push to …" (optionally with "open PR") for unpushed commits, "Pull from …" when only the remote moved (runs at once, fast-forward only), or "Commit to …" without a remote. It confirms first with the target, the changed-file count and an AI-written commit message you can edit (the first line becomes the PR title). On the default branch, **Open a PR instead** commits on a new `gg/…` branch and opens a PR (needs `gh` signed in, and no other window on the folder). When the project has a recent Proof, **Add the Proof to the pull request** (off by default, remembered per project) puts its verdict, steps and screenshots in the PR description; the screenshots and clip go to a `ez-proof` branch on GitHub (up to about 10 MB per PR), never into your branch. It waits while the agent works, runs the repo's hooks, and never force-pushes. When it can't go through (diverged branch, detached HEAD) or git fails, it shows why with **Ask EZ Coder to fix**.
 - A GitHub pull request gets a card after the reply of the run that opened it, with the PR's title, `owner/repo#N` and **Open on GitHub**. Cards come for PRs opened by the agent (`gh pr create`, including one that says the PR already exists, `gh api` to `/pulls`, or a GitHub MCP tool), by its sub-agents and background workers, and by the ship key's "open PR". A worker that finishes after its run adds its card at once. PRs opened with `gh pr create --web` or on GitLab and other hosts get no card. **Ship it** tells the agent to merge it; **Request changes** puts "Changes for owner/repo#N: " in the message box for you to finish (you can rewrite those words; the reply still counts). Once answered, merged (**Shipped**) or closed, the card folds to one line. An answered card moves below the reply of the run your answer started; if the merge didn't happen, it says **Not merged yet** and keeps its buttons. The card re-checks GitHub when you come back to the window and every couple of minutes while GG is idle. Reopened sessions show each card where it was.
-- Each window can be on its own branch. The Git tab's **Branches** section filters, creates and picks branches. If no other window uses the folder, picking a branch switches it there. If other windows share the folder, this window moves to its own git worktree for that branch (under `~/.ezcoder/worktrees`, with ignored `.env` files copied over) and keeps its conversation; the project's setup (for example its install) runs there once as a background task.
+- Each window can be on its own branch. The **Branches** tab filters, creates and picks branches. If no other window uses the folder, picking a branch switches it there. If other windows share the folder, this window moves to its own git worktree for that branch (under `~/.ezcoder/worktrees`, with ignored `.env` files copied over) and keeps its conversation; the project's setup (for example its install) runs there once as a background task.
 - A reopened conversation comes back where its branch is checked out. If the branch isn't checked out anywhere, the chat says so; pick the branch in the **Branches** section to continue on it.
 - A project's session list (the + next to the project in the sidebar, or **Code** on the icon rail) lists its worktrees with their branch and status. You can open one, or remove one GG made (the branch stays). GG asks first when removing would lose uncommitted changes or commits no branch has, and waits for a setup that is still running.
 
@@ -284,7 +286,7 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 ## Working line and working beam
 
-- While GG works, a working line under the reply being written shows a turning mark, a word such as "Thinking…" (or what GG is doing right now, such as "Writing…") and the time so far. It says "Waiting for you", "Stopping…", "Retrying…" or "Interrupted" instead when that's what is happening, and it fades out when the run ends.
+- The working line under the reply starts with a turning mark, a rotating word and the elapsed time. After 30 seconds in Code, it shows **Now**. **Done** appears after a result, and **Next** when there’s a next step. Open the step or update count for details. **Waiting for you**, **Stopping…**, **Retrying…** or **Interrupted** take priority. The progress display goes away when the run ends.
 - While GG, Nolan or an Autopilot review is running, a light beam moves around the composer. It is decorative only.
 - During **Fix all**, a **Fixes** key in the deck shows how many are done (for example **14/41**), how many were set aside, and what it's doing between fixes (**Checking…**, **Committing…**). Click it to see the progress, the fix in hand and what it's doing right now, and to **Pause**, **Resume** or **Stop**, or **Open** the session doing the fixes. Under **needs a look** it lists each fix that was set aside or that the map still flags, with its reason; click one to see more of it. **Pause** takes effect at once: the unfinished fix is undone and runs again when you resume. **Stop** ends the run and clears the key; the branch and its commits stay. A run that finishes shows its result until you dismiss it.
 
@@ -294,7 +296,7 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 ## Notices in the transcript
 
-- Tool calls in a reply are grouped in a block with a one-line summary. Each row opens to the call and its output (long output shows its first lines, then "Show all N lines"). The block stays open while the run is live and folds when it ends, unless you opened or folded it yourself.
+- Tool calls in a reply are grouped in a block with a one-line summary. Each row opens to the call and its output (long output shows its first lines, then "Show all N lines"). The newest block stays open while the run is live, even if you switch away and return between commands. It folds when the run ends, unless you opened or folded it yourself.
 - A `mermaid` diagram in a reply is drawn as box art. Below it, switch between **Diagram** and **Source** or copy the source. Unsupported kinds stay as code.
 
 - Compaction: when the context is compacted, a line led by a critter silhouette shows it working and then done. If you switch away and back while GG is working, the chat still shows queued images, answered questions and messages you sent after compaction.
@@ -313,6 +315,10 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 ## Common questions
 
+Q: Do I need Autopilot for GG to check for the same bug elsewhere?
+A: No. If the bug points to shared or repeated code, GG should check likely places and fix confirmed cases within the task. Autopilot adds a separate review by Nolan.
+Q: If I ask whether GG finished a step, will it just tell me?
+A: If the step was part of the task, GG should check, finish any safe work it missed and tell you what changed. Say “just check, don't change anything” for a status report only.
 Q: How do I enhance my prompt?
 A: Type a draft, then click **Enhance** next to the send button. GG rewrites it with clearer wording using the current model, and you can edit it before pressing Enter.
 Q: Can I undo an enhancement?
@@ -320,8 +326,8 @@ A: There is no undo button. Edit or retype the text; any change removes the enha
 Q: What are the highlighted words after enhancing?
 A: They are technical terms swapped in for your wording. Hover one to see what you originally said.
 Q: How do I commit my changes?
-A: Click **Commit** in the title row to open the **Git** tab, then click **Commit** at the top of it and choose **Review & commit**. Or type `/commit`. GG runs the checks, reviews the diff, commits and pushes.
-Q: Why does the title row say Clean?
+A: Open **Changes** from the title row, then click **Commit** and choose **Review & commit**. Or type `/commit`. GG runs the checks, reviews the diff, commits and pushes.
+Q: Why does the panel say Clean?
 A: There are no uncommitted changes in the project, so there is nothing to commit.
 Q: How do I merge a pull request the agent opened?
 A: Click **Ship it** on its card in the chat. The agent merges it, and the card shows **Shipped** once GitHub has it merged.

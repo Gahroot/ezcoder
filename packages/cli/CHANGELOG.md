@@ -1,5 +1,113 @@
 # @prestyj/cli
 
+## 8.6.4
+
+### Patch Changes
+
+- Check shared or copied code for the same bug, investigate unexpected results even when tests pass, and ground project advice in the code.
+  - @prestyj/ai@8.6.4
+  - @prestyj/agent@8.6.4
+  - @prestyj/core@8.6.4
+  - @prestyj/engine@8.6.4
+  - @prestyj/protocol@8.6.4
+
+## 8.6.3
+
+### Patch Changes
+
+- Let large tool calls finish when providers stream more than 20,000 small chunks. If input is too large or repeatedly empty, ask for smaller steps on retry and never execute the discarded call.
+  - @prestyj/ai@8.6.3
+  - @prestyj/agent@8.6.3
+  - @prestyj/core@8.6.3
+  - @prestyj/engine@8.6.3
+  - @prestyj/protocol@8.6.3
+
+## 8.6.2
+
+### Patch Changes
+
+- Preserve bold text, lists, headings and inline code around completed plan steps in live and reopened conversations.
+  - @prestyj/ai@8.6.2
+  - @prestyj/agent@8.6.2
+  - @prestyj/core@8.6.2
+  - @prestyj/engine@8.6.2
+  - @prestyj/protocol@8.6.2
+
+## 8.6.1
+
+### Patch Changes
+
+- Fix session-switch flicker by including the saved model, reasoning level and active branch’s context usage in session listings and live activity in history previews.
+  - @prestyj/ai@8.6.1
+  - @prestyj/agent@8.6.1
+  - @prestyj/core@8.6.1
+  - @prestyj/engine@8.6.1
+  - @prestyj/protocol@8.6.1
+
+## 8.6.0
+
+### Minor Changes
+
+- Remember the model and reasoning level for each Code session, start new sessions with the project's last model pick, and show live task progress as soon as a conversation opens.
+
+### Patch Changes
+
+- @prestyj/ai@8.6.0
+- @prestyj/agent@8.6.0
+- @prestyj/core@8.6.0
+- @prestyj/engine@8.6.0
+- @prestyj/protocol@8.6.0
+
+## 8.5.0
+
+### Minor Changes
+
+- Add live Done, Now and Next updates for longer Code tasks, with progress history that survives reconnects and Autopilot corrections without filling the chat.
+
+### Patch Changes
+
+- @prestyj/ai@8.5.0
+- @prestyj/agent@8.5.0
+- @prestyj/core@8.5.0
+- @prestyj/engine@8.5.0
+- @prestyj/protocol@8.5.0
+
+## 8.4.2
+
+### Patch Changes
+
+- Restore MCP tools in open sessions when a server reconnects, clarify connection errors, and improve follow-through on unfinished tasks.
+  - @prestyj/ai@8.4.2
+  - @prestyj/agent@8.4.2
+  - @prestyj/core@8.4.2
+  - @prestyj/engine@8.4.2
+  - @prestyj/protocol@8.4.2
+
+## 8.4.1
+
+### Patch Changes
+
+- Update the bundled guide to explain how chat displays equations, invalid TeX and file type icons.
+  - @prestyj/ai@8.4.1
+  - @prestyj/agent@8.4.1
+  - @prestyj/core@8.4.1
+  - @prestyj/engine@8.4.1
+  - @prestyj/protocol@8.4.1
+
+## 8.4.0
+
+### Minor Changes
+
+- Add native web search with clickable citations on ChatGPT plans, fall back to built-in search when unavailable, and reuse identical lookups within a session.
+
+### Patch Changes
+
+- @prestyj/ai@8.4.0
+- @prestyj/agent@8.4.0
+- @prestyj/core@8.4.0
+- @prestyj/engine@8.4.0
+- @prestyj/protocol@8.4.0
+
 ## 8.3.2
 
 ### Patch Changes

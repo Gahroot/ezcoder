@@ -3,7 +3,7 @@ import wrapAnsi from "wrap-ansi";
 import { log } from "@prestyj/core";
 import { render, type Instance as InkInstance } from "ink";
 import type { Message, Provider, ThinkingLevel } from "@prestyj/ai";
-import type { AgentTool } from "@prestyj/agent";
+import type { AgentOptions, AgentTool } from "@prestyj/agent";
 import type { ProcessManager } from "@prestyj/engine/internal/core/process-manager.js";
 import type { SubAgentManager } from "@prestyj/engine/internal/core/subagent-manager.js";
 import type { MCPClientManager } from "@prestyj/engine/internal/core/mcp/index.js";
@@ -41,7 +41,7 @@ export interface RenderAppConfig {
   provider: Provider;
   model: string;
   tools: AgentTool[];
-  webSearch?: boolean;
+  webSearch?: AgentOptions["webSearch"];
   messages: Message[];
   maxTokens: number;
   thinking?: ThinkingLevel;

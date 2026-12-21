@@ -148,8 +148,10 @@ describe("buildSystemPrompt", () => {
     // a `>` in a reply always means "the agent is waiting on you". The rule must
     // not manufacture questions either, so "no question" stays a valid ending.
     expect(prompt).toContain("No question? Just end.");
-    expect(prompt).toContain('Any question — a blocker or an optional "want me to also…?"');
-    expect(prompt).toContain("is the last line: `> **<question>?** <your next step>`");
+    expect(prompt).toContain(
+      "A blocking question is the last line: `> **<question>?** <your next step>`",
+    );
+    expect(prompt).not.toContain("an optional");
     expect(prompt).not.toContain(
       "Do not default to generic tests, scripts, screenshots, benchmarks, or simulations",
     );
@@ -231,8 +233,8 @@ describe("buildSystemPrompt", () => {
   });
 
   it.each([
-    [[], "6d6afd179a5aa52c7b06f957c2eb580eed552e35ad7205f97a965a67543c4ab3"],
-    [["ask_user"], "891143b675b29d92d8d6125b0dac2aa8295ca51768ccc994bfeed896e5e70110"],
+    [[], "39bf1978cbf1e7752bbb63ce423dae4a99a36da2f7e7eb1232cc1a46aea1e09a"],
+    [["ask_user"], "9bac36d7bfa27c8eaf3087405274a29c5c30afcd94ed1198a68640e6ac531c37"],
   ] as const)(
     "preserves the message-aware takeaway policy with tools %j",
     async (toolNames, hash) => {
@@ -247,7 +249,7 @@ describe("buildSystemPrompt", () => {
         // wrote ~170-word reports; answers, reviews and explanations are the
         // deliverable and keep their length.
         "After changing code, keep the reply under ~100 words",
-        'the check result ("Tests pass (7/7)") and any caveat or change you made beyond the request',
+        "the check result and any caveat or change you made beyond the request",
         "Answers and reviews take the length they need",
         "no sub-headings, examples or lists of checks you ran unless asked",
         "Never claim a check you didn't run; say when one couldn't run",
@@ -256,6 +258,8 @@ describe("buildSystemPrompt", () => {
         expect(talk).toContain(rule);
       }
       for (const obsolete of [
+        // Models copied this example count even when no tests ran.
+        "Tests pass (7/7)",
         "Final reply starts with a bold status",
         "DONE",
         "NOT FIXED",
@@ -299,7 +303,7 @@ describe("buildSystemPrompt", () => {
     // Optional offers on cards turned every discussion reply into a question
     // and a plan before the user had finished talking it through.
     expect(prompt).toContain(
-      'While the user is asking or discussing, answer and stop: no question card, no "want me to…?" offer and no plan',
+      'For discussion alone, answer directly: no question card, no "want me to…?" offer and no unsolicited plan.',
     );
     expect(prompt).not.toContain("an optional");
     expect(prompt).toContain("(work they asked for is blocked on a decision only they can make)");
@@ -385,6 +389,20 @@ describe("buildSystemPrompt", () => {
     );
   });
 
+  it("requires milestone updates only when the host supplies live progress", async () => {
+    const cwd = await makeProject();
+    const live = await buildSystemPrompt(cwd, undefined, true, undefined, [
+      "read",
+      "update_progress",
+    ]);
+    expect(live).toContain("call `update_progress` alongside your first tools");
+    expect(live).toContain("at each milestone");
+    expect(live).toContain("emit approved-plan markers separately");
+    expect(live).not.toContain("speak only when the plan changes");
+    const bare = await buildSystemPrompt(cwd, undefined, false, undefined, ["read"]);
+    expect(bare).not.toContain("update_progress");
+  });
+
   it("renders normal mode as direct coding mode", async () => {
     const cwd = await makeProject();
     const prompt = await buildSystemPrompt(cwd, undefined, false, undefined, [
@@ -398,6 +416,32 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("works directly in the user's codebase");
     expect(prompt).toContain("completing tasks end-to-end");
   });
+
+  it.each([true, false])(
+    "requires follow-through before a follow-up without authorizing new work (ask_user: %s)",
+    async (withCard) => {
+      const tools = ["read", "edit", "bash"];
+      if (withCard) tools.push("ask_user");
+      const prompt = await buildSystemPrompt(
+        await makeProject(),
+        undefined,
+        false,
+        undefined,
+        tools,
+      );
+      expect(prompt).toContain("Verify what the user will actually test");
+      expect(prompt).toContain("Check relevant code before project-specific advice");
+      expect(prompt).toContain(
+        "If logic looks shared or copied, check other paths for the same bug",
+      );
+      expect(prompt).toContain("Fix all confirmed gaps in scope; flag unrelated issues");
+      expect(prompt).toContain("Investigate anomalies even if tests pass");
+      expect(prompt).toContain("On follow-up, check and finish missed steps; say what changed");
+      expect(prompt).toContain("Honor read-only requests");
+      expect(prompt).toContain("Questions alone don't authorize new work");
+      expect(prompt).not.toContain("answer and stop");
+    },
+  );
 
   it("preserves critical operating rules concisely", async () => {
     const cwd = await makeProject({ "AGENTS.md": "Project rules win." });
@@ -419,7 +463,7 @@ describe("buildSystemPrompt", () => {
       "Plain words",
       "Mention commits only if you made one or were asked",
       "Take safe, reversible steps without asking",
-      "Do the requested task fully, nothing adjacent",
+      "Infer the goal from context",
       "Read before editing; follow existing conventions",
       // Replay-tested on gpt-6-astra against the pi agent: batching moved a
       // 7-file refactor from one edit per turn to all 7 in one response.
@@ -430,13 +474,13 @@ describe("buildSystemPrompt", () => {
       "Find facts yourself",
       "Ask only about unclear requirements, real tradeoffs, secrets/access, cost, or anything destructive",
       // #152: agents paused mid-task to ask "fix it or ignore it?".
-      "Fix broken things the task touches without asking; mention unrelated ones in the final reply",
+      "Fix all confirmed gaps in scope; flag unrelated issues",
       "Fix the root cause minimally",
       "Precedence: user > nearest project instructions > skills > this prompt",
       "Research only what's unresolved: local/installed source first",
       "web_search` then `web_fetch",
       "say when one couldn't run",
-      "A question about code is not permission to edit it",
+      "Questions alone don't authorize new work",
       "Never install packages, delete data, commit/push, publish, or touch git config unless asked",
       // Codex head-to-head: fix + regression test together when the cause is
       // clear (7/8 in replay) instead of write → run → fix → re-run.
