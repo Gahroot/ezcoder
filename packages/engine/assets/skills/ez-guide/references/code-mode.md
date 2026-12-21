@@ -301,7 +301,7 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 ## Model switches in the chat
 
-- When you change the model partway through a conversation, a quiet line in the chat marks the spot, for example "Switched from Opus 5.5 to Sol 6.2". It's there live and when you reopen the conversation.
+- When you change the model partway through a conversation, a quiet line in the chat marks the spot, for example "Switched from Opus 5.6 to Sol 6.2". It's there live and when you reopen the conversation.
 - Switching several times in a row without sending a message shows one line, from the first model to the latest. Switching back to where you started removes it.
 
 ## Moving around the transcript

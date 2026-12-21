@@ -25,7 +25,7 @@ A session is one conversation with EZ Coder in one window. This page covers star
 ## Starting a new session
 
 - Click a mode on the icon rail (**Code**, **Chat**, **Goal** or **Motion**). For Code, click the + next to a project in the sidebar, or open a new folder with **Open a project**. **Chat** and **Motion** open a fresh session straight away, and **Goal** opens the **New goal** page.
-- The pencil at the top left stays there with the sidebar hidden. Its name follows the mode: **New session**, **New chat**, **New goal**, **New video** or **New channel**.
+- The square-and-pencil button sits next to search, even with the sidebar hidden. Its name follows the mode: **New session**, **New chat**, **New goal**, **New video** or **New channel**.
 - In the sidebar, point at a project and click its + (**New session here**) to start a fresh session in it right away.
 - Inside a window, open the **More** panel and click **New session** (in a Chat window it reads **New chat**). It starts a fresh session in the same window and project.
 - New session is greyed out while EZ Coder is running. Stop the run or wait for it to finish first.
@@ -170,7 +170,7 @@ When EZ Coder needs a decision, a question card appears at the bottom of the tra
 ## Common questions
 
 Q: How do I start a new session?
-A: Click the pencil at the top left or press Cmd/Ctrl+N, even with the sidebar hidden.
+A: Click the square-and-pencil button next to search or press Cmd/Ctrl+N, even with the sidebar hidden.
 
 Q: Can I go back to an old conversation?
 A: Yes. Click it in the sidebar under its project, or click the + that appears when you point at the project to see all its sessions. It reopens with the full transcript.

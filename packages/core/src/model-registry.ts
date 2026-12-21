@@ -24,6 +24,7 @@ export interface ModelInfo {
   codexContextWindow?: number;
   maxOutputTokens: number;
   supportsThinking: boolean;
+  requiresThinking?: boolean;
   /**
    * Vendor-declared default reasoning level (Codex models.json
    * `default_reasoning_level`). When present, fresh sessions start here rather
@@ -262,6 +263,7 @@ export const MODELS: ModelInfo[] = [
     contextWindow: 1_000_000,
     maxOutputTokens: 128_000,
     supportsThinking: true,
+    requiresThinking: true,
     defaultThinkingLevel: "medium",
     supportsImages: true,
     supportsVideo: false,
@@ -290,7 +292,7 @@ export const MODELS: ModelInfo[] = [
   {
     // Released 2026-12-21 at $2/$10 MTok (cache read $0.10): 1M context, 128K
     // output, always-on adaptive thinking with all five effort levels (API
-    // default medium; thinking can't be disabled, so "off" omits the field),
+    // default medium; thinking can't be disabled, so it is never "off"),
     // forced tool use rejected. Listed after Sonnet 5.5 so the summary model
     // and defaults stay where they were.
     id: "claude-sonnet-5-6",
@@ -299,6 +301,7 @@ export const MODELS: ModelInfo[] = [
     contextWindow: 1_000_000,
     maxOutputTokens: 128_000,
     supportsThinking: true,
+    requiresThinking: true,
     supportsImages: true,
     supportsVideo: false,
     costTier: "medium",
@@ -1384,6 +1387,10 @@ export function getDefaultThinkingLevel(
   const model = getModel(modelId);
   if (model?.id === "kimi-k3" && isKimiCodingEndpoint(options?.baseUrl)) return "high";
   return model?.defaultThinkingLevel ?? model?.maxThinkingLevel ?? "high";
+}
+
+export function getRequiredThinkingLevel(modelId: string): ThinkingLevel | undefined {
+  return getModel(modelId)?.requiresThinking ? getDefaultThinkingLevel(modelId) : undefined;
 }
 
 /**

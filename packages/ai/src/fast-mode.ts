@@ -10,9 +10,8 @@ export const FAST_MODE_SUFFIX = "-fast";
 
 /**
  * Base models that accept a fast speed tier, per provider:
- *  - Anthropic: `speed: "fast"` + `fast-mode-2026-02-01` beta. Fable 5.2 and
- *    Opus 5.5 are the supported models we register (Sonnet/Haiku reject it). On
- *    a Claude subscription it bills usage credits, never included plan usage.
+ *  - Anthropic: Fable 5.2 bills usage credits on a subscription. Opus 5.6
+ *    Fast is only available on Google Cloud, not the direct Claude API.
  *  - OpenAI: `service_tier: "priority"` (what the Codex CLI sends for Fast mode;
  *    the ChatGPT backend rejects the literal "fast"). Every model listed here
  *    advertises the priority tier in openai/codex models.json; on a ChatGPT

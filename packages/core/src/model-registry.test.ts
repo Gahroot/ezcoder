@@ -22,6 +22,7 @@ import {
   getModelsForProvider,
   setProviderCatalog,
   getSummaryModel,
+  getRequiredThinkingLevel,
   getToolResultCharLimit,
   isPaidModel,
   usesOpenAICodexTransport,
@@ -933,7 +934,10 @@ describe("Claude Opus 5.6 and Sonnet 5.6", () => {
       defaultThinkingLevel: "medium",
       maxThinkingLevel: "max",
       costTier,
+      // Thinking can't be turned off on 5.6, so it never resolves to "off".
+      requiresThinking: true,
     });
+    expect(getRequiredThinkingLevel(id)).toBe("medium");
     expect(model?.billing).toBeUndefined();
     expect(getModelsForProvider("anthropic")).toContain(model);
     expect(getContextWindow(id, { provider: "anthropic" })).toBe(1_000_000);
