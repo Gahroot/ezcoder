@@ -17,6 +17,16 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.149.4",
+    date: "2026-12-21",
+    items: [
+      "`Claude Opus 5.6` and `Claude Sonnet 5.6` are here. Pick them in the model menu right next to Opus 5.5 and Sonnet 5.5, turn the effort all the way up to max, and every chat remembers its own pick, even after a restart.",
+      "Play can now run hands free, one project at a time. Turn on `Auto-approve` for a project, read exactly what it covers, and its coder pushes, installs and moves past plan review without stopping to ask. Payments, logins and deleting data still always ask you first.",
+      "The activity bar now tells you what the agent is doing right now, in its own words, so you always know where a long run is at.",
+      "If your answer to one of the agent's questions doesn't send, I keep it right where you left it so you can retry in one click instead of typing it all again.",
+    ],
+  },
+  {
     version: "0.149.3",
     date: "2026-12-16",
     items: [
