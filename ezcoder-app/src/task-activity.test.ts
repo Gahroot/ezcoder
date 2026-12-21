@@ -105,6 +105,15 @@ describe("whole-task activity", () => {
     expect(s.label).toBe("Checking references…");
   });
 
+  it("keeps the agent's progress line for the classic bar and clears it on a new run", () => {
+    let s = event(start(), "work_update", { at: 1, now: "  Checking the\nsidecar  " });
+    expect(s.workNow).toBe("Checking the sidecar");
+    s = event(s, "work_update", { at: 2, now: "" });
+    expect(s.workNow).toBe("Checking the sidecar");
+    expect(event(s, "run_start", {}, 2000).workNow).toBe("");
+    expect(event(INITIAL_ACTIVITY, "work_update", { at: 1, now: "Idle" }).workNow).toBe("");
+  });
+
   it("does not let late progress reopen a stopped task", () => {
     const s = event(start(), "run_end", { cancelled: true });
     for (const type of [

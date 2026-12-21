@@ -32,6 +32,8 @@ export interface TaskActivity {
   workspaceWarning: string;
   workKind: "answer" | "research" | "tools" | "background";
   activeTools: Record<string, { name: string; background: boolean }>;
+  /** The agent's latest update_progress "now" line, shown as the label while working. */
+  workNow: string;
 }
 export const INITIAL_ACTIVITY: TaskActivity = {
   phase: "idle",
@@ -63,6 +65,7 @@ export const INITIAL_ACTIVITY: TaskActivity = {
   workspaceWarning: "",
   workKind: "answer",
   activeTools: {},
+  workNow: "",
 };
 
 // Rotate on a new activity span, never on each streamed token. Each pool
@@ -248,6 +251,12 @@ export function reduceTaskActivity(s: TaskActivity, e: SidecarEvent, now: number
             label: d.continued === true ? "Continuing…" : "Response incomplete",
           }
         : s;
+    case "work_update": {
+      const text = typeof d.now === "string" ? d.now.replace(/\s+/g, " ").trim() : "";
+      return s.phase === "working" && !s.waitingForAnswer && text
+        ? { ...s, workNow: text.length > 120 ? `${text.slice(0, 119)}…` : text }
+        : s;
+    }
     case "plan_progress": {
       const total = finiteCount(d.total);
       const completed = new Set(

@@ -259,7 +259,14 @@ export function ActivityBar({
     : starting
       ? "Starting…"
       : hasActivity
-        ? activity.label
+        ? // The agent's own progress line replaces the generic one, never a retry, a lost connection or a question.
+          activity.phase === "working" &&
+          activity.workNow &&
+          !activity.waitingForAnswer &&
+          !activity.connectionLost &&
+          activity.label !== "Retrying…"
+          ? activity.workNow
+          : activity.label
         : active
           ? "Working on your request…"
           : doneStatus

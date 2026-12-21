@@ -327,3 +327,26 @@ describe("ActivityBar timer", () => {
     }
   });
 });
+
+describe("ActivityBar agent progress", () => {
+  const working: TaskActivity = {
+    ...INITIAL_ACTIVITY,
+    phase: "working",
+    label: "Working on your request…",
+    startedAt: 1,
+    workNow: "Comparing the upstream merge",
+  };
+  it("shows the agent's progress line while working, but not over a retry or a question", () => {
+    const { rerender } = render(<ActivityBar {...baseProps} activity={working} />);
+    expect(screen.getByText("Comparing the upstream merge")).toBeTruthy();
+    rerender(<ActivityBar {...baseProps} activity={{ ...working, label: "Retrying…" }} />);
+    expect(screen.queryByText("Comparing the upstream merge")).toBeNull();
+    rerender(
+      <ActivityBar
+        {...baseProps}
+        activity={{ ...working, waitingForAnswer: true, label: "Your decision needed" }}
+      />,
+    );
+    expect(screen.queryByText("Comparing the upstream merge")).toBeNull();
+  });
+});
