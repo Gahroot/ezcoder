@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 6.9.0
+
+### Minor Changes
+
+- Add Claude Opus 5.6 and Claude Sonnet 5.6 alongside the 5.5 models, merge upstream v0.162.1 and v0.163.0, and add per-project Play auto-approve.
+
+### Patch Changes
+
+- @prestyj/ai@6.9.0
+- @prestyj/agent@6.9.0
+- @prestyj/core@6.9.0
+- @prestyj/engine@6.9.0
+- @prestyj/protocol@6.9.0
+
 ## 6.8.1
 
 ### Patch Changes
