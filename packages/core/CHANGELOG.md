@@ -1,5 +1,11 @@
 # @prestyj/core
 
+## 8.7.0
+
+### Patch Changes
+
+- @prestyj/ai@8.7.0
+
 ## 8.6.4
 
 ### Patch Changes

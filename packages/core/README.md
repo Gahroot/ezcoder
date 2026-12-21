@@ -27,7 +27,7 @@ Needs Node.js 24 or newer. Ships ESM and CommonJS builds with TypeScript types.
 ```ts
 import { AuthStorage, discoverLocalModels, getModel } from "@prestyj/core";
 
-const model = getModel("claude-sonnet-5-5");
+const model = getModel("claude-sonnet-5-6");
 console.log(model?.contextWindow, model?.supportsImages); // 1000000 true
 
 // Credentials saved by `ezcoder login` or the EZ Coder app, refreshed when they expire.

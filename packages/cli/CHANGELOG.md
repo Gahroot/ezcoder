@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 8.7.0
+
+### Minor Changes
+
+- Add Claude Opus 5.6 and Sonnet 5.6 with adaptive thinking, and offer a safe return to the default branch after a pull request merges without losing your conversation or draft.
+
+### Patch Changes
+
+- @prestyj/ai@8.7.0
+- @prestyj/agent@8.7.0
+- @prestyj/core@8.7.0
+- @prestyj/engine@8.7.0
+- @prestyj/protocol@8.7.0
+
 ## 8.6.4
 
 ### Patch Changes
