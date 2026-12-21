@@ -250,6 +250,25 @@ export const MODELS: ModelInfo[] = [
     billing: CLAUDE_FAST_BILLING,
   },
   {
+    // Released 2026-12-21 at $4/$20 MTok (cache read $0.20): 1M context, 128K
+    // output, always-on adaptive thinking with all five effort levels (API
+    // default medium), forced tool use rejected. Requires 30-day data retention
+    // unless the org is ZDR-eligible; the API's 400 is shown as-is, never
+    // swapped for another model. No fast mode on the Claude API. Listed after
+    // Opus 5.5 so defaults and summary picks don't move.
+    id: "claude-opus-5-6",
+    name: "Claude Opus 5.6",
+    provider: "anthropic",
+    contextWindow: 1_000_000,
+    maxOutputTokens: 128_000,
+    supportsThinking: true,
+    defaultThinkingLevel: "medium",
+    supportsImages: true,
+    supportsVideo: false,
+    costTier: "high",
+    maxThinkingLevel: "max",
+  },
+  {
     // Released 2026-09-28 — replaces Sonnet 5 at $2/$10 MTok, with the same
     // 1M context / 128K output and adaptive thinking, now including xhigh.
     id: "claude-sonnet-5-5",
@@ -265,6 +284,24 @@ export const MODELS: ModelInfo[] = [
     // own default for Sonnet 5.5 is high). At a given level 5.5 thinks more
     // than 5, so the ladder ceiling (max) made fresh sessions slow and
     // expensive. Users can still opt up.
+    defaultThinkingLevel: "medium",
+    maxThinkingLevel: "max",
+  },
+  {
+    // Released 2026-12-21 at $2/$10 MTok (cache read $0.10): 1M context, 128K
+    // output, always-on adaptive thinking with all five effort levels (API
+    // default medium; thinking can't be disabled, so "off" omits the field),
+    // forced tool use rejected. Listed after Sonnet 5.5 so the summary model
+    // and defaults stay where they were.
+    id: "claude-sonnet-5-6",
+    name: "Claude Sonnet 5.6",
+    provider: "anthropic",
+    contextWindow: 1_000_000,
+    maxOutputTokens: 128_000,
+    supportsThinking: true,
+    supportsImages: true,
+    supportsVideo: false,
+    costTier: "medium",
     defaultThinkingLevel: "medium",
     maxThinkingLevel: "max",
   },

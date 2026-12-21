@@ -734,6 +734,311 @@ describe("model choices in one Code project", () => {
   }, 60_000);
 });
 
+describe("Claude Opus 5.6 and Sonnet 5.6", () => {
+  it("lists both, keeps each pick per session across a restart and leaves 5.5 choices alone", async () => {
+    await fs.writeFile(
+      path.join(tmpHome, ".ezcoder", "auth.json"),
+      JSON.stringify({
+        anthropic: { accessToken: "test", refreshToken: "", expiresAt: Date.now() + 3_600_000 },
+      }),
+    );
+    await fs.writeFile(
+      path.join(tmpHome, ".ezcoder", "settings.json"),
+      JSON.stringify({
+        autoCompact: false,
+        defaultProvider: "anthropic",
+        defaultModel: "claude-sonnet-5-5",
+        thinkingEnabled: true,
+        thinkingLevel: "high",
+      }),
+    );
+    const root = path.join(tmpHome, ".ezcoder", "sessions");
+    const older = await new SessionManager(root).create(tmpProject, "anthropic", "claude-opus-5-5");
+    const open = async (sessionPath?: string) => {
+      const res = await request("POST", "/session", {
+        body: { mode: "code", cwd: tmpProject, sessionPath },
+      });
+      expect(res.status).toBe(200);
+      const session = res.json.sessionId as string;
+      return {
+        session,
+        path: res.json.sessionPath as string,
+        state: async () => (await request("GET", "/state", { session })).json,
+        pick: async (model: string, level: string) => {
+          expect((await request("POST", "/model", { session, body: { model } })).status).toBe(200);
+          expect((await request("POST", "/thinking", { session, body: { level } })).status).toBe(
+            200,
+          );
+        },
+      };
+    };
+
+    const a = await open();
+    const models = (await request("GET", "/models", { session: a.session })).json.models as {
+      id: string;
+      name: string;
+      provider: string;
+      unavailable?: string;
+    }[];
+    for (const [id, name] of [
+      ["claude-opus-5-6", "Claude Opus 5.6"],
+      ["claude-sonnet-5-6", "Claude Sonnet 5.6"],
+      ["claude-opus-5-5", "Claude Opus 5.5"],
+      ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
+    ]) {
+      expect(models.find((m) => m.id === id)).toMatchObject({ name, provider: "anthropic" });
+      expect(models.find((m) => m.id === id)?.unavailable).toBeUndefined();
+    }
+    // A new session starts on the saved default, not on a newer model.
+    expect(await a.state()).toMatchObject({ model: "claude-sonnet-5-5", thinkingLevel: "high" });
+
+    await a.pick("claude-opus-5-6", "xhigh");
+    const b = await open();
+    await b.pick("claude-sonnet-5-6", "max");
+    expect(await a.state()).toMatchObject({ model: "claude-opus-5-6", thinkingLevel: "xhigh" });
+
+    const running = daemon!;
+    await new Promise<void>((resolve) => {
+      running.once("close", () => resolve());
+      running.kill("SIGKILL");
+    });
+    await startDaemon();
+    expect(await (await open(a.path)).state()).toMatchObject({
+      provider: "anthropic",
+      model: "claude-opus-5-6",
+      thinkingLevel: "xhigh",
+    });
+    expect(await (await open(b.path)).state()).toMatchObject({
+      provider: "anthropic",
+      model: "claude-sonnet-5-6",
+      thinkingLevel: "max",
+    });
+    // A conversation saved on Opus 5.5 is never moved to 5.6.
+    expect((await (await open(older.path)).state()).model).toBe("claude-opus-5-5");
+    const saved = JSON.parse(
+      await fs.readFile(path.join(tmpHome, ".ezcoder", "settings.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(saved.defaultModel).toBe("claude-sonnet-5-6");
+  }, 90_000);
+});
+
+describe("running Claude 5.6 against an offline Messages API", () => {
+  /** A local stand-in for the Messages API that records every request it gets. */
+  async function stubAnthropic() {
+    const seen: { url: string; auth: string; body: Record<string, unknown> }[] = [];
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+        seen.push({ url: req.url ?? "", auth: String(req.headers.authorization ?? ""), body });
+        if (!req.url?.startsWith("/v1/messages") || req.url.includes("count_tokens")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ input_tokens: 10 }));
+          return;
+        }
+        const ev = (e: Record<string, unknown>) =>
+          `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`;
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(
+          [
+            {
+              type: "message_start",
+              message: {
+                id: "msg_stub",
+                type: "message",
+                role: "assistant",
+                model: body.model,
+                content: [],
+                stop_reason: null,
+                usage: { input_tokens: 10, output_tokens: 1 },
+              },
+            },
+            { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+            {
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "text_delta", text: `stub reply from ${String(body.model)}` },
+            },
+            { type: "content_block_stop", index: 0 },
+            {
+              type: "message_delta",
+              delta: { stop_reason: "end_turn" },
+              usage: { output_tokens: 5 },
+            },
+            { type: "message_stop" },
+          ]
+            .map(ev)
+            .join(""),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    // A throwaway API key in this test's temp HOME, pointed at the stub.
+    await fs.writeFile(
+      path.join(tmpHome, ".ezcoder", "auth.json"),
+      JSON.stringify({
+        anthropic: {
+          accessToken: "sk-ant-api-offline-stub",
+          refreshToken: "",
+          expiresAt: Date.now() + 3_600_000,
+          baseUrl: url,
+        },
+      }),
+    );
+    const turns = () =>
+      seen.filter((r) => r.url.startsWith("/v1/messages?") || r.url === "/v1/messages");
+    return { server, turns };
+  }
+
+  it("sends each picked 5.6 model with its effort from an app session", async () => {
+    const { server, turns } = await stubAnthropic();
+    try {
+      for (const [model, level] of [
+        ["claude-opus-5-6", "xhigh"],
+        ["claude-sonnet-5-6", "max"],
+      ] as const) {
+        const session = await createSession();
+        const events = await openEventStream(session);
+        expect((await request("POST", "/model", { session, body: { model } })).status).toBe(200);
+        expect((await request("POST", "/thinking", { session, body: { level } })).status).toBe(200);
+        const before = turns().length;
+        expect(
+          (await request("POST", "/prompt", { session, body: { text: "Say hi." } })).status,
+        ).toBe(202);
+        await waitFor(() => events.types.includes("run_end"), 60_000);
+        expect(events.frames.find((f) => f.type === "run_end")?.data?.failed).not.toBe(true);
+        const sent = turns().slice(before);
+        expect(sent.length).toBeGreaterThan(0);
+        for (const turn of sent) {
+          expect(turn.body.model).toBe(model);
+          expect(turn.body.thinking).toMatchObject({ type: "adaptive" });
+          expect(turn.body.output_config).toMatchObject({ effort: level });
+          expect(turn.body.temperature).toBeUndefined();
+          expect(JSON.stringify(turn.body)).not.toContain("budget_tokens");
+          expect(["auto", undefined]).toContain(
+            (turn.body.tool_choice as { type?: string } | undefined)?.type,
+          );
+        }
+        const history = await request("GET", "/history", { session });
+        expect(JSON.stringify(history.json.history)).toContain(`stub reply from ${model}`);
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 120_000);
+
+  it("lists and runs both 5.6 models in a Play channel", async () => {
+    const { server, turns } = await stubAnthropic();
+    try {
+      const home = await createSession();
+      const made = await request("POST", "/play/channels", {
+        session: home,
+        body: { name: "Crew" },
+      });
+      expect(made.status).toBe(200);
+      const channelId = (made.json.channel as { id: string }).id;
+      const channelDir = path.join(tmpHome, ".ezcoder", "play", "channels", channelId);
+      for (const [model, level] of [
+        ["claude-sonnet-5-6", "medium"],
+        ["claude-opus-5-6", "max"],
+      ] as const) {
+        const session = await createSession("code", channelDir);
+        const models = (await request("GET", "/models", { session })).json.models as {
+          id: string;
+          unavailable?: string;
+        }[];
+        expect(models.find((m) => m.id === model)).toBeDefined();
+        expect(models.find((m) => m.id === model)?.unavailable).toBeUndefined();
+        const events = await openEventStream(session);
+        expect((await request("POST", "/model", { session, body: { model } })).status).toBe(200);
+        expect((await request("POST", "/thinking", { session, body: { level } })).status).toBe(200);
+        const before = turns().length;
+        expect(
+          (await request("POST", "/prompt", { session, body: { text: "Status?" } })).status,
+        ).toBe(202);
+        await waitFor(() => events.types.includes("run_end"), 60_000);
+        const sent = turns().slice(before);
+        expect(sent.length).toBeGreaterThan(0);
+        for (const turn of sent) {
+          expect(turn.body.model).toBe(model);
+          expect(turn.body.output_config).toMatchObject({ effort: level });
+        }
+        expect((await request("GET", "/state", { session })).json.model).toBe(model);
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 120_000);
+
+  it("sends each 5.6 model from the headless CLI", async () => {
+    const { server, turns } = await stubAnthropic();
+    const cli = await bundleFromSource(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.ts"),
+    );
+    extraDirs.push(path.dirname(cli));
+    // The bundle keeps import.meta.url on cli.ts, so its own entry guard never fires.
+    const entry = path.join(path.dirname(cli), "run-cli.mjs");
+    await fs.writeFile(
+      entry,
+      `const m = await import(${JSON.stringify(pathToFileURL(cli).href)});\nawait m.main();\n`,
+    );
+    try {
+      for (const [model, level] of [
+        ["claude-opus-5-6", "high"],
+        ["claude-sonnet-5-6", "low"],
+      ] as const) {
+        const before = turns().length;
+        // Async: the stub server shares this process, so a blocking spawn would starve it.
+        const run = await new Promise<{ status: number | null; stdout: string; stderr: string }>(
+          (resolve, reject) => {
+            const child = spawn(
+              process.execPath,
+              [
+                entry,
+                "--json",
+                "--provider",
+                "anthropic",
+                "--model",
+                model,
+                "--thinking",
+                level,
+                "Say hi.",
+              ],
+              {
+                cwd: tmpProject,
+                env: { ...process.env, HOME: tmpHome, USERPROFILE: tmpHome },
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+            let stdout = "";
+            let stderr = "";
+            child.stdout.on("data", (c) => (stdout += c));
+            child.stderr.on("data", (c) => (stderr += c));
+            const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
+            child.on("error", reject);
+            child.on("close", (status) => {
+              clearTimeout(timer);
+              resolve({ status, stdout, stderr });
+            });
+          },
+        );
+        expect(run.status, run.stderr.slice(-800)).toBe(0);
+        expect(run.stdout).toContain(`stub reply from ${model}`);
+        const sent = turns().slice(before);
+        expect(sent.length).toBeGreaterThan(0);
+        for (const turn of sent) {
+          expect(turn.body.model).toBe(model);
+          expect(turn.body.output_config).toMatchObject({ effort: level });
+        }
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 180_000);
+});
+
 describe("a model that spends real money", () => {
   /** Restart the daemon logged in to Anthropic, with fast mode saved as the default. */
   async function restartWithSavedPaidModel(): Promise<void> {

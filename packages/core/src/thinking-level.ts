@@ -99,7 +99,7 @@ function isMiniMaxEffortModel(provider: Provider, model: string): boolean {
 function isAnthropicXhighModel(provider: Provider, model: string): boolean {
   return (
     provider === "anthropic" &&
-    /fable-5|mythos-5|opus-5|opus-4-8|opus-4-7|sonnet-5[-.]5|haiku-5[-.]5/.test(model)
+    /fable-5|mythos-5|opus-5|opus-4-8|opus-4-7|sonnet-5[-.][56]|haiku-5[-.]5/.test(model)
   );
 }
 

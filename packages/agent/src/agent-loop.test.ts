@@ -151,6 +151,17 @@ async function collectLoop(
 // ── Tests ──────────────────────────────────────────────────
 
 describe("isThinkingBlockError", () => {
+  it("recovers from the Claude 5.6 prefix-check error by stripping thinking", () => {
+    // Exact text from Anthropic's errors reference for Opus/Sonnet 5.6 (and Fable 5.2).
+    expect(
+      isThinkingBlockError(
+        new Error(
+          'messages.3.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block".',
+        ),
+      ),
+    ).toBe(true);
+  });
+
   it("detects the latest-assistant-message modification error", () => {
     expect(
       isThinkingBlockError(

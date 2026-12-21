@@ -75,22 +75,22 @@ You can still add your own MCPs in `~/.ezcoder/mcp.json` or `.ezcoder/mcp.json`.
 
 Switch mid-conversation with `/model`. Not locked to anyone.
 
-| Provider          | Models                                                                                                            | Auth             |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------- |
-| **Anthropic**     | Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5 (Fable and Opus have Fast variants)                             | OAuth            |
-| **OpenAI**        | GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra, GPT-6 Luna (each with a Fast variant)                                  | OAuth            |
-| **Gemini**        | Gemini 4 Hydrogen, Neon, Carbon                                                                                      | AI Studio API key |
-| **xAI (Grok)**    | Grok 4.7                                                                                                          | OAuth or API key |
-| **Moonshot**      | Kimi K3, K2.8 Preview (Kimi sign-in), K2.7 Code, K2.7 Code HighSpeed                                              | OAuth or API key |
-| **Z.AI (GLM)**    | GLM-5.4, GLM-5.3, GLM-5.3-Flash                                                                                   | API key          |
-| **MiniMax**       | MiniMax M3, M3.1 Flash                                                                                            | API key          |
-| **Xiaomi (MiMo)** | MiMo-V2.6-Pro, MiMo-V2.6-Flash, MiMo-V2.6-Pro-UltraSpeed                                                          | API key          |
-| **DeepSeek**      | DeepSeek V4 Pro, V4.1 Flash                                                                                       | API key          |
-| **Sakana (Fugu)** | Fugu, Fugu Max, Fugu Ultra                                                                                        | API key          |
-| **OpenRouter**    | Qwen3.8 Max                                                                                                       | API key          |
-| **Hugging Face**  | Kimi K2.7 Code, DeepSeek V4.1 Flash, GPT-OSS 120B (Inference Providers router)                                    | API key          |
-| **OpenCode**      | Kimi K3, GLM-5.3, GLM-5.3-Flash (OpenCode Go subscription or pay-as-you-go)                                       | Sign-in          |
-| **Local**         | Any OpenAI-compatible server: Ollama, LM Studio, llama.cpp, vLLM, or a model your fleet runs on a GPU machine     | None             |
+| Provider          | Models                                                                                                          | Auth              |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- | ----------------- |
+| **Anthropic**     | Claude Fable 5.2, Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5, Haiku 5.5 (Fable and Opus 5.5 have Fast variants) | OAuth             |
+| **OpenAI**        | GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra, GPT-6 Luna (each with a Fast variant)                                | OAuth             |
+| **Gemini**        | Gemini 4 Hydrogen, Neon, Carbon                                                                                 | AI Studio API key |
+| **xAI (Grok)**    | Grok 4.7                                                                                                        | OAuth or API key  |
+| **Moonshot**      | Kimi K3, K2.8 Preview (Kimi sign-in), K2.7 Code, K2.7 Code HighSpeed                                            | OAuth or API key  |
+| **Z.AI (GLM)**    | GLM-5.4, GLM-5.3, GLM-5.3-Flash                                                                                 | API key           |
+| **MiniMax**       | MiniMax M3, M3.1 Flash                                                                                          | API key           |
+| **Xiaomi (MiMo)** | MiMo-V2.6-Pro, MiMo-V2.6-Flash, MiMo-V2.6-Pro-UltraSpeed                                                        | API key           |
+| **DeepSeek**      | DeepSeek V4 Pro, V4.1 Flash                                                                                     | API key           |
+| **Sakana (Fugu)** | Fugu, Fugu Max, Fugu Ultra                                                                                      | API key           |
+| **OpenRouter**    | Qwen3.8 Max                                                                                                     | API key           |
+| **Hugging Face**  | Kimi K2.7 Code, DeepSeek V4.1 Flash, GPT-OSS 120B (Inference Providers router)                                  | API key           |
+| **OpenCode**      | Kimi K3, GLM-5.3, GLM-5.3-Flash (OpenCode Go subscription or pay-as-you-go)                                     | Sign-in           |
+| **Local**         | Any OpenAI-compatible server: Ollama, LM Studio, llama.cpp, vLLM, or a model your fleet runs on a GPU machine   | None              |
 
 Every hosted model above except GLM-5.3, DeepSeek V4 Pro, and GPT-OSS 120B accepts images.
 

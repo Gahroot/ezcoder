@@ -266,11 +266,14 @@ describe("getSummaryModel when the catalog changes", () => {
     }, assert);
   }
 
-  it("summarizes on the current model instead of crashing when Sonnet 5.5 is removed", () => {
+  it("summarizes on the current model instead of crashing when the Sonnets are removed", () => {
     // Regression: the Anthropic pick was a hardcoded id with a non-null
     // assertion, so removing Sonnet 5.5 broke every Anthropic compaction.
     withoutModel("claude-sonnet-5-5", () => {
-      expect(getSummaryModel("anthropic", "claude-opus-5-5").id).toBe("claude-opus-5-5");
+      expect(getSummaryModel("anthropic", "claude-opus-5-5").id).toBe("claude-sonnet-5-6");
+      withoutModel("claude-sonnet-5-6", () => {
+        expect(getSummaryModel("anthropic", "claude-opus-5-5").id).toBe("claude-opus-5-5");
+      });
     });
   });
 
@@ -911,5 +914,50 @@ describe("antigravity catalog", () => {
     setProviderCatalog("antigravity", rows);
     expect(getModelsForProvider("antigravity").map((m) => m.id)).toHaveLength(3);
     expect(getDefaultModel("antigravity").id).toBe(ANTIGRAVITY_DEFAULT_MODEL_ID);
+  });
+});
+
+describe("Claude Opus 5.6 and Sonnet 5.6", () => {
+  it.each([
+    ["claude-opus-5-6", "Claude Opus 5.6", "high"],
+    ["claude-sonnet-5-6", "Claude Sonnet 5.6", "medium"],
+  ] as const)("lists %s as a selectable Anthropic model", (id, name, costTier) => {
+    const model = getModel(id);
+    expect(model).toMatchObject({
+      id,
+      name,
+      provider: "anthropic",
+      contextWindow: 1_000_000,
+      maxOutputTokens: 128_000,
+      supportsThinking: true,
+      defaultThinkingLevel: "medium",
+      maxThinkingLevel: "max",
+      costTier,
+    });
+    expect(model?.billing).toBeUndefined();
+    expect(getModelsForProvider("anthropic")).toContain(model);
+    expect(getContextWindow(id, { provider: "anthropic" })).toBe(1_000_000);
+    expect(getAuthStorageKeys("anthropic", id)).toEqual(["anthropic"]);
+    expect(isPaidModel(id)).toBe(false);
+    // No fast variant: the Claude API doesn't offer one for 5.6.
+    expect(getModel(`${id}${FAST_MODE_SUFFIX}`)).toBeUndefined();
+    expect(resolveFastModeModel("anthropic", `${id}${FAST_MODE_SUFFIX}`).fast).toBe(false);
+  });
+
+  it("keeps every existing Claude model, the defaults and the summary pick unchanged", () => {
+    const ids = getModelsForProvider("anthropic").map((m) => m.id);
+    for (const id of [
+      "claude-fable-5-2",
+      "claude-opus-5-5",
+      "claude-opus-5-5-fast",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+    ]) {
+      expect(ids).toContain(id);
+    }
+    expect(ids.indexOf("claude-opus-5-6")).toBe(ids.indexOf("claude-opus-5-5-fast") + 1);
+    expect(ids.indexOf("claude-sonnet-5-6")).toBe(ids.indexOf("claude-sonnet-5-5") + 1);
+    expect(getDefaultModel("anthropic").id).toBe("claude-sonnet-5-5");
+    expect(getSummaryModel("anthropic", "claude-opus-5-6").id).toBe("claude-sonnet-5-5");
   });
 });

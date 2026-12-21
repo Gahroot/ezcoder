@@ -31,6 +31,14 @@ describe("formatChatError", () => {
     );
   });
 
+  it("shows Opus 5.6's data-retention requirement verbatim, not as a missing model", () => {
+    const message =
+      "In order to access this model, your organization or workspace must have data retention enabled.";
+    const error = formatChatError(new ProviderError("anthropic", message, { statusCode: 400 }));
+    expect(error.reason).not.toBe("model_access");
+    expect(error.message).toContain(message);
+  });
+
   it("sends a rejected local key to the local endpoint settings, not account sign-in", () => {
     const error = formatChatError(new ProviderError("local", "Unauthorized", { statusCode: 401 }));
     expect(error.reason).toBe("auth");

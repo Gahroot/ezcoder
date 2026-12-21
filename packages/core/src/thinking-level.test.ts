@@ -364,3 +364,16 @@ describe("MiniMax thinking levels", () => {
     expect(getSupportedThinkingLevels("minimax", "MiniMax-M3")).toEqual(["high"]);
   });
 });
+
+describe("Claude 5.6 effort levels", () => {
+  it.each(["claude-opus-5-6", "claude-sonnet-5-6"])("offers every effort level on %s", (model) => {
+    expect(getSupportedThinkingLevels("anthropic", model)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(isThinkingLevelSupported("anthropic", model, "xhigh")).toBe(true);
+  });
+});
