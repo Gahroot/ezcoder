@@ -11,6 +11,7 @@ import {
 import type { PlayLedgerBroker } from "@prestyj/engine/internal/core/play-ledger-broker.js";
 import { pairOperator, readOperatorKey } from "@prestyj/engine/internal/core/play-ledger-grants.js";
 import { readCappedBody } from "../utils/http-body.js";
+import { reviewedView } from "./proof.js";
 import { checkAnswers } from "./requests.js";
 
 /**
@@ -31,6 +32,7 @@ export const PLAY_SERVICE_FEATURES = [
   "requests",
   "artifacts.v2",
   "login-item",
+  "proof.v1",
 ] as const;
 export const PLAY_ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
 const MAX_MESSAGE_CHARS = 20_000;
@@ -230,6 +232,7 @@ export function handlePlayServiceRoutes(
     return true;
   }
 
+  const review = (id: string) => reviewedView(ledger, id, () => deps.ledger() === ledger);
   try {
     switch (route) {
       case "POST /objectives":
@@ -255,12 +258,19 @@ export function handlePlayServiceRoutes(
         });
         return true;
       case "GET /objectives":
-        send(res, 200, { objectives: ledger.objectives().map((o) => ledger.view(o.objectiveId)) });
+        void (async () => {
+          const objectives = [];
+          for (const o of ledger.objectives()) objectives.push(await review(o.objectiveId));
+          send(res, 200, { objectives });
+        })().catch(fail);
         return true;
       case "GET /objectives/:id": {
-        const view = ledger.view(parts[1]!);
-        if (!view) send(res, 404, { error: "not_found" });
-        else send(res, 200, view);
+        void review(parts[1]!)
+          .then((view) => {
+            if (!view) send(res, 404, { error: "not_found" });
+            else send(res, 200, view);
+          })
+          .catch(fail);
         return true;
       }
       case "POST /objectives/:id/authorize":
@@ -271,7 +281,7 @@ export function handlePlayServiceRoutes(
           send(res, 404, { error: "not_found" });
           return true;
         }
-        withBody((body) => {
+        withBody(async (body) => {
           if (parts[2] === "authorize") {
             if (grantResult(res, ledger.authorize(id, body.grant, key()), () => ledger.view(id))) {
               deps.onAuthorized?.(id);
@@ -284,7 +294,18 @@ export function handlePlayServiceRoutes(
             // The ledger already closed the objective's pending approvals (waiters resolve).
             if (done) deps.onControl?.(done);
           } else {
-            grantResult(res, ledger.verify(id, body.grant, key()), () => ledger.view(id));
+            const checked = await review(id);
+            if (deps.ledger() !== ledger) return send(res, 503, { error: "not_lease_holder" });
+            grantResult(
+              res,
+              ledger.verify(
+                id,
+                body.grant,
+                key(),
+                checked?.evidence.current ? checked.evidenceHash : null,
+              ),
+              () => ledger.view(id),
+            );
           }
         });
         return true;

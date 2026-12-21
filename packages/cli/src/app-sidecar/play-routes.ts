@@ -224,6 +224,13 @@ function allowStepsOf(value: unknown): PlayChannelUpdateInput["allowSteps"] | nu
   return Object.fromEntries(entries) as PlayChannelUpdateInput["allowSteps"];
 }
 
+/** One project's auto-approve switch from a body; null when it isn't a folder and an on/off. */
+function autoApproveOf(value: unknown): PlayChannelUpdateInput["autoApprove"] | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { folder, on } = value as Record<string, unknown>;
+  return typeof folder === "string" && folder && typeof on === "boolean" ? { folder, on } : null;
+}
+
 function projectWatchOf(value: unknown): PlayChannelUpdateInput["projectWatch"] | null {
   if (typeof value !== "object" || value === null) return null;
   const { folder, watch } = value as Record<string, unknown>;
@@ -303,11 +310,17 @@ export function handlePlayRoutes(
         daemonJson(res, 400, { error: "allowSteps needs a true or false for each kind" });
         return;
       }
+      const autoApprove = autoApproveOf(body.autoApprove);
+      if (body.autoApprove !== undefined && !autoApprove) {
+        daemonJson(res, 400, { error: "autoApprove needs a folder and on: true or false" });
+        return;
+      }
       const updated = await updateChannel(root, id, {
         ...(typeof body.name === "string" ? { name: body.name } : {}),
         ...(watch ? { watch } : {}),
         ...(projectWatch ? { projectWatch } : {}),
         ...(allowSteps ? { allowSteps } : {}),
+        ...(autoApprove ? { autoApprove } : {}),
       });
       if (!updated.ok) {
         daemonJson(res, updated.error === "Unknown channel" ? 404 : 400, { error: updated.error });

@@ -170,3 +170,16 @@ describe("Composer with an open question", () => {
     expect(screen.queryByRole("group", { name: "EZ Coder needs your answer" })).toBeNull();
   });
 });
+
+it("keeps a failed answer available for retry without allowing a second send in flight", () => {
+  const submit = vi.fn();
+  const a = ask({ answers: { db: "pg", closed: "SQLite" }, delivery: "sending" });
+  const { rerender } = render(<Composer {...props({ ask: a, submit })} />);
+  expect(screen.getByRole("status").textContent).toContain("Sending");
+  expect(screen.queryByRole("button", { name: "Retry answer" })).toBeNull();
+  rerender(<Composer {...props({ ask: { ...a, delivery: "failed" }, submit })} />);
+  expect(screen.getByRole("alert").textContent).toContain("delivery");
+  expect(screen.getByText(/Postgres/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Retry answer" }));
+  expect(submit).toHaveBeenCalledTimes(1);
+});

@@ -142,6 +142,8 @@ export type Item =
       prompt: AskUserPrompt;
       /** Answers so far. Partial until every question in the band has one. */
       answers?: Record<string, string | string[]>;
+      delivery?: "sending" | "failed";
+      conflict?: boolean;
       /** The complete set reached the blocked tool call. */
       sent?: boolean;
       /** Answered in this window just now (it moved to the end as a new row). */

@@ -3,6 +3,7 @@ import type { PlayChannelState, PlayRiskyKind, PlayWatch } from "./agent";
 import { allWatch, applyWatch, projectWatchOf } from "./play-watch";
 import { PlayWatchToggles } from "./PlayWatchToggles";
 import { PlayApprovalToggles } from "./PlayApprovalToggles";
+import { PlayAutoApproveList } from "./PlayAutoApprove";
 import { PaneHead, PreviewDivider, type HeadTarget } from "./AppPreview";
 import { OpenPanelTabs } from "./SidePanelTabs";
 import { pluralize } from "./workspace-title";
@@ -14,6 +15,7 @@ import { PlayMemorySection } from "./PlayMemorySection";
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const ABOUT_MAX = 600;
 const NO_STEPS: readonly PlayRiskyKind[] = [];
+const NO_AUTO: Readonly<Record<string, never>> = {};
 /** The title row's Space key: opens the channel's Space pane; it steps aside while the pane shows. */
 export function PlayProjectsKey({
   open,
@@ -196,6 +198,7 @@ export function PlayProjectsPane({
   onRefresh,
   onSetWatch,
   onSetApprovals,
+  onSetAutoApprove,
   onClose,
 }: {
   readonly channel: Pick<
@@ -209,6 +212,7 @@ export function PlayProjectsPane({
     | "watch"
     | "projectWatch"
     | "allowSteps"
+    | "autoApprove"
   >;
   readonly open: boolean;
   /** Narrow window: the pane lies over the chat (Esc goes back to it). */
@@ -226,6 +230,8 @@ export function PlayProjectsPane({
   readonly onSetWatch: (folder: string | null, watch: Partial<PlayWatch>) => Promise<void>;
   /** Allow a kind of risky step for good in this channel (true), or make it ask again (false). */
   readonly onSetApprovals: (allow: Partial<Record<PlayRiskyKind, boolean>>) => Promise<void>;
+  /** Turn one project's auto-approve switch on (after the user's yes in its dialog) or off. */
+  readonly onSetAutoApprove: (folder: string, on: boolean) => Promise<void>;
   readonly onClose: () => void;
 }): React.ReactElement {
   const [busy, setBusy] = useState(false);
@@ -427,14 +433,36 @@ export function PlayProjectsPane({
             )}
             {tab === "approvals" && (
               <div className="pa-block">
-                <PlayApprovalToggles
-                  channelName={channel.name}
-                  allowed={allowed}
-                  onChange={setApprovals}
-                />
-                <p className="play-pane-note">
-                  Lit: coders ask you first. Off: they go ahead without asking in #{channel.name}.
-                </p>
+                <section className="pa-section" aria-labelledby={`${tabsId}-auto`}>
+                  <h3 className="pm-head" id={`${tabsId}-auto`}>
+                    Auto-approve by project
+                  </h3>
+                  <PlayAutoApproveList
+                    channelName={channel.name}
+                    folders={folders}
+                    // A sidecar older than auto-approve sends none: every project asks as set.
+                    autoApprove={channel.autoApprove ?? NO_AUTO}
+                    disabled={busy}
+                    onChange={(folder, on) => run(() => onSetAutoApprove(folder, on))}
+                  />
+                  <p className="play-pane-note">
+                    On: that project&rsquo;s coder takes every step below and skips plan review
+                    without asking. It still asks before payments, credentials and deleting data.
+                  </p>
+                </section>
+                <section className="pa-section" aria-labelledby={`${tabsId}-ask`}>
+                  <h3 className="pm-head" id={`${tabsId}-ask`}>
+                    Ask first
+                  </h3>
+                  <PlayApprovalToggles
+                    channelName={channel.name}
+                    allowed={allowed}
+                    onChange={setApprovals}
+                  />
+                  <p className="play-pane-note">
+                    Lit: coders ask you first. Off: they go ahead without asking in #{channel.name}.
+                  </p>
+                </section>
               </div>
             )}
             {error && (

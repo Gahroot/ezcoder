@@ -1,12 +1,20 @@
+import { createPlayCoderGate } from "../play-agent/job-gate.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlayGrantKind, PlayPlan, PlayProposal } from "@prestyj/protocol";
 import { PlayLedger, type PlayLedgerLimits } from "@prestyj/engine/internal/core/play-ledger.js";
 import { mintGrant, pairOperator } from "@prestyj/engine/internal/core/play-ledger-grants.js";
 import { createMemoryApprovalBroker } from "@prestyj/engine/internal/core/play-approvals.js";
+import { createLedgerApprovalBroker } from "@prestyj/engine/internal/core/play-ledger-broker.js";
+import {
+  addChannelFolder,
+  createChannel,
+  updateChannel,
+} from "@prestyj/engine/internal/core/play-channels.js";
+import { playRoot } from "@prestyj/engine/internal/core/play-store.js";
 import { PlayScheduler, type OpenCoderInput, type PlayCoderHandle } from "./scheduler.js";
 import { evidenceFile, sanitizeText } from "./evidence.js";
 import { playArtifactFile } from "./report-evidence.js";
@@ -35,6 +43,7 @@ function makeRepo(name: string): string {
   const dir = path.join(tmp, "repos", name);
   fs.mkdirSync(dir, { recursive: true });
   git(dir, "init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(dir, ".gitignore"), "shot.png\n");
   fs.writeFileSync(path.join(dir, "README.md"), `# ${name}\n`);
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", "init");
@@ -133,7 +142,13 @@ function authorize(ledger: PlayLedger, plan: PlayPlan): string {
 interface FakeCoder {
   input: OpenCoderInput;
   aborted: string | null;
-  finish: (opts?: { commit?: string; report?: boolean; ok?: boolean }) => Promise<void>;
+  finish: (opts?: {
+    commit?: string;
+    report?: boolean;
+    ok?: boolean;
+    observed?: string | null;
+    afterCheck?: () => void;
+  }) => Promise<void>;
 }
 
 function fakeCoders() {
@@ -144,7 +159,13 @@ function fakeCoders() {
     const coder: FakeCoder = {
       input,
       aborted: null,
-      finish: async ({ commit, report = true, ok = true } = {}) => {
+      finish: async ({
+        commit,
+        report = true,
+        ok = true,
+        observed = "Exit code: 0\n",
+        afterCheck,
+      } = {}) => {
         const wt = input.worktree.path;
         if (commit) {
           fs.writeFileSync(path.join(wt, `${commit}.txt`), `${commit}\n`);
@@ -158,6 +179,22 @@ function fakeCoders() {
             `Add ${commit}\n\nDAVE-Objective: ${input.objective.source.proposalId}\nPlay-Objective: ${input.objective.objectiveId}`,
           );
         }
+        if (observed !== null) {
+          const gate = createPlayCoderGate({
+            job: { ...input.playJob, channelId: "ch", sessionId: () => "session" },
+            cwd: () => wt,
+            project: input.job.project,
+            askTimeoutMs: 1,
+            askUser: async () => false,
+          });
+          await gate
+            .wrapTool({ ...input.tools[0]!, name: "bash", execute: () => observed })
+            .execute(
+              { command: "pnpm test" },
+              { signal: new AbortController().signal, toolCallId: "check" },
+            );
+        }
+        afterCheck?.();
         if (report) {
           const tool = input.tools.find((t) => t.name === "report_evidence")!;
           await tool.execute(
@@ -318,6 +355,7 @@ describe("PlayScheduler", () => {
       expect.objectContaining({ subject: "Add endpoint", trailers: true }),
     ]);
     expect(api.evidence?.checks).toEqual([
+      { name: "pnpm test", command: "pnpm test", exitCode: 0, observed: true },
       { name: "unit tests", command: "pnpm test", exitCode: 0, observed: false },
     ]);
     expect(api.evidence?.summary).not.toContain("sk-ant-api03");
@@ -610,7 +648,7 @@ describe("report_evidence artifacts", () => {
         {
           summary: "x",
           criteria: [{ id: "ac1", status: "pass", note: "seen" }],
-          checks: [],
+          checks: [{ name: "test", command: "pnpm test", exitCode: 0 }],
           risks: [],
           blockers: [],
           decisionsNeeded: [],
@@ -733,7 +771,7 @@ describe("PlayScheduler on the Fleet", () => {
     expect(opened[0]!.prompt).toContain(opened[0]!.worktree.path);
     await until(() => ledger.jobsOf(id)[0]?.machine === "groot2");
     finishers[0]!();
-    await until(() => ledger.jobsOf(id)[0]?.state === "completed");
+    await until(() => ledger.jobsOf(id)[0]?.state === "failed");
     await scheduler.idle();
     const j = ledger.jobsOf(id)[0]!;
     expect(j.machine).toBe("groot2");
@@ -752,6 +790,48 @@ describe("PlayScheduler on the Fleet", () => {
     await scheduler.stop();
   });
 
+  it("accepts a Fleet result only after a restricted local check of the returned commit", async () => {
+    const ledger = openLedger();
+    const id = authorize(ledger, { summary: "one", jobs: [job("a1", repoA, [], ["ac1"])] });
+    const { opened, finishers, openCoder } = remoteCoders();
+    const ran: string[] = [];
+    const { scheduler } = makeScheduler(ledger, async (input) => {
+      const remote = await openCoder(input);
+      return {
+        ...remote,
+        review: async () => {
+          const gate = createPlayCoderGate({
+            job: { ...input.playJob, channelId: "ch", sessionId: () => "s" },
+            cwd: () => input.worktree.path,
+            project: repoA,
+            askTimeoutMs: 1000,
+            askUser: async () => false,
+          });
+          const tool = gate.wrapTool({
+            ...input.tools[0]!,
+            name: "bash",
+            execute: (args) => {
+              ran.push((args as { command: string }).command);
+              return "Exit code: 0\n";
+            },
+          });
+          for (const command of ["echo not-a-check", "git push", "pnpm test"])
+            await tool.execute(
+              { command },
+              { signal: new AbortController().signal, toolCallId: "review" },
+            );
+        },
+      };
+    });
+    scheduler.start();
+    await until(() => opened.length === 1);
+    finishers[0]!();
+    await scheduler.idle();
+    expect(ran).toEqual(["pnpm test"]);
+    expect(ledger.jobsOf(id)[0]).toMatchObject({ state: "completed" });
+    await scheduler.stop();
+  });
+
   it("still commits a remote coder's edits when it sent no evidence block", async () => {
     const ledger = openLedger();
     const id = authorize(ledger, { summary: "one", jobs: [job("a1", repoA, [], ["ac1"])] });
@@ -760,7 +840,7 @@ describe("PlayScheduler on the Fleet", () => {
     scheduler.start();
     await until(() => opened.length === 1);
     finishers[0]!();
-    await until(() => ledger.jobsOf(id)[0]?.state === "completed");
+    await until(() => ledger.jobsOf(id)[0]?.state === "failed");
     await scheduler.idle();
     const j = ledger.jobsOf(id)[0]!;
     expect(j.evidence?.reported).toBe(false);
@@ -780,7 +860,7 @@ describe("PlayScheduler on the Fleet", () => {
     scheduler.start();
     await until(() => opened.length === 1);
     finishers[0]!();
-    await until(() => ledger.jobsOf(id)[0]?.state === "completed");
+    await until(() => ledger.jobsOf(id)[0]?.state === "failed");
     await scheduler.idle();
     const j = ledger.jobsOf(id)[0]!;
     expect(j.evidence?.commits).toHaveLength(0);
@@ -898,7 +978,7 @@ describe("Play's commit of remote work without a git identity", () => {
       };
       const { scheduler } = makeScheduler(ledger, openCoder);
       scheduler.start();
-      await until(() => ledger.jobsOf(id)[0]?.state === "completed");
+      await until(() => ledger.jobsOf(id)[0]?.state === "failed");
       await scheduler.idle();
       const j = ledger.jobsOf(id)[0]!;
       expect(j.evidence?.commits).toHaveLength(1);
@@ -912,5 +992,311 @@ describe("Play's commit of remote work without a git identity", () => {
     } finally {
       process.env = saved;
     }
+  });
+});
+
+describe("away: job checkpoints and version proof", () => {
+  it("recovers an interrupted approval without repeating completed work or parking a ready project", async () => {
+    const limits = { globalConcurrency: 1, perObjectiveConcurrency: 1 };
+    const before = openLedger(limits);
+    const id = authorize(before, {
+      summary: "parallel",
+      jobs: [
+        job("baseline", repoB),
+        job("delivery", repoA),
+        job("ready", repoB, ["baseline"]),
+        job("dependent", repoB, ["delivery"]),
+      ],
+    });
+    const first = fakeCoders();
+    const s1 = makeScheduler(before, first.openCoder).scheduler;
+    s1.start();
+    await until(() => first.coders.length === 1);
+    await first.coders[0]!.finish({ commit: "baseline" });
+    await until(() => !!before.jobsOf(id)[1]?.sessionId);
+    const [done, delivery] = before.jobsOf(id);
+    const pending = before.requestApproval({
+      jobId: delivery!.jobId,
+      kind: "risky",
+      riskClass: "external",
+      project: repoA,
+      sessionId: delivery!.sessionId!,
+      channelId: "ch",
+      askId: "ask",
+      action: { summary: "Send", detail: "send" },
+      why: "",
+      consequence: "",
+      blocksDelivery: true,
+    });
+    // A parked coder keeps the repo, not the sole execution slot.
+    expect(before.jobsOf(id)[2]?.state).toBe("running");
+    await until(() => first.coders.length === 3);
+    await first.coders[2]!.finish({ commit: "ready" });
+    await until(() => before.jobsOf(id)[2]?.state === "completed");
+    const queued = before.addFollowUpJob(id, job("more", repoB, ["ready"]));
+    await until(() => before.job(queued.jobId)?.sessionId != null);
+    // Leave an eligible sibling unclaimed at the crash boundary.
+    const waiting = before.addFollowUpJob(id, job("other", repoB));
+    const premature = grant("control", { objectiveId: id, action: "resume" });
+    now = new Date(now.getTime() + 1000);
+    before.compact();
+    void s1.stop();
+    const after = openLedger(limits);
+    expect(after.recover().jobs.sort()).toEqual([delivery!.jobId, queued.jobId].sort());
+    expect(after.recover().jobs).toEqual([]);
+    expect(after.approval(pending.approval.approvalId)?.state).toBe("cancelled");
+    expect(after.control(id, premature, key)).toMatchObject({ ok: false, error: "stale" });
+    const second = fakeCoders();
+    const s2 = makeScheduler(after, second.openCoder).scheduler;
+    s2.start();
+    await until(() => second.coders.length === 1);
+    expect(second.coders[0]!.input.job.jobId).toBe(waiting.jobId);
+    expect(after.job(delivery!.jobId)?.state).toBe("interrupted");
+    const retry = grant("control", {
+      objectiveId: id,
+      action: "retry_job",
+      jobId: delivery!.jobId,
+    });
+    expect(after.control(id, retry, key).ok).toBe(true);
+    expect(after.control(id, retry, key)).toMatchObject({ error: "replayed" });
+    await second.coders[0]!.finish({ commit: "other" });
+    await until(() => second.coders.length === 2);
+    expect(second.coders[1]!.input.worktree).toMatchObject({
+      reused: true,
+      path: delivery!.worktree,
+    });
+    expect(second.coders[1]!.input.prompt).toContain("Preserve completed steps");
+    await second.coders[1]!.finish({ commit: "delivery" });
+    await until(() => second.coders.length === 3);
+    expect(second.coders[2]!.input.job.key).toBe("dependent");
+    await second.coders[2]!.finish({ commit: "dependent" });
+    await s2.idle();
+    expect(after.job(queued.jobId)?.state).toBe("interrupted");
+    expect(after.job(done!.jobId)).toEqual(done);
+    expect(after.control(id, grant("control", { objectiveId: id, action: "resume" }), key).ok).toBe(
+      true,
+    );
+    await until(() => second.coders.length === 4);
+    await second.coders[3]!.finish({ commit: "more" });
+    await s2.idle();
+    expect(after.objective(id)?.state).toBe("completed");
+    await s2.stop();
+    const final = openLedger();
+    expect(final.recover().jobs).toEqual([]);
+    expect(final.claimNext()).toBeNull();
+  });
+
+  it.each(["claim only", "failed", "timeout", "dirty", "changed HEAD", "missing report"])(
+    "doesn't unlock dependents on %s; independent work finishes",
+    async (mode) => {
+      const ledger = openLedger({ globalConcurrency: 1 });
+      const id = authorize(ledger, {
+        summary: "test",
+        jobs: [
+          job("export", repoA, [], ["ac1"]),
+          job("send", repoA, ["export"]),
+          job("other", repoB, [], ["ac2"]),
+        ],
+      });
+      const { coders, openCoder } = fakeCoders();
+      const s = makeScheduler(ledger, openCoder).scheduler;
+      s.start();
+      await until(() => coders.length === 1);
+      const wt = coders[0]!.input.worktree.path;
+      await coders[0]!.finish({
+        commit: "totals",
+        report: mode !== "missing report",
+        observed:
+          mode === "claim only"
+            ? null
+            : mode === "failed"
+              ? "Exit code: 1\nExit code: 0\n"
+              : mode === "timeout"
+                ? "Exit code: TIMEOUT\n"
+                : undefined,
+        afterCheck() {
+          if (mode === "dirty" || mode === "changed HEAD")
+            fs.writeFileSync(path.join(wt, "totals.txt"), "changed\n");
+          if (mode === "changed HEAD") git(wt, "commit", "-qam", "changed totals");
+        },
+      });
+      await until(() => coders.length === 2);
+      expect(coders[1]!.input.job.key).toBe("other");
+      await coders[1]!.finish({ commit: "independent" });
+      await s.idle();
+      expect(ledger.jobsOf(id).map((j) => j.state)).toEqual(["failed", "queued", "completed"]);
+      expect(ledger.objective(id)?.state).toBe("failed");
+      expect(
+        ledger.verify(
+          id,
+          grant("verify", { objectiveId: id, evidenceHash: ledger.evidenceHashOf(id) }),
+          key,
+        ).ok,
+      ).toBe(false);
+      await s.stop();
+    },
+  );
+});
+
+it("observes a real gated bash check at a clean commit; a later commit invalidates it", async () => {
+  const { createBashTool } = await import("@prestyj/engine/internal/tools/bash.js");
+  const { ProcessManager } = await import("@prestyj/engine/internal/core/process-manager.js");
+  const { useFakeHome } = await import("@prestyj/engine/internal/test-support/fake-home.js");
+  const restore = useFakeHome(tmp);
+  const manager = new ProcessManager();
+  const ledger = openLedger();
+  const id = authorize(ledger, { summary: "run", jobs: [job("a", repoA)] });
+  const { coders, openCoder } = fakeCoders();
+  const scheduler = makeScheduler(ledger, openCoder).scheduler;
+  try {
+    scheduler.start();
+    await until(() => coders.length === 1);
+    const { input } = coders[0]!;
+    const wt = input.worktree.path;
+    fs.writeFileSync(path.join(wt, "total.test.cjs"), "require('node:assert').equal(2+2,4)\n");
+    git(wt, "add", "total.test.cjs");
+    git(wt, "commit", "-qm", "reconcile totals");
+    const gate = createPlayCoderGate({
+      job: { ...input.playJob, channelId: "ch", sessionId: () => "session-1" },
+      cwd: () => wt,
+      project: repoA,
+      askTimeoutMs: 1000,
+      askUser: async () => false,
+    });
+    const command = "node --test total.test.cjs";
+    const context = { signal: new AbortController().signal, toolCallId: "test" };
+    const ran = await gate.wrapTool(createBashTool(wt, manager)).execute({ command }, context);
+    expect(ran).toMatch(/^Exit code: 0/);
+    await input.tools[0]!.execute(
+      {
+        summary: "OK",
+        checks: [{ name: "totals", command, exitCode: 0 }],
+        criteria: [],
+        artifacts: [],
+        blockers: [],
+        risks: [],
+        decisionsNeeded: [],
+      },
+      context,
+    );
+    await coders[0]!.finish({ report: false, observed: null });
+    await scheduler.idle();
+    const j = ledger.jobsOf(id)[0]!;
+    expect(j.evidence?.checks[0]).toMatchObject({ observed: true, exitCode: 0, command });
+    expect(j.state).toBe("completed");
+    git(wt, "commit", "--allow-empty", "-qm", "later version");
+    const { reviewedView } = await import("./proof.js");
+    expect(await reviewedView(ledger, id, () => true)).toMatchObject({
+      state: "failed",
+      evidence: { current: false },
+    });
+  } finally {
+    await scheduler.stop(true);
+    manager.shutdownAll();
+    restore();
+  }
+});
+
+describe("objective work and a project's Play auto-approve switch", () => {
+  it("a risky step still waits on the phone's ledger approval, also from a fresh task-run session", async () => {
+    // The user's plain channel has repoA's auto-approve switch on.
+    const agentDir = path.join(tmp, "agent");
+    const root = playRoot(agentDir);
+    const made = await createChannel(root, { name: "Crew" });
+    if (!made.ok) throw new Error(made.error);
+    await addChannelFolder(root, made.value.id, repoA);
+    const on = await updateChannel(root, made.value.id, {
+      autoApprove: { folder: repoA, on: true },
+    });
+    expect(on.ok).toBe(true);
+
+    const ledger = openLedger();
+    const broker = createLedgerApprovalBroker(ledger);
+    const id = authorize(ledger, { summary: "one", jobs: [job("ship", repoA)] });
+    const ran: string[] = [];
+    const askUser = vi.fn(async () => true);
+    const outcomes: string[] = [];
+    let settle!: (r: { ok: boolean; error?: string }) => void;
+    let currentSession = "session-1";
+    const openCoder = async (input: OpenCoderInput): Promise<PlayCoderHandle> => {
+      // As the sidecar builds a coder's gate, with the switched-on channel (worst case).
+      const gate = createPlayCoderGate({
+        project: input.job.project,
+        cwd: () => input.worktree.path,
+        agentDir,
+        channelId: made.value.id,
+        askTimeoutMs: 1000,
+        askUser,
+        job: { ...input.playJob, channelId: made.value.id, sessionId: () => currentSession },
+      });
+      const bash = gate.wrapTool({
+        ...input.tools[0]!,
+        name: "bash",
+        execute: (args) => {
+          ran.push((args as { command: string }).command);
+          return "Exit code: 0\n";
+        },
+      });
+      const step = (command: string) =>
+        Promise.resolve(
+          bash.execute({ command }, { signal: new AbortController().signal, toolCallId: "d" }),
+        ).then(
+          (r) => outcomes.push(String(r)),
+          (e: unknown) => outcomes.push(`threw: ${String(e)}`),
+        );
+      // After the scheduler has attached this session to the job.
+      setTimeout(() => {
+        void step("vercel deploy --prod");
+        // A task run in this window starts a fresh session: it has no claim on the job's approvals.
+        setTimeout(() => {
+          currentSession = "session-task-run";
+          void step("vercel deploy --prod --force");
+        }, 50);
+      }, 50);
+      const done = new Promise<{ ok: boolean; error?: string }>((r) => (settle = r));
+      return {
+        sessionId: "session-1",
+        sessionPath: null,
+        done,
+        abort: (reason) => settle({ ok: false, error: reason }),
+      };
+    };
+    const scheduler = new PlayScheduler({
+      ledger,
+      worktreesRoot,
+      broker,
+      openCoder,
+      notifyCaptain: () => {},
+      tickMs: 60_000,
+    });
+    scheduler.start();
+    await until(() => ledger.approvals({ objectiveId: id, state: "pending" }).length === 1);
+    await until(() => outcomes.length === 1);
+    await new Promise((r) => setTimeout(r, 300));
+    const pending = ledger.approvals({ objectiveId: id, state: "pending" });
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ riskClass: "deploy", sessionId: "session-1" });
+    expect(pending[0]?.action.detail).not.toContain("--force");
+    // The fresh session's request is refused outright (the ledger binds approvals to the job's session).
+    expect(outcomes[0]).toMatch(/^Error: Blocked by Play: vercel deploy/);
+    expect(ran).toEqual([]);
+    expect(askUser).not.toHaveBeenCalled();
+
+    // Nobody approves: cancelling the objective closes the ask, and the step never runs.
+    const cancelled = ledger.control(
+      id,
+      grant("control", { objectiveId: id, action: "cancel" }),
+      key,
+    );
+    expect(cancelled.ok).toBe(true);
+    await until(() => outcomes.length === 2);
+    expect(outcomes[1]).toMatch(
+      /^Error: Blocked by Play: the job was stopped before vercel deploy/,
+    );
+    settle({ ok: false, error: "cancelled" });
+    await scheduler.stop();
+    expect(ran).toEqual([]);
+    expect(ledger.approvals({ objectiveId: id, state: "approved" })).toEqual([]);
+    broker.close();
   });
 });

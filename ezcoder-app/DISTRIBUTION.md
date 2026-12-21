@@ -105,9 +105,12 @@ top offset on Windows/Linux.
 `.github/workflows/release.yml` runs on a `v*` tag: a matrix (`macos-latest` arm64,
 `windows-latest`, `ubuntu-22.04`) stages node + sidecar, smoke tests, then
 `tauri-apps/tauri-action` builds and signs installers without publishing. The
-workflow verifies signing and notarization, then locks a draft with signed updater
-assets and an exact source link. The separate `promote-release.yml` verifies the
-build, CI, assets and npm evidence before making the draft public. Linux builds `deb` + `rpm` (AppImage is skipped — its
+workflow requires successful main CI for the tagged commit before building. Its
+`publish` job checks the updater manifest, assets and signatures, then **makes
+the draft public automatically**. Complete review before pushing a tag; there is
+no separate approval or npm verification step.
+
+Linux builds `deb` + `rpm` (AppImage is skipped — its
 `linuxdeploy` step reliably hangs on CI for Node-bundling apps) on 22.04 so the
 binary's glibc floor stays low. `latest.json` carries `linux-x86_64-deb` /
 `linux-x86_64-rpm` keys; the updater installs those in place behind a pkexec
@@ -180,7 +183,7 @@ Rerun it when the certificate is renewed. The manual steps below do the same.
    commit it; store it only as a GitHub secret. If one leaks, revoke and
    regenerate.
 5. **Add all seven secrets** under repo Settings → Secrets and variables →
-   Actions. Follow the [release runbook](../.ezcoder/commands/release.md) for the protected environments, Windows signing configuration, and draft gates.
+   Actions. Follow the [release runbook](../.ezcoder/commands/release.md) before tagging: publication is automatic after verification.
 
 > Notarization uses the Apple ID path (`APPLE_ID` + `APPLE_PASSWORD` +
 > `APPLE_TEAM_ID`). To switch to the App Store Connect API key path instead, set

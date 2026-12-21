@@ -73,13 +73,8 @@ import {
   type PromptSegment,
   answerAskUser,
 } from "./agent";
-import {
-  answerAskItem,
-  askItemFor,
-  dropSupersededAsks,
-  parseOpenAskPrompts,
-  withOpenAsks,
-} from "./ask-user";
+import { useAskAnswer } from "./useAskAnswer";
+import { askItemFor, dismissAfterSend, parseOpenAskPrompts, withOpenAsks } from "./ask-user";
 import { glowPlacement, glowStateFor, glowVars } from "./window-glow";
 import { ActivityBar } from "./ActivityBar";
 import { autosizeComposer } from "./composer-autosize";
@@ -1824,7 +1819,7 @@ function App(): React.ReactElement {
     const supersedesQuestion = hasOpenAsk();
     const queued = showsQueuedBubble(disposition, supersedesQuestion);
     if (disposition === "queue" && supersedesQuestion) noteSupersedingSend(trimmed);
-    dismissOpenAsks();
+    const dismiss = captureOpenAsks();
     // A user send always re-pins to the bottom — they want to see their message.
     stickToBottomRef.current = true;
     pushItem({
@@ -1843,8 +1838,10 @@ function App(): React.ReactElement {
     // `scheduled` tells the sidecar nobody is watching this run, so an
     // ask_user in it gets the short (autopilot) deadline.
     const sent = sendPrompt(trimmed, [], opts?.scheduled ? { scheduled: true } : undefined);
-    if (opts?.onError) void sent.catch(opts.onError);
-    else void sent;
+    void sent.then(
+      dismiss,
+      opts?.onError ?? (() => toast("Couldn’t send the message. Try again.", "error")),
+    );
     return true;
   }
 
@@ -1909,14 +1906,10 @@ function App(): React.ReactElement {
     return items.some((it) => it.kind === "ask" && it.sent !== true && it.cancelled !== true);
   }
 
-  // A prompt sent while a question band is open supersedes it: the user chose
-  // to say something else entirely. The sidecar releases the parked tool call
-  // when that prompt lands, so the band can never be answered again — drop it
-  // instead of leaving dead buttons in the transcript.
-  const dismissOpenAsks = useCallback(() => {
-    setItems(dropSupersededAsks);
+  const captureOpenAsks = useCallback(() => {
     typingAskRef.current = null;
-  }, [setItems]);
+    return dismissAfterSend(windowRef.current.items, setItems);
+  }, [setItems, windowRef]);
 
   // Text of the prompt that superseded a question and is now briefly sitting in
   // the sidecar's steering queue. Kept out of the queued strip until the agent
@@ -1973,12 +1966,13 @@ function App(): React.ReactElement {
       const trimmed = text.trim();
       if (!trimmed || !readyRef.current) return false;
       stickToBottomRef.current = true;
-      dismissOpenAsks();
+      const dismiss = captureOpenAsks();
       const bubbleId = nextId();
       pushItem({ kind: "user", id: bubbleId, text: trimmed, nolanSent: true });
       endStreamingText();
       try {
         await sendPrompt(trimmed, [], { nolanSent: true });
+        dismiss();
         return true;
       } catch (error) {
         setItems((prev) => prev.filter((it) => it.id !== bubbleId));
@@ -1998,39 +1992,10 @@ function App(): React.ReactElement {
         return false;
       }
     },
-    [pushItem, endStreamingText, dismissOpenAsks, stickToBottomRef],
+    [pushItem, endStreamingText, captureOpenAsks, stickToBottomRef],
   );
 
-  // Record answers for an `ask_user` band, and settle the parked tool call once
-  // every question in it has one — the band carries no send button, so the last
-  // answer IS the send. App owns the merge because an answer can also arrive
-  // from the composer, outside the band.
-  //
-  // The POST is optimistic: a failed one means the question already timed out or
-  // the run was cancelled, and re-opening the band would hand the user a button
-  // that can no longer reach anyone.
-  //
-  // The finished answer moves to the end of the conversation (see
-  // answerAskItem): it reads as sent the way a typed prompt does, and the chat
-  // follows it down even when the question was far up in the scrollback.
-  const answerAsk = useCallback(
-    (itemId: number, promptId: string, delta: Record<string, string | string[]>) => {
-      const result = answerAskItem(
-        windowRef.current.items,
-        itemId,
-        delta,
-        (it) => (it.kind === "ask" ? it.prompt.questions : []),
-        nextId,
-      );
-      if (result.completed) {
-        // Sending is the user's own action: back to the bottom, like submit.
-        stickToBottomRef.current = true;
-        void answerAskUser(promptId, "answer", result.completed).catch(() => {});
-      }
-      setItems(result.items);
-    },
-    [setItems, stickToBottomRef, windowRef],
-  );
+  const answerAsk = useAskAnswer(windowRef, setItems, stickToBottomRef, nextId, answerAskUser);
 
   // "Something else" on a question: send the user to the composer they already
   // type in (seeded, when they got here by typing a character) instead of a
@@ -2452,7 +2417,7 @@ function App(): React.ReactElement {
     // queued look on the way in nor open the queued strip below the transcript
     // (see showsQueuedBubble / withoutSupersedingMessage).
     const supersedesQuestion = hasOpenAsk();
-    dismissOpenAsks();
+    const dismiss = captureOpenAsks();
     // A user send always re-pins to the bottom — they want to see their message.
     stickToBottomRef.current = true;
     // Referenced files are appended to the prompt as a small block so the agent
@@ -2509,7 +2474,7 @@ function App(): React.ReactElement {
         prompt,
         queuedWire,
         sentEnhancements ? { enhancements: sentEnhancements } : undefined,
-      ).catch((e: unknown) => restoreFailedSend(failed, e));
+      ).then(dismiss, (e: unknown) => restoreFailedSend(failed, e));
       return;
     }
     const wire = attachments.map(toWire);
@@ -2545,7 +2510,7 @@ function App(): React.ReactElement {
       prompt,
       wire,
       sentEnhancements ? { enhancements: sentEnhancements } : undefined,
-    ).catch((e: unknown) => restoreFailedSend(failed, e));
+    ).then(dismiss, (e: unknown) => restoreFailedSend(failed, e));
   }
 
   // ── Plan review actions (mirror the ezcoder CLI plan overlay) ──

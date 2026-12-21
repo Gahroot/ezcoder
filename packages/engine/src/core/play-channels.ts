@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type {
+  PlayAutoApprove,
   PlayChannel,
   PlayChannelCreateInput,
   PlayChannelUpdateInput,
@@ -69,7 +70,7 @@ export const LEAD_NAMES: readonly string[] = [
   "Kapena",
 ];
 
-/** Every kind of risky step, in the order the app lists them. */
+/** Every kind of risky step the user can allow, in the order the app lists them. */
 export const PLAY_RISKY_KINDS: readonly PlayRiskyKind[] = [
   "push",
   "merge",
@@ -77,6 +78,8 @@ export const PLAY_RISKY_KINDS: readonly PlayRiskyKind[] = [
   "install",
   "deps",
   "env",
+  "deploy",
+  "external",
 ];
 const riskyKindSchema = z.enum(PLAY_RISKY_KINDS as [PlayRiskyKind, ...PlayRiskyKind[]]);
 // Kinds this build doesn't know are dropped, not fatal: the file stays readable.
@@ -84,6 +87,8 @@ const allowStepsSchema = z
   .array(z.string())
   .transform((kinds) => PLAY_RISKY_KINDS.filter((k) => kinds.includes(k)));
 const allowPatchSchema = z.partialRecord(riskyKindSchema, z.boolean());
+const autoApproveSchema = z.record(z.string().min(1), z.object({ since: z.string().min(1) }));
+const autoApprovePatchSchema = z.object({ folder: z.string().min(1), on: z.boolean() });
 
 const watchSchema = z.object({ ci: z.boolean(), pr: z.boolean() });
 const watchPatchSchema = z.object({ ci: z.boolean().optional(), pr: z.boolean().optional() });
@@ -112,6 +117,7 @@ const channelSchema = z.object({
   watch: watchSchema.optional(),
   projectWatch: z.record(z.string().min(1), watchSchema).optional(),
   allowSteps: allowStepsSchema.optional(),
+  autoApprove: autoApproveSchema.optional(),
   leadSessionPath: z.string().min(1).optional(),
   objectiveId: z.string().min(1).max(80).optional(),
   archived: z.boolean().optional(),
@@ -165,6 +171,7 @@ const updateInputSchema = z.object({
   watch: watchPatchSchema.optional(),
   projectWatch: z.object({ folder: z.string().min(1), watch: watchPatchSchema }).optional(),
   allowSteps: allowPatchSchema.optional(),
+  autoApprove: autoApprovePatchSchema.optional(),
 });
 
 /** Folder holding every channel's folder. */
@@ -222,6 +229,7 @@ function complete(stored: readonly StoredChannel[]): PlayChannel[] {
       watch,
       projectWatch = {},
       allowSteps = [],
+      autoApprove = {},
       ...c
     } = s;
     const later = stored.slice(i + 1).flatMap((s) => (s.lead ? [{ lead: s.lead }] : []));
@@ -235,6 +243,7 @@ function complete(stored: readonly StoredChannel[]): PlayChannel[] {
       watch: watch ?? { ci: true, pr: true },
       projectWatch: keptFor(folders, projectWatch),
       allowSteps,
+      autoApprove: keptFor(folders, autoApprove),
     });
   }
   return out;
@@ -341,6 +350,7 @@ export async function createChannel(
       watch: { ci: true, pr: true },
       projectWatch: {},
       allowSteps: [],
+      autoApprove: {},
       createdAt: now.toISOString(),
     };
     await writeChannels(root, [...channels, channel]);
@@ -396,6 +406,7 @@ export async function createObjectiveChannel(
       watch: { ci: false, pr: false },
       projectWatch: {},
       allowSteps: [],
+      autoApprove: {},
       objectiveId: input.objectiveId,
       createdAt: now.toISOString(),
     };
@@ -441,19 +452,31 @@ export function allWatch(channel: Pick<PlayChannel, "folders" | "watch" | "proje
   return { ci: across("ci"), pr: across("pr") };
 }
 
+/** Whether a project's auto-approve switch is on in this channel (its exact folder). */
+export function projectAutoApproveOf(
+  channel: Pick<PlayChannel, "folders" | "autoApprove">,
+  folder: string,
+): PlayAutoApprove | null {
+  const want = path.resolve(folder);
+  const key = channel.folders.find((f) => path.resolve(f) === want);
+  return (key && channel.autoApprove?.[key]) || null;
+}
+
 /**
  * Rename a channel, turn watchers on or off, or allow risky steps: `watch` sets the
  * default and that watcher for every project, `projectWatch` sets one project's,
- * `allowSteps` allows a kind of risky step for good (true) or asks again (false).
+ * `allowSteps` allows a kind of risky step for good (true) or asks again (false),
+ * `autoApprove` turns one project's switch on or off (leaving `allowSteps` as it was).
  */
 export async function updateChannel(
   root: string,
   id: string,
   input: PlayChannelUpdateInput,
+  now: () => Date = () => new Date(),
 ): Promise<PlayResult<PlayChannel>> {
   const parsed = updateInputSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: firstIssue(parsed.error, "Invalid change") };
-  const { name, watch, projectWatch, allowSteps } = parsed.data;
+  const { name, watch, projectWatch, allowSteps, autoApprove } = parsed.data;
   return changeChannel(root, id, (current, channels) => {
     if (name && channels.some((c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase())) {
       return { ok: false, error: `There's already a channel called ${name}` };
@@ -467,6 +490,21 @@ export async function updateChannel(
     if (allowSteps) {
       const on = (k: PlayRiskyKind) => allowSteps[k] ?? next.allowSteps.includes(k);
       next = { ...next, allowSteps: PLAY_RISKY_KINDS.filter(on) };
+    }
+    if (autoApprove) {
+      // Only an objective's own approvals (signed on the phone) gate its jobs: nothing to switch.
+      if (current.objectiveId)
+        return { ok: false, error: "Objective jobs ask through Play's approvals" };
+      const want = path.resolve(autoApprove.folder);
+      const key = current.folders.find((f) => path.resolve(f) === want);
+      if (!key) return { ok: false, error: "Not one of its projects" };
+      const { [key]: was, ...others } = next.autoApprove ?? {};
+      next = {
+        ...next,
+        autoApprove: autoApprove.on
+          ? { ...others, [key]: was ?? { since: now().toISOString() } }
+          : others,
+      };
     }
     if (projectWatch) {
       const want = path.resolve(projectWatch.folder);
@@ -531,6 +569,7 @@ export function addChannelFolder(
         about: keptFor(folders.value, current.about),
         jobs: jobsFor(folders.value, current.jobs),
         projectWatch,
+        autoApprove: keptFor(folders.value, current.autoApprove ?? {}),
       },
     };
   });
@@ -556,6 +595,7 @@ export function removeChannelFolder(
         about: keptFor(kept, current.about),
         jobs: jobsFor(kept, current.jobs),
         projectWatch: keptFor(kept, current.projectWatch),
+        autoApprove: keptFor(kept, current.autoApprove ?? {}),
       },
     };
   });

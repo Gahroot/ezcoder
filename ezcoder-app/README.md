@@ -26,20 +26,19 @@ pnpm --filter ezcoder-app lint
 
 ## Architecture
 
-Each window runs its **own** Node agent sidecar pointed at its **own** project folder.
-Separate agents, separate projects, fully isolated. Multiple windows means multiple
-projects open at once.
+All windows share **one Node daemon**. Each window has its own agent session,
+project folder and event stream. Restarting the daemon affects every window.
 
 ```
-React webview ──invoke()──▶ Rust commands ──HTTP──▶ Node sidecar (AgentSession)
+React webview ──invoke()──▶ Rust commands ──HTTP──▶ Shared daemon (session per window)
      ▲                          │                         │
      └────── emit_to(window) ◀──┴──── SSE /events ◀────────┘
 ```
 
-- **`src-tauri/src/lib.rs`** is the Rust shell. It owns a sidecar registry keyed by window
-  label, every command resolves the calling window's port, and SSE frames go out through
-  `emit_to` so windows never see each other's events.
-- **`src/agent.ts`** is the only bridge to Rust. All IPC wrappers live here. The webview
+- **`src-tauri/src/daemon.rs`** manages the shared port and maps window labels to sessions.
+  Session-specific requests use `x-ez-session`. The event stream uses `/events?session=…`;
+  Rust routes events to the corresponding window.
+- **`src/agent.ts`** and **`src/studio/agent.ts`** wrap the Rust commands. The webview
   never `fetch`es the sidecar directly, since mixed content is blocked on the `tauri://`
   origin.
 - **`packages/cli/src/app-sidecar.ts`** is the HTTP + SSE seam over `AgentSession`.
@@ -87,5 +86,4 @@ Packaging (bundled per-platform Node runtime, single-file esbuild sidecar, exter
 signing/notarization) is in [DISTRIBUTION.md](DISTRIBUTION.md). Releases fire from a `v*`
 git tag. Version bumps go through `pnpm --filter ezcoder-app bump`, never by hand.
 
-Debug log: `~/.ezcoder/ezcoder-app-sidecar.log`. Each window's sidecar appends to it, tagged with its
-own `sid=`.
+Debug log: `~/.ezcoder/ezcoder-app-sidecar.log`. `sid=` identifies the daemon process, not a window.

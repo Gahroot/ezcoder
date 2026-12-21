@@ -90,24 +90,7 @@ export function answerAskItem<
   };
 }
 
-/**
- * The sidecar settled a question itself (Autopilot Nolan answered it). Marks the
- * open band sent and moves it to the end, like {@link answerAskItem}. No-op
- * when no open band has that prompt id (the user answered first).
- */
-export function completeAskFromSidecar<
-  T extends AskItemLike & { id: number; answers?: AskAnswers; answeredBy?: "nolan" },
->(items: readonly T[], promptId: string, answers: AskAnswers, nextId: () => number): T[] {
-  const ids = new Set([promptId]);
-  const index = items.findIndex((it) => isOpenAsk(it, ids));
-  const item = items[index];
-  if (index < 0 || item === undefined) return [...items];
-  const rest = items.filter((_, i) => i !== index);
-  return [
-    ...rest,
-    { ...item, id: nextId(), answers, sent: true, answeredLive: true, answeredBy: "nolan" },
-  ];
-}
+export { completeAskFromSidecar } from "../ask-user";
 
 /** Autopilot Nolan left an open band to the user; `reason` says why. */
 export function markAskLeftByNolan<T extends AskItemLike>(

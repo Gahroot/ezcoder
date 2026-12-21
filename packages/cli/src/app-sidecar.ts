@@ -232,6 +232,10 @@ import {
   recordJob,
   unreadProjects,
 } from "@prestyj/engine/internal/core/play-channels.js";
+import {
+  PLAY_PLAN_AUTO_APPROVED,
+  readProjectAutoApprove,
+} from "@prestyj/engine/internal/core/play-auto-approve.js";
 import type { PlayChannel, PlayMemory, WorkUpdate, SessionContinuation } from "@prestyj/protocol";
 import {
   channelProjectsNote,
@@ -1306,16 +1310,22 @@ async function main(): Promise<void> {
                   (error: unknown) => ({ ok: false, error: String(error) }),
                 );
             // A Fleet machine that can take it now runs it (test mode: always here).
-            const pick = playTest
-              ? { reason: "Play test mode" }
-              : await pickPlayNode(worktree.path, {
-                  provider: ctx.session.getState().provider,
-                }).catch((error: unknown) => ({ reason: String(error) }));
+            const pick =
+              playTest || worktree.reused
+                ? {
+                    reason: playTest
+                      ? "Play test mode"
+                      : "Reconcile the existing job checkout locally",
+                  }
+                : await pickPlayNode(worktree.path, {
+                    provider: ctx.session.getState().provider,
+                  }).catch((error: unknown) => ({ reason: String(error) }));
             log("INFO", "play-service", "Play job placement", {
               jobId: job.jobId,
               machine: pick.node ?? "this computer",
               reason: pick.reason,
             });
+            if (!playJob.active()) throw new Error("Play job stopped during placement");
             const placed = runPlacedCoder({
               session: {
                 spawn: (label, task, options) => ctx.session.spawnSubAgent(label, task, options),
@@ -1335,7 +1345,19 @@ async function main(): Promise<void> {
               sessionId: ctx.session.getState().sessionId,
               sessionPath,
               done: placed.done,
-              abort: (reason) => placed.abort(reason),
+              review: async (checkPrompt) => {
+                await target.prompt(checkPrompt, {
+                  playMessage: {
+                    from: "Play",
+                    messageId: `${job.jobId}-check`,
+                    title: `Check: ${job.title}`,
+                  },
+                });
+              },
+              abort: (reason) => {
+                if (playJob.checkingOnly()) ctx.abortRun?.();
+                else placed.abort(reason);
+              },
             };
           },
         })
@@ -2450,12 +2472,14 @@ async function createSession(
   });
   // A Play coder's risky steps (push, merge, deploy, destructive, credential,
   // dependency, external, financial) wait for the operator in code, whatever the
-  // job said; Play's and Pew's secrets are refused (play-agent/job-gate.ts).
+  // job said, unless the user's switches for its project allow them; Play's and
+  // Pew's secrets are refused (play-agent/job-gate.ts).
   const playGate = playCoder
     ? createPlayCoderGate({
         project: playCoder.project,
         cwd: () => cwd,
         agentDir: paths.agentDir,
+        channelId: playCoder.channel.id,
         askTimeoutMs: ASK_USER_TIMEOUT_MS,
         ...(opts.playJob
           ? {
@@ -2694,12 +2718,32 @@ async function createSession(
       onExitPlan: async (planPath: string) => {
         if (taskRunActive) {
           await session.setPlanMode(false);
-          return (
-            "Plan review is unavailable during a task run. Skip review and implement " +
-            "the plan directly now: make the changes, verify them, then mark the task done."
-          );
+          // Keep the run going: no one reviews a task run's plan, and exit_plan otherwise ends it.
+          return {
+            content:
+              "Plan review is unavailable during a task run. Skip review and implement " +
+              "the plan directly now: make the changes, verify them, then mark the task done.",
+            endRun: false,
+          };
         }
         await session.setPlanMode(false);
+        // A plain Play job whose project's auto-approve switch is on: the plan goes ahead unreviewed.
+        if (
+          playCoder &&
+          !opts.playJob &&
+          (await readProjectAutoApprove({
+            agentDir: paths.agentDir,
+            channelId: playCoder.channel.id,
+            project: playCoder.project,
+          }))
+        ) {
+          log("INFO", "play", "plan auto-approved by the project's switch", {
+            project: playCoder.project,
+            planPath,
+          });
+          // Keep the run going: exit_plan otherwise ends it, and nobody would start the work.
+          return { content: PLAY_PLAN_AUTO_APPROVED, endRun: false };
+        }
         let content: string;
         try {
           content = await fs.readFile(planPath, "utf-8");

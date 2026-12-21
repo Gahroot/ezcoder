@@ -259,7 +259,7 @@ describe("play routes", () => {
       (await call("PATCH", "/play/channels/crew", { allowSteps: { push: false } })).status,
     ).toBe(200);
     expect(
-      (await call("PATCH", "/play/channels/crew", { allowSteps: { deploy: true } })).status,
+      (await call("PATCH", "/play/channels/crew", { allowSteps: { payment: true } })).status,
     ).toBe(400);
     expect(
       (await call("PATCH", "/play/channels/crew", { allowSteps: { push: "yes" } })).status,
@@ -478,5 +478,70 @@ describe("play routes", () => {
     ] as const) {
       expect((await call(method, url, {})).status).toBe(404);
     }
+  });
+});
+
+describe("play routes: a project's auto-approve switch", () => {
+  let tmp: string;
+  let server: http.Server;
+  let base: string;
+
+  beforeEach(async () => {
+    tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ez-play-auto-"));
+    const deps: PlayRoutesDeps = {
+      agentDir: tmp,
+      sessions: () => [],
+      mail: {
+        coder: () => ({
+          running: false,
+          sessionId: null,
+          sessionPath: null,
+          title: null,
+          queued: 0,
+        }),
+      },
+      changed: vi.fn(),
+    };
+    server = http.createServer((req, res) => {
+      if (!handlePlayRoutes(deps, req, res, req.url ?? "/", req.method ?? "GET")) {
+        res.writeHead(418).end();
+      }
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    await new Promise((r) => server.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  });
+
+  const call = (method: string, url: string, body?: unknown) =>
+    fetch(`${base}${url}`, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  it("turns one project on and off, refusing bad bodies and folders it doesn't hold", async () => {
+    const web = path.join(tmp, "web");
+    const api = path.join(tmp, "api");
+    expect((await call("POST", "/play/channels", { name: "Crew" })).status).toBe(200);
+    for (const p of [web, api]) {
+      await fs.mkdir(p);
+      expect((await call("POST", "/play/channels/crew/folders", { path: p })).status).toBe(200);
+    }
+    const patch = (body: unknown) => call("PATCH", "/play/channels/crew", body);
+    expect((await patch({ autoApprove: { folder: web, on: "yes" } })).status).toBe(400);
+    expect((await patch({ autoApprove: { on: true } })).status).toBe(400);
+    expect((await patch({ autoApprove: { folder: path.join(tmp, "x"), on: true } })).status).toBe(
+      400,
+    );
+    expect((await patch({ autoApprove: { folder: web, on: true } })).status).toBe(200);
+    let state = (await (await call("GET", "/play")).json()) as PlayState;
+    expect(Object.keys(state.channels[0]!.autoApprove ?? {})).toEqual([web]);
+    expect(state.channels[0]!.allowSteps).toEqual([]);
+    expect((await patch({ autoApprove: { folder: web, on: false } })).status).toBe(200);
+    state = (await (await call("GET", "/play")).json()) as PlayState;
+    expect(state.channels[0]!.autoApprove).toEqual({});
   });
 });

@@ -429,6 +429,8 @@ function TranscriptRowBody({
         <AskBand
           prompt={item.prompt}
           answers={item.answers}
+          delivery={item.delivery}
+          answeredBy={item.answeredBy}
           sent={item.sent}
           answeredLive={item.answeredLive}
           cancelled={item.cancelled}

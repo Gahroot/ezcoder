@@ -49,8 +49,8 @@ app is the face. Reuse the agent spine unchanged — never fork agent logic into
 ("classic" | "studio") and loads only one; Settings → Layout switches and reloads every window.
 Upstream UI changes land in `src/studio`; never mix the two trees.
 
-**Run**: `cd ezcoder-app && pnpm tauri dev` (rebuild `@prestyj/cli` first if you touched the
-sidecar: `pnpm --filter @prestyj/cli build`). Restart the app after Rust/sidecar
+**Run from the root**: after installing dependencies, build the sidecar and its workspace dependencies
+with `pnpm --filter "@prestyj/cli..." build`, then `pnpm --filter ezcoder-app tauri dev`. Restart the app after Rust/sidecar
 changes; pure webview edits hot-reload via Vite HMR.
 
 ### Architecture: one shared daemon, per-window sessions
@@ -60,8 +60,8 @@ owns its own `AgentSession` *inside* that daemon, addressed by a session id and 
 own project cwd — separate agents, separate projects, still fully isolated. This is the core
 model: multiple windows = multiple projects open at once (one could be ezcoder, another
 Claude Code, another Codex). The daemon hands back a session id from `POST /session`; the Rust
-shell attaches it as the `x-ez-session` header on every proxy request to route to the right
-window's session (one daemon process replaced the old per-window-sidecar model).
+shell sends it in `x-ez-session` for session requests and in `/events?session=…` for SSE.
+Daemon-wide requests such as `/sessions/background` need no session header.
 
 ```
 React webview ──invoke()──▶ Rust commands ──HTTP (x-ez-session)──▶ shared Node daemon
@@ -69,24 +69,16 @@ React webview ──invoke()──▶ Rust commands ──HTTP (x-ez-session)─
      └────── emit_to(window) ◀──┴──── SSE /events ◀───────────────────┘
 ```
 
-- **`ezcoder-app/src-tauri/src/lib.rs`** — Rust shell. Owns the single shared daemon plus a
-  per-window session registry keyed by window label (`main`, `project-1`, …). Every command
-  (`agent_prompt`, `agent_state`, `select_project`, …) hits the shared daemon port via
-  `port_for(&webview)` and routes to the calling window's session via `session_for` (the
-  `x-ez-session` header). SSE frames are re-emitted with `emit_to(webview_window(label))` so
-  **windows never see each other's events**. Window background is painted `#111317` before first
-  frame (no white flash). New windows are tiled like macOS fill&arrange (`setup_windows` →
-  `arrange_windows`, 2-up halves / 4-up quads).
-- **`ezcoder-app/src/agent.ts`** — the ONLY bridge to Rust. Listens on the **current** webview target
-  (`getCurrentWebviewWindow().listen`) — a global `listen` would miss window-scoped events. All
-  IPC wrappers (`sendPrompt`, `listProjects`, `selectProject`, `createProject`, …) live here.
+- **`ezcoder-app/src-tauri/src/daemon.rs`** manages the shared daemon and the registry
+  keyed by window label (`main`, `project-1`, …). `commands/agent.rs` looks up the port
+  and session for requests like `agent_prompt`. `events.rs` forwards the event stream
+  to the corresponding window. App settings and project creation are native Rust commands.
+- **`ezcoder-app/src/agent.ts`** and **`ezcoder-app/src/studio/agent.ts`** wrap Rust
+  commands for their respective layouts and listen on the current webview target.
 - **`app-sidecar.ts`** — HTTP+SSE daemon over `AgentSession`. Session lifecycle: `POST /session`
-  (create, returns the id) / `DELETE /session/:id` (dispose); per-session endpoints `/state`,
-  `/events`, `/prompt`, `/cancel`, `/thinking`, `/model(s)`, `/commands`, `/projects`, `/sessions`,
-  `/settings`, `/create-project`, selected by the `x-ez-session` header. Slash-command expansion
-  is delegated to `AgentSession.prompt()` (single source of truth — built-in + `.ezcoder/commands`
-  custom). Env: `GG_APP_CWD` (project root), `GG_APP_PORT` (0 = ephemeral), `GG_APP_SESSION_ID`
-  (resume a session file).
+  (create or resume using `sessionPath`, returns the id) / `DELETE /session/:id` (dispose).
+  Session requests include `/state`, `/prompt`, `/cancel` and `/commands`. Slash-command
+  expansion is delegated to `AgentSession.prompt()`. `GG_APP_CWD` sets the fallback project root.
 
 ### UI components (`ezcoder-app/src/`)
 
@@ -152,7 +144,7 @@ resets).
 
 ## Project Structure
 
-TypeScript `^6.0.3` · Vitest `^4.1` · ESLint `^10.2` flat config + typescript-eslint · Prettier `^3.8` (NOT Biome) · Ink 6/7 + React 19. Build: **tsup** for libs (`ai`, `agent`, `boss`, `pixel`, `voice`); raw **tsc** for `cli`, `editor`, `eyes`, `editor-premiere-panel`. No `packageManager` or `engines` field is pinned anywhere. `tsconfig.json`: ES2022, `moduleResolution: bundler`, strict, `verbatimModuleSyntax`. `.prettierrc`: 100 print width, 2-space, double quotes, trailing commas.
+TypeScript `^6.0.3` · Vitest `^5.1` · ESLint `^10.2` flat config + typescript-eslint · Prettier `^3.8` (NOT Biome) · Ink 6/7 + React 19. Build: **tsup** for libs (`ai`, `agent`, `boss`, `pixel`, `voice`); raw **tsc** for `cli`, `editor`, `eyes`, `editor-premiere-panel`. The root `packageManager` pins pnpm 11.29.0. `tsconfig.json`: ES2022, `moduleResolution: bundler`, strict, `verbatimModuleSyntax`. `.prettierrc`: 100 print width, 2-space, double quotes, trailing commas.
 
 `ink` 7.0.2 is **patched** under `patches/` — relevant when touching TUI rendering.
 
@@ -166,7 +158,7 @@ pnpm lint         # eslint packages/*/src + ezcoder-app ; lint:fix to auto-fix
 pnpm format       # prettier write ; format:check to verify
 ```
 
-Per-package: `pnpm --filter @prestyj/<pkg> <build|check|test>`. `cli` adds `verify:goal:*` scripts (the goal subsystem test suite). `pixel-server` uses `wrangler dev|deploy` + `db:local|db:remote` (D1 migrations). Root `prepare` runs `pnpm build` on install.
+Per-package: `pnpm --filter @prestyj/<pkg> <build|check|test>`. `cli` adds `verify:goal:*` scripts (the goal subsystem test suite). `pixel-server` uses `wrangler dev|deploy` + `db:local|db:remote` (D1 migrations). Installation does not build the workspace. Build the required packages before running the app.
 
 ## Releasing
 
@@ -176,10 +168,9 @@ over running the steps by hand.
 
 - **Track A — npm framework packages** (`@prestyj/ai`, `@prestyj/agent`, `@prestyj/core`,
   `@prestyj/cli`, `@prestyj/boss`, + dependents) via **Changesets**. This is the CLI engine.
-- **Track B — ezcoder-app desktop** (`ezcoder-app`, the `0.1.x` line, `private: true`, never on
-  npm). A protected `v*` tag triggers `.github/workflows/release.yml` to build and
-  verify a **draft only**. Separate `promote-release.yml` dispatch verifies
-  exact-SHA CI, the asset lock and stable npm before promotion.
+- **Track B — ezcoder-app desktop** (`ezcoder-app`, private, not on npm). A `v*` tag triggers
+  `.github/workflows/release.yml`. It checks main CI on that commit, builds a draft,
+  verifies the updater assets and **publishes automatically**. There is no manual promotion step.
 
 ### How ezcoder-app consumes the packages
 
@@ -201,8 +192,8 @@ version together (this is what kept drifting before). Dependents like `@prestyj/
 
 Use `pnpm changeset status` to review the graph and `pnpm changeset version` to
 prepare version bumps. Follow the [release runbook](.ezcoder/commands/release.md)
-for packing, verifying, and publishing the exact tarballs. Do not use `changeset
-publish`: it repacks the workspace and can bypass the signed draft gate.
+for smoke testing, committing the version bump and publishing npm packages.
+The desktop workflow does not verify npm publication.
 
 **Verifying a publish**: `npm view` and packument reads can lag briefly after publish
 (registry CDN propagation), so retry for a few minutes or confirm directly with the raw
@@ -219,12 +210,11 @@ dep out makes npm fetch the unpublished bumped version and fail.
 The desktop version lives in **four files that must stay in lockstep**:
 `ezcoder-app/package.json`, `ezcoder-app/src-tauri/tauri.conf.json`, `ezcoder-app/src-tauri/Cargo.toml`,
 and `ezcoder-app/src-tauri/Cargo.lock`. **Never hand-edit them** — use the helper, which
-bumps all four at once and prints the new version:
+bumps all four at once: `pnpm --filter ezcoder-app bump <patch|minor|major|x.y.z>`.
 
-Follow the [release runbook](.ezcoder/commands/release.md) for the shared version
-commit, exact-SHA CI, annotated tag and tarball lock. The draft builds macOS arm64,
-Windows x64 and Linux x64. Do not publish either channel before the signed draft
-and isolated verification gates pass.
+Follow the [release runbook](.ezcoder/commands/release.md). Finish review before
+pushing the tag: once main CI passes on the exact commit, the release workflow
+builds macOS arm64, Windows x64 and Linux x64 and publishes after verification.
 
 ### npm auth (Track A)
 
@@ -245,9 +235,9 @@ If `npm i` gets ETARGET after publishing, clear cache: `npm cache clean --force`
 ## Architecture notes (project-specific)
 
 - **Auth/config**: OAuth and API-key credentials live under `~/.ezcoder/`; PKCE flows are in `cli/src/core/oauth/`. Debug logging and rotation are owned by `core/logger.ts`.
-- **Async validation** (`cli/src/core/validation/`, `validate` tool, `ezcoder validate`): queues test stages for an exact commit and returns at once; a leader process dispatches them to backends (local, or GitHub Actions worker repos such as a self-hosted runner) with bounded concurrency, persists jobs in `~/.ezcoder/validation/`, posts `ezcoder/<stage>` commit statuses and notifies sessions. Workers are per user (`backends.json`), stages per project (`.ezcoder/validation.json`, optional). See `packages/cli/docs/async-validation.md`.
+- **Async validation** (`packages/engine/src/core/validation/`, `validate`, `ezcoder validate`): local stages check the working copy. Only clean remote passes count as exact-commit validation. Remote backends include GitHub Actions, paired fleet nodes and cloud workers. Commit statuses are optional for remote jobs with a repository. See `packages/cli/docs/async-validation.md`.
 - **Goal subsystem** is first-class, split across `cli/src/core/goal-*`, `cli/src/ui/goal-*`, and `cli/src/tools/goals.ts`.
-- **MCP** connects **once at startup** (`connectInitialMcpTools` in `cli.ts`) — adding a server mid-session needs a restart. Scope files: global `~/.ezcoder/mcp.json`, project `./.ezcoder/mcp.json`. Project wins on name collision; provider defaults (`kencode-search`) can't be overridden. `add` grammar mirrors `claude mcp add`. WebSocket transport is parsed but rejected; `${VAR}` expansion is not done.
+- **MCP**: desktop `AgentSession` checks for configuration changes before new prompts after startup. Don't assume the interactive terminal UI does the same. See MCP Servers below.
 - **Pixel fix flow** swaps cwd mid-session: `startPixelFix` in `ui/App.tsx` must do all of `process.chdir`, `rebuildToolsForCwd` (tools bake cwd at creation), rebuild the system prompt into `messagesRef.current[0]`, and bump `staticKey` — chdir alone is not enough, and project-scoped MCP servers do NOT follow this swap.
 - **Slash commands** are two systems: UI commands needing React state live inline in `handleSubmit` in `ui/App.tsx`; the rest live in `createBuiltinCommands()` in `core/slash-commands.ts`. `/model`, `/compact`, `/quit` exist in both — the App.tsx handler wins (checked first). Prompt-template commands load from `.ezcoder/commands/`.
 
@@ -270,13 +260,9 @@ If `npm i` gets ETARGET after publishing, clear cache: `npm cache clean --force`
 - **OAuth-only auth**: no API keys, PKCE OAuth flows, tokens in `~/.ezcoder/auth.json`
 - **Zod schemas**: tool parameters defined with Zod, converted to JSON Schema at provider boundary
 - **Debug logging**: the CLI and the app sidecar log to **different files** — always check the right one.
-  - CLI (`ezcoder` in a terminal): `~/.ezcoder/debug.log` — truncated on each CLI restart.
-  - **ezcoder-app (desktop app) — the one we actually use now**: `~/.ezcoder/ezcoder-app-sidecar.log`. Each window's
-    sidecar process appends here (not truncated per-window), tagged with its own `sid=`. Same format:
-    timestamped, category-tagged (`[app-sidecar]`, `[tool]`, `[cache]`, `[compaction]`, `[subagent]`,
-    `[lsp]`, `[mcp]`, `[auth]`, …). Agent/provider errors land as `[ERROR] [app-sidecar] run failed
-    message=…` or `[ERROR] [app-sidecar] agent error message=…`. Both files share the core file-writer
-    logger (`openLog`/`log` in `@prestyj/core`, rotated at 10MB to a single `.1` generation);
+  - CLI: `~/.ezcoder/debug.log`. Desktop daemon: `~/.ezcoder/ezcoder-app-sidecar.log`.
+  - Both append across launches. `sid=` identifies the process, not a window. The shared
+    logger (`packages/core/src/logger.ts`) rotates near 10 MB and keeps three generations;
     ezcoder's thin wrapper is `src/core/logger.ts` (`initLogger`, `attachToEventBus`). The sidecar wires
     its own bus listeners directly in `app-sidecar.ts` instead of calling `attachToEventBus`.
 
@@ -317,7 +303,7 @@ Hard rules:
 
 - **Global** → `~/.ezcoder/mcp.json` — available in all EZ Coder sessions.
 - **Project** → `./.ezcoder/mcp.json` — only the current project root.
-- On a name collision, **project wins**. Provider defaults (e.g. `kencode-search`) stay authoritative — a user server can only add a new name, never override a default.
+- Project servers require project trust or permission in settings. Project entries override global entries of the same name; provider defaults are reserved.
 
 ### Commands
 
@@ -341,9 +327,9 @@ ezcoder mcp add --env AIRTABLE_API_KEY=key airtable -- npx -y airtable-mcp-serve
 
 ### Caveats
 
-- **Connection is startup-only.** MCP connects once at launch (`connectInitialMcpTools` in `cli.ts`). Adding a server via `ezcoder mcp` mid-session won't hot-load it — restart ezcoder.
+- **Live configuration.** After startup, `AgentSession.syncMcpConfigIfChanged` checks for changes before new messages and updates changed servers. Desktop edits also reach active sessions via `packages/cli/src/app-sidecar/mcp-sync.ts`.
 - **WebSocket transport** is parsed but rejected (no WS client today).
-- **Env var expansion** (`${VAR}`) in `.mcp.json` is NOT expanded in v1 — values pass through literally.
+- **Env var expansion**: the MCP client expands `${VAR}` when connecting, leaving the stored configuration unchanged.
 
 ## Slash Commands
 

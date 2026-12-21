@@ -289,6 +289,16 @@ function answer(cmd: string, args: Args): unknown {
         if (input.watch) next = { ...next, ...applyWatch(next, null, input.watch) };
         const one = input.projectWatch;
         if (one) next = { ...next, ...applyWatch(next, one.folder, one.watch) };
+        const auto = input.autoApprove;
+        if (auto && next.folders.includes(auto.folder)) {
+          const { [auto.folder]: was, ...others } = next.autoApprove ?? {};
+          next = {
+            ...next,
+            autoApprove: auto.on
+              ? { ...others, [auto.folder]: was ?? { since: new Date().toISOString() } }
+              : others,
+          };
+        }
         const allow = input.allowSteps;
         if (allow) {
           const kept = next.allowSteps.filter((k) => allow[k] !== false);

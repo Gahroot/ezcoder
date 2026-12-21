@@ -171,23 +171,23 @@ describe("runPlacedCoder", () => {
     expect(local).toBe(0);
   });
 
-  it("runs here when the machine refuses the start or fails before its first turn", async () => {
+  it("never repeats an uncertain dispatch locally (lost ack or zero-turn failure)", async () => {
     for (const session of [
-      fakeSession({ spawnError: "Machine too old" }),
+      fakeSession({ spawnError: "connection lost after accepting" }),
       fakeSession({ results: [snapshot({ state: "failed", turn_count: 0, error: "gone" })] }),
     ]) {
-      const placed: Array<string | null> = [];
-      const r = await runPlacedCoder({
+      let local = 0;
+      const result = await runPlacedCoder({
         ...base,
         session,
         node: "groot2",
-        runLocal: async () => ({ ok: true, answer: "here" }),
-        onPlaced: (m) => placed.push(m),
+        runLocal: async () => {
+          local++;
+          return { ok: true };
+        },
       }).done;
-      expect(r.ok).toBe(true);
-      expect(r.machine).toBeUndefined();
-      expect(r.fellBack).toContain("groot2 couldn't start it");
-      expect(placed.at(-1)).toBeNull();
+      expect(result).toMatchObject({ ok: false, uncertain: true, machine: "groot2" });
+      expect(local).toBe(0);
     }
   });
 

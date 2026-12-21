@@ -6,7 +6,7 @@ boundaries, app architecture, workflows, gotchas).
 ## Commands
 
 - Install: `pnpm install`
-- Build all: `pnpm build` (build order matters: @prestyj/ai → agent → core → protocol → engine → cli)
+- Build all: `pnpm build` (pnpm builds in workspace dependency order)
 - Typecheck: `pnpm check`
 - Lint: `pnpm lint` (fix: `pnpm lint:fix`)
 - Test all: `pnpm test` (single package: `pnpm --filter @prestyj/cli test`)
@@ -16,9 +16,9 @@ boundaries, app architecture, workflows, gotchas).
 CI lives in `.github/workflows/` and **must stay green**. `ci.yml` runs
 build + typecheck + test + sidecar smoke on Linux/macOS/Windows. The Windows
 leg is a blocking gate; never use `continue-on-error` or skipped tests to make
-it pass. `release.yml` only builds and verifies a draft on protected `v*` tags.
-Separate manual `promote-release.yml` dispatch requires the exact tagged main
-CI, signed assets, and stable npm integrity.
+it pass. **Pushing a release tag triggers automatic publication.** `release.yml`
+requires successful main CI on the tagged commit, builds the draft and publishes
+it after verifying the updater assets. There is no separate manual approval step.
 See `.ezcoder/commands/release.md`.
 
 Never commit with `--no-verify`.

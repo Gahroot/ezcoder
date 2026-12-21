@@ -112,6 +112,20 @@ export function phoneBody(method: string, path: string, body: unknown): unknown 
   return { ...body, meta: { ...base, origin: "phone" } };
 }
 
+/**
+ * A request the phone may route but not make: turning a project's auto-approve on is
+ * the desktop's informed choice (the phone can still turn it off).
+ */
+export function phoneRefusal(method: string, path: string, body: unknown): string | null {
+  if (method !== "PATCH" || !matchesPattern("/play/channels/*", path)) return null;
+  if (typeof body !== "object" || body === null) return null;
+  const auto = (body as { autoApprove?: unknown }).autoApprove;
+  if (typeof auto === "object" && auto !== null && (auto as { on?: unknown }).on !== false) {
+    return "Turn auto-approve on from EZ Coder on your computer.";
+  }
+  return null;
+}
+
 export interface DaemonAddress {
   port: number;
   token: string;

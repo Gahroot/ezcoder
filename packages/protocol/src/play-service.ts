@@ -306,6 +306,8 @@ export interface PlayObjectiveView extends PlayObjective {
   approvals: PlayApprovalRequest[];
   evidence: {
     file: string;
+    /** GET /objectives[/:id]: all jobs still have passing evidence at their clean HEADs. */
+    current?: boolean;
     jobsCompleted: number;
     jobsTotal: number;
     artifacts: PlayArtifact[];

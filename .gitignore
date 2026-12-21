@@ -4,6 +4,7 @@ out/
 release/
 coverage/
 .eslintcache
+*.tsbuildinfo
 *.tgz
 
 # Auth & secrets

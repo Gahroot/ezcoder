@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -421,18 +422,27 @@ describe("/play/v1", () => {
     expect((await call("POST", "/play/v1/approvals/pa_nope/answer", {})).status).toBe(404);
   });
 
-  it("controls and verifies objectives", async () => {
+  async function completed() {
+    const git = (...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=Play Test", "-c", "user.email=test@play.invalid", ...args],
+        { cwd: repo, encoding: "utf8" },
+      ).trim();
+    git("init", "-q", "-b", "main");
+    git("commit", "-qm", "start", "--allow-empty");
     await pair();
     const o = await authorized();
     const job = ledger!.claimNext()!;
+    ledger!.attachJob(job.jobId, { worktree: repo, branch: "main" });
     ledger!.setEvidence(job.jobId, {
       baseCommit: null,
-      headCommit: "b".repeat(40),
+      headCommit: git("rev-parse", "HEAD"),
       commits: [],
       changedFiles: [],
       diffStat: "",
-      checks: [],
-      criteria: [],
+      checks: [{ name: "test", exitCode: 0, observed: true }],
+      criteria: [{ id: "ac1", status: "claimed_pass", note: "" }],
       risks: [],
       blockers: [],
       decisionsNeeded: [],
@@ -444,7 +454,44 @@ describe("/play/v1", () => {
     const view = (await call("GET", `/play/v1/objectives/${o.objectiveId}`)).json;
     expect(view.state).toBe("completed");
     expect(view.evidenceHash).toMatch(/^[0-9a-f]{64}$/);
-    const vurl = `/play/v1/objectives/${o.objectiveId}/verify`;
+    expect(view.evidence).toMatchObject({ current: true });
+    return { o, view, git, vurl: `/play/v1/objectives/${o.objectiveId}/verify` };
+  }
+
+  it.each(["dirty", "new HEAD", "unavailable"])(
+    "withdraws proof on %s before accepting a verify grant",
+    async (mode) => {
+      const { o, view, git, vurl } = await completed();
+      const signed = grant("verify", {
+        objectiveId: o.objectiveId,
+        evidenceHash: view.evidenceHash,
+      });
+      fs.writeFileSync(path.join(repo, "total"), "changed");
+      if (mode === "new HEAD") {
+        git("add", "total");
+        git("commit", "-qm", "changed total");
+      }
+      if (mode === "unavailable") fs.renameSync(repo, repo + "-moved");
+      expect(await call("POST", vurl, { grant: signed })).toMatchObject({
+        status: 409,
+        json: { error: "stale" },
+      });
+      const refreshed = await call("GET", `/play/v1/objectives/${o.objectiveId}`);
+      expect(refreshed.json).toMatchObject({
+        state: "failed",
+        evidence: { current: false },
+        verifiedBy: null,
+      });
+      expect(refreshed.json.evidenceHash).not.toBe(view.evidenceHash);
+      expect(await call("POST", vurl, { grant: signed })).toMatchObject({
+        status: 409,
+        json: { error: "replayed" },
+      });
+    },
+  );
+
+  it("controls and verifies objectives", async () => {
+    const { o, view, vurl } = await completed();
     expect(
       await call("POST", vurl, {
         grant: grant("verify", { objectiveId: o.objectiveId, evidenceHash: "0".repeat(64) }),
@@ -459,6 +506,12 @@ describe("/play/v1", () => {
     expect(ok).toMatchObject({
       status: 200,
       json: { state: "verified", verifiedBy: { via: "phone" } },
+    });
+    fs.writeFileSync(path.join(repo, "changed-after-review"), "new total");
+    expect((await call("GET", `/play/v1/objectives/${o.objectiveId}`)).json).toMatchObject({
+      state: "verified",
+      verifiedBy: { via: "phone" },
+      evidence: { current: false },
     });
     const curl = `/play/v1/objectives/${o.objectiveId}/control`;
     expect(

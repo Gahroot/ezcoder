@@ -1741,6 +1741,19 @@ describe("models_change", () => {
       ]);
     });
 
+    it("credits Nolan when his answer reaches the sidecar first", () => {
+      const { hook, getItems } = setup();
+      act(() => {
+        hook.result.current.handleEvent(ev("ask_user", { id: "q", questions: [question] }));
+        hook.result.current.handleEvent(
+          ev("ask_user_answered", { id: "q", by: "ken", answers: { flag: "No" } }),
+        );
+      });
+      expect(getItems()).toEqual([
+        expect.objectContaining({ sent: true, answeredBy: "nolan", answers: { flag: "No" } }),
+      ]);
+    });
+
     it("replays one card per question and collapses only the acknowledged question", () => {
       const { hook, getItems } = setup();
       const handle = hook.result.current.handleEvent;

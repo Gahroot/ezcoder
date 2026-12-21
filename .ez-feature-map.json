@@ -1,0 +1,874 @@
+{
+  "features": [
+    {
+      "id": "coding-session",
+      "name": "Coding Chat",
+      "area": "Code",
+      "say": "Chat with the coding agent in a project: it reads, edits and runs code, and its steps stream into the transcript.",
+      "files": [
+        "ezcoder-app/src/App.tsx",
+        "ezcoder-app/src/TranscriptRow.tsx",
+        "ezcoder-app/src/Markdown.tsx",
+        "ezcoder-app/src/StreamingMarkdown.tsx",
+        "ezcoder-app/src/ActivityBar.tsx",
+        "ezcoder-app/src/WorkingBeam.tsx",
+        "ezcoder-app/src/SubAgentFeed.tsx",
+        "ezcoder-app/src/CompactionNotice.tsx",
+        "ezcoder-app/src/ContextMeter.tsx",
+        "ezcoder-app/src/useAgentEvents.ts",
+        "ezcoder-app/src/useTranscriptScroll.ts",
+        "ezcoder-app/src/transcript-item.ts",
+        "ezcoder-app/src/tool-format.ts",
+        "ezcoder-app/src/agent.ts",
+        "packages/cli/src/app-sidecar/agent-stream.ts",
+        "packages/cli/src/app-sidecar/agent-stream-routes.ts",
+        "packages/cli/src/app-sidecar/prompt-routes.ts",
+        "packages/cli/src/app-sidecar/run-control-routes.ts",
+        "packages/engine/src/core/agent-session.ts",
+        "packages/agent/src/agent-loop.ts",
+        "packages/engine/src/core/compaction/",
+        "packages/engine/src/tools/"
+      ],
+      "links": [
+        "composer",
+        "plan-ask",
+        "models-providers",
+        "session-history"
+      ]
+    },
+    {
+      "id": "composer",
+      "name": "Message Box",
+      "area": "Code",
+      "say": "Type a prompt with slash commands, @file mentions, attachments, !shell commands and one-click prompt enhance, then send, queue or steer it.",
+      "files": [
+        "ezcoder-app/src/Composer.tsx",
+        "ezcoder-app/src/FileMentionMenu.tsx",
+        "ezcoder-app/src/AttachmentBar.tsx",
+        "ezcoder-app/src/SlashMenu.tsx",
+        "ezcoder-app/src/QueuedBar.tsx",
+        "ezcoder-app/src/attachments.ts",
+        "ezcoder-app/src/useAttachments.ts",
+        "ezcoder-app/src/useFileDrop.ts",
+        "ezcoder-app/src/usePromptHistory.ts",
+        "ezcoder-app/src/composer-autosize.ts",
+        "ezcoder-app/src/submit-disposition.ts",
+        "packages/cli/src/app-sidecar/attachments.ts",
+        "packages/cli/src/app-sidecar/file-search.ts",
+        "packages/engine/src/core/prompt-commands.ts",
+        "ezcoder-app/src/PromptEnhancement.tsx",
+        "ezcoder-app/src/EnhanceDissolve.tsx",
+        "ezcoder-app/src/usePromptEnhance.ts",
+        "ezcoder-app/src/ShellBlock.tsx",
+        "ezcoder-app/src/ShellCommandMenu.tsx",
+        "ezcoder-app/src/useShellRuns.ts",
+        "ezcoder-app/src/shell-menu.ts",
+        "ezcoder-app/src/shell-output.ts",
+        "packages/cli/src/app-sidecar/shell-routes.ts",
+        "packages/cli/src/app-sidecar/shell-runs.ts",
+        "packages/cli/src/app-sidecar/shell-suggestions.ts"
+      ],
+      "links": [
+        "coding-session"
+      ]
+    },
+    {
+      "id": "projects",
+      "name": "Projects",
+      "area": "Project",
+      "say": "Pick, create and switch between your projects, with a health badge and a git-init prompt for new folders.",
+      "files": [
+        "ezcoder-app/src/ProjectPicker.tsx",
+        "ezcoder-app/src/NewProjectModal.tsx",
+        "ezcoder-app/src/InitGitModal.tsx",
+        "ezcoder-app/src/ProjectHealthBadge.tsx",
+        "ezcoder-app/src/project-health.ts",
+        "ezcoder-app/src/init-git-prompt.ts",
+        "ezcoder-app/src/studio/ProjectPicker.tsx",
+        "ezcoder-app/src/studio/ProjectStrip.tsx",
+        "ezcoder-app/src/studio/NewProjectModal.tsx",
+        "ezcoder-app/src/studio/InitGitModal.tsx",
+        "ezcoder-app/src/studio/project-tile.ts",
+        "packages/cli/src/app-sidecar/workspace-routes.ts",
+        "packages/engine/src/core/project-discovery.ts",
+        "packages/engine/src/core/project-health-scan.ts",
+        "packages/engine/src/core/project-health-score.ts",
+        "packages/engine/src/core/project-files.ts"
+      ],
+      "links": [
+        "coding-session",
+        "branches-worktrees",
+        "git-ship"
+      ]
+    },
+    {
+      "id": "session-history",
+      "name": "Session History",
+      "area": "Project",
+      "say": "Browse, reopen, rename, delete and export past conversations and see a preview of each.",
+      "files": [
+        "ezcoder-app/src/ChatPicker.tsx",
+        "ezcoder-app/src/ExportChatButton.tsx",
+        "ezcoder-app/src/useTranscriptExport.ts",
+        "ezcoder-app/src/window-session-recovery.ts",
+        "ezcoder-app/src/studio/SessionSidebar.tsx",
+        "ezcoder-app/src/studio/SessionDialogs.tsx",
+        "ezcoder-app/src/studio/session-preview.ts",
+        "ezcoder-app/src/studio/session-deletes.ts",
+        "ezcoder-app/src/studio/session-unread.ts",
+        "ezcoder-app/src/studio/session-continuations.ts",
+        "packages/cli/src/app-sidecar/history.ts",
+        "packages/cli/src/app-sidecar/history-routes.ts",
+        "packages/cli/src/app-sidecar/history-preview.ts",
+        "packages/cli/src/app-sidecar/session-routes.ts",
+        "packages/cli/src/app-sidecar/session-file-routes.ts",
+        "packages/cli/src/app-sidecar/detached-sessions.ts",
+        "packages/cli/src/app-sidecar-sessions.ts",
+        "packages/engine/src/core/session-manager.ts",
+        "packages/engine/src/core/session-history.ts"
+      ],
+      "links": [
+        "coding-session",
+        "projects"
+      ]
+    },
+    {
+      "id": "git-ship",
+      "name": "Git & Pull Requests",
+      "area": "Project",
+      "say": "Commit, push and open a pull request from the app, and see the PR and CI status on the chat.",
+      "files": [
+        "ezcoder-app/src/studio/GitShipModal.tsx",
+        "ezcoder-app/src/studio/GitPane.tsx",
+        "ezcoder-app/src/studio/PrCard.tsx",
+        "ezcoder-app/src/studio/CIIndicator.tsx",
+        "ezcoder-app/src/studio/git-overview.ts",
+        "ezcoder-app/src/studio/pr-card.ts",
+        "ezcoder-app/src/CIIndicator.tsx",
+        "packages/cli/src/app-sidecar/git-ship.ts",
+        "packages/cli/src/app-sidecar/git-target.ts",
+        "packages/cli/src/app-sidecar/pr-card.ts",
+        "packages/cli/src/app-sidecar/repo-polls.ts",
+        "packages/cli/src/utils/git-overview.ts",
+        "packages/engine/src/core/destructive-git-guard.ts"
+      ],
+      "links": [
+        "branches-worktrees",
+        "checks-fix-all",
+        "browser-proof"
+      ]
+    },
+    {
+      "id": "feature-map",
+      "name": "Feature Map",
+      "area": "Project",
+      "say": "Draws the project's features as a map of connected cards, and checks them against the code.",
+      "files": [
+        "ezcoder-app/src/studio/FeatureMapPanel.tsx",
+        "ezcoder-app/src/studio/feature-map.ts",
+        "ezcoder-app/src/studio/feature-map-layout.ts",
+        "ezcoder-app/src/studio/useFeatureMap.ts",
+        "packages/cli/src/app-sidecar/feature-map-routes.ts",
+        "packages/cli/src/app-sidecar/feature-map-watch.ts",
+        "packages/engine/src/core/feature-map-scan.ts",
+        "packages/engine/src/core/feature-map-manifest.ts",
+        "packages/engine/src/core/feature-map-prompt.ts",
+        "packages/engine/src/core/feature-map-rules.ts",
+        "packages/engine/src/core/feature-map-checks.ts",
+        "packages/engine/src/core/feature-map-fix-plan.ts"
+      ],
+      "links": [
+        "checks-fix-all",
+        "coding-session"
+      ]
+    },
+    {
+      "id": "tasks-schedules",
+      "name": "Tasks & Schedules",
+      "area": "Project",
+      "say": "Keep a project to-do list and run prompts on a timer; running tasks and schedules show in the header.",
+      "files": [
+        "ezcoder-app/src/TasksModal.tsx",
+        "ezcoder-app/src/BackgroundTasksButton.tsx",
+        "ezcoder-app/src/RunningSchedulesButton.tsx",
+        "ezcoder-app/src/ScheduleHint.tsx",
+        "ezcoder-app/src/useSchedules.ts",
+        "ezcoder-app/src/scheduleCommand.ts",
+        "ezcoder-app/src/schedule-labels.ts",
+        "ezcoder-app/src/useTaskActivity.ts",
+        "ezcoder-app/src/studio/TasksModal.tsx",
+        "ezcoder-app/src/studio/RunningSchedulesButton.tsx",
+        "ezcoder-app/src/studio/useSchedules.ts",
+        "packages/cli/src/app-sidecar/task-routes.ts",
+        "packages/engine/src/core/task-store.ts",
+        "packages/engine/src/tools/tasks.ts"
+      ],
+      "links": [
+        "coding-session"
+      ]
+    },
+    {
+      "id": "notes-memory",
+      "name": "Notes & Memory",
+      "area": "Project",
+      "say": "Project notes you write and memories the agent keeps, both editable and carried into new chats.",
+      "files": [
+        "ezcoder-app/src/NotesModal.tsx",
+        "ezcoder-app/src/useProjectNotes.ts",
+        "ezcoder-app/src/MemoryModal.tsx",
+        "ezcoder-app/src/MemoryChip.tsx",
+        "ezcoder-app/src/studio/NotesModal.tsx",
+        "ezcoder-app/src/studio/MemoryModal.tsx",
+        "ezcoder-app/src/studio/useProjectNotes.ts",
+        "packages/cli/src/chat-agents/memory.ts"
+      ],
+      "links": [
+        "coding-session",
+        "chat-mode"
+      ]
+    },
+    {
+      "id": "live-preview",
+      "name": "Live Preview",
+      "area": "Project",
+      "say": "See your running web app, phone simulator or desktop app beside the chat, click an element and ask for a change.",
+      "files": [
+        "ezcoder-app/src/LivePreviewButton.tsx",
+        "ezcoder-app/src/LivePreviewPanel.tsx",
+        "ezcoder-app/src/LiveToolPanel.tsx",
+        "ezcoder-app/src/useLivePreview.ts",
+        "ezcoder-app/src/livePreviewAvailable.ts",
+        "ezcoder-app/src/studio/LivePreviewPanel.tsx",
+        "ezcoder-app/src/studio/AppPreview.tsx",
+        "ezcoder-app/src/studio/AgentBrowserPane.tsx",
+        "ezcoder-app/src/studio/useLivePreview.ts",
+        "ezcoder-app/src/studio/useAppPreview.ts",
+        "ezcoder-app/src/studio/preview-pages.ts",
+        "ezcoder-app/src/studio/preview-start.ts",
+        "ezcoder-app/live-preview/",
+        "ezcoder-app/src-tauri/src/commands/live_preview.rs",
+        "packages/cli/src/app-sidecar/live-preview/",
+        "packages/engine/src/tools/live-preview.ts",
+        "packages/engine/src/core/live-preview.ts"
+      ],
+      "links": [
+        "browser-proof",
+        "coding-session"
+      ]
+    },
+    {
+      "id": "browser-proof",
+      "name": "Browser, Device & Proof",
+      "area": "Project",
+      "say": "The agent drives a real browser or phone simulator, records what it did and attaches a proof of the change.",
+      "files": [
+        "packages/engine/src/tools/browser.ts",
+        "packages/engine/src/tools/browser-session.ts",
+        "packages/engine/src/tools/browser-capture.ts",
+        "packages/engine/src/tools/browser-snapshot.ts",
+        "packages/engine/src/tools/device.ts",
+        "packages/engine/src/tools/proof.ts",
+        "packages/engine/src/tools/reel.ts",
+        "packages/engine/src/tools/workbench.ts",
+        "ezcoder-app/src/studio/ProofCard.tsx",
+        "ezcoder-app/src/studio/VideoCard.tsx",
+        "ezcoder-app/src/studio/proof-items.ts",
+        "ezcoder-app/src/studio/useProofMedia.ts",
+        "ezcoder-app/src-tauri/src/commands/proof.rs",
+        "packages/cli/src/app-sidecar/proof-routes.ts",
+        "packages/cli/src/app-sidecar/proof-pr.ts",
+        "packages/engine/src/core/proof-store.ts",
+        "packages/engine/src/core/proof-publish.ts",
+        "packages/engine/src/core/workbench-proof.ts"
+      ],
+      "links": [
+        "live-preview",
+        "git-ship"
+      ]
+    },
+    {
+      "id": "image-gen",
+      "name": "Image Generation",
+      "area": "Code",
+      "say": "Ask for pictures or GIFs and get them in the chat, with a board to compare variants.",
+      "files": [
+        "ezcoder-app/src/image-gen/",
+        "ezcoder-app/src/ImageCard.tsx",
+        "ezcoder-app/src/studio/image-gen/",
+        "ezcoder-app/src/studio/ImageCard.tsx",
+        "ezcoder-app/src/studio/ImageViewer.tsx",
+        "packages/engine/src/tools/generate-image.ts",
+        "packages/engine/src/core/message-images.ts"
+      ],
+      "links": [
+        "coding-session"
+      ]
+    },
+    {
+      "id": "home",
+      "name": "Home Screen",
+      "area": "Modes",
+      "say": "The start page: pick a mode, jump back into recent work and see the critters at home.",
+      "files": [
+        "ezcoder-app/src/HomeScreen.tsx",
+        "ezcoder-app/src/HomeScenery.tsx",
+        "ezcoder-app/src/HomeCritters.tsx",
+        "ezcoder-app/src/HomeBackgroundButton.tsx",
+        "ezcoder-app/src/home-background.ts",
+        "ezcoder-app/src/home-roster.ts",
+        "ezcoder-app/src/app-entry-view.ts",
+        "ezcoder-app/src/studio/HomeView.tsx",
+        "ezcoder-app/src/studio/StudioHome.tsx",
+        "ezcoder-app/src/studio/HomeLead.tsx",
+        "ezcoder-app/src/studio/home-recents.ts",
+        "ezcoder-app/src/studio/home-guide.ts",
+        "ezcoder-app/src/studio/IconRail.tsx",
+        "ezcoder-app/src/studio/AppShell.tsx"
+      ],
+      "links": [
+        "coding-session",
+        "chat-mode",
+        "goals",
+        "motion",
+        "play"
+      ]
+    },
+    {
+      "id": "chat-mode",
+      "name": "Chat Mode",
+      "area": "Modes",
+      "say": "Talk to general, research, therapist and memory chat agents that aren't tied to a code project.",
+      "files": [
+        "packages/cli/src/chat-agents/",
+        "ezcoder-app/src/studio/ChatChart.tsx",
+        "ezcoder-app/src/studio/chat-chart.ts",
+        "ezcoder-app/src/studio/chart-fence.ts",
+        "ezcoder-app/src/studio/MermaidBlock.tsx",
+        "ezcoder-app/src/studio/MathFormula.tsx",
+        "ezcoder-app/src/MotionStarters.tsx"
+      ],
+      "links": [
+        "notes-memory",
+        "home"
+      ]
+    },
+    {
+      "id": "goals",
+      "name": "Goals",
+      "area": "Modes",
+      "say": "Hand over a big objective: a team of workers plans, builds and verifies it against success criteria while you watch the farm.",
+      "files": [
+        "ezcoder-app/src/GoalPicker.tsx",
+        "ezcoder-app/src/GoalSettingsModal.tsx",
+        "ezcoder-app/src/GoalContextPicker.tsx",
+        "ezcoder-app/src/GoalInstructionsField.tsx",
+        "ezcoder-app/src/GoalFinishCard.tsx",
+        "ezcoder-app/src/GoalAskNotice.tsx",
+        "ezcoder-app/src/GoalWorld.tsx",
+        "ezcoder-app/src/goal-progress.ts",
+        "ezcoder-app/src/goal-finish.ts",
+        "ezcoder-app/src/goal-world-agents.ts",
+        "ezcoder-app/src/goal-world-stations.ts",
+        "ezcoder-app/src/goal-farm-sim.ts",
+        "ezcoder-app/src/studio/GoalSetup.tsx",
+        "ezcoder-app/src/studio/GoalSettingsModal.tsx",
+        "ezcoder-app/src/studio/goal-progress.ts",
+        "packages/cli/src/goals-agent/",
+        "packages/cli/src/app-sidecar/goal-routes.ts",
+        "packages/engine/src/tools/goals.ts",
+        "packages/engine/src/core/goal-controller.ts",
+        "packages/engine/src/core/goal-store.ts",
+        "packages/engine/src/core/goals-store.ts",
+        "packages/engine/src/core/goal-worker.ts",
+        "packages/engine/src/core/goal-verifier.ts",
+        "packages/engine/src/core/goal-prerequisites.ts",
+        "packages/engine/src/core/goal-summary.ts",
+        "packages/engine/src/core/goal-fleet.ts",
+        "packages/engine/src/core/goal-headless.ts"
+      ],
+      "links": [
+        "nolan-mentor",
+        "remote-machines",
+        "coding-session"
+      ]
+    },
+    {
+      "id": "motion",
+      "name": "Motion & Video",
+      "area": "Modes",
+      "say": "Describe a video or animation and the motion agent builds, reviews and renders it; a separate agent edits video in Resolve or Premiere.",
+      "files": [
+        "packages/cli/src/motion-agent/",
+        "packages/cli/assets/motion/",
+        "ezcoder-app/src/motion-starters.ts",
+        "ezcoder-app/src/motion-workspace.ts",
+        "ezcoder-app/src/motion-geometry.ts",
+        "ezcoder-app/src/MotionStarters.tsx",
+        "packages/editor/src/",
+        "packages/editor-premiere-panel/src/"
+      ],
+      "links": [
+        "home",
+        "image-gen"
+      ]
+    },
+    {
+      "id": "play",
+      "name": "Play",
+      "area": "Modes",
+      "say": "Channels of an always-on captain agent that watches your projects, takes requests and runs approved jobs for you.",
+      "files": [
+        "ezcoder-app/src/studio/PlayView.tsx",
+        "ezcoder-app/src/studio/PlaySidebar.tsx",
+        "ezcoder-app/src/studio/PlayObjective.tsx",
+        "ezcoder-app/src/studio/PlayProjectsPane.tsx",
+        "ezcoder-app/src/studio/PlayRequestsTray.tsx",
+        "ezcoder-app/src/studio/PlayChannelNew.tsx",
+        "ezcoder-app/src/studio/PlayDialogs.tsx",
+        "ezcoder-app/src/studio/PlayMemorySection.tsx",
+        "ezcoder-app/src/studio/PlayApprovalToggles.tsx",
+        "ezcoder-app/src/studio/PlayWatchToggles.tsx",
+        "ezcoder-app/src/studio/PlayWorkingLine.tsx",
+        "ezcoder-app/src/studio/play-memory.ts",
+        "ezcoder-app/src/studio/play-watch.ts",
+        "ezcoder-app/src/studio/play-order.ts",
+        "packages/cli/src/play-agent/",
+        "packages/cli/src/play-service/",
+        "packages/cli/src/app-sidecar/play-routes.ts",
+        "packages/cli/src/app-sidecar/play-mail.ts",
+        "packages/engine/src/core/play-ledger.ts",
+        "packages/engine/src/core/play-channels.ts",
+        "packages/engine/src/core/play-store.ts",
+        "packages/engine/src/core/play-approvals.ts",
+        "packages/engine/src/core/play-gate.ts"
+      ],
+      "links": [
+        "home",
+        "remote-machines",
+        "remote-control"
+      ]
+    },
+    {
+      "id": "nolan-mentor",
+      "name": "Nolan & Autopilot",
+      "area": "Code",
+      "say": "Nolan, a second agent, reviews what the coder did and gives advice; Autopilot makes him review after every run and send fixes back.",
+      "files": [
+        "ezcoder-app/src/NolanActivityBar.tsx",
+        "ezcoder-app/src/NolanPowerBanner.tsx",
+        "ezcoder-app/src/NolanDialogue.tsx",
+        "ezcoder-app/src/NolanStatus.tsx",
+        "ezcoder-app/src/NolanFace.tsx",
+        "ezcoder-app/src/AutopilotToggle.tsx",
+        "ezcoder-app/src/useAutopilot.ts",
+        "ezcoder-app/src/useNolanMentor.ts",
+        "ezcoder-app/src/nolan-face.ts",
+        "ezcoder-app/src/studio/useAutopilot.ts",
+        "ezcoder-app/src/studio/useNolanMentor.ts",
+        "ezcoder-app/src/studio/NolanPowerBanner.tsx",
+        "packages/cli/src/app-sidecar/autopilot-runner.ts",
+        "packages/cli/src/app-sidecar/nolan-context.ts",
+        "packages/engine/src/core/autopilot-cycle.ts",
+        "packages/engine/src/core/autopilot-gate.ts",
+        "packages/engine/src/core/autopilot-verdict.ts",
+        "packages/engine/src/core/nolan-prompt.ts",
+        "packages/engine/src/core/nolan-model.ts",
+        "packages/engine/src/core/nolan-context.ts",
+        "packages/engine/src/core/nolan-ask-answer.ts"
+      ],
+      "links": [
+        "coding-session",
+        "goals"
+      ]
+    },
+    {
+      "id": "models-providers",
+      "name": "Models & Sign-in",
+      "area": "Setup",
+      "say": "Sign in to Claude, ChatGPT, Gemini, Grok, Kimi and others, run local models, pick a model and thinking level, and see plan usage.",
+      "files": [
+        "ezcoder-app/src/LoginScreen.tsx",
+        "ezcoder-app/src/ProviderLoginModal.tsx",
+        "ezcoder-app/src/ModelSelect.tsx",
+        "ezcoder-app/src/TitleUsageMeter.tsx",
+        "ezcoder-app/src/GeminiSubscription.tsx",
+        "ezcoder-app/src/GeminiHandoffDialog.tsx",
+        "ezcoder-app/src/GeminiWindow.tsx",
+        "ezcoder-app/src/gemini-agent.ts",
+        "ezcoder-app/src/provider-labels.ts",
+        "ezcoder-app/src/model-name.ts",
+        "ezcoder-app/src/usage-display.ts",
+        "ezcoder-app/src/studio/LoginScreen.tsx",
+        "ezcoder-app/src/studio/ProviderLoginModal.tsx",
+        "ezcoder-app/src/studio/ProvidersList.tsx",
+        "ezcoder-app/src/studio/ModelPanel.tsx",
+        "ezcoder-app/src/studio/ModelSelect.tsx",
+        "ezcoder-app/src/studio/ReasoningSlider.tsx",
+        "ezcoder-app/src/studio/UsageRings.tsx",
+        "ezcoder-app/src/studio/TitleUsageMeter.tsx",
+        "ezcoder-app/src/studio/model-search.ts",
+        "ezcoder-app/src/studio/model-switch.ts",
+        "ezcoder-app/src/studio/provider-groups.ts",
+        "ezcoder-app/src-tauri/src/auth.rs",
+        "packages/cli/src/app-sidecar/auth-routes.ts",
+        "packages/cli/src/app-sidecar/usage.ts",
+        "packages/cli/src/app-sidecar/gemini-subscription-routes.ts",
+        "packages/cli/src/app-sidecar/gemini-subscription-handoff.ts",
+        "packages/cli/src/antigravity/",
+        "packages/cli/src/ui/login.tsx",
+        "packages/cli/src/ui/components/ModelSelector.tsx",
+        "packages/core/src/model-registry.ts",
+        "packages/core/src/auth-storage.ts",
+        "packages/core/src/auth-providers.ts",
+        "packages/core/src/oauth/",
+        "packages/core/src/provider-usage.ts",
+        "packages/core/src/thinking-level.ts",
+        "packages/ai/src/providers/",
+        "packages/engine/src/core/antigravity/",
+        "ezcoder-app/src/LocalModelsModal.tsx",
+        "ezcoder-app/src/HfPullModal.tsx",
+        "ezcoder-app/src/studio/LocalModelsModal.tsx",
+        "ezcoder-app/src/studio/HfPullModal.tsx",
+        "packages/cli/src/app-sidecar/hf-pull-manager.ts",
+        "packages/cli/src/app-sidecar/local-model-selection.ts",
+        "packages/cli/src/hf-pull.ts",
+        "packages/core/src/local-models.ts",
+        "packages/engine/src/core/local-endpoint-store.ts",
+        "packages/engine/src/core/local-pressure.ts"
+      ],
+      "links": [
+        "coding-session"
+      ]
+    },
+    {
+      "id": "mcp-servers",
+      "name": "MCP Servers",
+      "area": "Setup",
+      "say": "Add tool servers (MCP) from a catalog or a command, sign in to them and use their tools in chat.",
+      "files": [
+        "ezcoder-app/src/McpModal.tsx",
+        "ezcoder-app/src/McpElicitModal.tsx",
+        "ezcoder-app/src/studio/McpPage.tsx",
+        "ezcoder-app/src/studio/McpElicitModal.tsx",
+        "packages/cli/src/app-sidecar/mcp-routes.ts",
+        "packages/cli/src/app-sidecar/mcp-save.ts",
+        "packages/cli/src/app-sidecar/mcp-sync.ts",
+        "packages/cli/src/app-sidecar/mcp-rows.ts",
+        "packages/cli/src/app-sidecar/mcp-import-routes.ts",
+        "packages/cli/src/app-sidecar/mcp-shell-command.ts",
+        "packages/cli/src/ui/mcp.tsx",
+        "packages/engine/src/core/mcp/"
+      ],
+      "links": [
+        "coding-session"
+      ]
+    },
+    {
+      "id": "skills-agents",
+      "name": "Skills & Agents",
+      "area": "Code",
+      "say": "Reusable skills and helper agents the coder can load or hand work to, plus the Agent Steroids code-corpus lookup.",
+      "files": [
+        "ezcoder-app/src/studio/SkillMenu.tsx",
+        "ezcoder-app/src/studio/SkillChips.tsx",
+        "ezcoder-app/src/studio/blocked-skills.ts",
+        "packages/cli/src/ui/components/SkillsOverlay.tsx",
+        "packages/cli/src/ui/components/SubAgentPanel.tsx",
+        "ezcoder-app/src/SubAgentFeed.tsx",
+        "packages/engine/src/tools/skill.ts",
+        "packages/engine/src/tools/subagent.ts",
+        "packages/engine/src/tools/subagent-control.ts",
+        "packages/engine/src/tools/tool-search.ts",
+        "packages/engine/src/core/skills.ts",
+        "packages/engine/src/core/skill-scan.ts",
+        "packages/engine/src/core/agents.ts",
+        "packages/engine/src/core/bundled-agents.ts",
+        "packages/engine/src/core/subagent-manager.ts",
+        "packages/engine/assets/skills/",
+        "ezcoder-app/src/SteroidsModal.tsx",
+        "packages/engine/src/tools/steroids.ts",
+        "packages/engine/src/core/steroids.ts"
+      ],
+      "links": [
+        "coding-session"
+      ]
+    },
+    {
+      "id": "remote-machines",
+      "name": "Remote Machines",
+      "area": "Setup",
+      "say": "Add other computers or cloud boxes and run agents, checks and sessions on them.",
+      "files": [
+        "ezcoder-app/src/MachinesPanel.tsx",
+        "ezcoder-app/src/AddMachineModal.tsx",
+        "ezcoder-app/src/FleetActivityButton.tsx",
+        "ezcoder-app/src/use-fleet.ts",
+        "ezcoder-app/src/machine-setup.ts",
+        "ezcoder-app/src/machine-label.ts",
+        "ezcoder-app/src-tauri/src/commands/fleet.rs",
+        "packages/cli/src/app-sidecar/fleet-routes.ts",
+        "packages/cli/src/app-sidecar/fleet-adapter.ts",
+        "packages/engine/src/core/fleet/",
+        "packages/engine/src/tools/fleet.ts"
+      ],
+      "links": [
+        "goals",
+        "checks-fix-all",
+        "play"
+      ]
+    },
+    {
+      "id": "app-settings",
+      "name": "Settings & Updates",
+      "area": "Setup",
+      "say": "Change appearance, sound, layout and keep-awake, check for new versions and read What's New.",
+      "files": [
+        "ezcoder-app/src/SettingsScreen.tsx",
+        "ezcoder-app/src/SettingsModal.tsx",
+        "ezcoder-app/src/SettingsTabBar.tsx",
+        "ezcoder-app/src/settings-header.tsx",
+        "ezcoder-app/src/settings-section.tsx",
+        "ezcoder-app/src/SoundButton.tsx",
+        "ezcoder-app/src/KeepAwakeButton.tsx",
+        "ezcoder-app/src/LayoutSection.tsx",
+        "ezcoder-app/src/theme.ts",
+        "ezcoder-app/src/sounds.ts",
+        "ezcoder-app/src/layout.ts",
+        "ezcoder-app/src/studio/SettingsScreen.tsx",
+        "ezcoder-app/src/studio/SettingsTabBar.tsx",
+        "ezcoder-app/src/studio/GeneralPage.tsx",
+        "ezcoder-app/src/studio/AboutPage.tsx",
+        "ezcoder-app/src/studio/SecurityNotice.tsx",
+        "ezcoder-app/src/studio/settings-ui.tsx",
+        "ezcoder-app/src/studio/theme.ts",
+        "ezcoder-app/src/studio/sounds.ts",
+        "ezcoder-app/src-tauri/src/settings.rs",
+        "packages/cli/src/app-sidecar/app-settings.ts",
+        "packages/cli/src/app-sidecar/keep-awake.ts",
+        "ezcoder-app/src/UpdateBanner.tsx",
+        "ezcoder-app/src/WhatsNewModal.tsx",
+        "ezcoder-app/src/WhatsNewWindow.tsx",
+        "ezcoder-app/src/WhatsNewCampfire.tsx",
+        "ezcoder-app/src/WhatsNewParts.tsx",
+        "ezcoder-app/src/update.ts",
+        "ezcoder-app/src/update-schedule.ts",
+        "ezcoder-app/src/update-announce.ts",
+        "ezcoder-app/src/changelog.ts",
+        "ezcoder-app/src/whatsnew-content.ts",
+        "ezcoder-app/src/studio/SidebarUpdate.tsx",
+        "ezcoder-app/src/studio/UpdateDots.tsx",
+        "ezcoder-app/src/studio/WhatsNewLounge.tsx",
+        "ezcoder-app/src/studio/WhatsNewModal.tsx",
+        "ezcoder-app/src/studio/update.ts",
+        "ezcoder-app/src/studio/update-install.ts",
+        "ezcoder-app/src/studio/update-verify.ts",
+        "ezcoder-app/src/studio/changelog.ts",
+        "ezcoder-app/src-tauri/src/commands/update.rs",
+        "packages/engine/src/core/auto-update.ts"
+      ],
+      "links": [
+        "models-providers",
+        "mcp-servers"
+      ]
+    },
+    {
+      "id": "windows-tray",
+      "name": "Windows & Tray",
+      "area": "Setup",
+      "say": "Open several windows, restore them on launch, zoom them, and reach sessions from the menu-bar tray.",
+      "files": [
+        "ezcoder-app/src/WindowLayoutButton.tsx",
+        "ezcoder-app/src/ZoomController.tsx",
+        "ezcoder-app/src/CloseGuardHost.tsx",
+        "ezcoder-app/src/HoldToQuit.tsx",
+        "ezcoder-app/src/WakeScreen.tsx",
+        "ezcoder-app/src/useWindowOrder.ts",
+        "ezcoder-app/src/useTrayIntents.ts",
+        "ezcoder-app/src/window-session-recovery.ts",
+        "ezcoder-app/src/studio/useWindowSessions.ts",
+        "ezcoder-app/src/studio/useTrayIntents.ts",
+        "ezcoder-app/src-tauri/src/windows.rs",
+        "ezcoder-app/src-tauri/src/tray.rs",
+        "ezcoder-app/src-tauri/src/window_sessions.rs",
+        "ezcoder-app/src-tauri/src/window_zoom.rs",
+        "ezcoder-app/src-tauri/src/window_drag.rs",
+        "ezcoder-app/src-tauri/src/close_guard.rs",
+        "ezcoder-app/src-tauri/src/lib.rs",
+        "ezcoder-app/src-tauri/src/main.rs",
+        "ezcoder-app/src-tauri/src/daemon.rs",
+        "ezcoder-app/src-tauri/src/sidecar_runtime.rs"
+      ],
+      "links": [
+        "session-history"
+      ]
+    },
+    {
+      "id": "terminal-cli",
+      "name": "Terminal CLI",
+      "area": "Setup",
+      "say": "Use EZ Coder in a terminal: an interactive chat UI, print, JSON, RPC and ACP modes, and login commands.",
+      "files": [
+        "packages/cli/src/cli.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/modes/",
+        "packages/cli/src/ui/",
+        "packages/cli/src/cli/"
+      ],
+      "links": [
+        "coding-session",
+        "models-providers"
+      ]
+    },
+    {
+      "id": "progress-trophies",
+      "name": "Ranks & Trophies",
+      "area": "Setup",
+      "say": "Earn XP, ranks and trophies as you use the app, and see them on a scorecard.",
+      "files": [
+        "ezcoder-app/src/RankBadge.tsx",
+        "ezcoder-app/src/ScorecardModal.tsx",
+        "ezcoder-app/src/useProgress.ts",
+        "packages/cli/src/app-sidecar/progress-manager.ts",
+        "packages/cli/src/app-sidecar/trophy-manager.ts",
+        "packages/engine/src/core/progress/",
+        "packages/engine/src/core/trophies/"
+      ],
+      "links": [
+        "app-settings"
+      ]
+    },
+    {
+      "id": "error-tracking",
+      "name": "Error Tracking",
+      "area": "Project",
+      "say": "A tiny pixel in your own app reports errors to a local server so the agent can read and fix them.",
+      "files": [
+        "packages/pixel/src/",
+        "packages/pixel-server/src/",
+        "packages/cli/src/ui/pixel.ts",
+        "packages/cli/src/ui/components/PixelOverlay.tsx",
+        "packages/cli/src/ui/hooks/usePixelFixFlow.ts",
+        "packages/engine/src/core/pixel-projects.ts"
+      ],
+      "links": [
+        "coding-session",
+        "checks-fix-all"
+      ]
+    },
+    {
+      "id": "plan-ask",
+      "name": "Plans & Questions",
+      "area": "Code",
+      "say": "The agent researches and writes a plan for you to approve, and asks you questions with clickable options when it is blocked.",
+      "files": [
+        "ezcoder-app/src/PlanReviewModal.tsx",
+        "ezcoder-app/src/PlanDecisionNotice.tsx",
+        "ezcoder-app/src/PlanCritters.tsx",
+        "ezcoder-app/src/PlanModeLogo.tsx",
+        "ezcoder-app/src/plan-steps.ts",
+        "packages/engine/src/tools/enter-plan.ts",
+        "packages/engine/src/tools/exit-plan.ts",
+        "packages/engine/src/core/plan-delta.ts",
+        "ezcoder-app/src/AskBand.tsx",
+        "ezcoder-app/src/ask-user.ts",
+        "packages/engine/src/tools/ask-user.ts",
+        "packages/engine/src/core/ask-user.ts"
+      ],
+      "links": [
+        "coding-session"
+      ]
+    },
+    {
+      "id": "branches-worktrees",
+      "name": "Branches & Worktrees",
+      "area": "Project",
+      "say": "Switch and create git branches, and run tasks in separate worktrees so parallel work doesn't collide.",
+      "files": [
+        "ezcoder-app/src/studio/BranchPicker.tsx",
+        "packages/cli/src/app-sidecar/branch-routes.ts",
+        "packages/cli/src/app-sidecar/git-branches.ts",
+        "ezcoder-app/src/WorktreeList.tsx",
+        "ezcoder-app/src/WorktreePrompt.tsx",
+        "ezcoder-app/src/studio/ProjectWorktrees.tsx",
+        "packages/cli/src/app-sidecar/worktrees.ts",
+        "packages/engine/src/core/worktree.ts",
+        "packages/engine/src/core/worktree-setup.ts"
+      ],
+      "links": [
+        "git-ship",
+        "projects"
+      ]
+    },
+    {
+      "id": "checks-fix-all",
+      "name": "Checks & Fix All",
+      "area": "Project",
+      "say": "A per-project checklist the agent proves with evidence, plus Fix All, which runs the checks and has agents fix every failure.",
+      "files": [
+        "ezcoder-app/src/ChecklistScreen.tsx",
+        "ezcoder-app/src/useChecklist.ts",
+        "ezcoder-app/src/studio/ChecklistScreen.tsx",
+        "ezcoder-app/src/studio/useChecklist.ts",
+        "ezcoder-app/src/studio/checklist-setup.ts",
+        "packages/engine/src/tools/checklist.ts",
+        "packages/engine/src/core/checklist-detection.ts",
+        "packages/engine/src/core/checklist-git.ts",
+        "packages/engine/src/core/checklist-items.ts",
+        "packages/engine/src/core/checklist-prompt.ts",
+        "packages/engine/src/core/checklist-snapshot.ts",
+        "packages/engine/src/core/checklist-store.ts",
+        "ezcoder-app/src/studio/FixAllDialog.tsx",
+        "ezcoder-app/src/studio/FixesPanel.tsx",
+        "ezcoder-app/src/studio/fix-all.ts",
+        "ezcoder-app/src/studio/useFixAll.ts",
+        "ezcoder-app/src/studio/fix-all-clock.ts",
+        "packages/cli/src/app-sidecar/fix-all-routes.ts",
+        "packages/cli/src/app-sidecar/fix-all-runner.ts",
+        "packages/cli/src/app-sidecar/fix-all-launch.ts",
+        "packages/cli/src/app-sidecar/fix-all-checks.ts",
+        "packages/cli/src/app-sidecar/fix-all-checkout.ts",
+        "packages/cli/src/app-sidecar/fix-all-git.ts",
+        "packages/cli/src/app-sidecar/fix-all-fleet.ts",
+        "packages/cli/src/app-sidecar/fix-all-journal.ts"
+      ],
+      "links": [
+        "coding-session",
+        "git-ship"
+      ]
+    },
+    {
+      "id": "remote-control",
+      "name": "Phone, Telegram & Voice",
+      "area": "Setup",
+      "say": "Follow and steer sessions from your phone, Telegram or voice, and drive many projects from one orchestrator chat.",
+      "files": [
+        "ezcoder-app/src/studio/RemotePage.tsx",
+        "ezcoder-app/src/studio/PhoneSection.tsx",
+        "packages/cli/src/app-sidecar/phone-bridge/",
+        "packages/cli/src/app-sidecar/phone-status.ts",
+        "ezcoder-app/src/TelegramSettingsModal.tsx",
+        "packages/boss/src/",
+        "packages/cli/src/modes/serve-mode.ts",
+        "packages/engine/src/core/telegram.ts",
+        "packages/engine/src/core/telegram-config.ts",
+        "packages/voice/src/"
+      ],
+      "links": [
+        "coding-session",
+        "play"
+      ]
+    }
+  ],
+  "hubs": [
+    "ezcoder-app/src/App.tsx",
+    "ezcoder-app/src/agent.ts",
+    "ezcoder-app/src-tauri/src/commands/agent.rs",
+    "packages/cli/src/app-sidecar.ts"
+  ],
+  "ignore": [
+    "ezcoder-app/dist/",
+    "ezcoder-app/dist-live-preview/",
+    "docs/",
+    "scripts/"
+  ]
+}

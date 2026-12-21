@@ -886,3 +886,20 @@ describe("dropSupersededAsks", () => {
     ]);
   });
 });
+
+it("keeps a failed typed answer visible and retries without overwriting it", () => {
+  const onAnswer = vi.fn();
+  render(
+    <AskBand
+      prompt={prompt({ id: "q", kind: "text", question: "Name?" })}
+      answers={{ q: "Ada" }}
+      delivery="failed"
+      onAnswer={onAnswer}
+      onTypeInstead={onTypeInstead}
+    />,
+  );
+  expect(screen.getByRole("alert").textContent).toContain("delivery");
+  expect(screen.getByText(/Ada/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Retry answer" }));
+  expect(onAnswer).toHaveBeenCalledWith({});
+});

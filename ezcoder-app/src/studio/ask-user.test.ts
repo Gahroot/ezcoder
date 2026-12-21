@@ -216,3 +216,10 @@ describe("completeAskFromSidecar", () => {
     ]);
   });
 });
+
+it("does not credit the user's acknowledgement to Nolan", () => {
+  const items = [{ kind: "ask", id: 1, prompt: { id: "p" }, delivery: "sending" }];
+  const result = completeAskFromSidecar(items, "p", { name: "Ada" }, () => 2, "user");
+  expect(result[0]).toMatchObject({ sent: true, answers: { name: "Ada" } });
+  expect(result[0]).not.toHaveProperty("answeredBy", "nolan");
+});

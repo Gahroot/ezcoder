@@ -85,7 +85,10 @@ export function answerAskItem<
   }
   const rest = items.filter((_, i) => i !== index);
   return {
-    items: [...rest, { ...item, id: nextId(), answers, sent: true, answeredLive: true }],
+    items: [
+      ...rest,
+      { ...item, id: nextId(), answers, delivery: undefined, sent: true, answeredLive: true },
+    ],
     completed: answers,
   };
 }
@@ -140,6 +143,67 @@ type AskItemLike = {
   sent?: boolean;
   cancelled?: boolean;
 };
+
+// A 409 can beat the winning answer on the separate event stream.
+export function completeAskFromSidecar<T extends AskItemLike & { id: number; conflict?: boolean }>(
+  items: readonly T[],
+  promptId: string,
+  answers: AskAnswers,
+  nextId: () => number,
+  by: "user" | "nolan" = "nolan",
+): T[] {
+  const ids = new Set([promptId]);
+  const index = items.findIndex((row) =>
+    isOpenAsk(row.conflict ? { ...row, cancelled: false } : row, ids),
+  );
+  const item = items[index];
+  if (!item) return [...items];
+  return [
+    ...items.filter((_, i) => i !== index),
+    {
+      ...item,
+      id: nextId(),
+      answers,
+      delivery: undefined,
+      cancelled: undefined,
+      conflict: undefined,
+      sent: true,
+      answeredLive: true,
+      answeredBy: by === "user" ? undefined : "nolan",
+    },
+  ];
+}
+
+export function readAskAnswers(value: unknown): AskAnswers | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const answers: AskAnswers = {};
+  for (const [key, answer] of Object.entries(value)) {
+    if (
+      typeof answer === "string" ||
+      (Array.isArray(answer) && answer.every((v) => typeof v === "string"))
+    )
+      answers[key] = answer;
+    else return null;
+  }
+  return answers;
+}
+
+export function isAskConflict(error: unknown): boolean {
+  return (error instanceof Error ? error.message : error) === "no question is awaiting an answer";
+}
+
+// A replacement prompt must reach the sidecar before it can supersede any questions.
+export function dismissAfterSend<
+  T extends { kind: string; id: number; sent?: boolean; cancelled?: boolean },
+>(items: readonly T[], setItems: (update: (rows: T[]) => T[]) => void) {
+  const ids = new Set(
+    items.filter((row) => row.kind === "ask" && !row.sent && !row.cancelled).map((row) => row.id),
+  );
+  return () => {
+    if (ids.size)
+      setItems((rows) => rows.filter((row) => !ids.has(row.id) || row.sent || row.cancelled));
+  };
+}
 
 /** An unresolved question band whose prompt id is in `ids`. */
 function isOpenAsk(it: AskItemLike, ids: ReadonlySet<string>): boolean {

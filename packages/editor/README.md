@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@prestyj/editor"><img src="https://img.shields.io/npm/v/@prestyj/editor?style=for-the-badge" alt="npm version"></a>
-  <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge" alt="MIT License"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg?style=for-the-badge" alt="AGPL-3.0-only license"></a>
   <a href="https://prestyj.com"><img src="https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="YouTube"></a>
   <a href="https://prestyj.com"><img src="https://img.shields.io/badge/Skool-Community-7C3AED?style=for-the-badge" alt="Skool"></a>
 </p>
@@ -460,4 +460,4 @@ See [ROADMAP.md](./ROADMAP.md) for everything that's done, partial, stubbed, or 
 
 ## License
 
-MIT
+[AGPL-3.0-only](../../LICENSE). See [NOTICE](../../NOTICE) for earlier releases.

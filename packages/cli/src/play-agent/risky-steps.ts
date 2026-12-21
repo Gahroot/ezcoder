@@ -26,6 +26,8 @@ export const RISKY_KIND_NAMES: Readonly<Record<PlayRiskyKind, string>> = {
   install: "installs",
   deps: "dependency edits",
   env: ".env edits",
+  deploy: "deploys and publishes",
+  external: "posts and sends",
 };
 
 /** The approval card's answer, by option value or label; anything else is a reject. */

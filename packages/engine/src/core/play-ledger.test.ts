@@ -121,7 +121,7 @@ const EVIDENCE: PlayJobEvidence = {
   changedFiles: ["src/export.ts"],
   diffStat: "1 file changed",
   checks: [{ name: "test", exitCode: 0, observed: true }],
-  criteria: [{ id: "ac1", status: "claimed_pass", note: "" }],
+  criteria: ["ac1", "ac2"].map((id) => ({ id, status: "claimed_pass", note: "" })),
   risks: [],
   blockers: [],
   decisionsNeeded: [],
@@ -349,6 +349,8 @@ describe("scheduling", () => {
     expect(first).toMatchObject({ key: "api", state: "running", attempts: 1 });
     expect(ledger.objective(o.objectiveId)?.state).toBe("running");
     expect(ledger.claimNext()).toBeNull(); // api2: repo busy; app: waits for api
+    ledger.attachJob(first!.jobId, { worktree: "/wt", branch: "play/api" });
+    ledger.setEvidence(first!.jobId, EVIDENCE);
     ledger.finishJob(first!.jobId, "completed");
     const next = [ledger.claimNext(), ledger.claimNext()].map((j) => j?.key).sort();
     expect(next).toEqual(["api2", "app"]);
@@ -406,6 +408,7 @@ describe("scheduling", () => {
       o.objectiveId,
       grant("verify", { objectiveId: o.objectiveId, evidenceHash: hash }),
       key,
+      hash,
     );
     expect(ok).toMatchObject({
       ok: true,
@@ -854,6 +857,7 @@ describe("contract additions", () => {
     expect(rec.planHash).toBe(planHashOf(PLAN));
     expect(rec.evidenceHash).toBeNull();
     const j = ledger.claimNext()!;
+    ledger.attachJob(j.jobId, { worktree: "/wt", branch: "play/api" });
     ledger.setEvidence(j.jobId, EVIDENCE);
     ledger.finishJob(j.jobId, "completed");
     const exp = ledger.evidenceExport(o.objectiveId)!;
@@ -894,5 +898,86 @@ describe("contract additions", () => {
       value: { channelId: "ch1", via: "phone" },
     });
     expect(ledger.authorizeMessage("ch1", text, g, key)).toMatchObject({ error: "replayed" });
+  });
+});
+
+describe("cross-project recovery boundaries", () => {
+  it("denies a second possible delivery and honors a refusal in a new session without blocking another project", () => {
+    const l = open({ globalConcurrency: 1 });
+    const { objectiveId } = authorized(l, {
+      summary: "",
+      jobs: [PLAN.jobs[0]!, { ...PLAN.jobs[1]!, dependsOn: [] }],
+    });
+    const sending = l.claimNext()!;
+    const ask = {
+      jobId: sending.jobId,
+      kind: "risky" as const,
+      project: B,
+      sessionId: "old",
+      channelId: "ch",
+      askId: "ask",
+      riskClass: "external",
+      action: { summary: "email", detail: "send export" },
+      why: "",
+      consequence: "",
+      blocksDelivery: true,
+    };
+    for (const [riskClass, decision] of [
+      ["push", "deny"],
+      ["external", "approve"],
+    ] as const) {
+      const req = l.requestApproval({ ...ask, riskClass }).approval;
+      expect(
+        l.answerApproval(
+          req.approvalId,
+          grant("decision", {
+            approvalId: req.approvalId,
+            actionHash: req.actionHash,
+            sessionId: req.sessionId,
+            decision,
+          }),
+          key,
+        ).ok,
+      ).toBe(true);
+    }
+    const after = open({ globalConcurrency: 1 });
+    after.recover();
+    expect(() => after.requestApproval(ask)).toThrow(/current job run/);
+    const other = after.claimNext()!;
+    expect(other.project).toBe(A);
+    expect(
+      after.control(objectiveId, grant("control", { objectiveId, action: "resume" }), key).ok,
+    ).toBe(true);
+    after.finishJob(other.jobId, "failed", "sample missing");
+    expect(after.claimNext()?.jobId).toBe(sending.jobId);
+    after.attachJob(sending.jobId, { sessionId: "new" });
+    expect(() => after.requestApproval(ask)).toThrow(/current job run/);
+    for (const riskClass of ["external", "push"]) {
+      expect(after.requestApproval({ ...ask, sessionId: "new", riskClass })).toMatchObject({
+        autoDenied: true,
+      });
+    }
+    expect(after.approvals({ state: "pending" })).toHaveLength(0);
+    after.finishJob(sending.jobId, "failed", "delivery uncertain");
+    const last = open();
+    last.recover();
+    expect(last.claimNext()).toBeNull();
+    expect(last.jobsOf(objectiveId).map((j) => j.error)).toEqual([
+      "delivery uncertain",
+      "sample missing",
+    ]);
+  });
+
+  it("resumes an authorized dependency between attempts without replaying the completed job", () => {
+    const ledger = open();
+    const { objectiveId } = authorized(ledger);
+    const first = ledger.claimNext()!;
+    ledger.attachJob(first.jobId, { worktree: "/wt", branch: "api" });
+    ledger.finishJob(first.jobId, "completed", undefined, EVIDENCE);
+    const after = open();
+    expect(after.recover().jobs).toEqual([]);
+    expect(after.claimNext()?.key).toBe("app");
+    expect(after.claimNext()).toBeNull();
+    expect(after.jobsOf(objectiveId)[0]).toEqual(ledger.job(first.jobId));
   });
 });

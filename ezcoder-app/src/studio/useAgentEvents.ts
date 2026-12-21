@@ -1,6 +1,7 @@
 import { queueIdsForBubbles } from "./queued-bubble";
 import { proofFromDetails, upsertProof, videosFromDetails } from "./proof-items";
 import { stoppedText } from "./run-stopped";
+import { completeAskFromSidecar, readAskAnswers } from "../ask-user";
 import { useCallback, useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { isHookKind, type HookKind } from "./HookNotice";
@@ -28,7 +29,6 @@ import {
   askItemFor,
   closeAsks,
   closeAsksNotIn,
-  completeAskFromSidecar,
   isAskUserPrompt,
   markAskDeferred,
   markAskLeftByNolan,
@@ -1541,20 +1541,20 @@ export function useAgentEvents(deps: AgentEventsDeps): AgentEvents {
             setItems((prev) => markAskDeferred(prev, promptId));
           }
           break;
-        case "ask_user_answered":
-          // Autopilot Nolan answered the card in the user's place.
-          if (typeof d.id === "string" && typeof d.answers === "object" && d.answers !== null) {
-            const promptId = d.id;
-            const answers: Record<string, string | string[]> = {};
-            for (const [key, value] of Object.entries(d.answers as Record<string, unknown>)) {
-              if (typeof value === "string") answers[key] = value;
-              else if (Array.isArray(value) && value.every((v) => typeof v === "string")) {
-                answers[key] = value as string[];
-              }
-            }
-            setItems((prev) => completeAskFromSidecar(prev, promptId, answers, nextId));
-          }
+        case "ask_user_answered": {
+          const answers = readAskAnswers(d.answers);
+          if (
+            typeof d.id !== "string" ||
+            !answers ||
+            (d.by !== "user" && d.by !== "ken" && d.by !== "nolan")
+          )
+            break;
+          const promptId = d.id;
+          const by = d.by === "user" ? "user" : "nolan";
+          const id = nextId();
+          setItems((prev) => completeAskFromSidecar(prev, promptId, answers, () => id, by));
           break;
+        }
         case "ask_user_left":
           // Autopilot Nolan left the card to the user; it stays open.
           if (typeof d.id === "string") {

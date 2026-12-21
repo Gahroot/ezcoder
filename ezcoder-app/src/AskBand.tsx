@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AskDelivery } from "./AskDelivery";
 import { Badge } from "./Badge";
 import { theme } from "./theme";
 import type { AskOption, AskQuestion, AskUserPrompt } from "./ask-user";
@@ -287,6 +288,8 @@ function Question({
 export function AskBand({
   prompt,
   answers = {},
+  delivery,
+  answeredBy,
   sent,
   answeredLive,
   cancelled,
@@ -301,6 +304,8 @@ export function AskBand({
    * here would fork from the real one.
    */
   answers?: Answers;
+  delivery?: "sending" | "failed";
+  answeredBy?: "nolan";
   /** The answers have been sent to the blocked tool call — collapse the band. */
   sent?: boolean;
   /**
@@ -334,7 +339,7 @@ export function AskBand({
   // user is typing anywhere else (the composer is a focused textarea), so the
   // band never steals a keystroke meant for the prompt box.
   useEffect(() => {
-    if (done || cancelled) return;
+    if (done || cancelled || delivery) return;
     const onKey = (e: KeyboardEvent): void => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       // The target is the document itself when nothing is focused, so this
@@ -387,7 +392,7 @@ export function AskBand({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [done, cancelled, onTypeInstead, questions]);
+  }, [done, cancelled, delivery, onTypeInstead, questions]);
 
   if (cancelled && !done) {
     return (
@@ -409,7 +414,23 @@ export function AskBand({
       .join(" · ");
     return (
       <div className={`ask-band is-done${settleClass}`}>
-        <AnsweredLine text={text} live={!settledAtMount || answeredLive === true} />
+        <AnsweredLine
+          text={answeredBy === "nolan" ? `Nolan: ${text}` : text}
+          live={!settledAtMount || answeredLive === true}
+        />
+      </div>
+    );
+  }
+
+  if (delivery) {
+    return (
+      <div className="ask-band">
+        <AskDelivery
+          prompt={prompt}
+          answers={answers}
+          delivery={delivery}
+          onRetry={() => onAnswer({})}
+        />
       </div>
     );
   }

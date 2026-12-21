@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentTool } from "@prestyj/agent";
 import { mayInstall } from "./package-cooldown.js";
+import { playJobScopeFromEnv, playRiskKind, readPlayStepAllowance } from "./play-auto-approve.js";
 
 /**
  * Play's runtime gate: which tool calls are risky steps (they wait for the
@@ -732,7 +733,10 @@ export function classifyMcpCall(name: string, args: unknown): PlayRisk | null {
   return null;
 }
 
-/** Paths an agent below Play must never read or change: Play's keys, token, ledger and Pew's data. */
+/**
+ * Paths an agent below Play must never read or change: Play's keys, token, ledger, its
+ * channels file (where the user's approval switches live) and Pew's data.
+ */
 export function playProtectedPaths(
   agentDir: string = path.join(os.homedir(), ".ezcoder"),
   env: NodeJS.ProcessEnv = process.env,
@@ -744,6 +748,7 @@ export function playProtectedPaths(
     path.join(play, "operators.json"),
     path.join(play, "engine.lock"),
     path.join(play, "ledger"),
+    path.join(play, "channels.json"),
     pew,
   ];
 }
@@ -788,7 +793,9 @@ export function protectedPathHit(
   walk(args, 0);
   for (const text of strings) {
     if (
-      /\.ezcoder[/\\]+play[/\\]+(?:service\.json|operators\.json|engine\.lock|ledger)/.test(text)
+      /\.ezcoder[/\\]+play[/\\]+(?:service\.json|operators\.json|engine\.lock|ledger|channels\.json)/.test(
+        text,
+      )
     ) {
       return "Play's service files";
     }
@@ -825,12 +832,18 @@ export function protectedRefusal(what: string): string {
 /** Tools that start agents on other machines or outside the session: never below a Play job. */
 export const PLAY_UNGATED_TOOLS: readonly string[] = ["fleet", "goals", "validate"];
 
-export function wrapToolForPlayChild(tool: AgentTool, cwd: () => string): AgentTool {
-  const protectedPaths = playProtectedPaths();
+export function wrapToolForPlayChild(
+  tool: AgentTool,
+  cwd: () => string,
+  env: NodeJS.ProcessEnv = process.env,
+): AgentTool {
+  // Below a plain channel job: the user's switches for that project apply here too.
+  const plain = playJobScopeFromEnv(env);
+  const protectedPaths = playProtectedPaths(plain?.scope.agentDir, env);
   return {
     ...tool,
     execute: async (args, context) => {
-      if (PLAY_UNGATED_TOOLS.includes(tool.name)) {
+      if (!plain && PLAY_UNGATED_TOOLS.includes(tool.name)) {
         return `Error: Blocked by Play: ${tool.name} would run work outside this Play job's approval gate.`;
       }
       const hit = protectedPathHit(args, cwd(), protectedPaths);
@@ -838,10 +851,14 @@ export function wrapToolForPlayChild(tool: AgentTool, cwd: () => string): AgentT
       const risk = tool.name.startsWith("mcp__")
         ? classifyMcpCall(tool.name, args)
         : await classifyToolCall(tool.name, args, cwd());
-      if (risk) {
+      const allowed =
+        risk && plain
+          ? await readPlayStepAllowance(plain.scope, playRiskKind(risk), plain.denied)
+          : null;
+      if (risk && !allowed) {
         return `Error: Blocked by Play: ${risk.step} is a risky step (${risk.cls}) and this agent runs below a Play job, where only the job's own coder can ask the operator. Don't try another way; report it.`;
       }
-      if (tool.name === "bash") {
+      if (!plain && tool.name === "bash") {
         const command = (args as { command?: unknown }).command;
         const agent = typeof command === "string" ? agentLaunch(command) : null;
         if (agent)

@@ -37,8 +37,19 @@ export interface PlayWatch {
   pr: boolean;
 }
 
-/** A kind of risky step a coder stops for: pushes, merges, branch deletes, installs, manifest and .env edits. */
-export type PlayRiskyKind = "push" | "merge" | "branch-delete" | "install" | "deps" | "env";
+/**
+ * A kind of risky step a coder stops for that the user can allow: pushes, merges, branch
+ * deletes, installs, manifest and .env edits, deploys and publishes, and posts and sends.
+ * Payments, credential changes and deleting data always ask.
+ */
+export type PlayRiskyKind =
+  "push" | "merge" | "branch-delete" | "install" | "deps" | "env" | "deploy" | "external";
+
+/** A project's auto-approve switch, turned on by the user in the Approvals tab. */
+export interface PlayAutoApprove {
+  /** When the user turned it on. */
+  since: string;
+}
 
 /** A job a coder ran: one fresh coder session per job. */
 export interface PlayJobRecord {
@@ -94,6 +105,12 @@ export interface PlayChannel {
   projectWatch: Record<string, PlayWatch>;
   /** Kinds of risky step this channel's coders take without asking; older files load with none. */
   allowSteps: PlayRiskyKind[];
+  /**
+   * Projects (by path) whose coders take every allowable step and skip plan review without
+   * asking, whatever `allowSteps` says; older files load with none. `allowSteps` is left
+   * as it was, so turning a project's switch off brings its choices back. Absent: none.
+   */
+  autoApprove?: Record<string, PlayAutoApprove>;
   /** The captain's conversation, once it has one. */
   leadSessionPath?: string;
   /** Set on a channel the Play service opened for one objective (`po_…`). */
@@ -208,6 +225,8 @@ export interface PlayChannelUpdateInput {
   projectWatch?: { folder: string; watch: Partial<PlayWatch> };
   /** Allows a kind of risky step for good (true) or makes it ask again (false). */
   allowSteps?: Partial<Record<PlayRiskyKind, boolean>>;
+  /** Turns one project's auto-approve switch on or off. Only the desktop app turns it on. */
+  autoApprove?: { folder: string; on: boolean };
 }
 
 export interface PlayAnswerInput {

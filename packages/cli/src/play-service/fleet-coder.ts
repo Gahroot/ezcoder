@@ -115,6 +115,7 @@ export interface PlayRemoteSession {
 }
 
 export interface PlayCoderResult {
+  uncertain?: boolean;
   ok: boolean;
   error?: string;
   answer?: string;
@@ -151,77 +152,57 @@ export interface PlacedCoder {
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** Run a Play coder on `node` when given, falling back here when it never started there. */
+/** Dispatch at most once. Only use local execution when no machine was selected. */
 export function runPlacedCoder(input: PlacedCoderInput): PlacedCoder {
   let aborted: string | null = null;
   let remoteLive = false;
   let localLive = false;
-  const log = input.log ?? (() => {});
-
-  const remote = async (
-    node: string,
-  ): Promise<PlayCoderResult | { notStarted: string } | { stopped: string }> => {
-    let id: string;
-    try {
-      id = (
-        await input.session.spawn(input.label, input.remotePrompt(node), {
-          machine: node,
-          cwd: input.cwd,
-        })
-      ).agent_id;
-    } catch (error) {
-      return aborted ? { stopped: aborted } : { notStarted: message(error) };
-    }
-    remoteLive = true;
+  const remote = async (node: string): Promise<PlayCoderResult> => {
+    // Neither a lost spawn response nor a zero-turn failure proves non-execution.
     input.onPlaced?.(node);
-    log("Play job running on a Fleet machine", { node, agent: id });
-    if (aborted) await input.session.interrupt().catch(() => {});
-    let snapshot: SubAgentSnapshot | undefined;
+    remoteLive = true;
     try {
+      const { agent_id: id } = await input.session.spawn(input.label, input.remotePrompt(node), {
+        machine: node,
+        cwd: input.cwd,
+      });
+      input.log?.("Play job running on a Fleet machine", { node, agent: id });
       for (;;) {
-        const got = await input.session.wait(id, input.waitSliceMs ?? PLAY_REMOTE_WAIT_SLICE_MS);
-        snapshot = got.agents.find((a) => a.agent_id === id) ?? snapshot;
-        if (!snapshot) return { ok: false, error: `The coder on ${node} is gone.`, machine: node };
-        if (TERMINAL.has(snapshot.state)) break;
         if (aborted) await input.session.interrupt().catch(() => {});
+        const got = await input.session.wait(id, input.waitSliceMs ?? PLAY_REMOTE_WAIT_SLICE_MS);
+        const snapshot = got.agents.find((a) => a.agent_id === id);
+        if (!snapshot) throw new Error("missing Fleet status");
+        if (!TERMINAL.has(snapshot.state)) continue;
+        const answer = snapshot.output ?? "";
+        if (aborted) return { ok: false, error: aborted, machine: node, answer };
+        if (snapshot.state === "completed") return { ok: true, machine: node, answer };
+        if (snapshot.state !== "failed" || snapshot.turn_count === 0)
+          throw new Error(snapshot.error ?? snapshot.state);
+        return {
+          ok: false,
+          machine: node,
+          answer,
+          error: snapshot.error ?? `The coder on ${node} failed`,
+        };
       }
+    } catch (error) {
+      return {
+        ok: false,
+        uncertain: true,
+        machine: node,
+        error: `Uncertain execution on ${node}; reconcile before resuming: ${message(error)}`,
+      };
     } finally {
       remoteLive = false;
     }
-    if (aborted) return { ok: false, error: aborted, answer: snapshot.output ?? "", machine: node };
-    if (snapshot.state === "completed") {
-      return { ok: true, answer: snapshot.output ?? "", machine: node };
-    }
-    // It never got going there (the machine went away, refused, or was too old): run here.
-    if (snapshot.state === "failed" && snapshot.turn_count === 0) {
-      return { notStarted: snapshot.error ?? `the coder on ${node} failed before its first turn` };
-    }
-    return {
-      ok: false,
-      error: snapshot.error ?? `The coder on ${node} stopped (${snapshot.state}).`,
-      answer: snapshot.output ?? "",
-      machine: node,
-    };
   };
 
   const done = (async (): Promise<PlayCoderResult> => {
-    let fellBack: string | undefined;
-    if (input.node && !aborted) {
-      const r = await remote(input.node);
-      if ("stopped" in r) return { ok: false, error: r.stopped };
-      if (!("notStarted" in r)) return r;
-      fellBack = `${input.node} couldn't start it (${r.notStarted})`;
-      log("Play job couldn't start on its Fleet machine; running it here", {
-        node: input.node,
-        error: r.notStarted,
-      });
-    }
-    if (aborted) return { ok: false, error: aborted };
+    if (input.node) return remote(input.node);
     input.onPlaced?.(null);
     localLive = true;
     try {
-      const r = await input.runLocal();
-      return { ...r, ...(fellBack && { fellBack }) };
+      return await input.runLocal();
     } finally {
       localLive = false;
     }

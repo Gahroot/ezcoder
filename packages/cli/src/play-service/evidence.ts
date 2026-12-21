@@ -137,7 +137,11 @@ export function mergeEvidence(input: {
       };
     }),
     risks: sanitizeList(claimed?.risks ?? [], secrets),
-    blockers: sanitizeList(claimed?.blockers ?? [], secrets),
+    blockers: [
+      ...sanitizeList(claimed?.blockers ?? [], secrets),
+      ...((claimed?.checks.length ?? 0) > LIST_MAX ? ["Check report exceeds evidence limit"] : []),
+      ...(byId.size !== (claimed?.criteria.length ?? 0) ? ["Duplicate criterion results"] : []),
+    ],
     decisionsNeeded: sanitizeList(claimed?.decisionsNeeded ?? [], secrets),
     summary: sanitizeText(claimed?.summary ?? "", secrets),
     artifacts: [...(claimed?.artifacts ?? [])].slice(0, LIST_MAX),

@@ -43,11 +43,14 @@ import { SendGlyph } from "./SendGlyph";
 import { DecodeText } from "./AsciiDecode";
 import { AskPanel } from "./AskPanel";
 import { askAllowsText, askPlaceholder, askValueOf, canAnswer, escAction } from "./ask-flow";
-import type { AskUserPrompt } from "./ask-user";
+import type { AskAnswers, AskUserPrompt } from "./ask-user";
+import { AskDelivery } from "../AskDelivery";
 
 /** An open `ask_user` question, answered from the message box. App owns its state. */
 export interface ComposerAsk {
   prompt: AskUserPrompt;
+  delivery?: "sending" | "failed";
+  answers?: AskAnswers;
   /** 0-based: the question on screen. */
   page: number;
   /** The picks on this page. */
@@ -309,6 +312,21 @@ export function Composer({
       ? []
       : commandSpans(input, commandNames);
   const tokenOverlayRef = useRef<HTMLDivElement>(null);
+  if (ask?.delivery && ask.answers) {
+    return (
+      <div className="inputwrap" ref={composerRef}>
+        <div className="ask-panel">
+          <AskDelivery
+            prompt={ask.prompt}
+            answers={ask.answers}
+            delivery={ask.delivery}
+            onRetry={submit}
+            onClose={ask.onClose}
+          />
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       ref={composerRef}

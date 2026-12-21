@@ -1,5 +1,14 @@
 import path from "node:path";
 import type { AgentTool } from "@prestyj/agent";
+import type { PlayRiskyKind } from "@prestyj/protocol";
+import {
+  PLAY_AGENT_DIR_ENV,
+  PLAY_CHANNEL_ENV,
+  PLAY_DENIED_ENV,
+  PLAY_PROJECT_ENV,
+  playRiskKind,
+  readPlayStepAllowance,
+} from "@prestyj/engine/internal/core/play-auto-approve.js";
 import {
   PLAY_JOB_GATE_ENV,
   PLAY_UNGATED_TOOLS,
@@ -25,7 +34,10 @@ import { riskyToolCall } from "./risky-steps.js";
  * - Risky steps (push, merge, deploy/publish, destructive, credential, dependency,
  *   external comms, financial) wait for the operator. An objective job raises an
  *   ApprovalRequest through the broker and waits until it's answered or expires
- *   (expiry denies); a plain Play job asks in the app as before.
+ *   (expiry denies); a plain Play job asks in the app, unless the project's
+ *   auto-approve switch or the channel's Ask switch allows that kind (read at
+ *   each step, so turning one off applies at once). A kind the user said no to
+ *   in a plain job keeps asking there; its sub-agents get the same switches.
  * - A class denied in an objective job is denied again at once, without asking.
  * - In objective jobs, fleet/goals/validate and agent CLIs from bash are refused,
  *   and child agents inherit the gate (`EZ_PLAY_JOB_GATE`).
@@ -38,6 +50,11 @@ export interface PlayGateJob {
   channelId: string;
   worktree: string;
   sessionId: () => string;
+  /** Re-check after every wait, especially approval waits. */
+  active?: () => boolean;
+  /** A local reviewer of returned Fleet work can only run bounded checks. */
+  checkingOnly?: () => boolean;
+  beginCheck?: (command: string) => Promise<((result: unknown) => Promise<void>) | undefined>;
   broker: PlayApprovalBroker;
   /** How long the job waits for an answer (default 24 h). */
   ttlMs?: number;
@@ -55,6 +72,8 @@ export interface PlayCoderGateDeps {
   job?: PlayGateJob;
   /** A plain Play job's question to the user: true when approved. */
   askUser: (step: string, detail: string) => Promise<boolean>;
+  /** A plain Play job's channel: its switches let steps run without asking. Absent: always ask. */
+  channelId?: string;
   /** Room added to a tool's timeout for a plain job's ask. */
   askTimeoutMs: number;
   agentDir?: string;
@@ -66,7 +85,7 @@ export interface PlayCoderGateDeps {
 export interface PlayCoderGate {
   wrapTool: (tool: AgentTool) => AgentTool;
   wrapMcpTool: (tool: AgentTool) => AgentTool;
-  /** Environment for the coder's child agents (objective jobs only). */
+  /** Environment for the coder's child agents: they run under the same gate. */
   childEnv: Record<string, string> | undefined;
 }
 
@@ -81,17 +100,20 @@ function legacyClass(step: string): PlayRiskClass {
   return "dependency";
 }
 
+/** A risky step; the older classifier also knows which switch covers it. */
+type GatedRisk = PlayRisk & { kind?: PlayRiskyKind };
+
 /** The risky step a built-in tool call takes, or null: Play's classifier, then the older one. */
 export async function playStepOf(
   name: string,
   args: unknown,
   cwd: string,
   worktree?: string,
-): Promise<PlayRisk | null> {
+): Promise<GatedRisk | null> {
   const risk = await classifyToolCall(name, args, cwd, worktree ? { worktree } : {});
   if (risk) return risk;
   const legacy = await riskyToolCall(name, args, cwd);
-  return legacy ? { cls: legacyClass(legacy.label), step: legacy.label } : null;
+  return legacy ? { cls: legacyClass(legacy.label), step: legacy.label, kind: legacy.kind } : null;
 }
 
 const CONSEQUENCE: Record<PlayRiskClass, string> = {
@@ -118,14 +140,34 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
   const job = deps.job;
   const waitMs = job ? (job.ttlMs ?? PLAY_APPROVAL_TTL_MS) : deps.askTimeoutMs;
 
+  // A plain job's switches: its channel and project, read fresh at each step.
+  const scope =
+    !job && deps.channelId && deps.agentDir
+      ? { agentDir: deps.agentDir, channelId: deps.channelId, project: deps.project }
+      : null;
+  // Kinds the user said no to in this job: no switch turns them into a yes later on.
+  const deniedInJob = new Set<PlayRiskyKind>();
+
   const decide = async (
-    risk: PlayRisk,
+    risk: GatedRisk,
     detail: string,
     signal: AbortSignal | undefined,
   ): Promise<string | null> => {
     if (!job) {
+      const kind = risk.kind ?? playRiskKind(risk);
+      const allowed = scope ? await readPlayStepAllowance(scope, kind, deniedInJob) : null;
+      if (allowed) {
+        deps.log?.(
+          allowed === "project"
+            ? "risky step auto-approved by the project's switch"
+            : "risky step allowed by the channel",
+          { step: risk.step, kind },
+        );
+        return null;
+      }
       const ok = await deps.askUser(risk.step, detail);
       deps.log?.(ok ? "risky step approved" : "risky step blocked", { step: risk.step });
+      if (!ok && kind) deniedInJob.add(kind);
       return ok
         ? null
         : `Error: Blocked by Play: the user didn't approve ${risk.step}. Carry on without it and say so in your reply.`;
@@ -162,7 +204,7 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
 
   const guard = (
     tool: AgentTool,
-    classify: (args: unknown) => Promise<PlayRisk | null>,
+    classify: (args: unknown) => Promise<GatedRisk | null>,
     mayAsk: boolean,
   ): AgentTool => ({
     ...tool,
@@ -181,12 +223,30 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
         if (agent)
           return `Error: Blocked by Play: starting ${agent} from an objective job isn't allowed; use the subagent tool.`;
       }
+      const stopped = () => context?.signal?.aborted || job?.active?.() === false;
+      const reviewRefusal =
+        "Error: Only local verification checks are allowed on returned Fleet work.";
+      const refusal = "Error: Blocked by Play: this job run is no longer authorized.";
       const risk = await classify(args);
+      if (stopped()) return refusal;
+      if (risk && job?.checkingOnly?.()) return reviewRefusal;
       if (risk) {
         const refused = await decide(risk, detailOf(tool.name, args, cwd), context?.signal);
         if (refused) return refused;
       }
-      return tool.execute(args, context);
+      const bash = args as { command?: string; run_in_background?: boolean; persist?: boolean };
+      const record =
+        tool.name === "bash" &&
+        !bash.run_in_background &&
+        !bash.persist &&
+        typeof bash.command === "string"
+          ? await job?.beginCheck?.(bash.command.trim())
+          : undefined;
+      if (stopped()) return refusal;
+      if (job?.checkingOnly?.() && !record) return reviewRefusal;
+      const result = await tool.execute(args, context);
+      await record?.(result);
+      return result;
     },
   });
 
@@ -202,6 +262,32 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
       ),
     wrapMcpTool: (tool) =>
       guard(tool, (args) => Promise.resolve(classifyMcpCall(tool.name, args)), true),
-    childEnv: job ? { [PLAY_JOB_GATE_ENV]: "1" } : undefined,
+    childEnv: job
+      ? { [PLAY_JOB_GATE_ENV]: "1" }
+      : scope
+        ? plainChildEnv(scope, deniedInJob)
+        : undefined,
   };
+}
+
+/**
+ * A plain job's sub-agents: gated like the coder, by the same switches. The
+ * denials are read when each sub-agent starts (spread at spawn), not when the
+ * job starts.
+ */
+function plainChildEnv(
+  scope: { agentDir: string; channelId: string; project: string },
+  denied: ReadonlySet<PlayRiskyKind>,
+): Record<string, string> {
+  const env: Record<string, string> = {
+    [PLAY_JOB_GATE_ENV]: "1",
+    [PLAY_CHANNEL_ENV]: scope.channelId,
+    [PLAY_PROJECT_ENV]: scope.project,
+    [PLAY_AGENT_DIR_ENV]: scope.agentDir,
+  };
+  Object.defineProperty(env, PLAY_DENIED_ENV, {
+    enumerable: true,
+    get: () => [...denied].join(","),
+  });
+  return env;
 }

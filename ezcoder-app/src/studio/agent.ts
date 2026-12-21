@@ -92,6 +92,7 @@ import type {
   PrStatus,
   PlayApprovalRequest,
   PlayAskQuestion as PlayAskQuestionView,
+  PlayAutoApprove,
   PlayBubble,
   PlayChannel,
   PlayChannelCreateInput,
@@ -126,6 +127,7 @@ import type {
 export type {
   PlayApprovalRequest,
   PlayAskQuestionView,
+  PlayAutoApprove,
   PlayBubble,
   PlayChannel,
   PlayChannelCreateInput,
@@ -2412,6 +2414,15 @@ export async function updatePlayChannel(
   await waitForReady();
   const res = await invoke<{ channel: PlayChannel }>("agent_play_channel_update", { id, input });
   return res.channel;
+}
+
+/** Turn one project's auto-approve switch on (the user's yes in the app) or off. */
+export function setPlayProjectAutoApprove(
+  id: string,
+  folder: string,
+  on: boolean,
+): Promise<PlayChannel> {
+  return updatePlayChannel(id, { autoApprove: { folder, on } });
 }
 
 /** Turn one project's CI or PR watcher on or off. */

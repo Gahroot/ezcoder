@@ -22,6 +22,7 @@ import {
   type DaemonAddress,
   type DaemonReply,
   phoneBody,
+  phoneRefusal,
 } from "./rpc.js";
 import { subscribe, type Subscription } from "./subscriptions.js";
 
@@ -271,6 +272,8 @@ export async function startPhoneBridge(opts: PhoneBridgeOptions) {
     if (msg.path.startsWith("/phone/")) return phoneRoute(holder, msg);
     const rule = matchRoute(msg.method, msg.path);
     if (!rule) return { status: 403, body: { error: "Not available from the phone." } };
+    const refused = phoneRefusal(msg.method, msg.path, msg.body);
+    if (refused) return { status: 403, body: { error: refused } };
     if (rule.scope === "daemon")
       return daemonRequest(opts.daemon, msg.method, msg.path, { body: msg.body });
     let session = msg.session;

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   answerAskItem,
+  completeAskFromSidecar,
+  dismissAfterSend,
   askItemFor,
   closeAsksNotIn,
   firstOpenAskId,
@@ -175,4 +177,36 @@ describe("withOpenAsks", () => {
       deferred: true,
     });
   });
+});
+
+it("uses only the winning answer after a conflict, without resurrecting cancelled questions", () => {
+  const card = {
+    kind: "ask",
+    id: 1,
+    prompt: { id: "q" },
+    answers: { draft: "local" },
+    cancelled: true,
+  };
+  expect(completeAskFromSidecar([card], "q", { final: "remote" }, () => 2, "user")).toEqual([card]);
+  const rows = completeAskFromSidecar(
+    [{ ...card, conflict: true }],
+    "q",
+    { final: "remote" },
+    () => 2,
+    "user",
+  );
+  expect(rows[0]?.answers).toEqual({ final: "remote" });
+  expect(rows[0]).toMatchObject({ sent: true, cancelled: undefined });
+});
+
+it("keeps a failed answer until a replacement is confirmed and leaves newer questions alone", () => {
+  const failed = { kind: "ask", id: 1, delivery: "failed" };
+  let rows = [failed];
+  const dismiss = dismissAfterSend(rows, (update) => {
+    rows = update(rows);
+  });
+  expect(rows).toEqual([failed]);
+  rows.push({ ...failed, id: 2 });
+  dismiss();
+  expect(rows.map((row) => row.id)).toEqual([2]);
 });

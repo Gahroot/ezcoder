@@ -89,7 +89,7 @@ const OBJECTIVE_MOVES: Record<PlayObjectiveState, readonly PlayObjectiveState[]>
   blocked: ["running", "completed", "failed", "cancelled", "interrupted"],
   interrupted: ["running", "cancelled"],
   failed: ["running", "cancelled"],
-  completed: ["verified"],
+  completed: ["verified", "failed"],
   verified: [],
   cancelled: [],
 };
@@ -101,7 +101,7 @@ const JOB_MOVES: Record<PlayJobState, readonly PlayJobState[]> = {
   blocked: ["running", "failed", "cancelled", "interrupted"],
   interrupted: ["queued", "cancelled"],
   failed: ["queued"],
-  completed: [],
+  completed: ["failed"],
   cancelled: [],
 };
 
@@ -267,6 +267,29 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
 
 function strings(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((s) => typeof s === "string");
+}
+
+/** Completion is reviewable, not human verification. Claims can veto it, never establish it. */
+export function completionProblem(j: PlayJob): string | null {
+  const e = j.evidence;
+  if (!e?.reported) return "Missing report_evidence";
+  if (!e.headCommit || !j.branch || !j.worktree) return "Missing job version or worktree";
+  if (e.blockers.length) return "Unresolved evidence blockers";
+  if (
+    e.criteria.some((c) => c.status !== "claimed_pass") ||
+    j.criteria.some((id) => !e.criteria.some((c) => c.id === id))
+  )
+    return "Missing, unknown or failing criterion";
+  if (e.checks.some((c) => c.exitCode !== 0)) return "Failed or inconclusive check";
+  const observed = e.checks.filter((c) => c.observed === true);
+  if (!observed.length) return "No passing runtime check for this commit";
+  if (
+    e.checks.some(
+      (c) => !c.observed && (!c.command || !observed.some((o) => o.command === c.command)),
+    )
+  )
+    return "Reported check not observed on this commit";
+  return null;
 }
 
 export class PlayLedger {
@@ -1081,14 +1104,17 @@ export class PlayLedger {
   /** Why `j` can't be claimed now, or null when it can. */
   private blockedReason(j: PlayJob, live: PlayJob[]): string | null {
     const o = this.objectivesById.get(j.objectiveId);
-    if (!o || o.paused || !["authorized", "running", "blocked"].includes(o.state))
+    if (!o || o.paused || !["authorized", "running", "blocked", "interrupted"].includes(o.state))
       return "objective not runnable";
+    if (!o.authorizedProjects.includes(j.project)) return "project not authorized";
     if (j.state !== "queued") return "not queued";
     if (j.attempts >= this.limits.maxAttemptsPerJob) return "attempts exhausted";
     if (this.depsState(j) !== "ready") return "dependencies";
-    if (live.length >= this.limits.globalConcurrency) return "global concurrency";
+    // Parked coders still reserve their repository, but aren't executing work.
+    const active = live.filter((l) => l.state === "running");
+    if (active.length >= this.limits.globalConcurrency) return "global concurrency";
     if (
-      live.filter((l) => l.objectiveId === j.objectiveId).length >=
+      active.filter((l) => l.objectiveId === j.objectiveId).length >=
       this.limits.perObjectiveConcurrency
     )
       return "objective concurrency";
@@ -1111,17 +1137,27 @@ export class PlayLedger {
   }
 
   /** Atomically claim the next runnable job (scheduler only, under the lease): it becomes `running`. */
-  claimNext(): PlayJob | null {
+  claimNext(draining: ReadonlySet<string> = new Set()): PlayJob | null {
     return this.transact(() => {
-      const live = [...this.jobsById.values()].filter((j) => LIVE_JOB.includes(j.state));
+      const live = [...this.jobsById.values()].filter(
+        (j) => LIVE_JOB.includes(j.state) || draining.has(j.jobId),
+      );
       for (const o of this.objectives()) {
         for (const id of o.jobIds) {
           const j = this.jobsById.get(id);
-          if (!j || this.blockedReason(j, live)) continue;
-          const next = this.moveJob(j, "running", { attempts: j.attempts + 1, error: null });
+          if (!j || draining.has(id) || this.blockedReason(j, live)) continue;
+          const next = this.moveJob(j, "running", {
+            attempts: j.attempts + 1,
+            error: null,
+            sessionId: null,
+            sessionPath: null,
+            machine: null,
+            // A retry must establish its own proof, never inherit a green run.
+            evidence: null,
+          });
           const cur = this.mustObjective(o.objectiveId);
-          if (cur.state === "authorized" || cur.state === "blocked")
-            this.moveObjective(cur, "running");
+          if (cur.state === "authorized" || cur.state === "blocked" || cur.state === "interrupted")
+            this.moveObjective(cur, "running", { error: null });
           return clone(next);
         }
       }
@@ -1136,6 +1172,8 @@ export class PlayLedger {
   ): PlayJob {
     return this.transact(() => {
       const j = this.mustJob(jobId);
+      if (!LIVE_JOB.includes(j.state))
+        throw new PlayLedgerError("invalid_transition", "Job no longer live");
       const next = { ...j, ...patch, updatedAt: this.iso() };
       this.putJob(next);
       return clone(next);
@@ -1147,11 +1185,21 @@ export class PlayLedger {
     jobId: string,
     to: "completed" | "failed" | "cancelled" | "interrupted",
     error?: string,
+    evidence?: PlayJobEvidence,
   ): PlayJob {
     return this.transact(() => {
-      const j = this.mustJob(jobId);
+      // Persist proof and terminal transition in one journal record. A crash
+      // cannot strand a finished job between publishing evidence and settling.
+      const j = evidence ? this.setEvidence(jobId, evidence) : this.mustJob(jobId);
       if (!LIVE_JOB.includes(j.state))
         throw new PlayLedgerError("invalid_transition", `Job ${jobId} is ${j.state}, not live`);
+      if (to === "completed") {
+        const problem = j.state === "blocked" ? "Still waiting for approval" : completionProblem(j);
+        if (problem) {
+          to = "failed";
+          error = problem;
+        }
+      }
       for (const a of this.approvalsById.values()) {
         if (a.jobId === jobId && a.state === "pending") this.closeApproval(a, "cancelled");
       }
@@ -1164,10 +1212,37 @@ export class PlayLedger {
     });
   }
 
+  /** Withdraw a stale review candidate, preserving its original evidence and unrelated jobs. */
+  invalidateProof(job: PlayJob, reason: string): void {
+    this.transact(() => {
+      const current = this.mustJob(job.jobId);
+      const o = this.mustObjective(job.objectiveId);
+      if (
+        current.state !== "completed" ||
+        ENDED_OBJECTIVE.includes(o.state) ||
+        current.attempts !== job.attempts ||
+        current.evidence?.headCommit !== job.evidence?.headCommit
+      )
+        return;
+      this.moveJob(current, "failed", {
+        error: reason,
+        evidence: current.evidence && {
+          ...current.evidence,
+          blockers: [...current.evidence.blockers, reason],
+        },
+      });
+      if (o.state === "completed")
+        this.moveObjective(o, "failed", { completedAt: null, error: reason });
+      else this.settle(o.objectiveId);
+    });
+  }
+
   /** The job's evidence (observed + claimed); the objective's evidenceHash follows. */
   setEvidence(jobId: string, evidence: PlayJobEvidence): PlayJob {
     return this.transact(() => {
       const j = this.mustJob(jobId);
+      if (!LIVE_JOB.includes(j.state))
+        throw new PlayLedgerError("invalid_transition", "Job no longer live");
       const next = { ...j, evidence: clone(evidence), updatedAt: this.iso() };
       this.putJob(next);
       const o = this.mustObjective(j.objectiveId);
@@ -1390,11 +1465,7 @@ export class PlayLedger {
     let to: PlayObjectiveState = o.state;
     if (jobs.some((j) => j.state === "running")) to = "running";
     else if (jobs.some((j) => j.state === "blocked")) to = "blocked";
-    else if (
-      jobs.length &&
-      jobs.every((j) => j.state === "completed" || j.state === "cancelled") &&
-      jobs.some((j) => j.state === "completed")
-    ) {
+    else if (jobs.length && jobs.every((j) => j.state === "completed")) {
       to = "completed";
     } else if (o.paused) to = o.state;
     else if (jobs.some((j) => j.state === "queued" && this.depsState(j) !== "never")) {
@@ -1405,7 +1476,10 @@ export class PlayLedger {
             ? o.state
             : "running";
     } else if (jobs.some((j) => j.state === "interrupted")) to = "interrupted";
-    else if (jobs.some((j) => j.state === "failed" || j.state === "queued")) to = "failed";
+    else if (
+      jobs.some((j) => j.state === "failed" || j.state === "queued" || j.state === "cancelled")
+    )
+      to = "failed";
     if (to === o.state) return;
     this.moveObjective(o, to, to === "completed" ? { completedAt: this.iso() } : {});
   }
@@ -1421,6 +1495,14 @@ export class PlayLedger {
     return this.transact(() => {
       const at = this.now();
       const job = input.jobId ? this.mustJob(input.jobId) : null;
+      if (
+        job &&
+        (!LIVE_JOB.includes(job.state) ||
+          job.project !== input.project ||
+          (job.sessionId && job.sessionId !== input.sessionId))
+      ) {
+        throw new PlayLedgerError("invalid_transition", "Approval is not for the current job run");
+      }
       if (job && input.objectiveId && job.objectiveId !== input.objectiveId) {
         throw new PlayLedgerError("invalid", "jobId belongs to another objective");
       }
@@ -1450,7 +1532,7 @@ export class PlayLedger {
         ).toISOString(),
       };
       const ids = { objectiveId, jobId: input.jobId, approvalId: approval.approvalId };
-      if (job && input.riskClass && job.deniedClasses.includes(input.riskClass)) {
+      if (job && input.riskClass && this.riskHold(job, input.riskClass)) {
         const denied: PlayApprovalRequest = {
           ...approval,
           state: "denied",
@@ -1460,7 +1542,7 @@ export class PlayLedger {
         this.putApproval(denied);
         this.emit(
           "approval.answered",
-          `Denied again (${input.riskClass} was denied in this job)`,
+          `Blocked ${input.riskClass}: prior denial or unresolved action in this project`,
           ids,
           {
             decision: "deny",
@@ -1484,6 +1566,23 @@ export class PlayLedger {
       }
       return { approval: clone(approval), autoDenied: false };
     });
+  }
+
+  /** An approval is permission, not a delivery receipt. No second send/charge in a
+   * sibling job or retry, even when a different session changes the command. */
+  private riskHold(job: PlayJob, cls: string): boolean {
+    const peers = this.jobsOf(job.objectiveId).filter((j) => j.project === job.project);
+    if (peers.some((j) => j.deniedClasses.includes(cls))) return true;
+    return (
+      ["external", "financial", "deploy", "push", "merge"].includes(cls) &&
+      [...this.approvalsById.values()].some(
+        (a) =>
+          a.objectiveId === job.objectiveId &&
+          a.project === job.project &&
+          a.riskClass === cls &&
+          (a.state === "approved" || a.state === "pending"),
+      )
+    );
   }
 
   private closeApproval(
@@ -1641,10 +1740,17 @@ export class PlayLedger {
                   detail: o.paused ? "already paused" : `objective is ${o.state}`,
                 }
               : null;
-          case "resume":
-            return o.paused || o.state === "interrupted"
-              ? null
-              : { error: "not_pending", detail: "nothing to resume" };
+          case "resume": {
+            const interrupted = this.jobsOf(objectiveId).filter((j) => j.state === "interrupted");
+            if (!o.paused && o.state !== "interrupted" && !interrupted.length)
+              return { error: "not_pending", detail: "nothing to resume" };
+            if (
+              (o.paused && Date.parse(g.issuedAt) < Date.parse(o.updatedAt)) ||
+              interrupted.some((j) => j.endedAt && Date.parse(g.issuedAt) < Date.parse(j.endedAt))
+            )
+              return { error: "stale", detail: "resume predates interruption" };
+            return null;
+          }
           case "retry_job": {
             const j = typeof s.jobId === "string" ? this.jobsById.get(s.jobId) : undefined;
             if (!j || j.objectiveId !== objectiveId)
@@ -1656,6 +1762,8 @@ export class PlayLedger {
                 error: "not_pending",
                 detail: `objective is ${o.paused ? "paused" : o.state}`,
               };
+            if (j.endedAt && Date.parse(g.issuedAt) < Date.parse(j.endedAt))
+              return { error: "stale", detail: "retry predates job stop" };
             if (j.attempts >= this.limits.maxAttemptsPerJob)
               return { error: "not_pending", detail: "job has used its attempts" };
             return null;
@@ -1717,14 +1825,14 @@ export class PlayLedger {
             );
           }
           const after = this.mustObjective(objectiveId);
-          if (after.state === "interrupted") this.moveObjective(after, "running");
+          if (after.state === "interrupted") this.moveObjective(after, "running", { error: null });
           this.settle(objectiveId);
         } else {
           const j = this.mustJob(s.jobId as string);
           this.moveJob(j, "queued", { error: null });
           const cur = this.mustObjective(objectiveId);
           if (cur.state === "failed" || cur.state === "interrupted")
-            this.moveObjective(cur, "running");
+            this.moveObjective(cur, "running", { error: null });
           this.settle(objectiveId);
         }
         return { objective: clone(this.mustObjective(objectiveId)), abort };
@@ -1734,7 +1842,12 @@ export class PlayLedger {
   }
 
   /** `verify` grant: the operator accepts the delivery evidence; completed → verified. */
-  verify(objectiveId: string, grant: unknown, key: string | null): GrantOutcome<PlayObjective> {
+  verify(
+    objectiveId: string,
+    grant: unknown,
+    key: string | null,
+    checkedHash: string | null = null,
+  ): GrantOutcome<PlayObjective> {
     const o = this.mustObjective(objectiveId);
     return this.withGrant(
       grant,
@@ -1743,8 +1856,17 @@ export class PlayLedger {
       (g) => {
         if (g.subject.objectiveId !== objectiveId)
           return { error: "mismatch", detail: "objectiveId differs" };
-        if (o.state !== "completed")
+        if (o.state !== "completed" && o.state !== "failed")
           return { error: "not_pending", detail: `objective is ${o.state}` };
+        if (o.state !== "completed" || !checkedHash || g.subject.evidenceHash !== checkedHash)
+          return { error: "stale", detail: "Job proof is missing or no longer current" };
+        const jobs = this.jobsOf(objectiveId);
+        if (
+          !jobs.length ||
+          jobs.some((j) => j.state !== "completed" || completionProblem(j)) ||
+          o.proposal.acceptanceCriteria.some((c) => !jobs.some((j) => j.criteria.includes(c.id)))
+        )
+          return { error: "stale", detail: "Incomplete job or acceptance evidence" };
         if (g.subject.evidenceHash !== this.evidenceHashOf(objectiveId))
           return { error: "stale", detail: "evidence changed since it was reviewed" };
         return null;
@@ -1793,7 +1915,7 @@ export class PlayLedger {
 
   /**
    * After a restart: live jobs → interrupted (their asks cancelled), their
-   * objectives → interrupted. Nothing restarts until a control grant says so.
+   * queued independent work stays eligible. Live attempts need fresh control.
    * Worktree and session paths stay on the job for reconciliation.
    */
   recover(): { objectives: string[]; jobs: string[] } {
@@ -1814,18 +1936,16 @@ export class PlayLedger {
         if (!LIVE_JOB.includes(cur.state)) continue;
         this.moveJob(cur, "interrupted", {
           attempts: Math.max(0, cur.attempts - 1),
-          error: "the Play service restarted",
+          error:
+            "Service restarted; inspect existing work and reconcile any approved actions before resume or retry_job",
         });
         jobs.push(j.jobId);
         objectives.add(j.objectiveId);
       }
-      for (const o of [...this.objectivesById.values()]) {
-        if (o.state === "running" || o.state === "blocked" || objectives.has(o.objectiveId)) {
-          if (canMoveObjective(o.state, "interrupted")) {
-            this.moveObjective(o, "interrupted", { error: "the Play service restarted" });
-            objectives.add(o.objectiveId);
-          }
-        }
+      // A crash between jobs must not park already authorized queued work.
+      for (const o of this.objectivesById.values()) {
+        if (!o.paused && (o.state === "running" || o.state === "blocked"))
+          this.settle(o.objectiveId);
       }
       return { objectives: [...objectives], jobs };
     });

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PhoneFrame } from "@prestyj/protocol";
 import { Reassembler, splitFrame } from "./frames.js";
 import { createSessionHolds } from "./holds.js";
-import { matchRoute } from "./rpc.js";
+import { matchRoute, phoneRefusal } from "./rpc.js";
 import { SseParser } from "./subscriptions.js";
 import { backoffMs } from "./relay-client.js";
 
@@ -180,5 +180,19 @@ describe("relay backoff", () => {
     expect(backoffMs(0, () => 0)).toBe(500);
     expect(backoffMs(0, () => 1)).toBe(1000);
     expect(backoffMs(10, () => 1)).toBe(30_000);
+  });
+});
+
+describe("phone refusals", () => {
+  it("can turn a project's auto-approve off from the phone, never on", () => {
+    const off = { autoApprove: { folder: "/w/app", on: false } };
+    const on = { autoApprove: { folder: "/w/app", on: true } };
+    expect(matchRoute("PATCH", "/play/channels/crew")).not.toBeNull();
+    expect(phoneRefusal("PATCH", "/play/channels/crew", on)).toMatch(/computer/);
+    expect(
+      phoneRefusal("PATCH", "/play/channels/crew", { autoApprove: { folder: "/w/app" } }),
+    ).toMatch(/computer/);
+    expect(phoneRefusal("PATCH", "/play/channels/crew", off)).toBeNull();
+    expect(phoneRefusal("PATCH", "/play/channels/crew", { name: "Room" })).toBeNull();
   });
 });

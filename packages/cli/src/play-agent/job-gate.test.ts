@@ -1,9 +1,16 @@
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { AgentTool } from "@prestyj/agent";
 import { createMemoryApprovalBroker } from "@prestyj/engine/internal/core/play-approvals.js";
+import {
+  addChannelFolder,
+  createChannel,
+  updateChannel,
+} from "@prestyj/engine/internal/core/play-channels.js";
+import { playRoot } from "@prestyj/engine/internal/core/play-store.js";
 import { createPlayCoderGate } from "./job-gate.js";
 
 const worktree = path.join(os.tmpdir(), "worktrees", "app", "ez-job1");
@@ -127,5 +134,176 @@ describe("Play coder gate, plain channel job", () => {
     expect(askUser).toHaveBeenCalledWith(expect.stringContaining("publish"), "npm publish");
     expect(gate.childEnv).toBeUndefined();
     expect(await bash.execute({ command: "pnpm test" }, ctx)).toBe("ran");
+  });
+});
+
+it("checks the run again after approval before dispatching a tool", async () => {
+  let active = true;
+  const broker = createMemoryApprovalBroker();
+  const gate = createPlayCoderGate({
+    project: "/repos/app",
+    cwd: () => worktree,
+    askTimeoutMs: 1000,
+    askUser: async () => false,
+    job: {
+      objectiveId: "o",
+      jobId: "j",
+      channelId: "ch",
+      worktree,
+      sessionId: () => "s",
+      broker,
+      active: () => active,
+    },
+  });
+  const ran: unknown[] = [];
+  const pending = gate.wrapTool(fakeTool("bash", ran)).execute({ command: "git push" }, ctx);
+  await flush();
+  broker.answer(broker.list("pending")[0]!.approvalId, "approve", "phone");
+  active = false;
+  expect(await pending).toMatch(/no longer authorized/);
+  expect(ran).toHaveLength(0);
+});
+
+describe("Play coder gate, plain job: the project's auto-approve switch", () => {
+  // A temporary Play folder per test: nothing reads or writes ~/.ezcoder.
+  let agentDir: string;
+  let root: string;
+  let web: string;
+  let api: string;
+  let channelId: string;
+
+  beforeEach(async () => {
+    agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "ez-play-job-auto-"));
+    root = playRoot(agentDir);
+    web = path.join(agentDir, "work", "web");
+    api = path.join(agentDir, "work", "api");
+    await fs.mkdir(web, { recursive: true });
+    await fs.mkdir(api, { recursive: true });
+    const made = await createChannel(root, { name: "Crew" });
+    if (!made.ok) throw new Error(made.error);
+    channelId = made.value.id;
+    await addChannelFolder(root, channelId, web);
+    await addChannelFolder(root, channelId, api);
+  });
+
+  afterEach(async () => {
+    await fs.rm(agentDir, { recursive: true, force: true });
+  });
+
+  // One captain job's coder, as the sidecar builds it; askUser stands in for the app's card.
+  const coder = (project: string, answer = false) => {
+    const askUser = vi.fn(async () => answer);
+    const gate = createPlayCoderGate({
+      project,
+      cwd: () => project,
+      agentDir,
+      channelId,
+      askTimeoutMs: 1000,
+      askUser,
+    });
+    const ran: unknown[] = [];
+    return { askUser, ran, gate, bash: gate.wrapTool(fakeTool("bash", ran)) };
+  };
+  const deploy = { command: "vercel deploy --prod" };
+
+  it("off (the default): a Vercel deploy asks, even with every channel Ask switch off", async () => {
+    await updateChannel(root, channelId, {
+      allowSteps: {
+        push: true,
+        merge: true,
+        "branch-delete": true,
+        install: true,
+        deps: true,
+        env: true,
+      },
+    });
+    const { askUser, bash, ran } = coder(web);
+    expect(await bash.execute(deploy, ctx)).toMatch(/didn't approve vercel deploy/);
+    expect(askUser).toHaveBeenCalledWith("vercel deploy", "vercel deploy --prod");
+    expect(ran).toHaveLength(0);
+    // Turning the channel's Deploys switch off now lets it through.
+    await updateChannel(root, channelId, { allowSteps: { deploy: true } });
+    expect(await coder(web).bash.execute(deploy, ctx)).toBe("ran");
+  });
+
+  it("on: the deploy runs without asking, in a running job and a new one, for that project only", async () => {
+    const running = coder(web);
+    await updateChannel(root, channelId, { autoApprove: { folder: web, on: true } });
+    expect(await running.bash.execute(deploy, ctx)).toBe("ran");
+    expect(running.askUser).not.toHaveBeenCalled();
+    // A new captain job (a new coder gate, reading the saved file) is covered too.
+    const next = coder(web);
+    expect(await next.bash.execute({ command: "git push origin main" }, ctx)).toBe("ran");
+    expect(next.askUser).not.toHaveBeenCalled();
+    // Payments always ask; the project next door still asks for its deploy.
+    expect(await next.bash.execute({ command: "stripe charges create" }, ctx)).toMatch(/Blocked/);
+    expect(next.askUser).toHaveBeenCalledTimes(1);
+    const other = coder(api);
+    expect(await other.bash.execute(deploy, ctx)).toMatch(/Blocked/);
+    expect(other.askUser).toHaveBeenCalledTimes(1);
+    // Its sub-agents carry the same scope, so they're gated by the same switch.
+    expect(next.gate.childEnv).toMatchObject({
+      EZ_PLAY_JOB_GATE: "1",
+      EZ_PLAY_CHANNEL: channelId,
+      EZ_PLAY_PROJECT: web,
+      EZ_PLAY_AGENT_DIR: agentDir,
+    });
+  });
+
+  it("a no in the job stays a no after the switch goes on; revoking applies at the next step", async () => {
+    const job = coder(web);
+    expect(await job.bash.execute(deploy, ctx)).toMatch(/didn't approve/);
+    await updateChannel(root, channelId, { autoApprove: { folder: web, on: true } });
+    expect(await job.bash.execute(deploy, ctx)).toMatch(/didn't approve/);
+    expect(job.askUser).toHaveBeenCalledTimes(2);
+    expect({ ...job.gate.childEnv }).toMatchObject({ EZ_PLAY_DENIED: "deploy" });
+
+    const fresh = coder(web);
+    expect(await fresh.bash.execute(deploy, ctx)).toBe("ran");
+    await updateChannel(root, channelId, { autoApprove: { folder: web, on: false } });
+    expect(await fresh.bash.execute(deploy, ctx)).toMatch(/didn't approve/);
+    expect(fresh.askUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("an objective job in a project whose switch is on still waits for the phone's approval", async () => {
+    await updateChannel(root, channelId, { autoApprove: { folder: web, on: true } });
+    const broker = createMemoryApprovalBroker();
+    const askUser = vi.fn(async () => true);
+    // As the sidecar builds it: the channel and Play folder are passed for every coder.
+    const gate = createPlayCoderGate({
+      project: web,
+      cwd: () => worktree,
+      agentDir,
+      channelId,
+      askTimeoutMs: 1000,
+      askUser,
+      job: {
+        objectiveId: "po_1",
+        jobId: "pj_1",
+        channelId,
+        worktree,
+        sessionId: () => "s",
+        broker,
+      },
+    });
+    const ran: unknown[] = [];
+    const run = gate.wrapTool(fakeTool("bash", ran)).execute(deploy, ctx);
+    await flush();
+    const [req] = broker.list("pending");
+    expect(req?.riskClass).toBe("deploy");
+    expect(ran).toHaveLength(0);
+    broker.answer(req!.approvalId, "deny", "phone");
+    expect(await run).toMatch(/Blocked/);
+    expect(ran).toHaveLength(0);
+    expect(askUser).not.toHaveBeenCalled();
+  });
+
+  it("the coder can't switch itself on by writing Play's channel file", async () => {
+    const { bash, ran } = coder(web);
+    const file = path.join(root, "channels.json");
+    expect(await bash.execute({ command: `sed -i '' 's/a/b/' ${file}` }, ctx)).toMatch(
+      /Refused by Play/,
+    );
+    expect(ran).toHaveLength(0);
   });
 });

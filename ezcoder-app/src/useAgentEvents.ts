@@ -1,3 +1,4 @@
+import { completeAskFromSidecar, readAskAnswers } from "./ask-user";
 import { useCallback, useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { isHookKind, type HookKind } from "./HookNotice";
@@ -16,9 +17,7 @@ import {
   type SlashCommand,
 } from "./agent";
 import {
-  answerAskItem,
   askItemFor,
-  type AskAnswers,
   closeAsks,
   closeAsksNotIn,
   isAskUserPrompt,
@@ -1150,29 +1149,17 @@ export function useAgentEvents(deps: AgentEventsDeps): AgentEvents {
           }
           break;
         case "ask_user_answered": {
+          const answers = readAskAnswers(d.answers);
           if (
-            d.by !== "user" ||
             typeof d.id !== "string" ||
-            !d.answers ||
-            typeof d.answers !== "object"
+            !answers ||
+            (d.by !== "user" && d.by !== "ken" && d.by !== "nolan")
           )
             break;
           const promptId = d.id;
-          const answers = d.answers as AskAnswers;
+          const by = d.by === "user" ? "user" : "nolan";
           const id = nextId();
-          setItems((prev) => {
-            const card = prev.find(
-              (it) => it.kind === "ask" && it.prompt.id === promptId && !it.sent && !it.cancelled,
-            );
-            if (!card) return prev;
-            return answerAskItem(
-              prev,
-              card.id,
-              answers,
-              (it) => (it.kind === "ask" ? it.prompt.questions : []),
-              () => id,
-            ).items;
-          });
+          setItems((prev) => completeAskFromSidecar(prev, promptId, answers, () => id, by));
           break;
         }
         case "ask_user_deferred":

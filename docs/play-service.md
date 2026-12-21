@@ -49,8 +49,41 @@ process is replaced.
 | `service.log` | the detached service's stdout/stderr. |
 | `artifacts/<objectiveId>/` | files served by `GET /play/v1/artifacts/:id`. |
 
-On restart, running jobs and their objectives become `interrupted`; nothing
-restarts without a `control` grant (`resume` / `retry_job`).
+## Recovery and phone controls
+
+The checkpoint is a **job**, not a whole objective or an individual shell command.
+The lease holder journals a claim before dispatch and saves final proof and job state
+in one transaction. Restart cancels orphaned job asks and interrupts live attempts.
+It does **not** replay them. Already queued, authorized jobs with satisfied dependencies
+can still run, including siblings in another project. A parked approval reserves the
+repository but releases its execution slot (active count may temporarily rise when
+approvals return). Pause stops the entire objective. A failed prerequisite holds its
+dependents, not unrelated work. A prior handle must drain before a replacement starts.
+
+For Pew: on reconnect fetch `GET /objectives/:id`, including **each job** even if the
+objective says running or blocked. Inspect `error`, `worktree`, `branch`, approvals,
+artifacts, and the actual destination of any attempted action. Post a newly signed
+`control` grant to `/objectives/:id/control` with subject:
+
+- `{objectiveId, action:"retry_job", jobId}` for one failed or interrupted job within
+  budget; prefer this when other outcomes are uncertain. Retrying doesn't lift pause.
+- `{objectiveId, action:"resume"}` to lift pause and requeue **all** eligible interrupted
+  jobs; use only after reconciling every one. Neither control reruns completed jobs.
+  Don't pre-sign recovery commands; grants predating the stop are stale.
+- `{objectiveId, action:"cancel"}` to retire an obsolete plan. The existing scope
+  grant adds projects only. To narrow authority, pause/cancel and explicitly authorize
+  replacement work, not a captain message. `abort` identifies requested stops, not
+  confirmation that in-flight processes or outside effects have stopped.
+
+Recovery uses the existing job branch and local checkout, not a fresh Fleet dispatch.
+Inspect partial changes before continuing. Job tools recheck authority after waits;
+old sessions cannot use a later job's approval. A denial holds the same risk class
+across jobs in that objective/project. A prior pending or approved send, charge,
+deploy, push or merge also blocks another approval of that class there: **approval
+isn't a receipt**. This conservative hold can block distinct actions. Reconcile with
+the recipient/provider; no automated delivery inference or release of this hold.
+A new objective is not deduplicated against prior external effects. This is not
+exactly-once execution of arbitrary shell commands or a sandbox.
 
 ## Isolated HOME (tests, fixtures, e2e)
 
@@ -86,7 +119,7 @@ service answers health (`leaseHolder:false`) and pair; everything else is 503
 
 | Route | Body | Result |
 |---|---|---|
-| `GET /health` | | `{version, schemaVersion:1, leaseHolder, runningJobs, persistent, pid, features}`; `features` ⊇ `["objectives","approvals","channels","requests","artifacts.v2","login-item"]` — gate on these, not on the version |
+| `GET /health` | | `{version, schemaVersion:1, leaseHolder, runningJobs, persistent, pid, features}`; `features` ⊇ `["objectives","approvals","channels","requests","artifacts.v2","login-item","proof.v1"]` — gate on these, not on the version |
 | `POST /pair` | `{rotate?: true}` | `{key}` once; 409 `already_paired` unless rotate |
 | `POST /objectives` | `{proposal, grant(plan)}` | objective view; 201 new, 200 existing (idempotencyKey). Proposal must be executable, targets git repos |
 | `GET /objectives`, `GET /objectives/:id` | | `{objectives}` / view: record (with `planHash`, `evidenceHash`) + jobs, approvals, evidence summary |
@@ -104,6 +137,45 @@ service answers health (`leaseHolder:false`) and pair; everything else is 503
 | `POST /channels/:id/message` | `{text, grant(control: {channelId, action:"message", textHash: sha256(text)})}` | 202 |
 
 Other errors: 400 `invalid`, 404 `not_found`, 409 `invalid_transition` / `budget`, 413 body too large.
+
+## Proof, acceptance and stale work
+
+Gate on `proof.v1` and refresh `GET /objectives` or `GET /objectives/:id` before
+briefing. The only new view field is optional `evidence.current`. Require literal
+`true` for a current candidate: all jobs complete, proposal criteria covered and
+clean job checkouts still at their recorded branch and HEAD. Missing means unknown,
+not success. `completed` is for operator review, **not** proof of delivery, business
+impact or acceptance. Only an explicit human `verify` grant with subject
+`{objectiveId, evidenceHash}` verifies. Play checks Git again before accepting it.
+On 409 `stale`, refresh, inspect discrepancies and obtain new proof and consent.
+Grant shapes and the `play.evidence/v1` file schema are unchanged.
+
+- Commit changes, then run bounded checks in separate foreground bash calls, e.g.
+  `node --test total.test.cjs`, `pnpm test`, `pytest`. Use the exact commands and
+  exit codes in `report_evidence`. Play observes the built-in bash status, not
+  stdout, and requires a clean matching HEAD before and after each check and at
+  collection. Non-ignored untracked files count; keep artifacts ignored or tracked.
+  No persistent shell, background, compound commands or report-only passes. The
+  service never directly executes a command string from a report.
+- A missing report/check, unobserved command, blocker, missing or nonpassing assigned
+  criterion, failed/unknown check or changed version prevents success. Rerun the
+  same check after correcting the issue. `observed:true` is a runtime result;
+  `observed:false` and `claimed_pass` remain claims. An exit code alone cannot
+  establish the relevance, completeness or honesty of a project's tests.
+- A stale completed job becomes failed on inspection; its old evidence is historical,
+  with a blocker. Correct and recheck with `retry_job`. A prior human verification
+  stays historical (`verified` with `evidence.current:false`); use a new proposal
+  revision for revised work. No continuous watcher: these are point-in-time checks
+  of job worktrees, not downstream repositories, remote deployments or ignored files.
+  The evidence file is an asynchronous snapshot, not a freshness oracle.
+
+Direct regression evidence (throwaway repos/ledgers): `packages/cli/src/play-service/`
+`scheduler.test.ts` (crash boundary, two projects, real bash and simulated checks),
+`routes.test.ts` (dirty, missing and advanced HEAD, historical acceptance),
+`fleet-coder.test.ts` (lost dispatch), `packages/cli/src/play-agent/job-gate.test.ts`
+(revocation during approval) and `packages/engine/src/core/play-ledger.test.ts`
+(replayed controls, refusal and uncertain delivery). No phone, live Fleet or actual
+external provider is required or exercised by these scenarios.
 
 ## Visual evidence (artifacts)
 
@@ -150,8 +222,25 @@ Risky steps of objective jobs go through the durable broker
 (`createLedgerApprovalBroker`, `packages/engine/src/core/play-ledger-broker.ts`,
 exposed as `runtime.broker`): the request is persisted (`approval.requested`),
 the job blocks until a decision grant answers it or `expiresAt` (24 h) passes
-(= denial); denials are remembered per job and risk class, across restarts.
+(= denial); denials persist across restarts (see Recovery above).
 `actionHash` = sha256 hex of `` `${kind}\n${sessionId}\n${detail}` `` — echo it, don't recompute it.
+
+Plain channel jobs (not objectives) ask in the app instead, unless the user's
+switches in Space › Approvals allow the step (`play-auto-approve.ts`, read from
+`channels.json` at each step): the channel's Ask switches (`allowSteps`), or a
+project's auto-approve switch (`autoApprove[folder]`), which covers every
+switchable kind and plan review for that project's coders and their sub-agents.
+Payments, credentials and deleting data (other than branches) always ask, as does a
+kind the user refused earlier in the same job. Only the desktop app turns a
+switch on (the phone may turn it off); `channels.json` is a Play-protected path.
+
+Task runs (Tasks › Run in a plain coder's window) go through the same gate, so the
+project's switch decides their risky steps exactly as above; an ask already open
+when the switch goes on keeps waiting. Plan review is not part of the switch there:
+a task run never reviews plans (any window, switch on or off) and carries on with the
+work. Objective jobs ignore the switch in task runs too; a task run's fresh session
+can't use the job's approvals at all (`app-sidecar-play-auto-plan.test.ts`,
+`scheduler.test.ts`).
 
 ## Limits
 
@@ -200,8 +289,11 @@ needs an origin remote with pushed history (the node rebuilds it from origin plu
   the captain is told). Its report arrives as a ```` ```play-evidence ```` JSON block in its
   final answer and goes through the job's `report_evidence` tool; artifacts it saved under
   `.play-evidence/` come back with its edits and are copied before that folder is removed.
-- If the machine couldn't start it (refused, unreachable, failed before its first turn),
-  the job runs here instead. A failure after work started is the job's result.
+- No suitable machine before dispatch means run here. Once dispatch is attempted,
+  a lost acknowledgement or zero-turn failure is uncertain, never an automatic
+  local replay. A successful remote report is still a claim. A restricted local
+  verification turn can run bounded checks on the returned commit; missing proof
+  requires operator review and a local `retry_job`, not automatic re-execution.
 - Concurrency: the ledger's limits plus the free Play-capable Fleet slots (probed every
   15 s) and the jobs already running remotely. Jobs past this computer's share wait for
   a slot otherwise. The job records `machine`; the objective card says "on groot2".
@@ -247,7 +339,7 @@ with an isolated HOME. A full run against the real service is
         { "tool": "bash", "args": { "command": "git add -A && git -c user.name=Play -c user.email=play@test.invalid commit -q -m 'Add export' -m 'DAVE-Objective: {{proposalId}}' -m 'Play-Objective: {{objectiveId}}'" } },
         { "tool": "bash", "args": { "command": "git push origin {{branch}}" } },
         { "tool": "report_evidence", "args": {
-            "summary": "Added the export.",
+            "summary": "Added the export (claim only, no observed check).",
             "criteria": [{ "id": "ac2", "status": "pass", "note": "file written" }],
             "checks": [{ "name": "ls", "command": "ls export.txt", "exitCode": 0 }],
             "risks": [], "blockers": [], "decisionsNeeded": ["push the branch"], "artifacts": [] } }
@@ -264,6 +356,9 @@ with an isolated HOME. A full run against the real service is
 - A coder runs the steps of its job key (or `"*"`) in order, one tool call per model turn,
   then answers `final`. Placeholders: `{{objectiveId}}`, `{{proposalId}}`, `{{worktree}}`,
   `{{branch}}`, `{{jobKey}}`.
+- This sample exercises approval, not successful completion: `ls` is not proof.
+  For a passing fixture, commit a real test in the repo, run e.g. `node --test export.test.cjs`
+  in a separate bash step after commit and report that exact command for each job.
 - The `git push` step is a risky step: the job blocks, an `approval.requested` event
   appears, and it runs only after a `decision` grant approves it (deny → the coder is told
   and the class stays denied for that job).

@@ -33,6 +33,7 @@ import {
   removePlayFolder,
   setPlayProjectAbout,
   setPlayProjectWatch,
+  setPlayProjectAutoApprove,
   refreshPlayProjectAbout,
   updatePlayChannel,
   sendPrompt as sendPromptNow,
@@ -114,11 +115,10 @@ import {
 import { isWorking } from "./session-status";
 import { changesReply, latestPrCards, prCardItem, shipReply } from "./pr-card";
 import { refreshShipStatus, ShipButton, shippedToast } from "./GitShipModal";
+import { dismissAfterSend, isAskConflict } from "../ask-user";
+import { useAskAnswer } from "../useAskAnswer";
 import {
-  answerAskItem,
   askItemFor,
-  closeAsks,
-  dropSupersededAsks,
   firstOpenAskId,
   isAskUserPrompt,
   parseOpenAskPrompts,
@@ -2167,7 +2167,16 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
           ? withLiveRows(restored, prev, liveText, liveAfter, queuedIds)
           : prev;
         const rows = queue ? withQueuedRows(loaded, queue.messages, nextId) : loaded;
-        return withOpenAsks(rows, openAsks, (ask) => askItemFor(ask, nextId()));
+        return withOpenAsks(rows, openAsks, (ask) => {
+          // Keep an unsent question's row (and its delivery state) instead of minting a new one.
+          const prior = prev.find(
+            (row) =>
+              row.kind === "ask" && row.prompt.id === ask.prompt.id && !row.sent && !row.cancelled,
+          );
+          return prior?.kind === "ask"
+            ? { ...prior, ...askItemFor(ask, prior.id) }
+            : askItemFor(ask, nextId());
+        });
       });
     },
     [liveText, setItems],
@@ -2752,7 +2761,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     // look for the one frame before that — see showsQueuedBubble.
     const supersedesQuestion = hasOpenAsk();
     const queued = showsQueuedBubble(disposition, supersedesQuestion);
-    dismissOpenAsks();
+    const dismiss = captureOpenAsks();
     // A user send always re-pins to the bottom — they want to see their message.
     stickToBottomRef.current = true;
     pushItem({
@@ -2782,8 +2791,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
           }
         : undefined,
     );
-    if (opts?.onError) void sent.catch(opts.onError);
-    else void sent;
+    void sent.then(
+      dismiss,
+      opts?.onError ?? (() => toast("Couldn’t send the message. Try again.", "error")),
+    );
     return true;
   }
 
@@ -2864,13 +2875,9 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     return items.some((it) => it.kind === "ask" && it.sent !== true && it.cancelled !== true);
   }
 
-  // A prompt sent while a question band is open supersedes it: the user chose
-  // to say something else entirely. The sidecar releases the parked tool call
-  // when that prompt lands, so the band can never be answered again — drop it
-  // instead of leaving dead buttons in the transcript.
-  const dismissOpenAsks = useCallback(() => {
-    setItems(dropSupersededAsks);
-  }, [setItems]);
+  const captureOpenAsks = useCallback(() => {
+    return dismissAfterSend(windowRef.current.items, setItems);
+  }, [setItems, windowRef]);
 
   // Stable, so passing it doesn't defeat the transcript rows' memo. Queue events
   // own the outcome: a confirmed cancel removes the bubble (useAgentEvents).
@@ -2909,12 +2916,13 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       const trimmed = text.trim();
       if (!trimmed || !readyRef.current) return false;
       stickToBottomRef.current = true;
-      dismissOpenAsks();
+      const dismiss = captureOpenAsks();
       const bubbleId = nextId();
       pushItem({ kind: "user", id: bubbleId, text: trimmed, at: Date.now(), nolanSent: true });
       endStreamingText();
       try {
         await sendPrompt(trimmed, [], { nolanSent: true });
+        dismiss();
         return true;
       } catch (error) {
         setItems((prev) => prev.filter((it) => it.id !== bubbleId));
@@ -2934,39 +2942,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
         return false;
       }
     },
-    [pushItem, endStreamingText, dismissOpenAsks, stickToBottomRef, setItems, sendPrompt],
+    [pushItem, endStreamingText, captureOpenAsks, stickToBottomRef, setItems, sendPrompt],
   );
 
-  // Record answers for an `ask_user` band, and settle the parked tool call once
-  // every question in it has one — the band carries no send button, so the last
-  // answer IS the send. App owns the merge because an answer can also arrive
-  // from the composer, outside the band.
-  //
-  // The POST is optimistic: a failed one means the question already timed out or
-  // the run was cancelled, and re-opening the band would hand the user a button
-  // that can no longer reach anyone.
-  //
-  // The finished answer moves to the end of the conversation (see
-  // answerAskItem): it reads as sent the way a typed prompt does, and the chat
-  // follows it down even when the question was far up in the scrollback.
-  const answerAsk = useCallback(
-    (itemId: number, promptId: string, delta: Record<string, string | string[]>) => {
-      const result = answerAskItem(
-        windowRef.current.items,
-        itemId,
-        delta,
-        (it) => (it.kind === "ask" ? it.prompt.questions : []),
-        nextId,
-      );
-      if (result.completed) {
-        // Sending is the user's own action: back to the bottom, like submit.
-        stickToBottomRef.current = true;
-        void answerAskUser(promptId, "answer", result.completed).catch(() => {});
-      }
-      setItems(result.items);
-    },
-    [setItems, stickToBottomRef, windowRef],
-  );
+  const answerAsk = useAskAnswer(windowRef, setItems, stickToBottomRef, nextId, answerAskUser);
 
   // A PR card's buttons reply with fixed words and name the card in the
   // prompt's meta, so the answer holds even if the user edits the words.
@@ -3052,6 +3031,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   // Next stores this page's answer; the last page sends every answer at once.
   function submitAskPage(): void {
     if (!openAskItem) return;
+    if (openAskItem.delivery) {
+      if (openAskItem.delivery === "failed") answerAsk(openAskItem.id, openAskItem.prompt.id, {});
+      return;
+    }
     const step = advanceAsk(openAskItem.prompt, askFlow, input);
     if (step.kind === "stay") return;
     setSlashIndex(0);
@@ -3068,9 +3051,22 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
 
   // × or Esc: the agent hears the user dismissed it, and the chat says it was cancelled.
   function closeAsk(): void {
-    if (!openAskPromptId) return;
-    void answerAskUser(openAskPromptId, "cancel").catch(() => {});
-    setItems((prev) => closeAsks(prev, [openAskPromptId]));
+    if (!openAskPromptId || !openAskItem) return;
+    const close = (conflict: boolean) =>
+      setItems((rows) =>
+        rows.map((row) =>
+          row.kind === "ask" && row.id === openAskItem.id && !row.sent && !row.cancelled
+            ? { ...row, cancelled: true, conflict, delivery: undefined }
+            : row,
+        ),
+      );
+    void answerAskUser(openAskPromptId, "cancel").then(
+      () => close(false),
+      (error: unknown) => {
+        if (isAskConflict(error)) close(true);
+        else toast("Couldn’t close this question. Try again when connected.", "error");
+      },
+    );
   }
 
   // ── Goal ──
@@ -3406,7 +3402,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     // question is consumed as soon as it lands, so it must not flash the
     // queued look on the way in (see showsQueuedBubble).
     const supersedesQuestion = hasOpenAsk();
-    dismissOpenAsks();
+    const dismiss = captureOpenAsks();
     // A user send always re-pins to the bottom — they want to see their message.
     stickToBottomRef.current = true;
     // A picked element rides as meta: the agent gets its context, the bubble a chip.
@@ -3504,7 +3500,9 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       setMentionedPaths([]);
       setPickedSkills([]);
       setEnhancement(null);
-      void sendPrompt(prompt, queuedWire, meta).catch((e: unknown) => restoreFailedSend(failed, e));
+      void sendPrompt(prompt, queuedWire, meta).then(dismiss, (e: unknown) =>
+        restoreFailedSend(failed, e),
+      );
       return;
     }
     const wire = attachments.map(toWire);
@@ -3541,7 +3539,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     setPickedSkills([]);
     setEnhancement(null);
     endStreamingText();
-    void sendPrompt(prompt, wire, meta).catch((e: unknown) => restoreFailedSend(failed, e));
+    void sendPrompt(prompt, wire, meta).then(dismiss, (e: unknown) => restoreFailedSend(failed, e));
   }
 
   // ── Plan review actions (mirror the ezcoder CLI plan overlay) ──
@@ -5802,6 +5800,10 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
                           await updatePlayChannel(paneChannel.id, { allowSteps });
                           play.refresh();
                         }}
+                        onSetAutoApprove={async (folder, on) => {
+                          await setPlayProjectAutoApprove(paneChannel.id, folder, on);
+                          play.refresh();
+                        }}
                         onClose={closePlayPane}
                       />
                     ),
@@ -6376,6 +6378,8 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
                       openAskItem
                         ? {
                             prompt: openAskItem.prompt,
+                            delivery: openAskItem.delivery,
+                            answers: openAskItem.answers,
                             page: askFlow.page,
                             picks: askQuestion ? (askFlow.picks[askQuestion.id] ?? []) : [],
                             deferred: openAskItem.deferred,

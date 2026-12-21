@@ -136,7 +136,7 @@ describe("play channels", () => {
       path.join(root, "channels.json"),
       JSON.stringify({
         schemaVersion: 1,
-        channels: [{ id: "a", name: "A", allowSteps: ["deploy", "merge"], createdAt: "x" }],
+        channels: [{ id: "a", name: "A", allowSteps: ["payment", "merge"], createdAt: "x" }],
       }),
     );
     expect((await readChannels(root))[0]?.allowSteps).toEqual(["merge"]);

@@ -46,6 +46,20 @@ export const APPROVALS: readonly {
     detail: "Editing .env files",
     icon: "key",
   },
+  {
+    kind: "deploy",
+    label: "Deploys and publishes",
+    what: "deploys and publishes",
+    detail: "vercel deploy, npm publish, gh release and the like",
+    icon: "globe",
+  },
+  {
+    kind: "external",
+    label: "Posts and sends",
+    what: "posts and sends",
+    detail: "PR comments, issues, messages, email and uploads",
+    icon: "comment",
+  },
 ];
 
 /**

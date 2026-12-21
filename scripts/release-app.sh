@@ -15,4 +15,4 @@ if git show-ref --verify --quiet "refs/tags/$tag"; then
   exit 1
 fi
 node ezcoder-app/scripts/bump-version.mjs "$1"
-printf 'Prepared %s locally. Follow .ezcoder/commands/release.md for notes, exact-SHA CI, draft build, and separate promotion.\n' "$tag"
+printf 'Prepared %s locally. Follow .ezcoder/commands/release.md. Pushing the tag triggers automatic publication after CI and asset checks; there is no manual promotion step.\n' "$tag"

@@ -596,6 +596,7 @@ describe("PlayProjectsPane", () => {
       onRefresh: vi.fn(async () => {}),
       onSetWatch: vi.fn(async () => {}),
       onSetApprovals: vi.fn(async (_allow: Partial<Record<PlayRiskyKind, boolean>>) => {}),
+      onSetAutoApprove: vi.fn(async (_folder: string, _on: boolean) => {}),
       onClose: vi.fn(),
       ...over,
     };
@@ -662,7 +663,8 @@ describe("PlayProjectsPane", () => {
     const group = screen.getByRole("group", { name: "Approvals in #crew" });
     const asks = (name: string) =>
       within(group).getByRole("switch", { name }).getAttribute("aria-checked");
-    expect(within(group).getAllByRole("switch")).toHaveLength(6);
+    expect(within(group).getAllByRole("switch")).toHaveLength(8);
+    expect(asks("Ask before deploys and publishes")).toBe("true");
     expect(asks("Ask before pushes")).toBe("true");
     expect(asks("Ask before installs")).toBe("false");
     fireEvent.click(within(group).getByRole("switch", { name: "Ask before pushes" }));
@@ -672,6 +674,44 @@ describe("PlayProjectsPane", () => {
     expect(props.onSetApprovals).toHaveBeenLastCalledWith({ install: false });
     expect(asks("Ask before installs")).toBe("true");
     await waitFor(() => expect(props.onSetApprovals).toHaveBeenCalledTimes(2));
+  });
+
+  it("turns a project's auto-approve on only after the informed yes, and off in one press", async () => {
+    const props = pane();
+    fireEvent.click(screen.getByRole("tab", { name: "Approvals" }));
+    const group = screen.getByRole("group", { name: "Auto-approve in #crew" });
+    const auto = (name: string) =>
+      within(group).getByRole("switch", { name: `Auto-approve ${name}` });
+    // Off by default, one switch per project.
+    expect(within(group).getAllByRole("switch")).toHaveLength(2);
+    expect(auto("site").getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(auto("site"));
+    const dialog = screen.getByRole("dialog", { name: "Auto-approve site?" });
+    // Says what's covered and what still asks, without calling it everything.
+    expect(within(dialog).getByText("Deploys and publishes")).toBeTruthy();
+    expect(within(dialog).getByText("Plan review")).toBeTruthy();
+    expect(within(dialog).getByText("Payments and purchases")).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/\beverything\b/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(props.onSetAutoApprove).not.toHaveBeenCalled();
+    fireEvent.click(auto("site"));
+    fireEvent.click(screen.getByRole("button", { name: "Auto-approve site" }));
+    await waitFor(() => expect(props.onSetAutoApprove).toHaveBeenCalledWith("/work/site", true));
+    expect(props.onSetApprovals).not.toHaveBeenCalled();
+    cleanup();
+
+    const on = pane({
+      channel: { ...crew, autoApprove: { "/work/site": { since: "2026-12-21T00:00:00.000Z" } } },
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Approvals" }));
+    const lit = screen.getByRole("switch", { name: "Auto-approve site" });
+    expect(lit.getAttribute("aria-checked")).toBe("true");
+    expect(
+      screen.getByRole("switch", { name: "Auto-approve yaatuber" }).getAttribute("aria-checked"),
+    ).toBe("false");
+    fireEvent.click(lit);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(on.onSetAutoApprove).toHaveBeenCalledWith("/work/site", false));
   });
 
   it("shows every step asking when an older sidecar sends no approvals", () => {

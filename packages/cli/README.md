@@ -1,12 +1,10 @@
-![ezcoder](screenshots/ezcoder.png)
-
 <p align="center">
   <strong>The lean coding agent you can walk away from. 13 providers plus local models. Tests in the background. Your other computers on call.</strong>
 </p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@prestyj/cli"><img src="https://img.shields.io/npm/v/@prestyj/cli?style=for-the-badge" alt="npm version"></a>
-  <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge" alt="MIT License"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg?style=for-the-badge" alt="AGPL-3.0-only license"></a>
   <a href="https://prestyj.com"><img src="https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="YouTube"></a>
   <a href="https://prestyj.com"><img src="https://img.shields.io/badge/Skool-Community-7C3AED?style=for-the-badge" alt="Skool"></a>
   <a href="https://github.com/Gahroot"><img src="https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub"></a>
@@ -317,7 +315,7 @@ Your rules. Your conventions. The agent follows them.
 
 ## License
 
-MIT
+[AGPL-3.0-only](../../LICENSE). See [NOTICE](../../NOTICE) for earlier releases.
 
 ---
 
