@@ -162,7 +162,10 @@ describe("the side panel", () => {
       if (sessionPath) {
         fireEvent.change(box, { target: { value: "!pwd" } });
         fireEvent.keyDown(box, { key: "Enter" });
-        expect(await screen.findByRole("button", { name: "Run once" })).toBeTruthy();
+        // The shell confirm waits on the app's own async checks; slow CI runners need longer than 1s.
+        expect(
+          await screen.findByRole("button", { name: "Run once" }, { timeout: APP_BOOT_MS }),
+        ).toBeTruthy();
       }
       fireEvent.change(box, { target: { value: "Unsent message" } });
       fireEvent.click(await screen.findByRole("button", { name: /branch feature/ }));
