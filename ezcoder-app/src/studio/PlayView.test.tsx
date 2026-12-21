@@ -678,7 +678,7 @@ describe("PlayProjectsPane", () => {
 
   it("turns a project's auto-approve on only after the informed yes, and off in one press", async () => {
     const props = pane();
-    fireEvent.click(screen.getByRole("tab", { name: "Approvals" }));
+    openApprovals();
     const group = screen.getByRole("group", { name: "Auto-approve in #crew" });
     const auto = (name: string) =>
       within(group).getByRole("switch", { name: `Auto-approve ${name}` });
@@ -703,7 +703,7 @@ describe("PlayProjectsPane", () => {
     const on = pane({
       channel: { ...crew, autoApprove: { "/work/site": { since: "2026-12-21T00:00:00.000Z" } } },
     });
-    fireEvent.click(screen.getByRole("tab", { name: "Approvals" }));
+    openApprovals();
     const lit = screen.getByRole("switch", { name: "Auto-approve site" });
     expect(lit.getAttribute("aria-checked")).toBe("true");
     expect(

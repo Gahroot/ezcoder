@@ -232,6 +232,7 @@ const COVERAGE: Record<string, string> = {
   PlayChannelNew: "chat-motion-goals.md",
   PlayDialogs: "chat-motion-goals.md",
   PlayApprovalToggles: "chat-motion-goals.md",
+  PlayAutoApprove: "chat-motion-goals.md",
   PlayProjectsPane: "chat-motion-goals.md",
   PlayMemorySection: "chat-motion-goals.md",
   PlayReadProgress: "chat-motion-goals.md",
