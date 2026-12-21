@@ -61,6 +61,8 @@ async function send(
     fetch,
     ...extra,
   } as StreamOptions);
+  // The iterator reports a failure; keep the parallel response promise from going unhandled.
+  result.response.catch(() => undefined);
   for await (const _ of result) {
     /* drain */
   }
@@ -79,7 +81,13 @@ describe.each(["claude-opus-5-6", "claude-sonnet-5-6"])("%s on the wire", (model
     expect(text).toBe("ok");
     expect(captured.url).toBe("https://api.anthropic.com/v1/messages");
     expect(captured.body.model).toBe(model);
-    expect(captured.body.thinking).toEqual({ type: "adaptive", display: "omitted" });
+    // Signed thinking stays across turns; a block a later edit invalidates is dropped, not a 400.
+    expect(captured.body.thinking).toEqual({
+      type: "adaptive",
+      display: "omitted",
+      block_binding: { prefix_mismatch_behavior: "drop_block" },
+    });
+    expect(captured.headers["anthropic-beta"]).toContain("thinking-binding-controls-2026-08-01");
     expect(captured.body.output_config).toEqual({ effort: "xhigh" });
     // Thinking budgets and sampling parameters are rejected on 5.6.
     expect(JSON.stringify(captured.body)).not.toContain("budget_tokens");
@@ -93,21 +101,25 @@ describe.each(["claude-opus-5-6", "claude-sonnet-5-6"])("%s on the wire", (model
     const baseline = (await send("claude-sonnet-5-5", { thinking: "xhigh" })).captured;
     expect(captured.headers.authorization).toBe(baseline.headers.authorization);
     expect(captured.headers["x-api-key"]).toBe(baseline.headers["x-api-key"]);
-    expect(captured.headers["anthropic-beta"]).toBe(baseline.headers["anthropic-beta"]);
+    const betas = (h: Record<string, string>) =>
+      (h["anthropic-beta"] ?? "").split(",").filter((b) => !b.startsWith("thinking-binding"));
+    expect(betas(captured.headers)).toEqual(betas(baseline.headers));
   });
 
-  it("sends max effort and omits thinking entirely when it is off", async () => {
+  it("sends max effort, and keeps adaptive thinking on with no effort when none is set", async () => {
     expect((await send(model, { thinking: "max" })).captured.body.output_config).toEqual({
       effort: "max",
     });
     const off = (await send(model)).captured.body;
-    expect(off.thinking).toBeUndefined();
+    // Thinking can't be disabled on 5.6, so it is never sent as off.
+    expect(off.thinking).toMatchObject({ type: "adaptive" });
     expect(off.output_config).toBeUndefined();
   });
 
-  it("never forces a tool, which 5.6 rejects", async () => {
-    const { captured } = await send(model, { thinking: "medium", toolChoice: "required" });
-    expect(captured.body.tool_choice).toEqual({ type: "auto" });
+  it("refuses forced tool use up front instead of sending a request 5.6 rejects", async () => {
+    await expect(send(model, { thinking: "medium", toolChoice: "required" })).rejects.toThrow(
+      `${model} does not support forced tool use.`,
+    );
   });
 
   it("routes a Claude sign-in token as a bearer with the Claude Code identity", async () => {

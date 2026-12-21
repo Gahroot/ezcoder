@@ -60,7 +60,13 @@ import type { ProcessManager } from "@prestyj/engine/internal/core/process-manag
 import { useTheme, useSetTheme, type ThemeName } from "./theme/theme.js";
 import { useTerminalTitle } from "./hooks/useTerminalTitle.js";
 import { getGitBranch } from "@prestyj/engine/internal/utils/git.js";
-import { getAuthStorageKeys, getModel, getModelMedia, log } from "@prestyj/core";
+import {
+  getAuthStorageKeys,
+  getModel,
+  getModelMedia,
+  getRequiredThinkingLevel,
+  log,
+} from "@prestyj/core";
 import {
   SessionManager,
   type TurnMetricPayload,
@@ -960,7 +966,10 @@ export function App(props: AppProps) {
     onRuntimeStateChange?.({ provider: currentProvider });
   }, [currentProvider, onRuntimeStateChange]);
   useEffect(() => {
-    if (thinkingLevel && !isThinkingLevelSupported(currentProvider, currentModel, thinkingLevel)) {
+    if (!thinkingLevel) {
+      const required = getRequiredThinkingLevel(currentModel);
+      if (required) setThinkingLevel(required);
+    } else if (!isThinkingLevelSupported(currentProvider, currentModel, thinkingLevel)) {
       setThinkingLevel(getNextThinkingLevel(currentProvider, currentModel, undefined));
     }
   }, [currentProvider, currentModel, thinkingLevel]);
