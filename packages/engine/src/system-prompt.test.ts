@@ -654,13 +654,19 @@ describe("buildSystemPrompt", () => {
       new Set<LanguageId>(["typescript"]),
     );
 
-    // The temp project path differs by OS (long on macOS and Windows runners), so
-    // measure it as a fixed token and keep the caps about the prompt's own text.
-    const withoutPath = (prompt: string, cwd: string) => prompt.split(cwd).join("<cwd>");
+    // The temp path, platform, shell and date differ per runner and day (macOS's
+    // /var/folders path is ~45 chars longer than Linux's /tmp), so caps measure only the prompt's own text.
+    const stable = (prompt: string, cwd: string) =>
+      prompt
+        .split(cwd)
+        .join("<CWD>")
+        .replace(/^- Platform: .+$/m, "- Platform: <PLATFORM>")
+        .replace(/^- Shell: .+$/m, "- Shell: <SHELL>")
+        .replace(/Today's date: .+$/m, "Today's date: <DATE>");
     const measurements = {
-      normal: promptSize(withoutPath(normalPrompt, normalCwd)),
-      planMode: promptSize(withoutPath(planModePrompt, normalCwd)),
-      typescriptProjectContextToolsSkills: promptSize(withoutPath(typescriptPrompt, typescriptCwd)),
+      normal: promptSize(stable(normalPrompt, normalCwd)),
+      planMode: promptSize(stable(planModePrompt, normalCwd)),
+      typescriptProjectContextToolsSkills: promptSize(stable(typescriptPrompt, typescriptCwd)),
     };
 
     console.info(`system prompt size measurements: ${JSON.stringify(measurements)}`);

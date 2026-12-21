@@ -161,11 +161,16 @@ describe("the side panel", () => {
       const box = await screen.findByRole("combobox", {}, { timeout: APP_BOOT_MS });
       if (sessionPath) {
         fireEvent.change(box, { target: { value: "!pwd" } });
+        // The box shows before the session hydrates, and Enter until then is a no-op.
+        await waitFor(
+          () =>
+            expect(
+              screen.getByRole<HTMLButtonElement>("button", { name: "Run command" }).disabled,
+            ).toBe(false),
+          { timeout: APP_BOOT_MS },
+        );
         fireEvent.keyDown(box, { key: "Enter" });
-        // The shell confirm waits on the app's own async checks; slow CI runners need longer than 1s.
-        expect(
-          await screen.findByRole("button", { name: "Run once" }, { timeout: APP_BOOT_MS }),
-        ).toBeTruthy();
+        expect(await screen.findByRole("button", { name: "Run once" })).toBeTruthy();
       }
       fireEvent.change(box, { target: { value: "Unsent message" } });
       fireEvent.click(await screen.findByRole("button", { name: /branch feature/ }));
