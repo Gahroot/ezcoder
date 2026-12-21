@@ -232,12 +232,7 @@ import {
   recordJob,
   unreadProjects,
 } from "@prestyj/engine/internal/core/play-channels.js";
-import type {
-  PlayChannel,
-  PlayMemory,
-  WorkUpdate,
-  SessionContinuation,
-} from "@prestyj/protocol";
+import type { PlayChannel, PlayMemory, WorkUpdate, SessionContinuation } from "@prestyj/protocol";
 import {
   channelProjectsNote,
   channelPromptTail,

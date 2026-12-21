@@ -406,12 +406,12 @@ describe("AgentSession built-in tool tiering", () => {
       expect(s.nativeWebSearchOn()).toBe(false);
       const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(""));
       vi.stubGlobal("fetch", fetch);
-      await search
-        .execute(
+      await Promise.resolve(
+        search.execute(
           { query: "example documentation", max_results: 1 },
           { signal: new AbortController().signal, toolCallId: "test" },
-        )
-        .catch(() => undefined);
+        ),
+      ).catch(() => undefined);
       const urls = fetch.mock.calls.map(([url]) => String(url));
       expect(urls.some((url) => /api\.openai\.com|chatgpt\.com/.test(url))).toBe(false);
     } finally {
