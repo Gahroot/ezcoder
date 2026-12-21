@@ -382,6 +382,44 @@ describe("AgentSession built-in tool tiering", () => {
     }
   }, 20_000);
 
+  it("keeps a promoted ChatGPT search on the client engine after a switch", async () => {
+    // EZ: ChatGPT sign-in uses EZ's Codex transport, which has no hosted search.
+    await fs.writeFile(
+      path.join(tempHome, ".ezcoder", "auth.json"),
+      JSON.stringify({
+        openai: {
+          accessToken: "plan-token",
+          refreshToken: "test-refresh",
+          expiresAt: Date.now() + 3_600_000,
+          accountId: "user-sub",
+        },
+      }),
+    );
+    const session = await createSession({ provider: "openai", model: "gpt-6.2-sol" });
+    try {
+      const s = session as unknown as {
+        promoteDeferredBuiltin(name: string): AgentTool;
+        nativeWebSearchOn(): boolean;
+      };
+      const search = s.promoteDeferredBuiltin("web_search");
+      await session.switchModel("openai", "gpt-6.3-astra-fast");
+      expect(s.nativeWebSearchOn()).toBe(false);
+      const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(""));
+      vi.stubGlobal("fetch", fetch);
+      await search
+        .execute(
+          { query: "example documentation", max_results: 1 },
+          { signal: new AbortController().signal, toolCallId: "test" },
+        )
+        .catch(() => undefined);
+      const urls = fetch.mock.calls.map(([url]) => String(url));
+      expect(urls.some((url) => /api\.openai\.com|chatgpt\.com/.test(url))).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      await session.dispose();
+    }
+  }, 20_000);
+
   it("keeps native web search on when the restored history already used it", async () => {
     // Regression: a resumed/compacted session whose history holds native
     // web_search blocks, but whose live tool list was rebuilt without the
@@ -589,4 +627,86 @@ describe("AgentSession.getSkills", () => {
       await session.dispose();
     }
   }, 20_000);
+});
+
+describe("ChatGPT web search promotion", () => {
+  const plan = { provider: "openai", model: "gpt-6.2-sol" };
+  beforeEach(async () => {
+    await fs.writeFile(
+      path.join(tempHome, ".ezcoder", "auth.json"),
+      JSON.stringify({
+        openai: {
+          accessToken: "test",
+          refreshToken: "refresh",
+          expiresAt: Date.now() + 3_600_000,
+          accountId: "acct",
+        },
+      }),
+    );
+  });
+  it("doesn't promote search for a tools-disabled prompt", async () => {
+    const session = await createSession(plan);
+    try {
+      await session.prompt("Search the web for Node documentation", undefined, {
+        disableTools: true,
+      });
+      expect(liveToolNames(session)).not.toContain("web_search");
+      const { agentLoop } = await import("@prestyj/agent");
+      expect(vi.mocked(agentLoop).mock.lastCall?.[1]).toMatchObject({
+        webSearch: false,
+        tools: [],
+      });
+    } finally {
+      await session.dispose();
+    }
+  });
+  // EZ: the Codex transport keeps the client tool live instead of hosted search.
+  it.each(["prompt", "promotion"])("enables only live tools via %s", async (mode) => {
+    const session = await createSession(plan);
+    try {
+      const s = session as unknown as {
+        attachWebSearchIfAsked(text: string): void;
+        nativeWebSearchOn(): boolean;
+        promoteDeferredBuiltin(name: string): void;
+      };
+      s.attachWebSearchIfAsked("search my project for callers");
+      expect(s.nativeWebSearchOn()).toBe(false);
+      if (mode === "prompt") s.attachWebSearchIfAsked("Search the web for Node release notes");
+      else s.promoteDeferredBuiltin("web_search");
+      expect(s.nativeWebSearchOn()).toBe(false);
+      expect(liveToolNames(session).filter((n) => n === "web_search")).toHaveLength(1);
+      expect(await session.prewarm()).toEqual({ ok: false, reason: "provider" });
+    } finally {
+      await session.dispose();
+    }
+  });
+  it.each([{ allowedTools: ["read"] }, { withoutTools: ["web_search"] }])(
+    "does not restore excluded tools on switch: %o",
+    async (opts) => {
+      const session = await createSession(opts);
+      try {
+        await session.switchModel("openai", plan.model);
+        const s = session as unknown as {
+          attachWebSearchIfAsked(text: string): void;
+          nativeWebSearchOn(): boolean;
+        };
+        s.attachWebSearchIfAsked("search the web");
+        expect(s.nativeWebSearchOn()).toBe(false);
+        expect(liveToolNames(session)).not.toContain("web_search");
+      } finally {
+        await session.dispose();
+      }
+    },
+  );
+  it("keeps the client route under network restrictions", async () => {
+    await writeSettings({ networkMode: "allowlist", networkAllow: ["api.openai.com"] });
+    const session = await createSession({ ...plan, coreTools: ["web_search"] });
+    try {
+      expect((session as unknown as { nativeWebSearchOn(): boolean }).nativeWebSearchOn()).toBe(
+        false,
+      );
+    } finally {
+      await session.dispose();
+    }
+  });
 });

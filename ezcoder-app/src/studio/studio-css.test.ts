@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import studioCss from "./Studio.css?raw";
+import sidePanelCss from "./SidePanel.css?raw";
 import previewCss from "./AppPreview.css?raw";
 import appCss from "./App.css?raw";
 import playCss from "./Play.css?raw";
@@ -10,6 +11,14 @@ function ruleBody(css: string, selector: string): string | undefined {
 }
 
 describe("Studio window", () => {
+  it("aligns MCP errors with the server name and wraps long diagnostics", () => {
+    const notes = ruleBody(studioCss, ".mcp-notes");
+    expect(notes).toContain("flex-direction: column");
+    expect(notes).not.toMatch(/padding|margin/);
+    expect(ruleBody(appCss, ".mcp-notes")).toBeUndefined();
+    expect(ruleBody(studioCss, ".cs-txt:has(.mcp-notes)")).toContain("overflow-wrap: anywhere");
+  });
+
   // Regression: dialogs on macOS were the opaque glass's panel grey, darker and
   // cooler than the see-through panels around them.
   it("gives macOS dark its own solid panel, read off its lighter glass", () => {
@@ -44,6 +53,16 @@ describe("Studio window", () => {
     expect(bar).toMatch(/--bar-pad-y:\s*calc\(var\(--space-6\) \+ 3px\)/);
   });
 
+  it("bounds the new session to the viewport even when its dock grows", () => {
+    const page = ruleBody(studioCss, ".transcript > .home2");
+    expect(page).toMatch(/^\s*height:\s*100%/m);
+    expect(page).toMatch(/overflow:\s*clip/);
+    expect(page).toContain("padding-bottom: var(--dock-h, 0px)");
+    expect(ruleBody(studioCss, ".studio-main .transcript:has(> .home2)")).toContain(
+      "padding-bottom: 0",
+    );
+  });
+
   it("keeps a full lane between time markers and images, queued or sent", () => {
     expect(ruleBody(studioCss, ".user-turn:has(.user-img-row) > .time-mark")).toMatch(
       /margin-bottom:\s*var\(--turn-lane\)/,
@@ -70,6 +89,50 @@ describe("Studio window", () => {
     const stage = ruleBody(previewCss, ".pv-stage") ?? "";
     expect(stage).not.toMatch(/background|border-radius|margin/);
     expect(previewCss.match(/^\.pv \{/gm)).toHaveLength(1);
+  });
+
+  it("insets Search from the rail and keeps the focus edge inside the field", () => {
+    const selector = ".studio-win[data-workspace] .side-search";
+    const field = ruleBody(studioCss, selector);
+    expect(field).toContain("margin-inline: var(--space-4)");
+    expect(field).toContain("border-radius: var(--radius-pill)");
+    const focus = ruleBody(studioCss, `${selector}:focus-within`);
+    expect(focus).toContain("outline: 1px solid var(--border-strong)");
+    expect(focus).toContain("outline-offset: -1px");
+  });
+
+  it("keeps sidebar rows the same width across modes without disabling scrolling", () => {
+    const list = ":is(.slist, .play-side) > .side-scroll";
+    expect(ruleBody(studioCss, ".side-scroll")).toMatch(/overflow-y:\s*auto/);
+    expect(ruleBody(studioCss, list)).toMatch(/scrollbar-width:\s*none/);
+    expect(ruleBody(studioCss, `${list}::-webkit-scrollbar`)).toMatch(/display:\s*none/);
+  });
+
+  it("keeps the changed-file count visible on Commit in the header and Git pane", () => {
+    expect(ruleBody(sidePanelCss, ".studio-win[data-workspace] .git-ship .well")).toContain(
+      "color: inherit",
+    );
+    expect(sidePanelCss).not.toMatch(/\.git-ship \.well\s*\{[^}]*display:\s*none/);
+  });
+
+  it("reserves the same Git slot while the folder's action loads", () => {
+    expect(
+      ruleBody(
+        studioCss,
+        ".studio-win[data-workspace] :is(.head-trail, .wtrail) > :is(.git-ship, .git-open)",
+      ),
+    ).toContain("min-width: calc(3 * var(--head-key-size))");
+  });
+
+  it("shares one control size and spacing across the inset and full-width title rows", () => {
+    expect(ruleBody(studioCss, ".studio-win[data-workspace]")).toContain("--head-key-size: 32px");
+    expect(studioCss.match(/--head-key-size:/g)).toHaveLength(1);
+    expect(
+      ruleBody(studioCss, ".studio-win[data-workspace] :is(.lstrip, .wtop, .studio-head)"),
+    ).toContain("gap: var(--space-4)");
+    expect(
+      ruleBody(studioCss, ".studio-win[data-workspace] :is(.lstrip, .wtop) > .ghost"),
+    ).toContain("width: var(--head-key-size)");
   });
 
   it("keeps the frosted title row out of the mount dissolve when the sidebar toggles", () => {

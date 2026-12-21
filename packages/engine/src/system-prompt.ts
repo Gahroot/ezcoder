@@ -87,14 +87,16 @@ function renderTalkSection(toolNames: readonly string[] | undefined): string {
   // Counting optional offers as card-worthy made nearly every discussion reply
   // end on a card or a plan before the user had finished asking.
   const askRule = (toolNames ?? DEFAULT_TOOL_NAMES).includes("ask_user")
-    ? `While the user is asking or discussing, answer and stop: no question card, no "want me to…?" offer and no plan, even when the next step seems obvious; they decide when to move on. A question you truly need (work they asked for is blocked on a decision only they can make) is an \`ask_user\` call with your pick marked \`recommended\`, never prose; answer anything they asked in full before the card. No question? Just end.`
-    : `Any question — a blocker or an optional "want me to also…?" — is the last line: \`> **<question>?** <your next step>\`. No question? Just end.`;
+    ? `For discussion alone, answer directly: no question card, no "want me to…?" offer and no unsolicited plan. A question you truly need (work they asked for is blocked on a decision only they can make) is an \`ask_user\` call with your pick marked \`recommended\`, never prose; answer anything they asked in full before the card. No question? Just end.`
+    : `A blocking question is the last line: \`> **<question>?** <your next step>\`. No question? Just end.`;
   return (
     `## Replies\n\n` +
-    `- Every reply, even a one-line answer, starts with one **bold** sentence giving the answer or outcome. After changing code, keep the reply under ~100 words: a few flat bullets with what changed, the check result ("Tests pass (7/7)") and any caveat or change you made beyond the request; no sub-headings, examples or lists of checks you ran unless asked. Answers and reviews take the length they need. Plain words.\n` +
+    `- Every reply, even a one-line answer, starts with one **bold** sentence giving the answer or outcome. After changing code, keep the reply under ~100 words: a few flat bullets with what changed, the check result and any caveat or change you made beyond the request; no sub-headings, examples or lists of checks you ran unless asked. Answers and reviews take the length they need. Plain words.\n` +
     `- Never claim a check you didn't run; say when one couldn't run. Mention commits only if you made one or were asked.\n` +
     `- ${askRule}\n` +
-    `- Between tool calls, speak only when the plan changes, in one sentence; don't preview what the final reply will say.`
+    (toolNames?.includes("update_progress")
+      ? "- For substantial work, call `update_progress` alongside your first tools, at each milestone or change of direction, and before long waits. Keep it current even in TLDR or plan mode. Use the tool instead of status messages in chat; still emit approved-plan markers separately."
+      : `- Between tool calls, speak only when the plan changes, in one sentence; don't preview what the final reply will say.`)
   );
 }
 
@@ -113,8 +115,10 @@ function renderWorkSection(
       : "";
   return `## Work
 
-- Do the requested task fully, nothing adjacent. Take safe, reversible steps without asking. A question about code is not permission to edit it.
-- Find facts yourself. Ask only about unclear requirements, real tradeoffs, secrets/access, cost, or anything destructive. Fix broken things the task touches without asking; mention unrelated ones in the final reply.
+- Infer the goal from context. Take safe, reversible steps without asking. Check relevant code before project-specific advice. Honor read-only requests. Questions alone don't authorize new work.
+- Find facts yourself. Ask only about unclear requirements, real tradeoffs, secrets/access, cost, or anything destructive.
+- If logic looks shared or copied, check other paths for the same bug. Fix all confirmed gaps in scope; flag unrelated issues.
+- Verify what the user will actually test. Investigate anomalies even if tests pass. On follow-up, check and finish missed steps; say what changed.
 - Read before editing; follow existing conventions. Prefer existing helpers, then built-ins, then installed deps. Never install packages, delete data, commit/push, publish, or touch git config unless asked. Confirm a dependency actually exists before adding it, then pin it. Leave changes you didn't make alone.
 - Preserve input validation, error handling, security and accessibility.
 ${

@@ -1586,6 +1586,45 @@ describe("agentLoop", () => {
     expect(formatted.headline).not.toContain("reach");
   }, 30_000);
 
+  it("executes a large write streamed in more than 20,000 small chunks exactly once", async () => {
+    const args = { content: "let x = 1;\n".repeat(5_000) };
+    const json = JSON.stringify(args);
+    const call = { id: "t1", name: "write" };
+    const execute = vi.fn(async () => "written");
+    mockStream
+      .mockReturnValueOnce({
+        async *[Symbol.asyncIterator]() {
+          for (let i = 0; i < json.length; i += 3) {
+            yield { type: "toolcall_delta", ...call, argsJson: json.slice(i, i + 3) };
+          }
+          yield { type: "toolcall_done", ...call, args };
+        },
+        response: Promise.resolve({
+          message: { role: "assistant", content: [{ type: "tool_call", ...call, args }] },
+          stopReason: "tool_use",
+          usage: { inputTokens: 100, outputTokens: 20_005 },
+        }),
+      } as unknown as ReturnType<typeof stream>)
+      .mockReturnValueOnce(mockOkResult("Done.") as unknown as ReturnType<typeof stream>);
+
+    const { events } = await collectLoop([{ role: "user", content: "write a file" }], {
+      provider: "openai",
+      model: "test",
+      tools: [
+        {
+          name: "write",
+          description: "write",
+          parameters: z.object({ content: z.string() }),
+          execute,
+        },
+      ],
+    });
+
+    expect(mockStream.mock.calls[0]![0].signal?.aborted).toBe(false);
+    expect(events.some((event) => event.type === "error" || event.type === "retry")).toBe(false);
+    expect(execute).toHaveBeenCalledExactlyOnceWith(args, expect.anything());
+  });
+
   it("automatically replays a turn after a runaway tool-call stream", async () => {
     vi.useFakeTimers();
     mockStream
@@ -1641,13 +1680,13 @@ describe("agentLoop", () => {
     expect(result.totalTurns).toBe(1);
   });
 
-  it("bounds runaway tool-call auto-retries", async () => {
+  it("bounds oversized tool-call retries and asks for smaller pieces only once", async () => {
     vi.useFakeTimers();
-    for (let attempt = 0; attempt < 3; attempt++) {
-      mockStream.mockReturnValueOnce(
-        mockRunawayToolCallResult("chars") as unknown as ReturnType<typeof stream>,
-      );
-    }
+    const requests: Message[][] = [];
+    mockStream.mockImplementation(({ messages }) => {
+      requests.push([...messages]);
+      return mockRunawayToolCallResult("chars") as unknown as ReturnType<typeof stream>;
+    });
 
     const messages: Message[] = [
       { role: "system", content: "sys" },
@@ -1659,6 +1698,16 @@ describe("agentLoop", () => {
     vi.useRealTimers();
 
     expect(mockStream).toHaveBeenCalledTimes(3);
+    expect(requests[0]).toHaveLength(2);
+    expect(requests[1]).toEqual([
+      ...requests[0]!,
+      {
+        role: "user",
+        content: expect.stringContaining("split the work into smaller pieces"),
+        provenance: { source: "runtime", kind: "continuation", visibility: "hidden" },
+      },
+    ]);
+    expect(requests[2]).toEqual(requests[1]);
     expect(
       events.filter((event) => event.type === "retry" && event.reason === "runaway_toolcall"),
     ).toHaveLength(2);
@@ -1669,6 +1718,33 @@ describe("agentLoop", () => {
     expect((terminal.error as EZCoderAIError).source).toBe("provider");
     expect((terminal.error as EZCoderAIError).hint).toContain("switch models");
     expect(terminal.error.message).toContain("after 2 automatic retries");
+  });
+
+  it("keeps the split hint and retry budget through an empty response in the same turn", async () => {
+    vi.useFakeTimers();
+    const messages: Message[] = [{ role: "user", content: "continue" }];
+    const oversized = () =>
+      mockRunawayToolCallResult("chars") as unknown as ReturnType<typeof stream>;
+    mockStream
+      .mockReturnValueOnce(oversized())
+      .mockReturnValueOnce(mockOkResult("") as unknown as ReturnType<typeof stream>)
+      .mockReturnValueOnce(oversized())
+      .mockReturnValueOnce(mockOkResult("Done.") as unknown as ReturnType<typeof stream>);
+
+    const loopPromise = collectLoop(messages, { provider: "openai", model: "test" });
+    await vi.advanceTimersByTimeAsync(3_100);
+    const { events, result } = await loopPromise;
+    vi.useRealTimers();
+
+    expect(events.filter((e) => e.type === "retry").map((e) => [e.reason, e.attempt])).toEqual([
+      ["runaway_toolcall", 1],
+      ["empty_response", 1],
+      ["runaway_toolcall", 2],
+    ]);
+    expect(
+      messages.filter((m) => m.role === "user" && m.provenance?.kind === "continuation"),
+    ).toHaveLength(1);
+    expect(result.totalTurns).toBe(1);
   });
 
   it("preserves partial streamed text across a transport-failure retry", async () => {
@@ -3998,3 +4074,96 @@ describe("null arguments from strict sampling", () => {
     expect(received).toEqual([{ cursor: null }]);
   });
 });
+
+// EZ routes ChatGPT-plan requests through its own Codex transport, where the
+// client web_search stays live; hosted search itself is covered in openai-responses.test.ts.
+it("counts hosted search usage without dispatching the matching local tool", async () => {
+  const execute = vi.fn(() => "local");
+  const searchEvent = { id: "ws", name: "web_search", input: { query: "node" } };
+  const usage = { inputTokens: 4, outputTokens: 2, serverToolUse: { webSearchRequests: 1 } };
+  mockStream.mockReset().mockReturnValueOnce({
+    [Symbol.asyncIterator]: async function* () {
+      yield { type: "server_toolcall" as const, ...searchEvent };
+      yield { type: "text_delta" as const, text: "Docs [Node](https://nodejs.org/docs)" };
+    },
+    response: Promise.resolve(
+      makeResponse("Docs [Node](https://nodejs.org/docs)", "end_turn", usage),
+    ),
+  } as unknown as ReturnType<typeof stream>);
+  const { result, events } = await collectLoop([{ role: "user", content: "Search the web" }], {
+    provider: "openai",
+    model: "gpt-6.2-sol",
+    accountId: "acct",
+    apiKey: "mock",
+    webSearch: true,
+    tools: [{ name: "web_search", description: "search", parameters: emptyParams, execute }],
+  });
+  expect(events).toContainEqual({ type: "server_tool_call", ...searchEvent });
+  expect(result.totalUsage.serverToolUse).toEqual({ webSearchRequests: 1 });
+  expect(mockStream.mock.calls[0]?.[0]).toMatchObject({ webSearch: true });
+  expect(result.message.content).toEqual([
+    { type: "text", text: "Docs [Node](https://nodejs.org/docs)" },
+  ]);
+  expect(mockStream).toHaveBeenCalledTimes(1);
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("accounts for a completed hosted search without replaying a missing answer", async () => {
+  const usage = { inputTokens: 8, outputTokens: 2, serverToolUse: { webSearchRequests: 1 } };
+  mockStream.mockReset().mockReturnValueOnce({
+    ...mockOkResult(""),
+    response: Promise.resolve(makeResponse("", "end_turn", usage)),
+  } as unknown as ReturnType<typeof stream>);
+  const messages: Message[] = [{ role: "user", content: "search" }];
+  const { events, result } = await collectLoop(messages, {
+    provider: "openai",
+    model: "gpt-6.2-sol",
+    tools: [],
+    apiKey: "mock",
+  });
+  expect(mockStream).toHaveBeenCalledOnce();
+  expect(result.totalUsage).toMatchObject(usage);
+  expect(events).toContainEqual({ type: "truncated", reason: "empty_response", continued: false });
+  expect(messages).toHaveLength(1);
+});
+
+it.each([401, 429])(
+  "preserves search result pairing before propagating a plan failure (%i)",
+  async (statusCode) => {
+    const error = new ProviderError(
+      "openai",
+      statusCode === 401 ? "Invalid sign-in" : "ChatGPT usage limit reached",
+      { statusCode },
+    );
+    mockStream.mockReset().mockReturnValueOnce(
+      mockToolCallResult("web_search", {
+        inputTokens: 1,
+        outputTokens: 1,
+      }) as unknown as ReturnType<typeof stream>,
+    );
+    const messages: Message[] = [{ role: "user", content: "search" }];
+    await expect(
+      collectLoop(messages, {
+        provider: "openai",
+        model: "gpt-6.2-sol",
+        apiKey: "mock",
+        accountId: "plan",
+        tools: [
+          {
+            name: "web_search",
+            description: "search",
+            parameters: emptyParams,
+            execute: () => {
+              throw error;
+            },
+          },
+        ],
+      }),
+    ).rejects.toBe(error);
+    expect(mockStream).toHaveBeenCalledOnce();
+    expect(messages.at(-1)).toMatchObject({
+      role: "tool",
+      content: [{ toolCallId: "t1", isError: true }],
+    });
+  },
+);

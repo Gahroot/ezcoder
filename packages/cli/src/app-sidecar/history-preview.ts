@@ -1,5 +1,8 @@
 import { open } from "node:fs/promises";
 import path from "node:path";
+import type { SessionPreviewReadout } from "@prestyj/protocol";
+import { calculateActiveContextTokens } from "@prestyj/engine/internal/core/compaction/active-context.js";
+import { savedReadout, sessionModelPrefs } from "@prestyj/engine/internal/core/session-model.js";
 import { loadWorkspaceCustomCommands } from "@prestyj/engine/internal/core/custom-commands.js";
 import {
   SessionManager,
@@ -34,7 +37,7 @@ export async function readHistorySource(
   sessionsDir: string,
   /** A session the daemon has open on that file (a window's, or one working in the background). */
   liveFor: (canonicalPath: string) => HistorySource | undefined = () => undefined,
-): Promise<HistorySource | null> {
+): Promise<(HistorySource & { readout?: SessionPreviewReadout }) | null> {
   const manager = new SessionManager(sessionsDir);
   // A conversation reopens at its newest checkpoint, whichever file was asked for.
   const canonical = (await manager.resolveCanonicalSession(sessionPath, cwd)) ?? sessionPath;
@@ -52,7 +55,9 @@ export async function readHistorySource(
     ...manager.getAppMarkers(loaded.entries, leaf),
     ...interruptedMarkers(manager, loaded.entries, messages),
   ];
-  const source: HistorySource = {
+  const prefs = sessionModelPrefs(loaded);
+  const source: HistorySource & { readout?: SessionPreviewReadout } = {
+    readout: prefs && savedReadout(prefs, calculateActiveContextTokens(messages)),
     getDisplayHistory: () => restoreDisplayHistory(manager, loaded.path, loaded.header, source),
     getMessages: () => messages,
     getNolanTurns: () => nolanTurns,

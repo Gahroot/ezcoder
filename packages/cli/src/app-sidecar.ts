@@ -19,7 +19,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { environmentSecrets, formatChatError } from "@prestyj/ai";
+import { environmentSecrets, formatChatError, redactValue } from "@prestyj/ai";
 import type { AddressInfo } from "node:net";
 import { createAppErrorPayload } from "@prestyj/engine/internal/app-error.js";
 import { runSubagentWorkerMode } from "./modes/subagent-worker-mode.js";
@@ -91,6 +91,8 @@ import {
   type AuthMethodMeta,
   type AuthProviderMeta,
   getModel,
+  getAuthStorageKeys,
+  requiredKeyLabel,
   getSummaryModel,
   withoutPaidTier,
   getDefaultThinkingLevel,
@@ -160,6 +162,7 @@ import {
   type AskUserPrompt,
   type AskUserResult,
 } from "@prestyj/engine/internal/core/ask-user.js";
+import { createUpdateProgressTool } from "@prestyj/engine/internal/tools/update-progress.js";
 import { createAskUserTool } from "@prestyj/engine/internal/tools/ask-user.js";
 import { ASK_USER_TIMEOUT_MS } from "@prestyj/engine/internal/core/ask-user.js";
 import { createUsageService } from "./app-sidecar/usage.js";
@@ -175,6 +178,7 @@ import {
 import {
   ALL_PROVIDERS,
   loadProjectModelPrefs,
+  sessionModelPrefs,
   loadNolanModelPref,
   loadAutopilot,
   loadTldr,
@@ -195,7 +199,7 @@ import {
   handleGeminiRoutes,
 } from "./app-sidecar/gemini-subscription-routes.js";
 import { createGeminiHandoffs } from "./app-sidecar/gemini-subscription-handoff.js";
-import { handleSessionRoutes } from "./app-sidecar/session-routes.js";
+import { handleSessionRoutes, previewProgress } from "./app-sidecar/session-routes.js";
 import { chooseStartupLocalModel } from "./app-sidecar/local-model-selection.js";
 import { handleSessionFileRoutes } from "./app-sidecar/session-file-routes.js";
 import { handleGoalRoutes } from "./app-sidecar/goal-routes.js";
@@ -228,7 +232,12 @@ import {
   recordJob,
   unreadProjects,
 } from "@prestyj/engine/internal/core/play-channels.js";
-import type { PlayChannel, PlayMemory, SessionContinuation } from "@prestyj/protocol";
+import type {
+  PlayChannel,
+  PlayMemory,
+  WorkUpdate,
+  SessionContinuation,
+} from "@prestyj/protocol";
 import {
   channelProjectsNote,
   channelPromptTail,
@@ -643,8 +652,8 @@ async function main(): Promise<void> {
       .sort();
   };
   /** Apply a saved MCP server change to every open window, no restart needed. */
-  const syncMcpServer = (name: string) =>
-    syncMcpServerAcross(sessions.values(), name, paths.settingsFile);
+  const syncMcpServer: SessionRouteContext["syncMcpServer"] = (name, probe) =>
+    syncMcpServerAcross(sessions.values(), name, paths.settingsFile, probe);
   /** How many live windows other than `selfId` use the git checkout rooted at `root`. */
   const otherWindowsOnCheckout = (root: string, selfId: string): Promise<number> =>
     countOtherWindowsOnCheckout(
@@ -1638,6 +1647,8 @@ async function main(): Promise<void> {
       }
       void (async () => {
         let running = false;
+        let liveReadout: SessionContext["previewReadout"] | undefined;
+        let progress: SessionContext["previewProgress"] | undefined;
         const source = await readHistorySource(
           sessionPath,
           query.get("cwd") ?? path.dirname(sessionPath),
@@ -1648,6 +1659,8 @@ async function main(): Promise<void> {
               return own !== undefined && samePath(own, canonical);
             });
             running = open?.isBusy() ?? false;
+            progress = open?.previewProgress;
+            liveReadout = open?.previewReadout;
             return open?.session;
           },
         );
@@ -1655,7 +1668,16 @@ async function main(): Promise<void> {
           daemonJson(res, 404, { error: "this session can't be previewed" });
           return;
         }
-        daemonJson(res, 200, { history: await buildHistory(source, running) });
+        const history = await buildHistory(source, running);
+        // Read after the transcript: the run may have finished while it loaded.
+        const snapshot = progress?.();
+        const readout = liveReadout?.() ?? source.readout;
+        const secrets = environmentSecrets(process.env);
+        daemonJson(res, 200, {
+          history,
+          readout: readout && redactValue(readout, { secrets }),
+          progress: snapshot && redactValue(snapshot, { secrets }),
+        });
       })().catch((error: unknown) => daemonJson(res, 500, { error: String(error) }));
       return;
     }
@@ -2098,6 +2120,7 @@ async function createSession(
           ? (coderThreadOf(playChannels, opts.sessionPath) ?? null)
           : null;
   const isPlaySession = playChannel !== null || playCoder !== null;
+  const codeProject = mode === "code" && !goal && !isPlaySession;
   // True while a Play message (a coder's reply, a EZ watch notice) runs: such a turn can't set
   // a captain's rules, preferences or facts about the user.
   let mailTurn = false;
@@ -2130,44 +2153,74 @@ async function createSession(
   const host = "127.0.0.1";
 
   const saved = loadSavedSettings(paths.settingsFile, { localModels: true });
-  // Native login/logout and other live sessions share auth.json. Refresh the
-  // daemon-level snapshot before choosing this session's provider so a project
-  // never boots against credentials that were just replaced or disconnected.
-  // Per-project model/thinking prefs win over the shared global settings.json:
-  // each window (one project cwd) restores its own selection instead of every
-  // window reading the same single global slot that the last writer clobbered
-  // (the old bug — switching models in one window reset every other window).
-  const [, projectPrefs] = await Promise.all([auth.load(), loadProjectModelPrefs(cwd)]);
-  const preferred: Provider = projectPrefs?.provider ?? saved.provider ?? "anthropic";
-  const savedModel = projectPrefs?.model ?? saved.model;
-  // Boot-tolerant: when no provider is configured this returns a logged-out
-  // fallback instead of throwing, so the sidecar still listens and the login
-  // endpoints are reachable for a fresh user (throwing here used to kill the
-  // sidecar before server.listen, making first-time login impossible).
-  const { provider, model, loggedIn } = await resolveStartOrFallback(
+  // The session file path to resume (passed by the daemon's POST /session);
+  // empty/unset starts a fresh session. A file that's gone (retention cleaned
+  // it up, or its goal was deleted) starts fresh too: failing instead left
+  // the window with no session at all, so not even its goal list loaded.
+  const resumeSessionPath =
+    opts.sessionPath &&
+    (await fs.access(opts.sessionPath).then(
+      () => true,
+      () => false,
+    ))
+      ? opts.sessionPath
+      : undefined;
+  if (opts.sessionPath && !resumeSessionPath) {
+    log("WARN", "app-sidecar", "session file gone, starting fresh", { cwd });
+  }
+
+  // Pick the model before constructing model-specific tools, from the same checkpoint we restore.
+  const [, projectPrefs, checkpoint] = await Promise.all([
+    auth.load(),
+    loadProjectModelPrefs(cwd),
+    codeProject && resumeSessionPath
+      ? new SessionManager(paths.sessionsDir).load(resumeSessionPath)
+      : undefined,
+  ]);
+  // A provider can still be connected after the key for a plan-only model is removed.
+  async function hasRequiredKey(provider: Provider, model: string): Promise<boolean> {
+    const keys = getAuthStorageKeys(provider, model);
+    return !requiredKeyLabel(provider, keys) || (await auth.pickStorageKey(keys)) !== undefined;
+  }
+  const defaultProvider = projectPrefs?.provider ?? saved.provider ?? "anthropic";
+  const pick = projectPrefs?.model ?? saved.model;
+  const defaultModel = pick && (await hasRequiredKey(defaultProvider, pick)) ? pick : undefined;
+  const start = await resolveStartOrFallback(
     auth,
     ALL_PROVIDERS,
     // Never accept getDefaultModel("local") here: another window may have
     // registered models, and its first entry isn't a selection for this one.
-    preferred === "local" ? "anthropic" : preferred,
-    savedModel,
+    defaultProvider === "local" ? "anthropic" : defaultProvider,
+    defaultModel,
   );
+  const { loggedIn } = start;
   if (!loggedIn) {
     log("WARN", "app-sidecar", "no provider configured — booting logged-out for login", {
-      fallbackProvider: provider,
+      fallbackProvider: start.provider,
     });
   }
-
-  // Per-project thinking prefs win over the global settings.json fallback.
-  // With no saved level, the default follows the active credential's endpoint:
-  // Kimi K3 on the OAuth coding endpoint starts at its declared default (high),
-  // matching the official kimi-code CLI's plan-usage profile.
-  const thinkEnabled = projectPrefs?.thinkingEnabled ?? saved.thinkingEnabled;
-  const thinkingLevel: ThinkingLevel | undefined = thinkEnabled
-    ? (projectPrefs?.thinkingLevel ??
-      saved.thinkingLevel ??
-      getDefaultThinkingLevel(model, { baseUrl: auth.getStoredBaseUrl(provider) }))
-    : undefined;
+  const defaultThinking = projectPrefs?.thinkingEnabled ?? saved.thinkingEnabled;
+  const defaultLevel = projectPrefs?.thinkingLevel ?? saved.thinkingLevel;
+  const recorded = checkpoint && sessionModelPrefs(checkpoint);
+  const restored =
+    recorded &&
+    (recorded.provider === "local" ||
+      ((await auth.hasProviderAuth(recorded.provider)) &&
+        (await hasRequiredKey(recorded.provider, recorded.model))))
+      ? recorded
+      : undefined;
+  const preferred = restored?.provider ?? defaultProvider;
+  const savedModel = restored?.model ?? defaultModel;
+  // Local models are selected by restoreSavedLocalModel after discovery, not before probing.
+  const { provider, model } = restored && restored.provider !== "local" ? restored : start;
+  const thinkEnabled = restored?.thinkingEnabled ?? defaultThinking;
+  const requestedLevel = restored?.thinkingLevel ?? defaultLevel;
+  const thinkingLevel: ThinkingLevel | undefined = !thinkEnabled
+    ? undefined
+    : requestedLevel &&
+        (preferred === "local" || isThinkingLevelSupported(provider, model, requestedLevel))
+      ? requestedLevel
+      : getDefaultThinkingLevel(model, { baseUrl: auth.getStoredBaseUrl(provider) });
 
   // ── SSE fan-out (declared before the session so plan callbacks can use it) ─
   const clients = new Set<SseClient>();
@@ -2438,22 +2491,6 @@ async function createSession(
       })
     : null;
 
-  // The session file path to resume (passed by the daemon's POST /session);
-  // empty/unset starts a fresh session. A file that's gone (retention cleaned
-  // it up, or its goal was deleted) starts fresh too: failing instead left
-  // the window with no session at all, so not even its goal list loaded.
-  const resumeSessionPath =
-    opts.sessionPath &&
-    (await fs.access(opts.sessionPath).then(
-      () => true,
-      () => false,
-    ))
-      ? opts.sessionPath
-      : undefined;
-  if (opts.sessionPath && !resumeSessionPath) {
-    log("WARN", "app-sidecar", "session file gone, starting fresh", { cwd });
-  }
-
   let abort = new AbortController();
   // Play's test mode: its sessions run on the scripted palsu provider (play-service/test-mode.ts).
   const playTestSession = isPlaySession && playTestMode() !== null;
@@ -2461,7 +2498,7 @@ async function createSession(
     ...(playTestSession ? PLAY_TEST_MODEL : { provider, model }),
     cwd,
     thinkingLevel,
-    sessionId: resumeSessionPath,
+    sessionId: checkpoint?.path ?? resumeSessionPath,
     signal: abort.signal,
     // Keep MCP startup off the readiness path in both modes.
     backgroundMcpConnect: true,
@@ -2626,15 +2663,24 @@ async function createSession(
           }
         : {}),
       additionalTools: [
+        askUserTool,
         ...(startLivePreview
-          ? [
-              askUserTool,
-              createLivePreviewTool((args) => startLivePreview(opts.id, args)),
-              deviceTool,
-            ]
-          : [askUserTool, deviceTool]),
+          ? [createLivePreviewTool((args) => startLivePreview(opts.id, args))]
+          : []),
+        deviceTool,
         // An objective job's coder reports its evidence (play-service/report-evidence.ts).
-        ...(playCoder ? (opts.playJobTools ?? []) : []),
+        ...(playCoder
+          ? (opts.playJobTools ?? [])
+          : [
+              createUpdateProgressTool((update) => {
+                if (!running) return;
+                broadcast("work_update", {
+                  ...update,
+                  at: Date.now(),
+                  planDone: stepsDoneThrough(approvedPlanMarkers, approvedPlanTotal).length,
+                } satisfies WorkUpdate);
+              }),
+            ]),
       ],
       // Built-in tools that need the user's own answer (fleet apply_config) ask here too.
       askUser: (request) => asks.park(request),
@@ -2671,7 +2717,7 @@ async function createSession(
       },
     });
   }
-  await session.initialize();
+  await session.initialize(checkpoint);
   if (playChannel) await noteChannelConversation(session.getState().sessionPath);
   // Old uploads of this project go to the trash, once per project per launch,
   // a while after the open: it reads the project's recent conversations, which
@@ -3189,6 +3235,7 @@ async function createSession(
   });
   session.eventBus.on("tool_call_start", (d) => {
     toolCallNames.set(d.toolCallId, d.name);
+    if (d.name === "update_progress") return;
     prCards.toolStart(d.toolCallId, d.name, d.args);
     broadcast("tool_call_start", d);
     featureMap?.noteToolStart(d.toolCallId, d.name, d.args);
@@ -3197,6 +3244,7 @@ async function createSession(
   session.eventBus.on("tool_call_end", (d) => {
     const name = toolCallNames.get(d.toolCallId) ?? "unknown";
     toolCallNames.delete(d.toolCallId);
+    if (name === "update_progress") return;
     // A steer cutting a tool short is the user's choice, not a failure.
     const level = !d.isError ? "INFO" : isSteerInterrupted(d.result) ? "DEBUG" : "ERROR";
     log(level, "tool", `Tool call ended: ${name}`, {
@@ -3354,7 +3402,7 @@ async function createSession(
   // and drives the review→prompt→review loop.
   let autopilot = mode === "code" && (await autopilotPending);
   // TLDR mode reaches Code sessions only: never Goals, Play, Chat or Motion.
-  const tldrApplies = mode === "code" && !goal && !isPlaySession;
+  const tldrApplies = codeProject;
   const applyTldr = (on: boolean): void => {
     session.setTldr(tldrApplies && on);
   };
@@ -3714,6 +3762,7 @@ async function createSession(
     let runSucceeded = false;
     broadcast("run_start", {
       text: label,
+      startedAt: (!ownsGeneration && runProgress.snapshot()?.startedAt) || Date.now(),
       runState: runLifecycle.state,
       continued: !ownsGeneration,
     });
@@ -4478,6 +4527,7 @@ async function createSession(
     appWatch: null,
   };
   const routeCtx: SessionRouteContext = {
+    selectionQueue: Promise.resolve(),
     phone: deps.phone,
     shell,
     prCards,
@@ -4941,6 +4991,23 @@ async function createSession(
     agentStream: agentStreamCtx.agentStream,
     stopBackgroundProcesses,
     isBusy,
+    previewProgress: () => (isPlaySession ? undefined : previewProgress(routeCtx)),
+    previewReadout: () => {
+      const { provider, model, planMode } = session.getState();
+      const { used, size } = session.getContextUsage();
+      return {
+        provider,
+        model,
+        thinkingLevel: session.getThinkingLevel() ?? null,
+        supportedThinkingLevels: getSupportedThinkingLevels(provider, model),
+        planMode,
+        running,
+        nolanRunning,
+        reviewPending: autopilotActive,
+        contextTokens: used,
+        contextWindow: size,
+      };
+    },
     lastRunOutcome: () => lastRunOutcome,
     // A window switching away mustn't close a session holding any of these.
     holdsState: () =>

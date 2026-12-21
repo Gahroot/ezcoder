@@ -191,7 +191,7 @@ export interface CreateToolsOptions {
    * detection happens once.
    */
   steroidsBin?: string | null;
-  /** Runs web_search as a separate provider request (Anthropic); see side-web-search.ts. */
+  /** Runs web_search as a separate provider request; see side-web-search.ts. */
   sideWebSearch?: SideWebSearch;
   /**
    * Push queue for out-of-band notifications (child completions, background
@@ -394,8 +394,7 @@ export async function createTools(
   const steroidsBin = opts?.steroidsBin === undefined ? findSteroidsBinary() : opts.steroidsBin;
   if (steroidsBin) tools.push(createSteroidsTool(steroidsBin));
 
-  // Client web search. On Anthropic it runs the native search in a side
-  // request (sideWebSearch), so result pages stay out of the main context.
+  // The provider can substitute hosted search on the wire; keep the client fallback live.
   if (opts?.provider) {
     tools.push(createWebSearchTool(opts?.getNetworkPolicy, opts?.sideWebSearch));
   }

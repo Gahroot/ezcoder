@@ -133,7 +133,6 @@ import {
 import {
   createSkillTool,
   createTools,
-  createWebSearchTool,
   type LspManager,
   type ProcessManager,
 } from "../tools/index.js";
@@ -648,7 +647,6 @@ export interface AgentSessionState {
 
 // ── Agent Session ──────────────────────────────────────────
 
-/** A prompt that asks for the live web (see AgentSession.attachWebSearchIfAsked). */
 /** True when the transcript holds a native (server-side) `web_search` call. */
 export function historyUsesNativeWebSearch(messages: readonly Message[]): boolean {
   for (const message of messages) {
@@ -819,6 +817,7 @@ export class AgentSession {
   private knowledgeIndex: string | null | undefined;
   /** Wall-clock start of the current run; scopes the background-process gate. */
   private runStartedAt = 0;
+  private progressDueAt = Infinity;
   /** Gate injections spent this run, capped by MAX_PROCESS_GATE_INJECTIONS. */
   private processGateInjected = 0;
   /** Pending-job gate injections this run, capped by MAX_JOB_GATE_INJECTIONS. */
@@ -941,7 +940,7 @@ export class AgentSession {
   private disposed = false;
   /** mtimes of the mcp.json and settings files when they were last read. */
   private mcpConfigStamp: string | undefined;
-  private mcpChangeQueue: Promise<unknown> = Promise.resolve();
+  private readonly mcpChanges = new Map<string, Promise<McpServerChange | null>>();
   /** MCP client, deferred tool_search catalog and cached-stub reconcile state. */
   private readonly mcp = new McpToolRegistry(
     () => this.tools,
@@ -1013,7 +1012,7 @@ export class AgentSession {
   private sessionPreview = "";
   /** Runtime conversation identity for provider transport headers. Transient
    *  children need one even though they intentionally have no persisted session. */
-  private readonly transportSessionId = crypto.randomUUID();
+  private transportSessionId = crypto.randomUUID();
   private sessionPath = "";
   private sessionHeader?: SessionHeader;
   private lastPersistedIndex = 0;
@@ -1120,7 +1119,7 @@ export class AgentSession {
     });
   }
 
-  async initialize(): Promise<void> {
+  async initialize(checkpoint?: Awaited<ReturnType<SessionManager["load"]>>): Promise<void> {
     // Set model for accurate token estimation
     setEstimatorModel(this.model);
 
@@ -1385,7 +1384,9 @@ export class AgentSession {
     if (this.opts.transient) {
       this.lastPersistedIndex = this.messages.length;
     } else if (this.opts.sessionId) {
-      await this.loadExistingSession(this.opts.sessionId);
+      // Desktop already read this checkpoint to choose the model before building the tools.
+      if (checkpoint?.path === this.opts.sessionId) await this.restoreSession(checkpoint);
+      else await this.loadExistingSession(this.opts.sessionId);
     } else if (this.opts.continueRecent) {
       const recentPath = await this.sessionManager.getMostRecent(this.cwd);
       if (recentPath) {
@@ -1572,23 +1573,32 @@ export class AgentSession {
     return times.join("|");
   }
 
-  /**
-   * mcp.json edited by hand (or by the agent) since it was last read: bring
-   * just the servers that changed in line, as the app's MCP screen does.
-   */
+  // Recheck trust and config before retrying even when no file was edited.
   private async syncMcpConfigIfChanged(): Promise<void> {
     // Never wait on the startup connect: a slow server must not hold up a message.
-    if (!this.mcp.manager || !this.mcpStartupDone) return;
-    if ((await this.readMcpConfigStamp()) === this.mcpConfigStamp) return;
+    if (!this.mcp.manager || !this.mcpStartupDone || this.disposed) return;
+    const due = new Set(
+      this.mcp
+        .serverNames()
+        .filter((name) => !this.mcpChanges.has(name) && this.mcp.retryDue(name)),
+    );
+    if (!due.size && (await this.readMcpConfigStamp()) === this.mcpConfigStamp) return;
     try {
       const servers = await this.resolveMcpServers(true);
       if (!servers) return;
       const wanted = new Map(servers.map((s) => [s.name, s]));
+      const retries: MCPServerConfig[] = [];
       for (const name of new Set([...wanted.keys(), ...this.mcp.serverNames()])) {
         const config = wanted.get(name);
-        // Unchanged (even if it failed to connect): never reconnect it per message.
-        if (config && this.mcp.serverState(name)?.config === JSON.stringify(config)) continue;
+        if (config && this.mcp.serverState(name)?.config === JSON.stringify(config)) {
+          if (due.has(name)) retries.push(config);
+          continue;
+        }
         await this.applyMcpServerChange(name, config);
+      }
+      // Let fast local handshakes make this prompt; slow ones deliver a live notice later.
+      if (retries.length) {
+        await settleWithin(Promise.all(retries.map((config) => this.retryMcpServer(config))), 250);
       }
     } catch (err) {
       log("WARN", "mcp", "MCP config resync failed", {
@@ -1653,6 +1663,23 @@ export class AgentSession {
     }
   }
 
+  needsMcpRetry(name: string): boolean {
+    return (
+      !this.disposed && (this.mcpChanges.has(name) || this.mcp.serverState(name)?.ok === false)
+    );
+  }
+
+  async retryMcpServer(config: MCPServerConfig): Promise<McpServerChange | null> {
+    const { name } = config;
+    const pending = this.mcpChanges.get(name);
+    if (pending) return pending;
+    const state = this.mcp.serverState(name);
+    if (!state || state.ok || state.config !== JSON.stringify(config) || config.enabled === false) {
+      return null;
+    }
+    return this.applyMcpServerChange(name, config);
+  }
+
   /**
    * The user added, changed or removed one MCP server mid-session: connect,
    * reconnect or drop just that server, without a restart. `config` is its
@@ -1667,10 +1694,17 @@ export class AgentSession {
     name: string,
     config: MCPServerConfig | undefined,
   ): Promise<McpServerChange | null> {
-    // One at a time: the app's live sync and a config resync can land together.
-    const run = this.mcpChangeQueue.then(() => this.applyMcpServerChangeNow(name, config));
-    this.mcpChangeQueue = run.catch(() => {});
-    return run;
+    // Serialize changes per server without making a slow retry block other servers.
+    const previous = this.mcpChanges.get(name);
+    const run = (previous ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => this.applyMcpServerChangeNow(name, config));
+    this.mcpChanges.set(name, run);
+    try {
+      return await run;
+    } finally {
+      if (this.mcpChanges.get(name) === run) this.mcpChanges.delete(name);
+    }
   }
 
   private async applyMcpServerChangeNow(
@@ -1678,19 +1712,21 @@ export class AgentSession {
     config: MCPServerConfig | undefined,
   ): Promise<McpServerChange | null> {
     const manager = this.mcp.manager;
-    if (!manager) return null;
+    if (!manager || this.disposed) return null;
     const whitelist = this.opts.allowedMcpServers;
     if (this.opts.allowedTools && !whitelist?.includes(name)) return null;
     const wanted = config && config.enabled !== false ? config : undefined;
     const previous = this.mcp.serverState(name);
     // Same config still connected: nothing to do. Same config that failed
     // (e.g. before an OAuth sign-in) is retried.
-    if (wanted && previous?.ok && previous.config === JSON.stringify(wanted)) return null;
+    const unchanged = wanted && previous?.config === JSON.stringify(wanted);
+    if (unchanged && previous?.ok) return null;
     if (!wanted && !previous) return null;
 
     if (previous) {
+      this.mcp.removeServer(name, { keepConfig: !!unchanged });
       await manager.disconnect(name);
-      this.mcp.removeServer(name);
+      if (this.disposed) return null;
     }
     if (!wanted) {
       this.pendingMcpNotices.push(
@@ -1701,8 +1737,9 @@ export class AgentSession {
     }
 
     const [result] = await manager.connectAllDetailed([wanted]);
+    if (this.disposed) return null;
     const ok = result?.ok ?? false;
-    this.mcp.recordServers([wanted], result ? [result] : []);
+    this.mcp.recordServers([wanted], result ? [result] : [], unchanged);
     const tools = (result?.tools ?? []).filter(
       (t) => !this.opts.allowedTools || this.isToolAllowed(t.name),
     );
@@ -1712,7 +1749,7 @@ export class AgentSession {
       const names = tools.map((t) => t.name);
       const shown = names.slice(0, 20).join(", ") + (names.length > 20 ? ", …" : "");
       this.pendingMcpNotices.push(
-        `- The user connected MCP server "${name}" with ${tools.length} tool${tools.length === 1 ? "" : "s"}` +
+        `- MCP server "${name}" ${unchanged ? "reconnected" : "connected"} with ${tools.length} tool${tools.length === 1 ? "" : "s"}` +
           (names.length > 0 ? `: ${shown}.` : ".") +
           (deferred
             ? " Load them with tool_search (e.g. by capability or the server name) when they help."
@@ -1740,7 +1777,7 @@ export class AgentSession {
       role: "user",
       provenance: { source: "runtime", kind: "notification", visibility: "hidden" },
       content:
-        "MCP update. The user changed MCP servers during this session:\n" +
+        "MCP update. Server availability changed during this session:\n" +
         lines.join("\n") +
         "\nTrust this over anything earlier that disagrees. Do not restate this note; just proceed.",
     };
@@ -1797,18 +1834,10 @@ export class AgentSession {
     );
   }
 
-  /**
-   * Whether provider-native web search rides along with this request.
-   *
-   * Anthropic's `web_search_20250305` server tool costs ~2.5k prefix tokens on
-   * every request (count_tokens: 6,628 vs 4,098 for the EZ Coder prefix without it),
-   * yet web search is reached in ~6% of sessions — the reason the client tool
-   * is deferred everywhere else. So on a tiered Anthropic session it is only
-   * attached once the model has promoted `web_search` (tool_search or a direct
-   * call). The server tool is appended last, so the tool block stays
-   * append-only. Untiered sessions and other providers keep it always on.
-   */
   private nativeWebSearchOn(): boolean {
+    // EZ: ChatGPT sign-in rides EZ's own Codex transport (openai-codex.ts), which
+    // has no hosted search, so the client web_search tool stays the only search.
+    if (this.provider === "openai") return false;
     if (this.provider !== "anthropic") return true;
     // Anthropic search runs inside the client web_search tool as a side
     // request (runSideWebSearch): its result pages cost 11–20k cache-write
@@ -1820,16 +1849,11 @@ export class AgentSession {
     return historyUsesNativeWebSearch(this.messages);
   }
 
-  /**
-   * A human prompt that plainly asks for the web gets native web search from
-   * its first request. Without this, an on-demand web_search costs an extra
-   * round trip (tool_search or a client search) before the native tool is
-   * attached — slower than the always-on tool it replaced for exactly the
-   * sessions that need it. Conservative on purpose: a miss only costs that
-   * one discovery turn, a false hit only the ~2.5k-token schema.
-   */
+  // Skip a discovery turn on explicit requests, without growing the prefix for ordinary chats.
   private attachWebSearchIfAsked(content: unknown): void {
-    if (this.provider !== "anthropic" || this.tools.some((t) => t.name === "web_search")) return;
+    if (this.provider !== "anthropic" && !(this.provider === "openai" && this.lastAccountId))
+      return;
+    if (this.tools.some((t) => t.name === "web_search")) return;
     const text =
       typeof content === "string"
         ? content
@@ -1840,10 +1864,12 @@ export class AgentSession {
               )
               .join(" ")
           : "";
-    if (WEB_INTENT.test(text)) this.promoteDeferredBuiltin("web_search");
+    if (WEB_INTENT.test(text) || /\bweb_search\b/i.test(text))
+      this.promoteDeferredBuiltin("web_search");
   }
 
   private async runSideWebSearch(request: SideSearchRequest): Promise<SideSearchResult | null> {
+    // EZ: no OpenAI side search on the Codex transport (see nativeWebSearchOn).
     if (this.provider !== "anthropic") return null;
     const claudeCode = await this.claudeCodeProcess();
     if (claudeCode) return await runSideWebSearchViaClaudeCode(request, claudeCode);
@@ -2408,7 +2434,8 @@ export class AgentSession {
     this.messages.push(userMessage);
     await this.persistMessage(userMessage);
     this.lastPersistedIndex = this.messages.length;
-    if (provenance.source === "human") this.attachWebSearchIfAsked(content);
+    if (provenance.source === "human" && !options.disableTools)
+      this.attachWebSearchIfAsked(content);
 
     await this.runLoop(options);
   }
@@ -2431,7 +2458,7 @@ export class AgentSession {
     await this.adoptDeferredCheckpointBeforePrompt();
     const parts = this.buildAttachmentParts(text, attachments);
     if (parts.length === 0) return;
-    this.attachWebSearchIfAsked(text);
+    if (!options.disableTools) this.attachWebSearchIfAsked(text);
     const userMessage: Message = {
       role: "user",
       content: parts,
@@ -2557,6 +2584,9 @@ export class AgentSession {
     this.verificationTracker.resetRun();
     this.regroundingInjected = false;
     this.runStartedAt = Date.now();
+    this.progressDueAt = this.tools.some((tool) => tool.name === "update_progress")
+      ? this.runStartedAt + 30_000
+      : Infinity;
     this.processGateInjected = 0;
     this.jobGateInjected = 0;
     this.planSubmissionNudges = 0;
@@ -2597,7 +2627,7 @@ export class AgentSession {
         this.loopMonitor.recordText(event.text);
         break;
       case "tool_call_start": {
-        this.runToolCalls += 1;
+        if (event.name !== "update_progress") this.runToolCalls += 1;
         if (FILE_WRITE_TOOLS.has(event.name)) this.writingToolCalls.add(event.toolCallId);
         if (await this.verificationTracker.recordToolCallStart(event)) {
           await this.persistVerificationState();
@@ -2611,7 +2641,12 @@ export class AgentSession {
         const args = call?.args;
         const safetyRule = parseSafetyBlock(event.result);
         if (safetyRule) this.recordSafetyBlock(safetyRule, name, args, event.details);
-        this.loopMonitor.recordToolEnd(name, args, event.result, event.isError);
+        // A status report is not evidence that a failing or repeated action made progress.
+        if (name === "update_progress") {
+          if (!event.isError) this.progressDueAt = Date.now() + 60_000;
+        } else {
+          this.loopMonitor.recordToolEnd(name, args, event.result, event.isError);
+        }
         if (name === "ask_user" && !event.isError) {
           this.runUserDecisions = recordUserDecision(this.runUserDecisions, event.result);
         }
@@ -2718,6 +2753,24 @@ export class AgentSession {
    * Mirrors the TUI's getSteeringMessages ordering.
    */
   private getHookSteeringMessages(context?: SteeringPollContext): Message[] | null {
+    const steering = this.collectSteeringMessages(context);
+    // Only piggyback on a turn that will run anyway. Never wake an idle or finishing agent.
+    if (!context?.atStop && this.runToolCalls > 0 && Date.now() >= this.progressDueAt) {
+      this.progressDueAt = Date.now() + 60_000;
+      return [
+        ...(steering ?? []),
+        {
+          role: "user",
+          content:
+            "If work remains, call update_progress alongside your next tools. Report the latest confirmed result, current activity and next action. If nothing finished, omit done. Don't delay a final answer.",
+          provenance: { source: "runtime", kind: "notification", visibility: "hidden" },
+        },
+      ];
+    }
+    return steering;
+  }
+
+  private collectSteeringMessages(context?: SteeringPollContext): Message[] | null {
     // Environment drift: settings can move the network allowlist mid-session,
     // and `/add-dir` can widen the workspace, with no prompt rebuild — leaving
     // the cached Environment section describing facts that are no longer real.
@@ -3943,25 +3996,6 @@ export class AgentSession {
       this.appendModelSwitchNote(prevModel, prevProvider);
     }
 
-    // Update provider-specific tools when provider changes
-    if (provider && provider !== prevProvider) {
-      // The client web_search tool serves every provider (on Anthropic it
-      // runs the native search as a side request), so a switch only adds it
-      // when an untiered session lacks it.
-      const hasWebSearch = this.tools.some((t) => t.name === "web_search");
-      if (!this.deferredBuiltinToolNames.includes("web_search") && !hasWebSearch) {
-        this.tools.push(
-          createWebSearchTool(
-            () => ({
-              mode: this.settingsManager.get("networkMode"),
-              allow: this.settingsManager.get("networkAllow"),
-            }),
-            (request) => this.runSideWebSearch(request),
-          ),
-        );
-      }
-    }
-
     // Reconnect MCP servers ONLY when the Z.AI server set flips on or off
     // (GLM-5.3 ↔ anything else) — every other switch keeps the identical set.
     // Skipping the dispose/reconnect there avoids tearing down a live stdio
@@ -4085,6 +4119,7 @@ export class AgentSession {
     const session = await this.sessionManager.create(this.cwd, this.provider, this.model, {
       conversationId: this.conversationId || undefined,
       generation: this.checkpointGeneration + 1,
+      thinkingLevel: this.thinkingLevel ?? null,
       parentSessionId,
       sourceFingerprint,
       retainedMessageCount: visibleRetainedCount(this.messages, result.retainedCount),
@@ -4556,6 +4591,7 @@ export class AgentSession {
     // cycle — the stream of 3-line "## Who you are … Nolan Grout" sessions that
     // polluted the project's session list.
     if (this.opts.transient) {
+      this.transportSessionId = crypto.randomUUID();
       this.sessionId = "";
       this.conversationId = "";
       this.checkpointGeneration = 0;
@@ -6117,6 +6153,19 @@ export class AgentSession {
     this.refreshSystemPromptTail();
   }
 
+  async recordThinkingLevel(): Promise<void> {
+    // A pending compaction may already have captured the old level for its new header.
+    await this.settlePostTurnCompaction();
+    if (!this.sessionPath) return;
+    await this.sessionManager.appendEntry(this.sessionPath, {
+      type: "thinking_level_change",
+      id: crypto.randomUUID(),
+      parentId: null,
+      timestamp: new Date().toISOString(),
+      level: this.thinkingLevel ?? "off",
+    });
+  }
+
   /** Replace the abort signal (e.g. after cancellation). */
   setSignal(signal: AbortSignal): void {
     this.opts = { ...this.opts, signal };
@@ -6525,6 +6574,7 @@ export class AgentSession {
     const session = await this.sessionManager.create(this.cwd, this.provider, this.model, {
       conversationId: this.conversationId || undefined,
       generation: continuingConversation ? this.checkpointGeneration + 1 : 0,
+      thinkingLevel: this.thinkingLevel ?? null,
       parentSessionId: continuingConversation ? this.sessionId : undefined,
       retainedMessageCount: continuingConversation ? 0 : undefined,
       preview: this.sessionPreview || undefined,
@@ -6544,6 +6594,10 @@ export class AgentSession {
     const loaded = resolvedPath
       ? await this.sessionManager.load(resolvedPath, { canonical: true })
       : await this.sessionManager.load(sessionPath);
+    await this.restoreSession(loaded);
+  }
+
+  private async restoreSession(loaded: Awaited<ReturnType<SessionManager["load"]>>): Promise<void> {
     // Use the leaf from the header to walk the correct branch
     const loadedMessages = this.sessionManager.getMessages(loaded.entries, loaded.header.leafId);
     // One backward scan for both latest host checkpoints (no full copies).

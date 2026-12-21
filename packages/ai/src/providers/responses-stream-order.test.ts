@@ -84,3 +84,29 @@ describe("consumeResponsesEvents message phase", () => {
     expect(input[0]).not.toHaveProperty("phase");
   });
 });
+
+it("omits hosted reasoning on restore but keeps the next client call paired", async () => {
+  const { toResponsesInput } = await import("./responses-stream.js");
+  const reasoning = (id: string) => ({
+    type: "raw" as const,
+    data: { type: "reasoning", id, encrypted_content: "encrypted", summary: [] },
+  });
+  const { input } = toResponsesInput(
+    [
+      {
+        role: "assistant",
+        content: [
+          reasoning("rs_hosted"),
+          { type: "raw", data: { type: "web_search_call", id: "ws" } },
+          reasoning("rs_client"),
+          { type: "tool_call", id: "call|fc_1", name: "read", args: {} },
+        ],
+      },
+    ],
+    { keepReasoning: () => true },
+  );
+  expect(input).toMatchObject([
+    { type: "reasoning", id: "rs_client" },
+    { type: "function_call", name: "read" },
+  ]);
+});

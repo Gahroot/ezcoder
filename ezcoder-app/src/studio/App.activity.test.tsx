@@ -111,6 +111,64 @@ const word = () => document.querySelector(".working-word")?.textContent ?? null;
 const sessionOpen = () => screen.findByRole("meter", { name: "Context" }, { timeout: APP_BOOT_MS });
 
 describe("EZ's activity in the chat", { timeout: TEST_MS }, () => {
+  it("keeps the ordinary working line for a long-running Goal session", async () => {
+    const { emit } = harness([{ role: "user", text: "Start the goal" }]);
+    render(<App />);
+    await sessionOpen();
+    act(() =>
+      emit(
+        ev("ready", {
+          cwd: "/workspaces/activity",
+          mode: "code",
+          goal: { id: "ship", name: "Ship", phase: "active", needsKickoff: false },
+          running: true,
+          runProgress: { startedAt: Date.now() - 90_000 },
+        }),
+      ),
+    );
+    await waitFor(() => expect(WORKING_WORDS).toContain(word()));
+    expect(document.querySelector(".work-progress")).toBeNull();
+  });
+
+  it("updates the running summary in place after reconnect and removes it at run end", async () => {
+    const { emit } = harness([{ role: "user", text: "Fix targeting" }]);
+    render(<App />);
+    await sessionOpen();
+    const startedAt = Date.now() - 90_000;
+    act(() =>
+      emit(
+        ev("ready", {
+          cwd: "/workspaces/activity",
+          mode: "code",
+          running: true,
+          runProgress: {
+            startedAt,
+            updates: [{ at: startedAt + 10000, now: "Checking controls" }],
+          },
+          planProgress: { total: 3, completed: [1], steps: ["Reproduce", "Repair", "Retest"] },
+        }),
+      ),
+    );
+    const row = await screen.findByText("Checking controls");
+    act(() =>
+      emit(
+        ev("work_update", {
+          at: Date.now(),
+          done: "Found a missed click",
+          now: "Fixing targeting",
+        }),
+      ),
+    );
+    expect(screen.getByText("Fixing targeting")).toBe(row);
+    expect(screen.getByText("Retest")).toBeTruthy();
+    expect(document.querySelector(".tool-block")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /step 2 of 3/ }));
+    expect(screen.getByRole("list", { name: "Plan steps" }).children).toHaveLength(3);
+    expect(screen.getByRole("list", { name: "Update history" }).children).toHaveLength(2);
+    act(() => emit(ev("run_end")));
+    expect(document.querySelector(".work-progress")).toBeNull();
+  });
+
   it("skips the list on draft edits while the live row and unread marker still update", async () => {
     const { emit } = harness([{ role: "user", text: "Existing question" }]);
     const lists = vi.spyOn(await import("./TimeMarker"), "useTimeMarkers");
@@ -145,6 +203,58 @@ describe("EZ's activity in the chat", { timeout: TEST_MS }, () => {
     expect(chat.querySelector(".transcript-new-marker")).toBeNull();
     expect(chat.contains(live)).toBe(true);
     expect(screen.getByText("Existing question", { selector: ".user-msg" })).toBe(old);
+  });
+
+  it("does not reopen a tool group when the run ends during a reconnect read", async () => {
+    const { emit } = harness();
+    render(<App />);
+    await sessionOpen();
+    const startedAt = Date.now() - 5000;
+    const snapshot: AgentState = {
+      cwd: "/workspaces/activity",
+      mode: "code",
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      running: true,
+      runProgress: { startedAt },
+    };
+    vi.spyOn(agent, "getState").mockResolvedValueOnce(snapshot);
+    let finish!: (history: HistoryEntry[]) => void;
+    vi.spyOn(agent, "listHistory").mockReturnValueOnce(
+      new Promise((resolve) => (finish = resolve)),
+    );
+    await act(async () => {
+      emit(ev("connection_lost"));
+      emit(ev("ready", { ...snapshot }));
+    });
+    act(() => emit(ev("run_end")));
+    await act(async () =>
+      finish([
+        { role: "user", text: "Restored work" },
+        { role: "assistant", text: "Testing now", at: startedAt },
+        {
+          role: "assistant",
+          text: "",
+          tools: {
+            calls: [
+              {
+                id: "build",
+                name: "bash",
+                args: { command: "pnpm check" },
+                at: startedAt + 1000,
+                isError: false,
+                result: "ok",
+              },
+            ],
+            turnMs: 1000,
+          },
+        },
+      ]),
+    );
+    const folded = await screen.findByRole("button", { name: "Worked for 1s · ran 1 command" });
+    expect(folded.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".tool-rows")).toBeNull();
+    expect(screen.queryByTitle("Stop the run")).toBeNull();
   });
 
   it("keeps a desktop send made while a reconnect is reading older history", async () => {

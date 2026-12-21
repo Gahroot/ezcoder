@@ -210,7 +210,8 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
   - A few critters walk a floor marked with one numbered stake per step. One keeps pace as you scroll, they react when you point at Accept or Reject, and they play out your decision before the screen closes. They're decoration.
   - Switching to another conversation doesn't lose the plan. Open that conversation again and the Plan review screen comes back.
 - While Autopilot is on, Nolan may review the plan as well. The status then reads **Nolan is reviewing it. Your call still wins**.
-- During a run, the working line under the reply shows plan progress as "step X of Y". Each finished step leaves a line in the chat such as "✓ Step 2 completed".
+- After 30 seconds of work, the line below the reply shows Now, with Done and Next when available. When you reopen a running session, its progress appears with the chat preview. EZ Coder updates it during the run, even in TLDR mode. When the agent hasn't reported yet, the current activity or plan step shows instead. Long-running tools can delay an update.
+- Click the step count to see the approved plan with completed, current and upcoming steps. Click the update count on a run without a plan to see recent updates. Progress folds away when work ends. Each finished plan step still leaves a line in chat such as "✓ Step 2 completed". The summary keeps its Markdown formatting below that line, including when you reopen the chat.
 
 ## Tools
 
@@ -292,7 +293,7 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 ## Notices in the transcript
 
-- Tool calls in a reply are grouped in a block with a one-line summary. Each row opens to the call and its output (long output shows its first lines, then "Show all N lines"). The block stays open while the run is live and folds when it ends, unless you opened or folded it yourself.
+- Tool calls in a reply are grouped in a block with a one-line summary. Each row opens to the call and its output (long output shows its first lines, then "Show all N lines"). The newest block stays open while the run is live, even if you switch away and return between commands. It folds when the run ends, unless you opened or folded it yourself.
 - A `mermaid` diagram in a reply is drawn as box art. Below it, switch between **Diagram** and **Source** or copy the source. Unsupported kinds stay as code.
 
 - Compaction: when the context is compacted, a line led by a critter silhouette shows it working and then done. If you switch away and back while GG is working, the chat still shows queued images, answered questions and messages you sent after compaction.
@@ -311,6 +312,10 @@ Custom commands: each Markdown file in the project's `.ezcoder/commands/` folder
 
 ## Common questions
 
+Q: Do I need Autopilot for EZ Coder to check for the same bug elsewhere?
+A: No. If the bug points to shared or repeated code, EZ Coder should check likely places and fix confirmed cases within the task. Autopilot adds a separate review by Nolan.
+Q: If I ask whether EZ Coder finished a step, will it just tell me?
+A: If the step was part of the task, EZ Coder should check, finish any safe work it missed and tell you what changed. Say “just check, don't change anything” for a status report only.
 Q: How do I enhance my prompt?
 A: Type a draft, then click **Enhance** next to the send button. EZ Coder rewrites it with clearer wording using the current model, and you can edit it before pressing Enter.
 Q: Can I undo an enhancement?

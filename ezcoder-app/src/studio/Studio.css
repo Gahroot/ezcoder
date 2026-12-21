@@ -194,11 +194,11 @@
   align-items: center;
   gap: var(--space-1);
   height: var(--title-row);
-  padding: 0 var(--space-4) 0 var(--space-6);
+  padding: 0 var(--space-4) 0 var(--head-start, var(--space-6));
 }
 /* macOS draws its traffic lights over the strip's left end. */
-.platform-macos :is(.lstrip, .wtop) {
-  padding-left: 92px;
+.platform-macos .studio-win {
+  --head-start: 92px;
 }
 .lbody {
   flex: 1 1 auto;
@@ -218,6 +218,18 @@
   padding-bottom: var(--space-6);
   overflow-y: auto;
   scrollbar-width: none;
+}
+.rail-modes {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  margin-block: calc(-1 * var(--space-2));
+}
+/* The shared drag measures slots including margins, not flex gaps. */
+.rail-modes .rbtn {
+  margin-block: var(--space-2);
+  cursor: grab;
+  touch-action: none;
 }
 .rbtn {
   flex: none;
@@ -514,6 +526,13 @@
   overflow-y: auto;
   padding: 0 var(--space-4) var(--space-4);
 }
+/* Switching modes must not change row widths when the list starts scrolling. */
+:is(.slist, .play-side) > .side-scroll {
+  scrollbar-width: none;
+}
+:is(.slist, .play-side) > .side-scroll::-webkit-scrollbar {
+  display: none;
+}
 .side-row,
 .proj-row,
 .srow {
@@ -758,17 +777,17 @@
   position: relative;
   border-radius: var(--radius-button);
 }
-:is(.slist, .play-list) [data-pin-key]:not(.side-block, .proj) :is(.srow, .proj-row),
+:is(.slist, .play-list, .rail) [data-pin-key]:not(.side-block, .proj) :is(.srow, .proj-row),
 .slist .proj[data-pin-key] > .proj-head > .proj-row,
 .slist .srow[data-pin-key],
 .slist .side-block[data-pin-key] > .side-label .side-fold,
 .play-list [data-pin-key] :is(.side-fold, .play-row) {
   cursor: grab;
 }
-:is(.slist, .play-list) [data-pin-sorting] > [data-pin-key] {
+:is(.slist, .play-list, .rail) [data-pin-sorting] > [data-pin-key] {
   transition: transform 200ms var(--ease-out);
 }
-:is(.slist, .play-list) [data-pin-sorting] > [data-pin-key][data-dragging] {
+:is(.slist, .play-list, .rail) [data-pin-sorting] > [data-pin-key][data-dragging] {
   z-index: 2;
   background: var(--surface-2);
   color: var(--text);
@@ -780,11 +799,14 @@
     background-color 160ms var(--ease-out);
   animation: pin-lift 160ms var(--ease-out);
 }
-:is(.slist, .play-list) [data-pin-sorting] > [data-pin-key][data-dragging] :is(.srow, .proj-row) {
+:is(.slist, .play-list, .rail)
+  [data-pin-sorting]
+  > [data-pin-key][data-dragging]
+  :is(.srow, .proj-row) {
   color: var(--text);
 }
 /* Released: glide into the slot and set down. */
-:is(.slist, .play-list) [data-pin-sorting] > [data-pin-key][data-settling] {
+:is(.slist, .play-list, .rail) [data-pin-sorting] > [data-pin-key][data-settling] {
   scale: 1;
   box-shadow: none;
   transition:
@@ -793,11 +815,11 @@
     box-shadow 180ms var(--ease-out),
     background-color 180ms var(--ease-out);
 }
-:is(.slist, .play-list) [data-pin-instant] > [data-pin-key] {
+:is(.slist, .play-list, .rail) [data-pin-instant] > [data-pin-key] {
   transition: none !important;
 }
 /* Moved from the keyboard: a brief wash where it now sits. */
-:is(.slist, .play-list) [data-pin-key][data-moved] {
+:is(.slist, .play-list, .rail) [data-pin-key][data-moved] {
   animation: pin-moved 600ms var(--ease-out);
 }
 html.pin-grabbing,
@@ -816,8 +838,8 @@ html.pin-grabbing * {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.slist, .play-list) [data-pin-key],
-  :is(.slist, .play-list) [data-pin-sorting] > [data-pin-key] {
+  :is(.slist, .play-list, .rail) [data-pin-key],
+  :is(.slist, .play-list, .rail) [data-pin-sorting] > [data-pin-key] {
     transition: none !important;
     animation: none !important;
   }
@@ -1251,6 +1273,10 @@ html.pin-grabbing * {
   overflow: hidden;
 }
 
+.studio-main[hidden] {
+  display: none;
+}
+
 /* The chat's and Home's ground: a faint dot grid that shows only in soft, uneven patches
    (a stitched noise tile as its mask), over a dim glow from the top. Static
    paint behind the rows; `isolation` keeps the z-index -1 layers above the
@@ -1679,10 +1705,6 @@ html.pin-grabbing * {
   :is(.head-trail, .wtrail) .head-long {
     display: none;
   }
-  /* The session's title needs the room more, until the sidebar comes out. */
-  .studio-win:not([data-peek]) > .wtop > .brand:not([data-home]) {
-    display: none;
-  }
 }
 /* Too narrow for both: the session's title wins over its project's name. */
 @container studio-head (max-width: 440px) {
@@ -1753,13 +1775,39 @@ html.pin-grabbing * {
   color: var(--text);
 }
 
-/* ── The message box: one quiet field, no border; its footer keys are text ── */
+/* ── The message box: a quiet field with two circular end keys ── */
 .deck-box,
 .deck[data-plan-mode] > .deck-box {
   border: 0;
   border-radius: var(--radius-bubble);
   background: var(--field-solid);
   box-shadow: none;
+}
+.deck-box:has(> .deck-main:not([data-away])) {
+  border-radius: var(--space-12);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  transition: box-shadow var(--t-fast);
+}
+.deck-box:has(> .deck-main:not([data-away]) .input:focus) {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.deck .inputrow > .attach-key:first-of-type {
+  margin-left: 0;
+  background: var(--wash);
+  color: var(--text-secondary);
+}
+.deck .inputrow > .attach-key:hover:not(:disabled) {
+  background: var(--wash-strong);
+  color: var(--bright);
+}
+.deck .inputrow .input::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+.deck .inputrow .send-key:disabled:not(.icon-circle-stop, [data-armed]) {
+  background: var(--text-muted);
+  color: var(--field-solid);
+  opacity: 0.65;
 }
 .deck .deck-rail .key {
   background: transparent;
@@ -1788,6 +1836,10 @@ html.pin-grabbing * {
   color: var(--text-dim);
 }
 /* Something to send: the key goes coral. A Stop, or an empty box, stays grey. */
+.deck .inputrow .send-key[inert][data-armed] {
+  opacity: 1;
+}
+.deck .inputrow .send-key[inert][data-armed],
 .deck .icon-circle-primary:not(:disabled):not(.icon-circle-stop),
 .deck .icon-circle-primary:not(:disabled):not(.icon-circle-stop):hover {
   background: var(--heat);
@@ -1841,11 +1893,56 @@ html.pin-grabbing * {
   flex: 1;
   min-height: 0;
 }
-.transcript > .home2 {
-  min-height: 100%;
-}
+/* Keep the dock reservation inside the page: the chat's bottom pin must
+   never scroll the hero to make room for a growing draft. */
 .studio-main .transcript:has(> .home2) {
+  padding-bottom: 0;
+}
+.transcript > .home2 {
+  height: 100%;
+  overflow: clip;
   padding-bottom: var(--dock-h, 0px);
+}
+.transcript > .home2 > .hero {
+  padding-bottom: var(--space-6);
+}
+.transcript > .home2 .bottom {
+  margin-top: var(--suez-gap, auto);
+}
+.home2[data-crowded] .yaa,
+.home2[data-tight] .hero-text,
+.home2 .bottom[inert] .suez-item {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transcript > .home2 .bottom {
+    transition: margin-top var(--t-composer);
+  }
+  .transcript > .home2 :is(.hero-text, .yaa),
+  .home2 .suez-item {
+    transition: opacity var(--dur-row) var(--ease-out);
+  }
+  .home2 .suez-item {
+    transition-property: opacity, translate;
+    transition-delay: 40ms;
+  }
+  .home2 .suez-item:nth-child(2) {
+    transition-delay: 70ms;
+  }
+  .home2 .suez-item:nth-child(3) {
+    transition-delay: 100ms;
+  }
+  .home2 .bottom[inert] .suez-item {
+    translate: 0 var(--space-3);
+    transition-duration: var(--dur-exit);
+    transition-delay: 0s;
+  }
+  @starting-style {
+    .home2 .suez-item {
+      opacity: 0;
+      translate: 0 var(--space-3);
+    }
+  }
 }
 /* The empty turn lane under it would make the page scroll, and WebKit's scroll
    anchoring then bounced the hero whenever the dock changed height. */
@@ -2273,8 +2370,8 @@ html.pin-grabbing * {
 .deck {
   --deck-gutter: calc(var(--space-4) + 6.5px);
 }
-.deck .inputwrap {
-  padding-left: calc(var(--deck-gutter) - 1.5px);
+.deck .deck-compose .inputwrap {
+  padding: var(--space-4) var(--space-3);
   /* The /, @ and ! menus anchor to the whole message box, not its text row,
      so they float just above it at its width. */
   position: static;
@@ -2578,13 +2675,22 @@ html.pin-grabbing * {
 .cs-sec + .cs-sec {
   margin-top: 40px;
 }
+.cs-sec > h3,
+.cs-sec-heading {
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid rgb(var(--ink-rgb) / 0.1);
+}
+.cs-sec-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
 .cs-sec h3 {
   display: flex;
   align-items: baseline;
   gap: var(--space-4);
   margin: 0;
-  padding-bottom: var(--space-6);
-  border-bottom: 1px solid rgb(var(--ink-rgb) / 0.1);
   font-size: var(--fs-md);
   font-weight: 500;
   line-height: 1.3;
@@ -2730,11 +2836,27 @@ html.pin-grabbing * {
 .cs-txt code.mcp-import-cmd {
   overflow-wrap: anywhere;
 }
-.cs-txt .mcp-notes {
+/* Keep controls aligned with the first two lines even when a warning wraps. */
+.cs-row:has(.mcp-notes) {
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+}
+.cs-txt:has(.mcp-notes) {
+  flex-basis: 12em;
+  overflow-wrap: anywhere;
+}
+.cs-row:has(.mcp-notes) .cs-ctl {
+  align-self: flex-start;
+  padding-top: var(--space-3);
+}
+.mcp-notes {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  margin-top: var(--space-1);
+  color: var(--text-muted);
+}
+.mcp-warning {
+  color: var(--text);
 }
 /* The mark says the state, in the row's grey; needs you and failed a step brighter. */
 .cs-val[data-tone="ok"] .g {
@@ -5091,6 +5213,15 @@ textarea.modal-input {
   border-radius: 12px;
   background: var(--panel);
 }
+.studio-win[data-layout="open"] .studio-aside-panel > .open-tabs {
+  height: 36px;
+  padding-bottom: var(--space-1);
+  border-radius: 12px 12px 0 0;
+  background: var(--panel);
+}
+.studio-win[data-layout="open"] .studio-aside-panel > .open-tabs + .pv {
+  border-radius: 0 0 12px 12px;
+}
 /* Sidebar hidden: one surface, split by the divider's hairline, under the floating title row. */
 /* Sliding over the chat, the panel starts under the title row; beside it, the
    panel runs to the top and its tabs sit level with the title row. */
@@ -5101,7 +5232,8 @@ textarea.modal-input {
 }
 .studio-win[data-overlay-head]:is([data-layout="rail"], [data-layout="solo"])
   .studio-aside:not([data-overlay])
-  .sp-tabs:not(.sp-subtabs) {
+  .pv
+  > .sp-tabs:not(.sp-subtabs) {
   height: var(--title-row);
 }
 /* Sidebar hidden, chat and panel share one surface: a hairline on the panel's
@@ -5598,4 +5730,214 @@ textarea.modal-input {
   .side-split[data-drag]::after {
     background: CanvasText;
   }
+}
+
+/* Keep one set of controls on the traffic-light line, inside or outside the inset. */
+.studio-win[data-workspace] {
+  --head-key-size: 32px;
+}
+.studio-win[data-workspace] :is(.lstrip, .wtop, .studio-head) {
+  gap: var(--space-4);
+}
+.studio-win[data-workspace] .wtitle {
+  margin-left: var(--space-4);
+}
+.studio-win[data-workspace] > .wtop,
+.studio-win[data-workspace]:not([data-layout="open"]) .open-tabs {
+  padding-right: var(--space-8);
+}
+/* Reserve the same slot while a folder's Git action settles. */
+.studio-win[data-workspace] :is(.head-trail, .wtrail) > :is(.git-ship, .git-open) {
+  flex: none;
+  justify-content: center;
+  min-width: calc(3 * var(--head-key-size));
+}
+@container studio-head (max-width: 560px) {
+  .studio-win[data-workspace] :is(.head-trail, .wtrail) > :is(.git-ship, .git-open) {
+    min-width: var(--head-key-size);
+  }
+}
+.studio-win[data-workspace]
+  :is(#play-projects-key, .head-trail .git-ship, .wtrail .git-ship, .git-open) {
+  height: var(--head-key-size);
+  border-radius: var(--radius-pill);
+  padding-inline: var(--space-6);
+}
+.studio-win[data-workspace] #play-projects-key {
+  background: var(--head-key);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--text);
+}
+.studio-win[data-workspace] #play-projects-key:hover {
+  background: var(--head-selected);
+  color: var(--bright);
+}
+.studio-win[data-workspace] .studio-head {
+  padding-right: var(--space-4);
+}
+.studio-win[data-workspace] :is(.head-trail, .wtrail) {
+  gap: var(--space-4);
+}
+.studio-win[data-workspace] :is(.head-trail, .wtrail):has(.head-keys, .git-open) {
+  flex: none;
+  padding-left: 0;
+}
+@media (max-width: 500px) {
+  .studio-win[data-workspace] > .wtop:has(.wtrail .git-ship) {
+    gap: var(--space-2);
+    padding-right: var(--space-2);
+  }
+  .studio-win[data-workspace] .wtrail:has(.git-ship) {
+    gap: var(--space-2);
+  }
+  .studio-win[data-workspace] .wtrail #changes-key.git-ship {
+    gap: var(--space-1);
+    padding-inline: var(--space-3);
+  }
+}
+@container studio-head (max-width: 340px) {
+  .wtitle:has(+ .wtrail .git-ship) {
+    display: none;
+  }
+}
+@media (max-width: 340px) {
+  .studio-win[data-workspace] .wtop:has(.wtrail .head-keys) .wtitle {
+    display: none;
+  }
+}
+.studio-win[data-workspace] .head-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: 40%;
+  height: var(--head-key-size);
+  font-size: var(--fs-base);
+  color: var(--text-secondary);
+}
+.studio-win[data-workspace] .head-link:hover {
+  color: var(--bright);
+}
+.head-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.head-link > :is(.dot-critter, .ui-icon) {
+  flex: none;
+}
+@container studio-head (max-width: 460px) {
+  .studio-win[data-workspace] .head-link :is(.head-folder, .ui-icon) {
+    display: none;
+  }
+}
+@container studio-head (max-width: 300px) {
+  .studio-win[data-workspace] .head-link {
+    display: none;
+  }
+}
+.studio-win[data-workspace] .lstrip {
+  padding-right: var(--space-2);
+}
+.studio-win[data-workspace] :is(.lstrip, .wtop) > .ghost,
+.head-keys {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-1);
+  height: var(--head-key-size);
+  border-radius: var(--radius-pill);
+  background: var(--head-key);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.studio-win[data-workspace] :is(.lstrip, .wtop) > .ghost {
+  width: var(--head-key-size);
+}
+.studio-win[data-workspace] :is(.lstrip, .wtop) > .ghost .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+.studio .head-keys :is(.key, .ghost) {
+  justify-content: center;
+  height: calc(var(--head-key-size) - var(--space-2));
+  width: calc(var(--head-key-size) - var(--space-2));
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+}
+.head-keys :is(.lk-label, .mk-label) {
+  display: none;
+}
+.studio-win[data-workspace] :is(.lstrip, .wtop) > .ghost:hover,
+.studio .head-keys :is(.key, .ghost):is(:hover, [aria-pressed="true"], [aria-current="true"]) {
+  background: var(--head-selected);
+  color: var(--bright);
+}
+.studio .head-keys .key:focus-visible,
+.studio-win[data-workspace] .head-link:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: -2px;
+}
+/* An empty field stays focusable by Cmd/Ctrl+K; its results use the existing list. */
+.studio-win[data-workspace] .lcol .side-top:not(:focus-within):has(input:placeholder-shown) {
+  height: 0;
+  margin: 0;
+  overflow: hidden;
+}
+.studio-win[data-workspace]
+  .lcol
+  .side-top:not(:focus-within):has(input:placeholder-shown)
+  + .side-scroll {
+  --side-top: 0px;
+}
+.studio-win[data-workspace] .side-search {
+  margin-inline: var(--space-4);
+  padding-inline: var(--space-5);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+}
+.studio-win[data-workspace] .side-search:focus-within {
+  background: var(--head-key);
+  color: var(--bright);
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
+.studio-win[data-workspace] .side-search input::placeholder,
+.studio-win[data-workspace] .side-search .side-key {
+  color: var(--text-muted);
+}
+.studio-win[data-workspace] .studio-aside-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.studio-win[data-workspace] .studio-aside-panel > .pv {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+.studio-win[data-workspace][data-expanded] .studio-aside,
+.studio-win[data-workspace][data-expanded] .studio-aside-panel {
+  width: 100%;
+  flex: 1 1 auto;
+  transition: none;
+}
+.studio-win[data-workspace][data-expanded] .studio-aside-panel {
+  padding-left: 0;
+}
+.studio-win[data-workspace][data-expanded] .pv-split,
+.studio-win[data-workspace][data-expanded] .wtop :is(.wtitle, .wtrail) {
+  display: none;
+}
+.studio-win[data-workspace][data-expanded] > .wtop {
+  width: max-content;
+  right: auto;
+}
+.studio-win[data-workspace][data-expanded][data-layout="rail"] .open-tabs {
+  /* Clear the toggle and two grouped buttons, less the rail already beside the panel. */
+  margin-left: calc(
+    var(--head-start, var(--space-6)) + 3 * var(--head-key-size) + var(--space-2) - var(--icon-rail)
+  );
 }

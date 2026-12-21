@@ -96,8 +96,8 @@ import {
   loadSavedSettings,
   projectScopeAllowed,
 } from "@prestyj/engine/internal/config.js";
-import { initLogger } from "@prestyj/engine/internal/core/logger.js";
 import { SettingsManager } from "@prestyj/engine/internal/core/settings-manager.js";
+import { initLogger } from "@prestyj/engine/internal/core/logger.js";
 import { sweepOrphanedProcesses } from "@prestyj/engine/internal/core/process-registry.js";
 import { exitCodeForSignal } from "@prestyj/engine/internal/core/shutdown.js";
 import { liveGoalDirs } from "@prestyj/engine/internal/core/goals-store.js";
@@ -109,6 +109,7 @@ import { buildSystemPrompt } from "@prestyj/engine/internal/system-prompt.js";
 import { PROMPT_COMMANDS } from "@prestyj/engine/internal/core/prompt-commands.js";
 import { matchPromptCommand } from "@prestyj/engine/internal/core/prompt-command-expansion.js";
 import { createTools } from "@prestyj/engine/internal/tools/index.js";
+import { runChatGPTWebSearch } from "@prestyj/engine/internal/tools/side-web-search.js";
 import { cleanupToolOutputs } from "@prestyj/engine/internal/tools/overflow.js";
 import { pruneDiagnosticsRecords } from "@prestyj/engine/internal/core/internal-diagnostics.js";
 import {
@@ -710,6 +711,8 @@ async function runInkTUI(opts: {
   const checkpointRef: { current: CheckpointStore | null } = { current: null };
   const onPreFileMutation = (filePath: string): Promise<void> =>
     checkpointRef.current?.recordPreMutation(filePath) ?? Promise.resolve();
+  const settings = new SettingsManager(paths.settingsFile);
+  await settings.load();
   let activeProvider = provider;
   let activeModel = model;
   let activeThinkingLevel = thinkingLevel;
@@ -745,6 +748,12 @@ async function runInkTUI(opts: {
       allowOutsideWorkspaceWrites: opts.allowOutsideWorkspaceWrites ?? false,
     }),
     authStorage,
+    getNetworkPolicy: () => ({
+      mode: settings.get("networkMode"),
+      allow: settings.get("networkAllow"),
+    }),
+    sideWebSearch: async (request) =>
+      activeProvider === "openai" ? runChatGPTWebSearch(request, activeModel, authStorage) : null,
     onEnterPlan: (reason) => planToolCallbacks.onEnterPlan?.(reason),
     onExitPlan: (planPath) =>
       planToolCallbacks.onExitPlan?.(planPath) ?? Promise.resolve("Plan review is unavailable."),
@@ -1127,7 +1136,7 @@ async function runInkTUI(opts: {
     provider,
     model,
     tools,
-    webSearch: true,
+    webSearch: () => activeProvider !== "openai" || settings.get("networkMode") === "off",
     messages,
     version: CLI_VERSION,
     maxTokens: 16384,

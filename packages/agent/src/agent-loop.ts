@@ -4,6 +4,7 @@ import {
   usesOpenAIResponses,
   EventStream,
   EZCoderAIError,
+  ProviderError,
   ResponseStalledError,
   type Message,
   type ToolCall,
@@ -730,9 +731,6 @@ export async function* agentLoop(
   let overloadRetries = 0;
   let emptyResponseRetries = 0;
   let stallRetries = 0;
-  // Set once per logical turn when a stall killed a long-running tool call,
-  // so the replay asks for smaller pieces instead of regenerating the same
-  // oversized call (which dies the same way every time).
   let splitToolCallHintAdded = false;
   // Sticky across the stall retries of one logical turn: any attempt died while
   // a tool call's input was still open. Feeds the exhausted-retries error.
@@ -782,10 +780,19 @@ export async function* agentLoop(
     "where it stopped — do not repeat or restart it.]";
   const SPLIT_TOOL_CALL_PROMPT =
     "[Your previous response was cut off while you were still writing a tool " +
-    "call's arguments, after minutes without data from the provider. None of " +
-    "that call was applied. Do not resend it as one large call: split the " +
-    "work into smaller pieces (e.g. a shorter first version, then further " +
-    "edits, or one file per call).]";
+    "call's arguments. None of that call was applied. Do not resend it as " +
+    "one large call: split the work into smaller pieces (e.g. a shorter " +
+    "first version, then further edits, or one file per call).]";
+  const addSplitToolCallHint = () => {
+    if (splitToolCallHintAdded) return false;
+    splitToolCallHintAdded = true;
+    messages.push({
+      role: "user",
+      content: SPLIT_TOOL_CALL_PROMPT,
+      provenance: { source: "runtime", kind: "continuation", visibility: "hidden" },
+    });
+    return true;
+  };
   // Bounded auto-continue after the model hits its output-token limit
   // (stopReason "max_tokens" with no tool calls). The assistant partial is
   // already in history, so the continuation resumes exactly where the output
@@ -1449,6 +1456,8 @@ export async function* agentLoop(
                 model: options.model,
               });
               streamController.abort();
+              // A buffered response can still resolve after abort; never execute it.
+              throw streamController.signal.reason;
             }
             yield {
               type: "toolcall_delta" as const,
@@ -1716,15 +1725,6 @@ export async function* agentLoop(
           turn--; // Don't count the failed turn
           continue;
         }
-        // Stream stall: the API connection hung without closing.
-        // Malformed stream: the SDK's SSE decoder hit truncated/corrupted JSON.
-        // Both are transport failures — retry with exponential backoff and flip
-        // to non-streaming mode after STALL_RETRIES_BEFORE_NON_STREAMING attempts,
-        // since broken SSE often recovers when replayed as plain HTTP.
-        // Runaway tool-call: the model never closed a tool-call block and blew
-        // past the size/count caps. The partial call was never added to message
-        // history, so replay the untouched turn automatically — exactly what a
-        // manual "continue" fixed, without forcing the user to intervene.
         if (runawayDetected) {
           diag("runaway_toolcall_aborted", {
             ...runawayDetected,
@@ -1734,7 +1734,9 @@ export async function* agentLoop(
           if (runawayToolcallRetries < MAX_RUNAWAY_TOOLCALL_RETRIES) {
             runawayToolcallRetries++;
             const delayMs = RUNAWAY_TOOLCALL_RETRY_DELAY_MS * runawayToolcallRetries;
+            const splitHint = addSplitToolCallHint();
             diag("retry", {
+              splitHint,
               reason: "runaway_toolcall",
               attempt: runawayToolcallRetries,
               maxAttempts: MAX_RUNAWAY_TOOLCALL_RETRIES,
@@ -1771,6 +1773,7 @@ export async function* agentLoop(
           };
           break;
         }
+        // Broken SSE often recovers when replayed as plain HTTP.
         const malformed = isMalformedStream(err);
         const socketDrop = isTransportFailure(err);
         const transportFailure =
@@ -1806,7 +1809,7 @@ export async function* agentLoop(
           // tool call was mid-stream: partial tool-call JSON is unusable, and
           // the model must re-issue the call intact on the replay.
           let preservedChars = 0;
-          if (attemptText.length >= MIN_PARTIAL_PRESERVE_CHARS && toolcallDeltaCount === 0) {
+          if (attemptText.length >= MIN_PARTIAL_PRESERVE_CHARS && !eventTypeCounts.toolcall_delta) {
             messages.push({
               role: "assistant" as const,
               content: [{ type: "text" as const, text: attemptText }],
@@ -1822,24 +1825,8 @@ export async function* agentLoop(
             });
             preservedChars = attemptText.length;
           }
-          // A tool call that stayed open for minutes before the stream died is
-          // almost always one oversized write: the replay regenerates the same
-          // call and hits the same wall. Ask for smaller pieces, once per turn.
-          // The partial call was never added to history, so only the hint lands.
-          let splitHint = false;
-          if (toolInputOpen && attemptMs >= VISIBLE_STALL_AFTER_MS && !splitToolCallHintAdded) {
-            splitToolCallHintAdded = true;
-            splitHint = true;
-            messages.push({
-              role: "user" as const,
-              content: SPLIT_TOOL_CALL_PROMPT,
-              provenance: {
-                source: "runtime" as const,
-                kind: "continuation" as const,
-                visibility: "hidden" as const,
-              },
-            });
-          }
+          const splitHint =
+            toolInputOpen && attemptMs >= VISIBLE_STALL_AFTER_MS && addSplitToolCallHint();
           diag("retry", {
             reason: cause,
             attempt: stallRetries,
@@ -1962,10 +1949,8 @@ export async function* agentLoop(
 
       overloadRetries = 0;
       stallRetries = 0;
-      splitToolCallHintAdded = false;
       stalledInToolCall = false;
       stalledAfterConnecting = false;
-      runawayToolcallRetries = 0;
 
       // Detect empty/degenerate responses — the API occasionally returns 0 tokens
       // with no content, or "thinks" without producing actionable output.
@@ -1978,7 +1963,8 @@ export async function* agentLoop(
         contentArr.some(
           (p) => p.type === "text" || p.type === "tool_call" || p.type === "server_tool_call",
         );
-      if (!hasActionableContent) {
+      // A completed hosted search is billable even when the answer is missing. Don't replay it.
+      if (!hasActionableContent && !response.usage.serverToolUse?.webSearchRequests) {
         if (emptyResponseRetries < MAX_EMPTY_RESPONSE_RETRIES) {
           emptyResponseRetries++;
           diag("retry", {
@@ -2006,6 +1992,8 @@ export async function* agentLoop(
       }
       const emptyExhausted = !hasActionableContent;
       emptyResponseRetries = 0;
+      splitToolCallHintAdded = false;
+      runawayToolcallRetries = 0;
 
       // Only clear the non-streaming fallback after an actionable response —
       // an empty non-streaming reply means the upstream issue hasn't resolved,
@@ -2024,6 +2012,14 @@ export async function* agentLoop(
       }
       if (response.usage.cacheWrite) {
         totalUsage.cacheWrite = (totalUsage.cacheWrite ?? 0) + response.usage.cacheWrite;
+      }
+
+      if (response.usage.serverToolUse) {
+        const totals = (totalUsage.serverToolUse ??= {});
+        for (const key of ["webSearchRequests", "webFetchRequests"] as const) {
+          const count = response.usage.serverToolUse[key];
+          if (count !== undefined) totals[key] = (totals[key] ?? 0) + count;
+        }
       }
 
       // Per-turn prompt-cache health. This is the evidence that decides
@@ -2302,6 +2298,7 @@ export async function* agentLoop(
       const preempt = new AbortController();
       const unsubscribeSteering = options.onSteeringAvailable?.(() => preempt.abort());
       const executionOptions: ToolBatchExecutionOptions = {
+        transportSessionId: options.transportSessionId,
         signal: options.signal,
         preemptSignal: options.onSteeringAvailable ? preempt.signal : undefined,
         maxToolResultChars: options.maxToolResultChars,
@@ -2338,6 +2335,16 @@ export async function* agentLoop(
       // abort. Persist paired results first, then leave approval to the host.
       if (executionResult.endRun) break;
       const toolsAborted = executionResult.aborted;
+      // Hand plan failures back to session recovery only after every tool call has a result.
+      const searchError = executionOptions.searchError;
+      if (
+        !toolsAborted &&
+        !executionResult.preempted &&
+        liveAccountId &&
+        searchError?.provider === options.provider
+      ) {
+        throw searchError;
+      }
 
       if (fatalToolArgumentError) {
         if (fatalToolArgumentRecoverable && !toolArgumentAutoContinueUsed) {
@@ -2508,6 +2515,8 @@ export interface ToolExecutionRecord {
 }
 
 interface ToolBatchExecutionOptions {
+  searchError?: ProviderError;
+  transportSessionId?: string;
   signal?: AbortSignal;
   /** Fires when a steering message preempts this batch (not the Stop button). */
   preemptSignal?: AbortSignal;
@@ -2646,6 +2655,7 @@ async function executeSingleToolCall(
         (s): s is AbortSignal => s !== undefined,
       );
       const ctx: ToolContext = {
+        transportSessionId: options.transportSessionId,
         signal: toolSignals.length === 1 ? toolTimeout : AbortSignal.any(toolSignals),
         toolCallId: toolCall.id,
         onUpdate: (update: unknown) => {
@@ -2739,6 +2749,14 @@ async function executeSingleToolCall(
         }
       } else if (options.signal?.aborted && isAbortError(err)) {
         resultContent = indeterminateOutcomeText(toolCall.name);
+      } else if (
+        toolCall.name === "web_search" &&
+        err instanceof ProviderError &&
+        err.provider === "openai"
+      ) {
+        options.searchError ??= err;
+        resultContent =
+          "Web search interrupted by a provider error. Retry the search after reconnecting.";
       } else {
         resultContent = redactValue(
           err instanceof Error ? err.message : String(err),
