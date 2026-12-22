@@ -17,6 +17,13 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.149.5",
+    date: "2026-12-22",
+    items: [
+      "`Auto-approve` in Play asks you less. Cleaning up its own temp files no longer stops to check, a late `Yes` on an approval now counts, and every risky step in a command gets checked, not just the first.",
+    ],
+  },
+  {
     version: "0.149.4",
     date: "2026-12-21",
     items: [
