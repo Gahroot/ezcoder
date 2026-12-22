@@ -13,7 +13,7 @@ const reason = (e: unknown): string => (e instanceof Error ? e.message : String(
 export const ALWAYS_ASKS: readonly string[] = [
   "Payments and purchases",
   "Logins, API keys and other credentials",
-  "Deleting data: files outside the project, git reset --hard, dropping tables, deleting repos or releases",
+  "Deleting data: files outside the project (temp files aside), git reset --hard, dropping tables, deleting repos or releases",
   "A step you already said no to in that job",
 ];
 

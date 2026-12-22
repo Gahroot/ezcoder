@@ -1,9 +1,10 @@
+import { existsSync, realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AgentTool } from "@prestyj/agent";
 import { mayInstall } from "./package-cooldown.js";
-import { playJobScopeFromEnv, playRiskKind, readPlayStepAllowance } from "./play-auto-approve.js";
+import { firstUnallowedStep, playJobScopeFromEnv } from "./play-auto-approve.js";
 
 /**
  * Play's runtime gate: which tool calls are risky steps (they wait for the
@@ -40,6 +41,16 @@ export interface PlayRisk {
   cls: PlayRiskClass;
   /** A short name for the step, e.g. "git push". */
   step: string;
+  /** Deletes only named files in the system's temp folder. */
+  temp?: true;
+  /** Further risky steps in the same call: a switch must allow every one. */
+  more?: PlayRisk[];
+}
+
+function combined(steps: PlayRisk[]): PlayRisk | null {
+  const [first, ...more] = steps.flatMap(({ more: rest, ...step }) => [step, ...(rest ?? [])]);
+  if (!first) return null;
+  return more.length > 0 ? { ...first, more } : first;
 }
 
 /** Where a call runs: the job's worktree (if any) loosens rules that only protect main checkouts. */
@@ -385,19 +396,51 @@ const DB_CLIS = new Set([
   "duckdb",
 ]);
 
-/** Paths outside the job worktree (or the cwd) that an rm -r/-f would remove. */
-function rmOutside(args: string[], cwd: string, ctx: PlayGateContext): string | null {
+/** Whether an rm target is one named thing inside the system's temp folder, symlinks followed. */
+function inTemp(target: string): boolean {
+  // `link/..` resolves through the link, not as it reads.
+  if (!path.isAbsolute(target) || /[*?[{]|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(target)) return false;
+  try {
+    const abs = path.resolve(target);
+    // rm follows a symlink named with a trailing slash, otherwise it removes the link itself.
+    const real = /[\\/]\.?$/.test(target)
+      ? realpathSync(abs)
+      : path.join(realpathSync(path.dirname(abs)), path.basename(abs));
+    // A checkout may hold work that exists nowhere else.
+    if (existsSync(path.join(real, ".git"))) return false;
+    const home = realpathSync(os.homedir());
+    const temps = process.platform === "win32" ? [os.tmpdir()] : [os.tmpdir(), "/tmp"];
+    return temps.some((dir) => {
+      const root = realpathSync(dir);
+      return real !== root && inside(root, real) && !inside(root, home);
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** The path outside the job worktree (or the cwd) that an rm -r/-f would remove; temp ones last. */
+function rmOutside(
+  args: string[],
+  cwd: string,
+  ctx: PlayGateContext,
+): { target: string; temp: boolean } | null {
   const recursiveOrForce = args.some(
     (a) => /^-[A-Za-z]*[rRf]/.test(a) || a === "--recursive" || a === "--force",
   );
   if (!recursiveOrForce) return null;
   const root = ctx.worktree ?? cwd;
+  let temp: string | null = null;
   for (const a of args) {
-    if (a.startsWith("-")) continue;
-    if (/^[~$]/.test(a) || a.includes("$") || a === "/" || (a === "*" && !ctx.worktree)) return a;
-    if (!inside(root, path.resolve(cwd, a))) return a;
+    // `> /dev/null` reads as an argument here.
+    if (a.startsWith("-") || a === "/dev/null") continue;
+    if (/^[~$]/.test(a) || a.includes("$") || a === "/" || (a === "*" && !ctx.worktree))
+      return { target: a, temp: false };
+    if (inside(root, path.resolve(cwd, a))) continue;
+    if (!inTemp(a)) return { target: a, temp: false };
+    temp ??= a;
   }
-  return null;
+  return temp === null ? null : { target: temp, temp: true };
 }
 
 function scpRemote(args: string[]): boolean {
@@ -483,8 +526,10 @@ function stepOf(words: string[], cwd: string, ctx: PlayGateContext): PlayRisk | 
       return rest[0] === "upload" ? { cls: "deploy", step: "twine upload" } : null;
     case "rm":
     case "rmdir": {
-      const target = rmOutside(rest, cwd, ctx);
-      return target ? { cls: "destructive", step: `removing ${target} (rm)` } : null;
+      const found = rmOutside(rest, cwd, ctx);
+      if (!found) return null;
+      const step: PlayRisk = { cls: "destructive", step: `removing ${found.target} (rm)` };
+      return found.temp ? { ...step, temp: true } : step;
     }
     case "curl":
     case "wget":
@@ -520,7 +565,10 @@ const QUICK_HINT =
 const CREDENTIAL_PATHS =
   /(?:^|[\s"'=:])(?:~|\$HOME|\$\{HOME\}|\/[^\s"']*)\/\.(?:ssh|aws|gnupg|docker\/config\.json|netrc|npmrc|pypirc|config\/gh|kube)(?:\/|\b)/;
 
-/** The risky step a shell command takes, or null. */
+// The real targets are only known when the command runs, or it can move them first.
+const UNKNOWN_TARGETS = /\$\(|`|\b(?:xargs|ln|mv)\b/;
+
+/** The risky step a shell command takes (with any further ones in `more`), or null. */
 export function classifyCommand(
   cmd: string,
   cwd: string = process.cwd(),
@@ -529,11 +577,14 @@ export function classifyCommand(
   if (CREDENTIAL_PATHS.test(cmd)) return { cls: "credential", step: "touching credential files" };
   // Cheap gate first: most commands name none of these tools.
   if (!QUICK_HINT.test(cmd) && !mayInstall(cmd)) return null;
+  const steps: PlayRisk[] = [];
   for (const words of simpleCommands(cmd)) {
     const step = stepOf(words, cwd, ctx);
-    if (step) return step;
+    if (step) steps.push(step);
   }
-  return null;
+  if (!UNKNOWN_TARGETS.test(cmd)) return combined(steps);
+  const flat = steps.flatMap(({ more, ...step }) => [step, ...(more ?? [])]);
+  return combined(flat.map(({ cls, step }) => ({ cls, step })));
 }
 
 /** The agent CLI a command starts, or null (refused in a Play job: it would run outside its gate). */
@@ -691,13 +742,15 @@ export async function classifyToolCall(
     );
   }
   if (name === "edit") {
+    const steps: PlayRisk[] = [];
     for (const { file: rel, edits } of editTargets(a)) {
       const file = path.resolve(cwd, rel);
       if (!guardedFile(file)) continue;
       const before = await readOrNull(file);
       const step = classifyEdit(file, before, applied(before, edits));
-      if (step) return step;
+      if (step) steps.push(step);
     }
+    return combined(steps);
   }
   return null;
 }
@@ -723,12 +776,14 @@ export function classifyMcpCall(name: string, args: unknown): PlayRisk | null {
   }
   const text = JSON.stringify(args ?? {});
   if (text.length < 20_000) {
+    const steps: PlayRisk[] = [];
     for (const value of Object.values((args ?? {}) as Args)) {
       if (typeof value === "string") {
         const step = classifyCommand(value);
-        if (step) return { cls: step.cls, step: `MCP ${name}: ${step.step}` };
+        if (step) steps.push({ ...step, step: `MCP ${name}: ${step.step}` });
       }
     }
+    return combined(steps);
   }
   return null;
 }
@@ -851,12 +906,10 @@ export function wrapToolForPlayChild(
       const risk = tool.name.startsWith("mcp__")
         ? classifyMcpCall(tool.name, args)
         : await classifyToolCall(tool.name, args, cwd());
-      const allowed =
-        risk && plain
-          ? await readPlayStepAllowance(plain.scope, playRiskKind(risk), plain.denied)
-          : null;
-      if (risk && !allowed) {
-        return `Error: Blocked by Play: ${risk.step} is a risky step (${risk.cls}) and this agent runs below a Play job, where only the job's own coder can ask the operator. Don't try another way; report it.`;
+      const blocked =
+        risk && plain ? await firstUnallowedStep(plain.scope, risk, plain.denied) : risk;
+      if (blocked) {
+        return `Error: Blocked by Play: ${blocked.step} is a risky step (${blocked.cls}) and this agent runs below a Play job, where only the job's own coder can ask the operator. Don't try another way; report it.`;
       }
       if (!plain && tool.name === "bash") {
         const command = (args as { command?: unknown }).command;

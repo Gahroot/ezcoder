@@ -230,8 +230,11 @@ switches in Space › Approvals allow the step (`play-auto-approve.ts`, read fro
 `channels.json` at each step): the channel's Ask switches (`allowSteps`), or a
 project's auto-approve switch (`autoApprove[folder]`), which covers every
 switchable kind and plan review for that project's coders and their sub-agents.
-Payments, credentials and deleting data (other than branches) always ask, as does a
-kind the user refused earlier in the same job. Only the desktop app turns a
+It also covers deleting named paths in the system temp folder. Payments, credentials
+and deleting other data (except branches) always ask, as does a kind the user refused
+earlier in the same job. Every risky step in a call must be allowed, or it asks. An
+ask left unanswered past its deadline blocks the step; a later yes lets that exact
+call through once. Only the desktop app turns a
 switch on (the phone may turn it off); `channels.json` is a Play-protected path.
 
 Task runs (Tasks › Run in a plain coder's window) go through the same gate, so the

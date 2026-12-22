@@ -11,7 +11,8 @@ import {
   updateChannel,
 } from "@prestyj/engine/internal/core/play-channels.js";
 import { playRoot } from "@prestyj/engine/internal/core/play-store.js";
-import { createPlayCoderGate } from "./job-gate.js";
+import { createAskUserBridge, formatLateAnswer } from "@prestyj/engine/internal/core/ask-user.js";
+import { createPlayCoderGate, createStepAsks } from "./job-gate.js";
 
 const worktree = path.join(os.tmpdir(), "worktrees", "app", "ez-job1");
 const ctx = { signal: new AbortController().signal, toolCallId: "t" };
@@ -131,7 +132,11 @@ describe("Play coder gate, plain channel job", () => {
     const ran: unknown[] = [];
     const bash = gate.wrapTool(fakeTool("bash", ran));
     expect(await bash.execute({ command: "npm publish" }, ctx)).toMatch(/didn't approve/);
-    expect(askUser).toHaveBeenCalledWith(expect.stringContaining("publish"), "npm publish");
+    expect(askUser).toHaveBeenCalledWith(
+      expect.stringContaining("publish"),
+      "npm publish",
+      expect.any(Function),
+    );
     expect(gate.childEnv).toBeUndefined();
     expect(await bash.execute({ command: "pnpm test" }, ctx)).toBe("ran");
   });
@@ -219,7 +224,11 @@ describe("Play coder gate, plain job: the project's auto-approve switch", () => 
     });
     const { askUser, bash, ran } = coder(web);
     expect(await bash.execute(deploy, ctx)).toMatch(/didn't approve vercel deploy/);
-    expect(askUser).toHaveBeenCalledWith("vercel deploy", "vercel deploy --prod");
+    expect(askUser).toHaveBeenCalledWith(
+      "vercel deploy",
+      "vercel deploy --prod",
+      expect.any(Function),
+    );
     expect(ran).toHaveLength(0);
     // Turning the channel's Deploys switch off now lets it through.
     await updateChannel(root, channelId, { allowSteps: { deploy: true } });
@@ -296,6 +305,57 @@ describe("Play coder gate, plain job: the project's auto-approve switch", () => 
     expect(await run).toMatch(/Blocked/);
     expect(ran).toHaveLength(0);
     expect(askUser).not.toHaveBeenCalled();
+  });
+
+  it("on: temp files go without asking, but never carry another delete along", async () => {
+    const temp = `rm -r ${path.join(os.tmpdir(), "pj")}`;
+    expect(await coder(web).bash.execute({ command: temp }, ctx)).toMatch(/didn't approve/);
+    await updateChannel(root, channelId, { autoApprove: { folder: web, on: true } });
+    const { askUser, bash } = coder(web);
+    expect(await bash.execute({ command: `${temp}; ls` }, ctx)).toBe("ran");
+    expect(askUser).not.toHaveBeenCalled();
+    for (const first of [temp, "git push"]) {
+      const command = `${first}; rm -rf ~/work`;
+      expect(await bash.execute({ command }, ctx)).toMatch(/didn't approve/);
+      expect(askUser).toHaveBeenLastCalledWith(
+        "removing ~/work (rm)",
+        command,
+        expect.any(Function),
+      );
+    }
+  });
+
+  it("a yes after the deadline lets that exact call through once", async () => {
+    const prompts: string[] = [];
+    const messages: string[] = [];
+    const asks = createAskUserBridge({
+      timeoutMs: 5,
+      broadcast: (prompt) => prompts.push(prompt.id),
+      onLateAnswer: (late) => messages.push(formatLateAnswer(stepAsks.late(late))),
+    });
+    const stepAsks = createStepAsks(web, asks.park);
+    const ran: unknown[] = [];
+    const gate = createPlayCoderGate({
+      project: web,
+      cwd: () => web,
+      agentDir,
+      channelId,
+      askTimeoutMs: 1000,
+      askUser: stepAsks.askUser,
+    });
+    const bash = gate.wrapTool(fakeTool("bash", ran));
+    const command = "rm -rf ~/old";
+    expect(await bash.execute({ command }, ctx)).toMatch(/hasn't answered/);
+    asks.settle(prompts[0]!, { action: "answer", answers: { approve: "Yes" } });
+    expect(messages[0]).toContain(`The call: ${command}`);
+    // A different command still asks; the approved one runs, then asks again.
+    expect(await bash.execute({ command: "rm -rf ~/other" }, ctx)).toMatch(/hasn't answered/);
+    expect(await bash.execute({ command }, ctx)).toBe("ran");
+    expect(prompts).toHaveLength(2);
+    expect(await bash.execute({ command }, ctx)).toMatch(/hasn't answered/);
+    expect(ran).toHaveLength(1);
+    asks.settle(prompts[2]!, { action: "answer", answers: { approve: "No" } });
+    expect(messages[1]).toContain("Not approved");
   });
 
   it("the coder can't switch itself on by writing Play's channel file", async () => {

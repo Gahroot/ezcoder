@@ -447,7 +447,8 @@ export function PlayProjectsPane({
                   />
                   <p className="play-pane-note">
                     On: that project&rsquo;s coder takes every step below and skips plan review
-                    without asking. It still asks before payments, credentials and deleting data.
+                    without asking, and deletes temp files. It still asks before payments,
+                    credentials and deleting other data.
                   </p>
                 </section>
                 <section className="pa-section" aria-labelledby={`${tabsId}-ask`}>

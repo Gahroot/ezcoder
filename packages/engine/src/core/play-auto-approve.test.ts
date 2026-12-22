@@ -69,13 +69,41 @@ describe("playRiskKind: which switch covers a step", () => {
     ["stripe charges create", null],
     ["vercel login", null],
     ["gh auth login", null],
-    ["rm -rf /tmp/elsewhere", null],
+    ["rm -rf ~/projects", null],
+    [`rm -rf ${os.tmpdir()}`, null],
+    [`rm -rf ${path.join(os.tmpdir(), "*")}`, null],
+    [`rm -rf ${path.join(os.tmpdir(), "a")} ~/projects`, null],
+    [`rm -rf ${path.join(os.tmpdir(), "a")}$(cat rest)`, null],
+    [`rm -rf ${os.tmpdir()}/a/../../b`, null],
+    [`ln -s ~ /tmp/a; rm -rf ${path.join(os.tmpdir(), "a")}`, null],
+    [`mv ~/work /tmp/a && rm -rf ${path.join(os.tmpdir(), "a")}`, null],
+    [`ls ~ | xargs rm -rf ${path.join(os.tmpdir(), "a")}`, null],
+    // The project's switch alone covers its temp files.
+    [`rm -rf ${path.join(os.tmpdir(), "elsewhere")} > /dev/null`, "temp-delete"],
     ["git reset --hard HEAD~1", null],
     ["gh repo delete me/app --yes", null],
   ])("%s → %s", (command, kind) => {
     const risk = classifyCommand(command, web, {});
     expect(risk).not.toBeNull();
     expect(playRiskKind(risk!)).toBe(kind);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "a temp symlink can't lead a delete elsewhere",
+    async () => {
+      const link = path.join(agentDir, "link");
+      await fs.symlink(os.homedir(), link);
+      const kindOf = (target: string) => playRiskKind(classifyCommand(`rm -rf ${target}`, web)!);
+      expect(kindOf(`${link}/projects`)).toBeNull();
+      expect(kindOf(`${link}/`)).toBeNull();
+      expect(kindOf(link)).toBe("temp-delete");
+    },
+  );
+
+  it("a checkout in the temp folder still asks", async () => {
+    const repo = path.join(agentDir, "clone");
+    await fs.mkdir(path.join(repo, ".git"), { recursive: true });
+    expect(playRiskKind(classifyCommand(`rm -rf ${repo}`, web)!)).toBeNull();
   });
 
   it("a project's .env is a switch; keys in the home folder are not", () => {
@@ -240,6 +268,9 @@ describe("sub-agents below a plain job", () => {
     await updateChannel(root, id, { autoApprove: { folder: web, on: true } });
     expect(await bash.execute({ command: VERCEL }, ctx)).toBe("ran");
     expect(await bash.execute({ command: "stripe charges create" }, ctx)).toMatch(/Blocked/);
+    expect(await bash.execute({ command: `${VERCEL} && rm -rf ~/x` }, ctx)).toMatch(
+      /Blocked by Play: removing ~\/x/,
+    );
     expect(
       await bash.execute({ command: `echo x > ${path.join(root, "channels.json")}` }, ctx),
     ).toMatch(/Refused by Play/);

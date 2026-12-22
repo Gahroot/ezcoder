@@ -40,7 +40,7 @@ export interface PlayWatch {
 /**
  * A kind of risky step a coder stops for that the user can allow: pushes, merges, branch
  * deletes, installs, manifest and .env edits, deploys and publishes, and posts and sends.
- * Payments, credential changes and deleting data always ask.
+ * Payments, credential changes and deleting data (other than temp files) always ask.
  */
 export type PlayRiskyKind =
   "push" | "merge" | "branch-delete" | "install" | "deps" | "env" | "deploy" | "external";

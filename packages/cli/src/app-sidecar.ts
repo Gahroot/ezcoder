@@ -255,7 +255,11 @@ import {
 import { coderPromptTail, objectiveJobTail } from "./play-agent/coder.js";
 import { createPlayRequests, type PlayRequests } from "./play-service/requests.js";
 import { CODE_FORMATTING } from "./play-agent/formatting.js";
-import { createPlayCoderGate, type PlayJobGateInput } from "./play-agent/job-gate.js";
+import {
+  createPlayCoderGate,
+  createStepAsks,
+  type PlayJobGateInput,
+} from "./play-agent/job-gate.js";
 import {
   READER_MAX_TURNS,
   READER_PROMPT,
@@ -2387,7 +2391,7 @@ async function createSession(
       // so the run it wakes into may already hand out work.
       void startGoalFrom({ action: "answer", answers: late.answers }, late.prompt.questions).then(
         () =>
-          deliverLateAnswer(late, {
+          deliverLateAnswer(stepAsks?.late(late) ?? late, {
             queueMessage: (text) => session.queueMessage(text),
             isBusy: () => running || runClaim.active || autopilotActive,
             onQueued: () =>
@@ -2470,45 +2474,39 @@ async function createSession(
     await startGoalFrom(result, request.questions);
     return result;
   });
+  const stepAsks = playCoder
+    ? createStepAsks(playCoder.project, async (request) => {
+        const result = await asks.park(request);
+        deps.onPlayChange();
+        return result;
+      })
+    : null;
   // A Play coder's risky steps (push, merge, deploy, destructive, credential,
   // dependency, external, financial) wait for the operator in code, whatever the
   // job said, unless the user's switches for its project allow them; Play's and
   // Pew's secrets are refused (play-agent/job-gate.ts).
-  const playGate = playCoder
-    ? createPlayCoderGate({
-        project: playCoder.project,
-        cwd: () => cwd,
-        agentDir: paths.agentDir,
-        channelId: playCoder.channel.id,
-        askTimeoutMs: ASK_USER_TIMEOUT_MS,
-        ...(opts.playJob
-          ? {
-              job: {
-                ...opts.playJob,
-                channelId: playCoder.channel.id,
-                sessionId: () => session.getState().sessionId,
-              },
-            }
-          : {}),
-        askUser: async (step, detail) => {
-          const result = await asks.park({
-            questions: [
-              {
-                id: "approve",
-                kind: "confirm",
-                question: `Allow the ${path.basename(playCoder.project)} coder: ${step}?`,
-                detail,
-              },
-            ],
-          });
-          deps.onPlayChange();
-          const answer = result.action === "answer" ? result.answers.approve : undefined;
-          return typeof answer === "string" && /^y(es)?\b/i.test(answer.trim());
-        },
-        log: (message, data) =>
-          log("INFO", "play", message, { ...data, project: playCoder.project }),
-      })
-    : null;
+  const playGate =
+    playCoder && stepAsks
+      ? createPlayCoderGate({
+          project: playCoder.project,
+          cwd: () => cwd,
+          agentDir: paths.agentDir,
+          channelId: playCoder.channel.id,
+          askTimeoutMs: ASK_USER_TIMEOUT_MS,
+          ...(opts.playJob
+            ? {
+                job: {
+                  ...opts.playJob,
+                  channelId: playCoder.channel.id,
+                  sessionId: () => session.getState().sessionId,
+                },
+              }
+            : {}),
+          askUser: stepAsks.askUser,
+          log: (message, data) =>
+            log("INFO", "play", message, { ...data, project: playCoder.project }),
+        })
+      : null;
 
   let abort = new AbortController();
   // Play's test mode: its sessions run on the scripted palsu provider (play-service/test-mode.ts).

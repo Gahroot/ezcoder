@@ -90,6 +90,8 @@ export type AskUserResult =
 export interface LateAskAnswer {
   prompt: AskUserPrompt;
   answers: Record<string, string | string[]>;
+  /** What the answer means for the agent, in place of the usual closing line. */
+  note?: string;
 }
 
 /**
@@ -347,11 +349,11 @@ export function formatLateAnswer(late: LateAskAnswer): string {
       return `Late answer to: ${q.question}\n→ ${text?.trim() ? text.trim() : "(no answer)"}`;
     })
     .join("\n\n");
-  return (
-    `${body}\n\n` +
+  const note =
+    late.note ??
     "(You asked this earlier and continued on an assumption. If this answer differs, " +
-    "adjust the affected work; if it matches, carry on.)"
-  );
+      "adjust the affected work; if it matches, carry on.)";
+  return `${body}\n\n${note}`;
 }
 
 /** Where a late answer goes: the host's existing user-message queue. */
