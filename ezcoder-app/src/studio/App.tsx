@@ -234,7 +234,9 @@ import { playHiddenSteps } from "./play-steps";
 import { PlayWorkingLine } from "./PlayWorkingLine";
 import { deleteBlocked, type SessionSidebarProps } from "./SessionSidebar";
 import { StatusGlyph } from "./StatusGlyph";
+import { continuesSession } from "./session-continuations";
 import {
+  bgStatus,
   pendingOpenLanded,
   useModeList,
   useSidebarProjects,
@@ -355,7 +357,7 @@ import { useSessionAttachments, useSessionSelection } from "./session-attachment
 import { dockGlides, nextDockHeight } from "./dock-height";
 import { captureAnchor, restoreAnchor, type ScrollAnchor } from "./scroll-anchor";
 import { Deck, type DeckPanelId } from "./Deck";
-import { doubleCheckPrompt, setDoubleCheck, useDoubleCheck } from "./double-check";
+import { doubleCheckPrompt, hasConversation, setDoubleCheck, useDoubleCheck } from "./double-check";
 import { useChecklist } from "./useChecklist";
 import { useProjectNotes } from "./useProjectNotes";
 import { useTranscriptExport } from "./useTranscriptExport";
@@ -1828,7 +1830,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       if (hydrateGenerationRef.current === generation && cmds.length > 0) setCommands(cmds);
     });
   }, []);
-  const { handleEvent, pushItem, endStreamingText } = useAgentEvents({
+  const { handleEvent, pushItem, endStreamingText, forgetCompaction } = useAgentEvents({
     setItems,
     nextId,
     handleNolanEvent,
@@ -3009,6 +3011,13 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
       Boolean(state || openingHead || openingDraft) &&
       !goalHeader &&
       !playOn,
+    started:
+      hasConversation(items) ||
+      // A saved session still loading counts, so the prompt doesn't blink on a switch.
+      (!hydrated &&
+        openingDraft !== null &&
+        !openingEmpty &&
+        !parkedNew.some((s) => sessionKey(s.sessionPath) === openingDraft)),
     idle: !shownRunning && !sending && !shownNolan && !shownReview && openAskItem === null,
     empty:
       input === "" &&
@@ -3706,6 +3715,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     setOpeningDraft(nextOwner);
     setCheckoutDraft(null);
     detachShellRuns();
+    forgetCompaction();
     streamLostRef.current = null;
     queueUpdateRef.current = null;
     hydrateGenerationRef.current++;
@@ -3751,8 +3761,11 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     if (hydrated && state?.sessionPath && items.length > 0)
       transcriptCache.remember(
         state.sessionPath,
+        // Under way now, not for good: the session says so again if it still is.
         items.filter(
-          (it) => it.kind !== "shell" || (it.status !== "confirm" && it.status !== "running"),
+          (it) =>
+            (it.kind !== "shell" || (it.status !== "confirm" && it.status !== "running")) &&
+            (it.kind !== "compaction" || it.status !== "running"),
         ),
       );
     const cached =
@@ -4381,9 +4394,11 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
   const reopenLast = (mode: StartMode, fallback: () => void): boolean => {
     const last = lastSessions.current[mode];
     if (!last) return false;
-    const key = sessionKey(last.sessionPath);
+    // A compaction may have moved it to a new file since.
+    const isLast = (path: string | null): boolean =>
+      path !== null && continuesSession(last.sessionPath, path);
     const elsewhere = sidebarData.windows.some(
-      (w) => w.label !== windowLabel && w.sessionPath && sessionKey(w.sessionPath) === key,
+      (w) => w.label !== windowLabel && isLast(w.sessionPath),
     );
     if (elsewhere) return false;
     // Its row as the sidebar has it: a session still working in the background
@@ -4391,14 +4406,16 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
     const listed = [
       ...sidebarData.projects.flatMap((p) => p.sessions),
       ...modeList.rows.map((r) => r.session),
-    ].find((s) => s.path !== null && sessionKey(s.path) === key);
+    ].find((s) => isLast(s.path));
+    // The sidebar lists one mode at a time: from another, only this says it's working.
+    const held = sidebarData.background.find((b) => isLast(b.sessionPath));
     const session: SidebarSession = {
       key: listed?.key ?? last.sessionPath,
       conversationId: listed?.conversationId ?? last.conversationId,
       readout: listed?.readout,
       title: listed?.title || last.title,
-      path: last.sessionPath,
-      status: listed?.status ?? "ok",
+      path: listed?.path ?? held?.sessionPath ?? last.sessionPath,
+      status: listed?.status ?? (held ? bgStatus(held) : "ok"),
       windowLabel: null,
       here: false,
       mode: last.mode,
@@ -6202,6 +6219,7 @@ function App({ afterSetup = false }: { afterSetup?: boolean }): React.ReactEleme
                       ? {
                           title: "Added folders",
                           meta: `${state?.additionalRoots?.length ?? 0} added`,
+                          fit: true,
                           body: (
                             <FoldersPanel
                               roots={state?.additionalRoots ?? []}

@@ -383,20 +383,37 @@
   user-select: none;
 }
 .app-brand-mark {
+  position: relative;
+  overflow: hidden;
   flex: none;
   width: 20px;
   height: var(--space-6);
-  background: linear-gradient(
-      100deg,
-      var(--splash-ink) 40%,
-      var(--splash-hot) 50%,
-      var(--splash-ink) 60%
-    )
-    0 0 / 300% 100%;
   -webkit-mask: var(--brand-mask) 0 0 / 100% 100% no-repeat;
   mask: var(--brand-mask) 0 0 / 100% 100% no-repeat;
-  animation: boot-shimmer 2.2s linear infinite;
+}
+/* Always on screen, so it slides by transform: a moving background repaints the window every frame. */
+.app-brand-mark::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 300%;
+  background: linear-gradient(
+    100deg,
+    var(--splash-ink) 40%,
+    var(--splash-hot) 50%,
+    var(--splash-ink) 60%
+  );
+  animation: brand-sweep 2.2s linear infinite;
   animation-play-state: var(--loop-play-state, running);
+}
+@keyframes brand-sweep {
+  from {
+    transform: translateX(calc(-200% / 3));
+  }
+  to {
+    transform: none;
+  }
 }
 /* Every name this spot may show sits in one cell, so it keeps the widest's width. */
 .app-brand-name {
@@ -409,7 +426,7 @@
   visibility: hidden;
 }
 @media (prefers-reduced-motion: reduce) {
-  .app-brand-mark {
+  .app-brand-mark::before {
     animation: none;
     background: var(--splash-ink);
   }
@@ -4697,12 +4714,6 @@ textarea.modal-input {
   box-shadow: none;
   caret-color: var(--bright);
 }
-.memory-modal-title small {
-  font-size: var(--fs-sm);
-  font-weight: 400;
-  color: var(--text-dim);
-}
-
 /* A dialog's leading action (Disconnect, Add endpoint) sits apart, on the left. */
 .cs-form-actions > .lead {
   margin-right: auto;
@@ -4751,7 +4762,6 @@ textarea.modal-input {
    Workers): Choice pills in a row, labels always shown, the chosen one
    held in a wash. No well, no raised key, no travelling slab. ── */
 .settings-tabs,
-.brain-tabs,
 .goal-view-switch {
   gap: var(--space-3);
   height: auto;
@@ -4765,7 +4775,6 @@ textarea.modal-input {
   display: none;
 }
 .settings-tab,
-.brain-tabs button,
 .goal-view-switch .key {
   height: 30px;
   padding: 0 var(--space-6);
@@ -4779,14 +4788,11 @@ textarea.modal-input {
   line-height: 1.25;
 }
 .settings-tab:hover:not(.is-active),
-.brain-tabs button:hover:not([aria-selected="true"]):not([aria-pressed="true"]),
 .goal-view-switch .key:hover:not([aria-pressed="true"]) {
   background: var(--wash);
   color: var(--text);
 }
 .settings-tab.is-active,
-.brain-tabs button[aria-selected="true"],
-.brain-tabs button[aria-pressed="true"],
 .goal-view-switch .key[aria-pressed="true"] {
   padding: 0 var(--space-6);
   background: var(--wash-strong);
@@ -4795,6 +4801,14 @@ textarea.modal-input {
 }
 .settings-tab-icon {
   display: none;
+}
+.settings-tab-n {
+  margin-left: var(--space-3);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.settings-tab.is-active .settings-tab-n {
+  color: var(--text-secondary);
 }
 .settings-tab-label {
   width: auto;

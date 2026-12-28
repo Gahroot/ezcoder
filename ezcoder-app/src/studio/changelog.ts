@@ -22,6 +22,63 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.163.6",
+    date: "2026-12-29",
+    items: [
+      "`TLDR` now sticks. I caught it slipping back into essays in long chats and after big jobs, so now `EZ Coder` gets reminded with every message and aims for under `80 words`. You get the answer, what you need to do, and that's it.",
+      "One question, one answer. On a `Claude` subscription, `EZ Coder` would sometimes finish a reply and then say it all over again. I tracked down the main cause and fixed it, so there's a lot less to scroll past.",
+    ],
+  },
+  {
+    version: "0.163.5",
+    date: "2026-12-27",
+    items: [
+      "Coming back to a chat feels right again. I fixed the little `critter` line that kept saying it was tidying up your chat long after it had finished. Now it does its job once and gets out of your way, even if you switched away halfway through.",
+      "When `EZ Coder` says something finished, you can trust it. The dot on `Chat` now clears when you open what's new instead of hanging around forever, and a session that's only tidying itself up in the background no longer tells you it's `Done`.",
+      "Jump back to a chat that's still replying and you land right on its `latest messages`. No more old copy showing up first and then jumping.",
+    ],
+  },
+  {
+    version: "0.163.4",
+    date: "2026-12-27",
+    items: [
+      "`Plan mode` can finally look around properly. I taught it to tell a safe lookup from a risky command, so it reads your files, searches your project and checks GitHub without getting blocked for no reason. Anything that could change something still stays locked out.",
+      "Go make a coffee. When `EZ Coder` asks you something mid-task, it now waits `30 minutes` for your answer instead of `5`. `Play` keeps its quicker pace so your coders don't stall.",
+      "Editing the same `TypeScript` file again and again feels snappier. I fixed the check that could sit there for `3 seconds` on a clean file and then give up. Now it gets a real answer, usually in well under a second.",
+      "Huge command outputs don't bury the bad news anymore. I made sure the first errors survive when a long log gets trimmed, so `EZ Coder` goes after the real problem sooner.",
+      "Web searches on your `Claude` subscription come back faster. I cut out an extra step, so you spend less time waiting for answers.",
+    ],
+  },
+  {
+    version: "0.163.3",
+    date: "2026-12-26",
+    items: [
+      "Stepped away when a coder in `Play` asked to push or merge? Your yes still counts. I kept the question open under `Needs you` until that coder asks something else, so you can answer late. The coder picks the step back up without asking twice, and your captain hears how it went.",
+      "Long `Claude Code` runs finish properly now. I fixed a hang that could leave a run waiting forever once it had taken in more than `64` messages.",
+      "`EZ Coder` takes it easier when you're not doing anything. I rebuilt the logo shimmer and the little working animations so an idle window does far less drawing. Same sparkle, less busywork for your machine.",
+    ],
+  },
+  {
+    version: "0.163.2",
+    date: "2026-12-24",
+    items: [
+      "Your `Brain` is fully back in chat. I fixed the missing `Memories` and `Jiwa` tabs, so you can flip between what I've remembered about you and how you like me to talk. Long memories read in full now, and every delete button is right where you can reach it.",
+      "Picking a branch feels calm now. I rebuilt `Branches` to match the rest of the side panel, with your current branch lit up and the search box staying put while you scroll. Sharing the folder with another window? Choose `Own worktree` or `This folder` with one click.",
+      "Dropping a folder you added is quicker. I made `Added folders` shrink to fit your list and kept the remove button in plain sight.",
+    ],
+  },
+  {
+    version: "0.163.1",
+    date: "2026-12-22",
+    items: [
+      "A saved script that pushes now stops for your yes. I taught `Play` to read scripts like `release.sh`, package scripts and make targets before a coder runs them. Upgrades ask first too, and helper agents hand those steps back instead of taking them.",
+      "Follow the work without the clutter. I folded each group of tool calls into one line that names the current file or command, and slimmed the progress update down to a single line. Click either one when you want the details.",
+      "Edits made through the shell get the same care as any other edit now. I made `EZ Coder` check those files for mistakes, and `Autopilot` wants a passing check on them before it signs off.",
+      "Tell a `Goal` to start and it gets going right there. I fixed the setup reply ending early and leaving your goal standing still.",
+      "Answers from `GPT` models read clean again. I cleared out the garbled citation codes that could slip in after a web search.",
+    ],
+  },
+  {
     version: "0.163.0",
     date: "2026-12-22",
     items: [

@@ -25,7 +25,6 @@ import { createAppErrorPayload } from "@prestyj/engine/internal/app-error.js";
 import { runSubagentWorkerMode } from "./modes/subagent-worker-mode.js";
 import type { Provider, ThinkingLevel } from "@prestyj/ai";
 import { isSteerInterrupted, setStreamDiagnostic } from "@prestyj/agent";
-import type { AgentTool } from "@prestyj/agent";
 import { streamDiagLevel } from "@prestyj/engine/internal/core/stream-diag-level.js";
 import { AgentSession } from "@prestyj/engine/internal/core/agent-session.js";
 import { RunLifecycle } from "@prestyj/engine/internal/core/run-lifecycle.js";
@@ -158,7 +157,6 @@ import {
 } from "@prestyj/engine/internal/core/ask-user.js";
 import { createUpdateProgressTool } from "@prestyj/engine/internal/tools/update-progress.js";
 import { createAskUserTool } from "@prestyj/engine/internal/tools/ask-user.js";
-import { ASK_USER_TIMEOUT_MS } from "@prestyj/engine/internal/core/ask-user.js";
 import { createUsageService } from "./app-sidecar/usage.js";
 import { daemonReadBody, daemonJson, json } from "./app-sidecar/http.js";
 import { runJsonModeIfRequested } from "./app-sidecar/json-mode.js";
@@ -214,7 +212,6 @@ import {
 import type {
   PlayChannel,
   PlayMemory,
-  PlayRiskyKind,
   WorkUpdate,
   SessionContinuation,
 } from "@prestyj/protocol";
@@ -235,7 +232,7 @@ import {
 } from "./play-agent/captain-memory.js";
 import { coderPromptTail } from "./play-agent/coder.js";
 import { CODE_FORMATTING } from "./play-agent/formatting.js";
-import { RISKY_KIND_NAMES, riskyAnswer, riskyToolCall } from "./play-agent/risky-steps.js";
+import { createRiskyGate, PLAY_HELPER_ENV } from "./play-agent/risky-gate.js";
 import {
   READER_MAX_TURNS,
   READER_PROMPT,
@@ -245,7 +242,12 @@ import {
   readerTask,
   type ReaderRun,
 } from "./play-agent/project-reader.js";
-import { createPlayMail, type PlayHint, type PlayMailTarget } from "./app-sidecar/play-mail.js";
+import {
+  createPlayMail,
+  type PlayFollowUp,
+  type PlayHint,
+  type PlayMailTarget,
+} from "./app-sidecar/play-mail.js";
 import { createPlayWatchers } from "./play-agent/watchers.js";
 import { runGh } from "./app-sidecar/git-ship.js";
 import {
@@ -704,6 +706,7 @@ async function main(): Promise<void> {
         playLeadTools,
         playMemoryBlock,
         onPlayChange: announcePlayState,
+        onPlayFollowUp: (run) => void playMail.followUp(run),
         phone: () => phoneBridge,
         // The preview's own session isn't a project window: it gets no map.
         featureMaps: preview ? null : featureMaps,
@@ -1682,6 +1685,8 @@ async function createSession(
     playMemoryBlock: (channelId: string) => Promise<string | undefined>;
     /** A Play session's questions changed: the requests tray updates. */
     onPlayChange: () => void;
+    /** A Play coder ran again after its job ended: its captain hears how it went. */
+    onPlayFollowUp: (run: PlayFollowUp) => void;
   },
   opts: {
     id: string;
@@ -1754,6 +1759,8 @@ async function createSession(
   // True while a Play message (a coder's reply, a GG watch notice) runs: such a turn can't set
   // a captain's rules, preferences or facts about the user.
   let mailTurn = false;
+  // What woke a Play coder after its job ended: its captain is owed a report on that run.
+  let followUpDue: PlayFollowUp["cause"] | null = null;
   // A captain's new conversation re-reads its memory, so the fresh copy goes in its prompt.
   let refreshCaptainTail: (() => void) | null = null;
   // A channel reopens in the conversation it last had, including one started fresh here.
@@ -1976,6 +1983,7 @@ async function createSession(
           taskRunAll ||
           scheduledRunActive ||
           (fixAll?.active() ?? false),
+        isPlaySession,
       ),
     onTimeout: (prompt) => {
       log("WARN", "app-sidecar", "ask_user deadline passed; agent proceeding", { id: prompt.id });
@@ -1988,20 +1996,27 @@ async function createSession(
     },
     onLateAnswer: (late) => {
       log("INFO", "app-sidecar", "ask_user late answer queued", { id: late.prompt.id });
+      const note = riskyGate?.lateAnswer(late);
       // A late "Start the goal now" starts the goal before EZ Goals hears it,
       // so the run it wakes into may already hand out work.
       void startGoalFrom({ action: "answer", answers: late.answers }, late.prompt.questions).then(
-        () =>
-          deliverLateAnswer(late, {
-            queueMessage: (text) => session.queueMessage(text),
-            isBusy: () => running || runClaim.active || autopilotActive,
-            onQueued: () =>
-              broadcast("queued", {
-                count: session.getQueuedCount(),
-                messages: session.listQueuedMessages(),
-              }),
-            startIdleRun: () => void runStrandedQueue(),
-          }),
+        () => {
+          followUpDue = "answer";
+          deliverLateAnswer(
+            late,
+            {
+              queueMessage: (text) => session.queueMessage(text),
+              isBusy: () => running || runClaim.active || autopilotActive,
+              onQueued: () =>
+                broadcast("queued", {
+                  count: session.getQueuedCount(),
+                  messages: session.listQueuedMessages(),
+                }),
+              startIdleRun: () => void runStrandedQueue(),
+            },
+            note,
+          );
+        },
       );
     },
   });
@@ -2074,73 +2089,21 @@ async function createSession(
     await startGoalFrom(result, request.questions);
     return result;
   });
-  const RISKY_TOOLS = new Set(["bash", "edit", "write"]);
-  // "This job" answers: every job opens a fresh coder session, so they last one job.
-  const allowedThisJob = new Set<PlayRiskyKind>();
-  // Read at each risky step, so a switch flipped mid-job applies to the next one.
-  const channelAllows = async (kind: PlayRiskyKind): Promise<boolean> => {
-    if (!playCoder) return false;
-    const channels = await readChannels(playFolder).catch(() => []);
-    const channel = channels.find((c) => c.id === playCoder.channel.id);
-    return channel?.allowSteps.includes(kind) ?? false;
-  };
-  // A Play coder's risky steps (push, merge, branch delete, installs, manifest
-  // and .env edits) wait for the user's yes in code, whatever the job said,
-  // unless the channel allows that kind or the user said yes for this job.
-  const gateRiskyStep = (tool: AgentTool): AgentTool => {
-    if (!playCoder || !RISKY_TOOLS.has(tool.name)) return tool;
-    const project = path.basename(playCoder.project);
-    return {
-      ...tool,
-      // Room for the user's answer on top of the tool's own time.
-      timeoutMs: (tool.timeoutMs ?? 300_000) + ASK_USER_TIMEOUT_MS + 30_000,
-      execute: async (args, context) => {
-        const found = await riskyToolCall(tool.name, args, cwd);
-        if (!found) return tool.execute(args, context);
-        const { kind, label: step } = found;
-        if (allowedThisJob.has(kind)) {
-          log("INFO", "play", "risky step allowed for this job", { step, project });
-          return tool.execute(args, context);
-        }
-        if (await channelAllows(kind)) {
-          log("INFO", "play", "risky step allowed by the channel", { step, project });
-          return tool.execute(args, context);
-        }
-        const command =
-          tool.name === "bash" && typeof (args as { command?: unknown }).command === "string"
-            ? (args as { command: string }).command
-            : undefined;
-        const result = await asks.park({
-          questions: [
-            {
-              id: "approve",
-              kind: "choice",
-              question: `Allow the ${project} coder: ${step}?`,
-              detail: command ?? `In ${playCoder.project}`,
-              options: [
-                { label: "Reject", value: "reject" },
-                {
-                  label: "This job",
-                  value: "job",
-                  hint: `Allow ${RISKY_KIND_NAMES[kind]} until this job ends`,
-                },
-                { label: "Allow once", value: "once", recommended: true },
-              ],
-            },
-          ],
-        });
-        deps.onPlayChange();
-        const answer = result.action === "answer" ? riskyAnswer(result.answers.approve) : "reject";
-        if (answer === "job") allowedThisJob.add(kind);
-        if (answer !== "reject") {
-          log("INFO", "play", "risky step approved", { step, project, for: answer });
-          return tool.execute(args, context);
-        }
-        log("INFO", "play", "risky step blocked", { step, project, action: result.action });
-        return `Error: Blocked by Play: the user didn't approve ${step}. Carry on without it and say so in your reply.`;
-      },
-    };
-  };
+  const riskyGate = playCoder
+    ? createRiskyGate({
+        cwd,
+        project: path.basename(playCoder.project),
+        channelAllows: async (kind) => {
+          const channels = await readChannels(playFolder).catch(() => []);
+          const channel = channels.find((c) => c.id === playCoder.channel.id);
+          return channel?.allowSteps.includes(kind) ?? false;
+        },
+        ask: (request) => asks.park(request),
+        onAnswered: () => deps.onPlayChange(),
+        log: (message, data) => log("INFO", "play", message, data),
+      })
+    : undefined;
+  const gateRiskyStep = riskyGate?.wrap;
 
   let abort = new AbortController();
   const baseSessionOptions = {
@@ -2287,7 +2250,11 @@ async function createSession(
       getSystemPromptTail: () => coderTail ?? CODE_FORMATTING,
       // Coders' sessions are stored apart, so Code's project lists never show them.
       ...(playCoder
-        ? { sessionRootDir: playSessionsDir(paths.agentDir), wrapTool: gateRiskyStep }
+        ? {
+            sessionRootDir: playSessionsDir(paths.agentDir),
+            wrapTool: gateRiskyStep,
+            childEnv: PLAY_HELPER_ENV,
+          }
         : {}),
       additionalTools: [
         askUserTool,
@@ -2298,14 +2265,17 @@ async function createSession(
         ...(playCoder
           ? []
           : [
-              createUpdateProgressTool((update) => {
-                if (!running) return;
-                broadcast("work_update", {
-                  ...update,
-                  at: Date.now(),
-                  planDone: stepsDoneThrough(approvedPlanMarkers, approvedPlanTotal).length,
-                } satisfies WorkUpdate);
-              }),
+              createUpdateProgressTool(
+                (update) => {
+                  if (!running) return;
+                  broadcast("work_update", {
+                    ...update,
+                    at: Date.now(),
+                    planDone: stepsDoneThrough(approvedPlanMarkers, approvedPlanTotal).length,
+                  } satisfies WorkUpdate);
+                },
+                () => tldrApplies && deps.tldr(),
+              ),
             ]),
       ],
       // A run must not end mid-plan with nothing submitted: nobody could review it.
@@ -3081,11 +3051,28 @@ async function createSession(
       : null;
   }
 
+  /** The captain only has the job's reply: tell it what a later run changed. */
+  function reportFollowUp(): void {
+    const cause = followUpDue;
+    if (!playCoder || !cause || running || autopilotActive || runClaim.active) return;
+    followUpDue = null;
+    deps.onPlayFollowUp({
+      cause,
+      channelId: playCoder.channel.id,
+      project: playCoder.project,
+      sessionPath: session.getState().sessionPath,
+      outcome: lastRunOutcome,
+      answer: lastAssistantText(session.getMessages()),
+    });
+  }
+
   // Open the Accept / Feedback / Reject box once nothing else will act on the
   // submitted plan. Called at every settle point (turn end, queue drain, task
   // run end). Without it, a plan Nolan didn't approve — handed back, review
   // failed, capped, cancelled, or skipped — sat pending with no way to act.
   function offerPendingPlan(): void {
+    // Every turn ends here once it has fully settled.
+    reportFollowUp();
     const plan = pendingPlanForHuman(offeredPlanGeneration);
     if (!plan) return;
     offeredPlanGeneration = planGeneration;
@@ -3808,6 +3795,7 @@ async function createSession(
         if (!runClaim.claim()) return;
         try {
           log("INFO", "app-sidecar", "starting a run for a background alert");
+          followUpDue ??= "alert";
           await runAgent("Background task update", async () => {
             await session.continueFromNotifications();
           });
@@ -4481,6 +4469,8 @@ async function createSession(
       // Messages the user typed meanwhile run as their own turns.
       await runStrandedQueue();
     } finally {
+      // The job's own reply carries whatever a late answer changed while it ran.
+      followUpDue = null;
       runClaim.release();
       offerPendingPlan();
     }

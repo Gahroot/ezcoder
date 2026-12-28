@@ -1,5 +1,71 @@
 # @prestyj/cli
 
+## 8.7.6
+
+### Patch Changes
+
+- TLDR mode keeps its rules after compaction, on reopened chats and through long runs, and caps replies at 80 words. On a Claude subscription, hidden progress reminders and setting notes no longer trigger a second reply that repeats the first.
+  - @prestyj/ai@8.7.6
+  - @prestyj/agent@8.7.6
+  - @prestyj/core@8.7.6
+  - @prestyj/engine@8.7.6
+  - @prestyj/protocol@8.7.6
+
+## 8.7.5
+
+### Patch Changes
+
+- Fix compactions that fail never reporting that they ended, which left hosts showing them as still running, and stop the Telegram and agent-home modes announcing a skipped or failed compaction as done.
+  - @prestyj/ai@8.7.5
+  - @prestyj/agent@8.7.5
+  - @prestyj/core@8.7.5
+  - @prestyj/engine@8.7.5
+  - @prestyj/protocol@8.7.5
+
+## 8.7.4
+
+### Patch Changes
+
+- Plan mode allows many more safe read-only commands and blocks ones that could write. Repeat type checks on clean files answer quickly, long command output keeps its errors, Claude web search is faster, and questions wait 30 minutes for an answer.
+  - @prestyj/ai@8.7.4
+  - @prestyj/agent@8.7.4
+  - @prestyj/core@8.7.4
+  - @prestyj/engine@8.7.4
+  - @prestyj/protocol@8.7.4
+
+## 8.7.3
+
+### Patch Changes
+
+- Honor risky-step approvals that arrive after the deadline and tell the captain how the step went, and end Claude Code runs that take in more than 64 messages
+  - @prestyj/ai@8.7.3
+  - @prestyj/agent@8.7.3
+  - @prestyj/core@8.7.3
+  - @prestyj/engine@8.7.3
+  - @prestyj/protocol@8.7.3
+
+## 8.7.2
+
+### Patch Changes
+
+- Clearer messages when a branch can't be switched because other windows share the folder, and updated in-app guide pages for Branches, Brain and Added folders.
+  - @prestyj/ai@8.7.2
+  - @prestyj/agent@8.7.2
+  - @prestyj/core@8.7.2
+  - @prestyj/engine@8.7.2
+  - @prestyj/protocol@8.7.2
+
+## 8.7.1
+
+### Patch Changes
+
+- Play approvals now read saved scripts, package scripts and make or just targets before a coder runs them, cover upgrades, and stop helper agents from taking risky steps. Files changed by shell commands get the same diagnostics and review tracking as edits. Strip unreadable citation codes from OpenAI replies, and tighten the agent prompts and bundled skills.
+  - @prestyj/ai@8.7.1
+  - @prestyj/agent@8.7.1
+  - @prestyj/core@8.7.1
+  - @prestyj/engine@8.7.1
+  - @prestyj/protocol@8.7.1
+
 ## 8.7.0
 
 ### Minor Changes

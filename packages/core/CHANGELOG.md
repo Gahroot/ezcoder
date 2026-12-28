@@ -1,5 +1,41 @@
 # @prestyj/core
 
+## 8.7.6
+
+### Patch Changes
+
+- @prestyj/ai@8.7.6
+
+## 8.7.5
+
+### Patch Changes
+
+- @prestyj/ai@8.7.5
+
+## 8.7.4
+
+### Patch Changes
+
+- @prestyj/ai@8.7.4
+
+## 8.7.3
+
+### Patch Changes
+
+- @prestyj/ai@8.7.3
+
+## 8.7.2
+
+### Patch Changes
+
+- @prestyj/ai@8.7.2
+
+## 8.7.1
+
+### Patch Changes
+
+- @prestyj/ai@8.7.1
+
 ## 8.7.0
 
 ### Patch Changes

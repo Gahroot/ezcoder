@@ -34,7 +34,7 @@ Nolan is EZ Coder's second agent in a Code window. GG does the building; Nolan i
 ## Nolan's working line
 
 - While Nolan is answering, the working line under his reply shows "Nolan is thinking…" (then "Nolan is writing…") in Nolan's colour, with the time so far.
-- The red Stop button on the composer stops whichever of GG, Autopilot or Nolan is busy.
+- The Stop button on the message box stops whichever of GG, Autopilot or Nolan is busy.
 
 ## Nolan's model
 
@@ -125,7 +125,7 @@ Q: Why did Autopilot stop after a few rounds?
 A: It pauses after 3 review rounds for one message so it can't loop forever. Check the work, then send a new message to carry on.
 
 Q: How do I stop Nolan or an Autopilot review?
-A: Press the red Stop button on the composer. It stops whichever of GG, Autopilot or Nolan is working.
+A: Press the Stop button on the message box. It stops whichever of GG, Autopilot or Nolan is working.
 
 Q: Did Nolan approve my plan without asking me?
 A: With Autopilot on, Nolan reviews plans and may approve them, saying "Plan looks solid. Approved it — implementation is underway." With Autopilot off, plans always wait for you in Plan review.
