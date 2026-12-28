@@ -17,6 +17,17 @@ export interface ChangelogEntry {
 /** Newest first. Prepended by the `/release` flow. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.150.0",
+    date: "2026-12-28",
+    items: [
+      "`Play` is harder to sneak past. I taught it to read saved scripts and package scripts before a coder runs them, and a command that installs and then pushes now needs your yes for both.",
+      "`TLDR` now sticks. It was slipping back into essays on long runs and sometimes answering twice, so I fixed both. You get the answer and what you need to do.",
+      "`Plan mode` can finally look around properly, so safe lookups stop getting blocked. And when I ask you something mid-task, I now wait `30 minutes` for your answer instead of `5`.",
+      "Follow the work without the clutter. Tool calls fold into one line that names what is happening right now. Click it when you want the details.",
+      "Coming back to a chat feels right again. I fixed the tidying notice that never left, the unread dots that hung around, and long `Claude Code` runs that could wait forever.",
+    ],
+  },
+  {
     version: "0.149.5",
     date: "2026-12-22",
     items: [
