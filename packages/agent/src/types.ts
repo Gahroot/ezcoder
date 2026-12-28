@@ -21,6 +21,11 @@ export interface StructuredToolResult {
    * calls in the same batch from running (e.g. a pending plan-review handoff).
    * Host control metadata only: never serialized into provider tool results. */
   endRun?: boolean;
+  /** The reply to the user, already worded. When this is the response's only
+   * tool call and it succeeded, the loop records this as the assistant's
+   * message instead of asking the model to restate it. Queued messages and
+   * pre-stop hooks still run first, exactly as after a written reply. */
+  answer?: string;
   /** Deferred tools this call made callable (e.g. a tool_search promotion).
    * Copied onto the provider ToolResult so transports with transcript tool
    * loading keep the cached tools block unchanged. */

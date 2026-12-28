@@ -2334,6 +2334,45 @@ export async function* agentLoop(
       // A successful handoff (e.g. a submitted plan) is a clean finish, not an
       // abort. Persist paired results first, then leave approval to the host.
       if (executionResult.endRun) break;
+      // The tool's output is the reply. Finish as if the model had written it:
+      // same history, same queued-message and pre-stop polls, one request less.
+      if (
+        executionResult.answer !== undefined &&
+        allToolCalls.length === 1 &&
+        !executionResult.aborted &&
+        !executionResult.preempted &&
+        !options.signal?.aborted
+      ) {
+        const message: AssistantMessage = {
+          role: "assistant",
+          content: [{ type: "text", text: executionResult.answer }],
+        };
+        messages.push(message);
+        yield { type: "text_delta" as const, text: executionResult.answer };
+        if (turn < effectiveMaxTurns) {
+          const steering = await options.getSteeringMessages?.({ atStop: true });
+          if (steering?.length) {
+            yield* injectQueuedMessages(steering, "steering_message");
+            if (options.signal?.aborted) break;
+            continue;
+          }
+          if (options.signal?.aborted) break;
+          const followUp = await options.getFollowUpMessages?.();
+          if (followUp?.length) {
+            yield* injectQueuedMessages(followUp, "follow_up_message");
+            if (options.signal?.aborted) break;
+            continue;
+          }
+          if (options.signal?.aborted) break;
+        }
+        diag("tool_answer_stop", { provider: options.provider, model: options.model, turn });
+        yield {
+          type: "agent_done" as const,
+          totalTurns: turn,
+          totalUsage: { ...totalUsage },
+        };
+        return { message, totalTurns: turn, totalUsage: { ...totalUsage } };
+      }
       const toolsAborted = executionResult.aborted;
       // Hand plan failures back to session recovery only after every tool call has a result.
       const searchError = executionOptions.searchError;
@@ -2511,6 +2550,7 @@ export interface ToolExecutionRecord {
   content: ToolResultContent;
   isError: boolean;
   endRun?: boolean;
+  answer?: string;
   loadedTools?: string[];
 }
 
@@ -2553,6 +2593,8 @@ interface ToolBatchExecutionResult {
   preempted: boolean;
   /** A successful tool handed control back to the host. */
   endRun: boolean;
+  /** The batch's only call already answered the user. */
+  answer?: string;
 }
 
 interface ToolEventState {
@@ -2585,6 +2627,7 @@ async function executeSingleToolCall(
   let details: unknown;
   let isError = false;
   let endRun = false;
+  let answer: string | undefined;
   let invalidArgAttempt: number | undefined;
   const loadedTools = new Set<string>();
 
@@ -2683,6 +2726,7 @@ async function executeSingleToolCall(
       );
       const normalized = normalizeToolResult(raw);
       endRun = normalized.endRun === true;
+      answer = normalized.answer;
       for (const name of normalized.loadedTools ?? []) loadedTools.add(name);
       resultContent = redactValue(normalized.content, toolRedactionOptions());
       details = redactValue(normalized.details, toolRedactionOptions());
@@ -2803,6 +2847,9 @@ async function executeSingleToolCall(
     content: resultContent,
     isError,
     endRun: endRun && !isError,
+    ...(answer?.trim() && !isError
+      ? { answer: redactValue(answer.trim(), toolRedactionOptions()) }
+      : {}),
     ...(loadedTools.size > 0 ? { loadedTools: [...loadedTools].sort() } : {}),
   };
 }
@@ -2996,6 +3043,7 @@ async function* executeToolCallsMixed(
     aborted,
     preempted: !aborted && tracker.preempted(),
     endRun: tracker.endRun(),
+    ...onlyAnswer(toolCalls, resultsById),
   };
 }
 
@@ -3047,6 +3095,7 @@ async function* executeToolCallsParallel(
     aborted,
     preempted: !aborted && tracker.preempted(),
     endRun: tracker.endRun(),
+    ...onlyAnswer(toolCalls, resultsById),
   };
 }
 
@@ -3055,6 +3104,15 @@ async function* executeToolCallsParallel(
  */
 export function cancelledBeforeStartText(name: string): string {
   return `\`${name}\` was cancelled before it started, so it had no effect. Safe to retry.`;
+}
+
+/** Only a lone call may answer: with several, the model has more to weigh up. */
+function onlyAnswer(
+  toolCalls: readonly ToolCall[],
+  resultsById: ReadonlyMap<string, ToolExecutionRecord>,
+): { answer?: string } {
+  const answer = toolCalls.length === 1 ? resultsById.get(toolCalls[0]!.id)?.answer : undefined;
+  return answer === undefined ? {} : { answer };
 }
 
 /**

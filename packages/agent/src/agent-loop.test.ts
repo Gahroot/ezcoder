@@ -2246,6 +2246,70 @@ describe("agentLoop", () => {
     expect(events.at(-1)).toMatchObject({ type: "agent_done", totalTurns: 1 });
   });
 
+  describe("a tool that answers the user", () => {
+    const answering = (extra: Partial<AgentTool> = {}): AgentTool => ({
+      name: "ask_page",
+      description: "Answers",
+      parameters: emptyParams,
+      execute: () => ({ content: "Exit code: 0\nBooked for 7 PM.", answer: "Booked for 7 PM." }),
+      ...extra,
+    });
+    const call = () =>
+      mockToolCallResult("ask_page", { inputTokens: 10, outputTokens: 5 }) as unknown as ReturnType<
+        typeof stream
+      >;
+    const run = (tool: AgentTool, extra: Partial<Parameters<typeof collectLoop>[1]> = {}) => {
+      const messages: Message[] = [{ role: "user", content: "Book it" }];
+      return collectLoop(messages, {
+        provider: "openai",
+        model: "test",
+        tools: [tool],
+        ...extra,
+      }).then(({ events }) => ({ events, messages }));
+    };
+
+    it("finishes with that text and no second request", async () => {
+      mockStream.mockReturnValueOnce(call());
+      const { events, messages } = await run(answering());
+      expect(mockStream).toHaveBeenCalledOnce();
+      expect(events.slice(-2)).toEqual([
+        { type: "text_delta", text: "Booked for 7 PM." },
+        { type: "agent_done", totalTurns: 1, totalUsage: { inputTokens: 10, outputTokens: 5 } },
+      ]);
+      expect(messages.at(-1)).toEqual({
+        role: "assistant",
+        content: [{ type: "text", text: "Booked for 7 PM." }],
+      });
+    });
+
+    it("still runs the pre-stop hooks, which can carry on", async () => {
+      mockStream
+        .mockReturnValueOnce(call())
+        .mockReturnValueOnce(mockOkResult("Checked.") as unknown as ReturnType<typeof stream>);
+      const getFollowUpMessages = vi
+        .fn()
+        .mockResolvedValueOnce([{ role: "user", content: "Run the checks" }])
+        .mockResolvedValue(null);
+      const { messages } = await run(answering(), { getFollowUpMessages });
+      expect(mockStream).toHaveBeenCalledTimes(2);
+      expect(messages).toContainEqual({ role: "user", content: "Run the checks" });
+    });
+
+    it("asks the model when the tool failed", async () => {
+      mockStream
+        .mockReturnValueOnce(call())
+        .mockReturnValueOnce(mockOkResult("It failed.") as unknown as ReturnType<typeof stream>);
+      await run(
+        answering({
+          execute: () => {
+            throw new Error("no page");
+          },
+        }),
+      );
+      expect(mockStream).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("tells a dispatched-then-aborted call apart from one that never started", async () => {
     const controller = new AbortController();
     mockStream.mockReturnValueOnce({

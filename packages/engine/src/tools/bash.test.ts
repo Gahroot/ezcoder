@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   autoBackgroundedId,
   BASH_INLINE_MAX_BYTES,
+  bashAnswer,
   createBashTool,
   renderBashOutput,
   REVIEW_SKIPPED_NOTE,
@@ -900,5 +901,32 @@ describe("guessed-sleep guard", () => {
 
     expect(String(result)).not.toContain("wait_ms");
     processManager.shutdownAll();
+  });
+});
+
+describe("answer: the output is the reply", () => {
+  const run = (args: { command: string; answer?: boolean; run_in_background?: boolean }) =>
+    createBashTool(tmpHome, new ProcessManager()).execute(args, {
+      signal: new AbortController().signal,
+      toolCallId: "a",
+    });
+
+  it("hands over the output of a command that succeeded, and only when asked to", async () => {
+    expect(await run({ command: "echo Booked", answer: true })).toEqual({
+      content: "Exit code: 0\nBooked\n",
+      answer: "Booked",
+    });
+    expect(await run({ command: "echo Booked" })).toBe("Exit code: 0\nBooked\n");
+  });
+
+  it("leaves the reply to the model after a failure or without output", async () => {
+    expect(await run({ command: "echo Half; exit 3", answer: true })).toBe("Exit code: 3\nHalf\n");
+    expect(typeof (await run({ command: "true", answer: true }))).toBe("string");
+  });
+
+  it("never passes off a notice or a flood of text as an answer", () => {
+    expect(bashAnswer("Exit code: 0\n[Output capped at 10 MB]\nx")).toBeUndefined();
+    expect(bashAnswer(`Exit code: 0\n${"x".repeat(5_000)}`)).toBeUndefined();
+    expect(bashAnswer("Exit code: TIMEOUT (5ms)\nx")).toBeUndefined();
   });
 });

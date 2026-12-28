@@ -191,6 +191,10 @@ const BashParams = z.object({
   timeout: z.number().int().min(1000).optional(),
   run_in_background: z.boolean().optional(),
   persist: z.boolean().optional().describe("Keep cd/env across calls"),
+  answer: z
+    .boolean()
+    .optional()
+    .describe("On success, show the output to the user as your reply and finish"),
   wake: z
     .object({
       pattern: z.string().min(1).max(200).optional(),
@@ -202,6 +206,20 @@ const BashParams = z.object({
     .optional()
     .describe("Notify on output match or silence"),
 });
+
+/** Longest output that may stand in for a written reply. */
+const MAX_ANSWER_CHARS = 4_000;
+
+/**
+ * The output to show as the reply, or undefined when the model should write
+ * one: the command failed, is still running, said nothing, said too much, or
+ * its result starts with one of this tool's own bracketed notices.
+ */
+export function bashAnswer(result: string): string | undefined {
+  const body = /^Exit code: 0\n([\s\S]*)$/.exec(result)?.[1]?.trim();
+  if (!body || body.length > MAX_ANSWER_CHARS || body.startsWith("[")) return undefined;
+  return body;
+}
 
 export function createBashTool(
   cwd: string,
@@ -734,7 +752,14 @@ export function createBashTool(
           args.run_in_background === true ||
           ops !== localOperations ||
           !classifyVerificationCommand(args.command).accepted);
-      if (!skipReview) return runBash(args, context);
+      if (!skipReview) {
+        const result = await runBash(args, context);
+        const answer =
+          args.answer === true && args.review !== true && typeof result === "string"
+            ? bashAnswer(result)
+            : undefined;
+        return answer === undefined ? result : { content: result as string, answer };
+      }
       const result = await runBash({ ...args, review: false }, context);
       return typeof result === "string" ? `${result}\n\n${REVIEW_SKIPPED_NOTE}` : result;
     },
