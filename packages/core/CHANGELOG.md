@@ -1,5 +1,11 @@
 # @prestyj/core
 
+## 6.10.0
+
+### Patch Changes
+
+- @prestyj/ai@6.10.0
+
 ## 6.9.0
 
 ### Patch Changes

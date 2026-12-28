@@ -1,5 +1,19 @@
 # @prestyj/cli
 
+## 6.10.0
+
+### Minor Changes
+
+- Sync upstream v0.163.6 and let the shell tool hand its output back as the reply. Play now reads saved scripts and asks for every kind of risky step in a command, plan mode allows more read-only lookups, and TLDR mode holds through long runs.
+
+### Patch Changes
+
+- @prestyj/ai@6.10.0
+- @prestyj/agent@6.10.0
+- @prestyj/core@6.10.0
+- @prestyj/engine@6.10.0
+- @prestyj/protocol@6.10.0
+
 ## 6.9.0
 
 ### Minor Changes
