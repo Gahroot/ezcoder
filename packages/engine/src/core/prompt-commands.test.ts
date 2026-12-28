@@ -80,8 +80,9 @@ describe("prompt commands", () => {
 
       expect(bulletProof?.prompt).toContain('Click the "Tasks" button');
       expect(bulletProof?.prompt).not.toContain("Ctrl+T");
-      expect(init?.prompt).toContain("New Session");
-      expect(init?.prompt).toContain('click "+ New"');
+      // The app's real label; "+ New" never existed.
+      expect(init?.prompt).toContain("the **New session** pencil, or Cmd/Ctrl+N");
+      expect(init?.prompt).not.toContain('"+ New"');
       expect(init?.prompt).not.toContain("restart ezcoder");
       expect(init?.prompt).not.toContain("/quit");
     } finally {

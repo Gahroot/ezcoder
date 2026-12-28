@@ -14,6 +14,7 @@ const scrollToDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype
 
 beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
+  stubMatchMedia();
 });
 afterEach(() => {
   cleanup();
@@ -88,7 +89,8 @@ const sessionLoaded = (): Promise<void> =>
   );
 // Mode switches under a loaded machine (the whole workspace's tests at once) outlast the 1s default.
 const slow = { timeout: 5_000 };
-// jsdom has no matchMedia; the message box's beam reads it once the box has been up 2s.
+// jsdom has no matchMedia; the message box's beam reads it once the box has been up 2s,
+// which any test can reach on a loaded machine.
 const stubMatchMedia = (): void => {
   vi.stubGlobal("matchMedia", (media: string) => ({
     matches: false,
@@ -404,6 +406,66 @@ describe("going back to a mode", () => {
         "general",
       ),
     );
+  });
+
+  // Regression: from Code, a chat still working opened as finished: its old copy, then a jump.
+  it.each([
+    ["in the same file", "/s/busy1.jsonl", "/s/busy1.jsonl"],
+    ["in the file a compaction moved it to", "/s/busy2.jsonl", "/s/busy2b.jsonl"],
+  ])("reopens a chat still working with its latest messages, %s", async (_name, left, now) => {
+    const said = (text: string) => [
+      { role: "user" as const, text, images: [], hook: null, command: false, compacted: false },
+    ];
+    const state = openCodeSession("chat", left);
+    const listeners = new Set<Parameters<typeof agent.subscribe>[0]>();
+    vi.mocked(agent.subscribe).mockImplementation((listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    const send = (type: string, data: unknown): void =>
+      act(() => listeners.forEach((listener) => listener({ type, data })));
+    const history = vi.spyOn(agent, "listHistory").mockResolvedValue(said("the old copy"));
+    const preview = vi
+      .spyOn(agent, "previewHistory")
+      .mockResolvedValue({ history: said("the latest") });
+    const select = vi.spyOn(agent, "selectWorkspace").mockImplementation((mode, cwd, path) => {
+      Object.assign(state, { mode, cwd, sessionPath: path ?? "/s/code.jsonl" });
+      return Promise.resolve();
+    });
+    render(<App />);
+    await screen.findByText("the old copy", { selector: ".user-msg" }, slow);
+    await sessionLoaded();
+
+    history.mockResolvedValue([]);
+    fireEvent.click(rail("Code"));
+    fireEvent.click(await screen.findByRole("button", { name: "Open a project" }));
+    await vi.waitFor(() => expect(select).toHaveBeenCalled());
+    await vi.waitFor(() => expect(pickerShown()).toBe(false));
+    await screen.findByRole("button", { name: "More" });
+    await sessionLoaded();
+    if (now !== left) send("session_continued", { from: left, to: now });
+    send("background_sessions", {
+      sessions: [
+        {
+          sessionId: "live-1",
+          sessionPath: now,
+          cwd: "/workspaces/app",
+          mode: "chat",
+          chatAgent: "general",
+          title: "Busy chat",
+          status: "run",
+        },
+      ],
+    });
+
+    history.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(rail("Chat"));
+    await vi.waitFor(() =>
+      expect(select).toHaveBeenLastCalledWith("chat", "/workspaces/app", now, "general"),
+    );
+    await screen.findByText("the latest", { selector: ".user-msg" }, slow);
+    expect(preview).toHaveBeenCalledWith(now, "/workspaces/app");
+    expect(screen.queryByText("the old copy", { selector: ".user-msg" })).toBeNull();
   });
 });
 
@@ -871,7 +933,6 @@ describe("the rail's Play key", () => {
     ["Code", "EZ Coder", vi.fn()],
   ] as const)("changes the logo once from %s to Play and back", async (from, name, restore) => {
     openCodeSession();
-    stubMatchMedia();
     if (!restore) vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
     localStorage.setItem("gg.play.last", "older");
     vi.spyOn(agent, "getPlayState").mockResolvedValue({
@@ -902,7 +963,6 @@ describe("the rail's Play key", () => {
 
   it("changes the logo once from Play to a fresh chat or video", async () => {
     const state = openCodeSession();
-    stubMatchMedia();
     localStorage.setItem("gg.play.last", "older");
     vi.spyOn(agent, "getPlayState").mockResolvedValue({
       channels: [channel("older", "2026-12-01")],
@@ -1117,7 +1177,6 @@ describe("Home", () => {
 
   it("changes the logo once per mode switch, straight from one name to the next", async () => {
     const state = openCodeSession();
-    stubMatchMedia();
     vi.spyOn(agent, "restoreTarget").mockResolvedValue(null);
     vi.spyOn(agent, "selectWorkspace").mockImplementation(async (mode, cwd) => {
       state.mode = mode;

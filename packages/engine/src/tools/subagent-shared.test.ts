@@ -3,6 +3,8 @@ import type { AgentDefinition } from "../core/agents.js";
 import { getSupportedThinkingLevels } from "@prestyj/core";
 import {
   boundSubAgentOutput,
+  childSubAgentEnv,
+  currentSubAgentDepth,
   renderAgentRoster,
   SUB_AGENT_BLOCKING_OUTPUT_CHARS,
   resolveAgentDefinition,
@@ -20,6 +22,16 @@ function agent(overrides: Partial<AgentDefinition> & { name: string }): AgentDef
     ...overrides,
   };
 }
+
+describe("childSubAgentEnv", () => {
+  it("hands a session's extra environment to children and to their children", () => {
+    const child = childSubAgentEnv({ PATH: "/bin" }, { EZ_PLAY_HELPER: "1" });
+    expect(child).toMatchObject({ PATH: "/bin", EZ_PLAY_HELPER: "1" });
+    const grandchild = childSubAgentEnv(child);
+    expect(grandchild.EZ_PLAY_HELPER).toBe("1");
+    expect(currentSubAgentDepth(grandchild)).toBe(2);
+  });
+});
 
 describe("spawnedTasks", () => {
   it.each([

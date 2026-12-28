@@ -16,10 +16,12 @@ const scrollToDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype
 
 beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
+  stubMotionQuery();
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   clearMocks();
   localStorage.clear();
   clearPreviews();
@@ -78,7 +80,8 @@ function openSession(answer: (command: string, args: unknown) => unknown = () =>
   });
 }
 
-/** A working window draws its beam, which asks for the motion preference (jsdom has none). */
+/** The message box's beam asks for the motion preference (jsdom has none): at once in a working
+    window, after 2s in any other, which a loaded machine reaches. */
 function stubMotionQuery(): void {
   vi.stubGlobal(
     "matchMedia",
@@ -90,9 +93,6 @@ function stubMotionQuery(): void {
       removeListener: () => {},
     })),
   );
-  onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
 }
 
 function sessionEvents(): Parameters<typeof agent.subscribe>[0] {
@@ -211,7 +211,6 @@ describe("opening a session", () => {
   });
 
   it("restores the task list with the first rows and hands the expanded list to the live run", async () => {
-    stubMotionQuery();
     const sessionPath = "/s/task.jsonl";
     const history = [row("Repair the sidebar")];
     const startedAt = Date.now() - 90_000;
@@ -249,8 +248,7 @@ describe("opening a session", () => {
     expect(screen.getByRole("list", { name: "Plan steps" })).toBeTruthy();
   });
 
-  it("shows only the latest five calls from the first preview and keeps them through load", async () => {
-    stubMotionQuery();
+  it("opens to the latest five calls from the first preview and keeps them through load", async () => {
     const sessionPath = "/s/many-tools.jsonl";
     const startedAt = Date.now() - 90_000;
     const runProgress = { startedAt, updates: [{ at: startedAt, now: "Testing the changes" }] };
@@ -273,7 +271,8 @@ describe("opening a session", () => {
       return undefined;
     });
     render(<App />);
-    const more = await screen.findByText("Show 7 earlier");
+    fireEvent.click(await screen.findByRole("button", { name: /^Ran 12 commands/ }));
+    const more = screen.getByText("Show 7 earlier");
     const targets = () => Array.from(document.querySelectorAll(".tool-target"));
     const preview = targets();
     expect(preview.map((el) => el.textContent)).toEqual([
@@ -295,7 +294,6 @@ describe("opening a session", () => {
   it.each(["running", "between calls", "ended during load"])(
     "gives a running preview one time lane and keeps its command group live (%s)",
     async (phase) => {
-      stubMotionQuery();
       const sessionPath = "/s/commands.jsonl";
       const startedAt = Date.now() - 90_000;
       const runProgress = { startedAt, updates: [{ at: startedAt, now: "Checking the build" }] };
@@ -404,7 +402,6 @@ describe("opening a session", () => {
   });
 
   it("does not replace a live reply when a slow preview arrives", async () => {
-    stubMotionQuery();
     let preview!: () => void;
     openSession((command) => {
       if (command === "window_restore_target") return { ...state, sessionPath: "/s/live.jsonl" };
@@ -675,7 +672,6 @@ describe("reopening a long conversation", () => {
 
 describe("switching back to a session mid-run", () => {
   it("shows its run's time, step and plan from the state it fetches", async () => {
-    stubMotionQuery();
     // Regression: the stream's `ready` frame landed before the switch cleared
     // the window, so plan steps, tokens, elapsed time and "Working…" vanished.
     const working = {
@@ -755,7 +751,6 @@ describe("switching sessions", () => {
   // Regression: coming from a working session marked the next one ✓ (a run
   // "finished" as the flag fell), and a stopped run's ✗ followed you too.
   it("reports the opened session as idle, not as a run that just finished", async () => {
-    stubMotionQuery();
     let current: AgentState = { ...state, running: true, runState: "running" };
     const reports: Array<{ status: string; sessionPath: string | null }> = [];
     openSession((command, args) => {
@@ -936,7 +931,6 @@ describe("while a session switch lands", () => {
   it.each([true, false])(
     "keeps the empty prompt steady and inactive during a switch (running: %s)",
     async (running) => {
-      stubMotionQuery();
       setDoubleCheck(true);
       onTestFinished(() => setDoubleCheck(false));
       const action = vi.fn(() => null);
@@ -948,6 +942,7 @@ describe("while a session switch lands", () => {
           return null;
         }
         if (command === "agent_prompt" || command === "agent_cancel") return action();
+        if (command === "agent_history") return { history: [row("Hi")] };
         if (command !== "agent_state") return undefined;
         if (!selected) return { ...state, cwd: "/p/alpha", sessionPath: "/s/a1.jsonl", running };
         return new Promise((resolve) => {
@@ -981,7 +976,6 @@ describe("while a session switch lands", () => {
     ["nolanRunning", "Stop Nolan"],
     ["reviewPending", "Stop the run"],
   ])("shows the right inert Stop action while %s history loads", async (activity, title) => {
-    stubMotionQuery();
     setDoubleCheck(true);
     onTestFinished(() => setDoubleCheck(false));
     const cancel = vi.fn(() => null);
@@ -995,6 +989,7 @@ describe("while a session switch lands", () => {
       if (command === "agent_cancel" || command === "agent_nolan_cancel") return cancel();
       if (command === "agent_history" && selected)
         return new Promise((resolve) => (finish = () => resolve({ history: [] })));
+      if (command === "agent_history") return { history: [row("Hi")] };
       if (command === "agent_state")
         return selected
           ? { ...state, cwd: "/p/beta", sessionPath: "/s/b1.jsonl", [activity]: true }
@@ -1012,6 +1007,46 @@ describe("while a session switch lands", () => {
     await waitFor(() => expect(stop.hasAttribute("inert")).toBe(false));
     expect(screen.getByTitle(title)).toBe(stop);
     expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("never offers Double-check in a new session, not even while it opens", async () => {
+    setDoubleCheck(true);
+    onTestFinished(() => setDoubleCheck(false));
+    let current = "/s/a1.jsonl";
+    let hold = false;
+    let finish: (() => void) | undefined;
+    twoProjects((command, args) => {
+      if (command === "select_project") {
+        current = (args as { sessionPath?: string | null }).sessionPath ?? "/s/new.jsonl";
+        return null;
+      }
+      if (command === "agent_history")
+        return { history: current === "/s/new.jsonl" ? [] : [row("Hi")] };
+      if (command !== "agent_state") return undefined;
+      const cwd = current === "/s/new.jsonl" ? "/p/beta" : "/p/alpha";
+      const answer = { ...state, cwd, sessionPath: current };
+      if (!hold) return answer;
+      return new Promise((resolve) => (finish = () => resolve(answer)));
+    });
+    render(<App />);
+    const input = await screen.findByPlaceholderText<HTMLTextAreaElement>(DOUBLE_CHECK_PROMPT);
+    const usual = "Ask anything, @ to mention, / for commands";
+    const open = async (click: () => void, placeholder: string): Promise<void> => {
+      hold = true;
+      finish = undefined;
+      click();
+      await waitFor(() => expect(finish).toBeTypeOf("function"));
+      expect(input.placeholder).toBe(placeholder);
+      hold = false;
+      await act(async () => finish!());
+      await waitFor(() => expect(document.querySelector(".footer-skeleton")).toBeNull());
+      expect(input.placeholder).toBe(placeholder);
+    };
+    const fresh = await screen.findByRole("button", { name: "New session in beta" });
+    await open(() => fireEvent.click(fresh), usual);
+    await open(() => fireEvent.click(sidebarRow("Alpha one")), DOUBLE_CHECK_PROMPT);
+    // Left unsent, it is a saved row now, but still has nothing to check.
+    await open(() => fireEvent.click(sidebarRow("New session")), usual);
   });
 
   it("returns a late failed send to its original draft while the next history loads", async () => {
@@ -1055,7 +1090,6 @@ describe("while a session switch lands", () => {
   });
 
   it("does not replace the new draft with an enhancement from the session just left", async () => {
-    stubMotionQuery();
     let finish!: () => void;
     vi.spyOn(agent, "enhancePrompt").mockImplementation(
       () =>
@@ -1331,6 +1365,36 @@ describe("while a session switch lands", () => {
     expect(bubble.isConnected).toBe(true);
   });
 
+  // Regression: the copy kept while a compaction ran put "A critter is…" back on every return.
+  it("doesn't bring back a compaction's notice on returning to a session it finished in", async () => {
+    let open = "/notice/a1.jsonl";
+    twoProjects((command, args) => {
+      if (command === "select_project") {
+        open = (args as { sessionPath: string }).sessionPath;
+        return null;
+      }
+      const alpha = open === "/notice/a1.jsonl";
+      if (command === "agent_state")
+        return { ...state, cwd: alpha ? "/p/alpha" : "/p/beta", sessionPath: open };
+      if (command === "agent_history")
+        return { history: [row(alpha ? "alpha question" : "beta question")] };
+      return undefined;
+    }, "/notice");
+    const send = sessionEvents();
+    render(<App />);
+    const bubble = (text: string) => screen.findByText(text, { selector: ".user-msg" });
+    await bubble("alpha question");
+    await waitFor(() => expect(sidebarRow("Beta work")).not.toBeNull());
+    act(() => send({ type: "compaction_start", data: { messageCount: 40 } }));
+    await screen.findByText(/^A critter is/);
+
+    fireEvent.click(sidebarRow("Beta work"));
+    await bubble("beta question");
+    fireEvent.click(sidebarRow("Alpha one"));
+    await bubble("alpha question");
+    expect(screen.queryByText(/^A critter is/)).toBeNull();
+  });
+
   it("paints the chosen sand on click and keeps it mounted through the session load", async () => {
     let selected = false;
     let finish!: () => void;
@@ -1431,7 +1495,6 @@ describe("while a session switch lands", () => {
   );
 
   it("shows a working session's status with its title, not a second paint after it loads", async () => {
-    stubMotionQuery();
     setDoubleCheck(true);
     onTestFinished(() => setDoubleCheck(false));
     const target = { cwd: "/p/beta", sessionPath: "/s/b1.jsonl" };
@@ -1587,7 +1650,6 @@ describe("while a session switch lands", () => {
   it.each([true, false])(
     "shows task progress before selection completes (prefetched: %s)",
     async (warm) => {
-      stubMotionQuery();
       twoProjects((command, args) => {
         if (command === "agent_state")
           return { ...state, cwd: "/p/alpha", sessionPath: "/s/a1.jsonl" };

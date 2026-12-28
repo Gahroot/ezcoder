@@ -22,6 +22,7 @@ import { createUiAdoptTool } from "./ui-adopt.js";
 import { createEditTool, createFlatEditTool } from "./edit.js";
 import { createBashTool } from "./bash.js";
 import { recordBashReads } from "./bash-read-evidence.js";
+import { withShellEditTracking } from "./shell-edits.js";
 import { createFindTool } from "./find.js";
 import { createGrepTool } from "./grep.js";
 import { createLsTool } from "./ls.js";
@@ -55,6 +56,7 @@ import type { ReadTracker } from "./read-tracker.js";
 import type { WriteGuardSettings } from "../core/workspace-guard.js";
 import type { GetNetworkPolicy } from "../core/network-guard.js";
 import type { SandboxPolicy } from "../core/sandbox.js";
+import { resolveShell } from "../core/shell.js";
 import type { AgentDefinition } from "../core/agents.js";
 import type { BlockedSkill, Skill } from "../core/skills.js";
 import type { GoalMode } from "../core/runtime-mode.js";
@@ -100,6 +102,8 @@ export interface CreateToolsOptions {
   onFileRead?: (filePath: string) => void | Promise<void>;
   /** Callback after write/edit tools successfully mutate a file. */
   onFileMutated?: (filePath: string) => void | Promise<void>;
+  /** Callback after a `bash` command changed files, with their absolute paths. */
+  onShellEdits?: (files: readonly string[]) => void;
   /**
    * Callback fired by write/edit BEFORE the on-disk write, so a checkpoint store
    * can snapshot the file's prior content for /rewind. Receives the resolved
@@ -130,7 +134,7 @@ export interface CreateToolsOptions {
    * workers). Play's objective coders pass the job gate here, so their children
    * refuse risky steps in their own runtime.
    */
-  childEnv?: Record<string, string>;
+  childEnv?: Readonly<Record<string, string>>;
   /**
    * Enable LSP diagnostics after edit/write (default true). Servers are
    * resolved from the project/PATH only and spawn lazily on the first edit of
@@ -305,6 +309,24 @@ export async function createTools(
       }
     : opts?.onPreFileMutation;
 
+  const bashTool = createBashTool(
+    cwd,
+    processManager,
+    ops,
+    planModeRef,
+    goalModeRef,
+    opts?.getBashPath ? { bashPath: opts.getBashPath() } : undefined,
+    opts?.getNetworkPolicy,
+    ops === localOperations ? opts?.getSandboxPolicy : undefined,
+    undefined,
+    opts?.getPackageCooldownDays,
+    // Local limits measure this machine, so remote operations skip them.
+    opts?.getLocalPressureSettings && ops === localOperations
+      ? { gate: getLocalPressureGate(), getSettings: opts.getLocalPressureSettings }
+      : undefined,
+    opts?.getCheckoutSharers,
+  );
+
   // Recheck the active credential on read: a ChatGPT plan can switch to/from a key mid-run.
   const rebuildReadTool = (model: string): AgentTool =>
     createReadTool(cwd, readFiles, ops, opts?.onFileRead, () =>
@@ -339,23 +361,16 @@ export async function createTools(
       goalModeRef,
       opts?.getWriteGuardSettings,
     ),
-    createBashTool(
-      cwd,
-      processManager,
-      ops,
-      planModeRef,
-      goalModeRef,
-      opts?.getBashPath ? { bashPath: opts.getBashPath() } : undefined,
-      opts?.getNetworkPolicy,
-      ops === localOperations ? opts?.getSandboxPolicy : undefined,
-      undefined,
-      opts?.getPackageCooldownDays,
-      // Local limits measure this machine, so remote operations skip them.
-      opts?.getLocalPressureSettings && ops === localOperations
-        ? { gate: getLocalPressureGate(), getSettings: opts.getLocalPressureSettings }
-        : undefined,
-      opts?.getCheckoutSharers,
-    ),
+    // Local only, like the diagnostics it feeds: git and the files are read from this disk.
+    ops === localOperations
+      ? withShellEditTracking(bashTool, {
+          cwd,
+          getRoots: () => opts?.getWriteGuardSettings?.()?.additionalRoots ?? [],
+          posixShell: !resolveShell("").isCmdFallback,
+          onShellEdits: opts?.onShellEdits,
+          getDiagnostics,
+        })
+      : bashTool,
     createFindTool(cwd),
     createGrepTool(cwd, ops, { useExternalScanner: opts?.getUseExternalGrep }),
     createLsTool(cwd, ops),

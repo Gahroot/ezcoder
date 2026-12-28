@@ -39,6 +39,8 @@ describe("General chat agent", () => {
       `New skills go in ${path.join("/tmp/workspace", ".ezcoder", "skills")} as <name>/SKILL.md`,
     );
     expect(options.systemPrompt).toContain("EZ Coder and EZ Motion cannot");
+    expect(options.systemPrompt).toContain("```chart");
+    expect(options.coreTools).toEqual(["web_search", "web_fetch"]);
     expect(options.promptCacheKeyPrefix).toBe("ezchat:general");
     expect(options.sessionRootDir).toBe(path.resolve("/tmp/ezcoder/chat-sessions/general"));
     expect(options.coderSlashCommands).toBe(false);

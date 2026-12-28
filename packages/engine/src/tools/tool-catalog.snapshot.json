@@ -25,6 +25,10 @@
             "description": "Keep cd/env across calls",
             "type": "boolean"
           },
+          "answer": {
+            "description": "On success, show the output to the user as your reply and finish",
+            "type": "boolean"
+          },
           "wake": {
             "description": "Notify on output match or silence",
             "type": "object",
@@ -46,7 +50,7 @@
           "command"
         ]
       },
-      "hash": "e27c15a2a709d85533535f751ce8ff88b13b16913b7fb4cd5934e1a34957caf4"
+      "hash": "6ac53280ccbc11e5fb86ab8eba4239b4becc4a8b0a0682250bf577dbdc1fe64a"
     },
     {
       "name": "browser",

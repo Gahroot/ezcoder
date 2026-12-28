@@ -11,8 +11,8 @@ import {
   PLAY_CHANNEL_ENV,
   PLAY_DENIED_ENV,
   PLAY_PROJECT_ENV,
-  firstUnallowedStep,
   playRiskKind,
+  unallowedSteps,
   type PlayStepKind,
 } from "@prestyj/engine/internal/core/play-auto-approve.js";
 import {
@@ -32,7 +32,8 @@ import {
   PLAY_DENIED_MESSAGE,
   type PlayApprovalBroker,
 } from "@prestyj/engine/internal/core/play-approvals.js";
-import { riskyToolCall } from "./risky-steps.js";
+import { PLAY_HELPER_ENV } from "./risky-gate.js";
+import { RISKY_TOOLS, riskyCalls, riskyToolCall, type RiskyCalls } from "./risky-tool-call.js";
 
 /**
  * The gate around a Play coder's tools, in code (not the prompt):
@@ -137,31 +138,37 @@ export interface PlayCoderGate {
   childEnv: Record<string, string> | undefined;
 }
 
-const RISKY_TOOLS = new Set(["bash", "edit", "write"]);
-
 /** The older classifier's step, read as a class. */
-function legacyClass(step: string): PlayRiskClass {
-  if (/push/i.test(step)) return "push";
-  if (/merg/i.test(step)) return "merge";
-  if (/branch/i.test(step)) return "destructive";
-  if (/\.env/i.test(step)) return "credential";
+function legacyClass(kind: PlayStepKind): PlayRiskClass {
+  if (kind === "push") return "push";
+  if (kind === "merge") return "merge";
+  if (kind === "branch-delete") return "destructive";
+  if (kind === "env") return "credential";
   return "dependency";
 }
 
 /** A risky step; the older classifier also knows which switch covers it. */
 type GatedRisk = PlayRisk & { kind?: PlayStepKind };
 
-/** The risky step a built-in tool call takes, or null: Play's classifier, then the older one. */
+/**
+ * The risky steps a built-in tool call takes, or null: Play's classifier, plus
+ * what the older one finds (also inside saved scripts). Each needs its own yes.
+ */
 export async function playStepOf(
   name: string,
   args: unknown,
   cwd: string,
   worktree?: string,
+  olderSteps: RiskyCalls["check"] = (tool, input) => riskyToolCall(tool, input, cwd),
 ): Promise<GatedRisk | null> {
   const risk = await classifyToolCall(name, args, cwd, worktree ? { worktree } : {});
-  if (risk) return risk;
-  const legacy = await riskyToolCall(name, args, cwd);
-  return legacy ? { cls: legacyClass(legacy.label), step: legacy.label, kind: legacy.kind } : null;
+  const covered = new Set(risk ? [risk, ...(risk.more ?? [])].map(playRiskKind) : []);
+  const older: GatedRisk[] = (await olderSteps(name, args))
+    .filter((s) => !covered.has(s.kind))
+    .map((s) => ({ cls: legacyClass(s.kind), step: s.label, kind: s.kind }));
+  const [first, ...more] = risk ? [risk, ...(risk.more ?? []), ...older] : older;
+  if (!first) return null;
+  return more.length > 0 ? { ...first, more } : first;
 }
 
 const CONSEQUENCE: Record<PlayRiskClass, string> = {
@@ -197,6 +204,12 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
   const deniedInJob = new Set<PlayStepKind>();
   // Calls approved after their ask's deadline: each runs once, unchanged.
   const lateApproved = new Set<string>();
+  // Follows a shell kept between calls, so saved scripts are read from the right folder.
+  let tracked: { cwd: string; calls: RiskyCalls } | null = null;
+  const callsIn = (cwd: string): RiskyCalls => {
+    if (tracked?.cwd !== cwd) tracked = { cwd, calls: riskyCalls(cwd) };
+    return tracked.calls;
+  };
 
   const decide = async (
     risk: GatedRisk,
@@ -209,15 +222,15 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
         deps.log?.("risky step approved earlier, after its deadline", { step: risk.step });
         return null;
       }
-      const asked: GatedRisk | null = scope
-        ? await firstUnallowedStep(scope, risk, deniedInJob)
-        : risk;
-      if (!asked) {
+      const held: GatedRisk[] = scope
+        ? await unallowedSteps(scope, risk, deniedInJob)
+        : [risk, ...(risk.more ?? [])];
+      if (held.length === 0) {
         deps.log?.("risky step allowed by the user's switches", { step: risk.step });
         return null;
       }
-      const { step } = asked;
-      const kind = asked.kind ?? playRiskKind(asked);
+      const step = [...new Set(held.map((s) => s.step))].join(" and ");
+      const kinds = held.map((s) => s.kind ?? playRiskKind(s)).filter((k) => k !== null);
       const answer = await deps.askUser(step, detail, (approved) => {
         deps.log?.(approved ? "risky step approved late" : "risky step refused late", { step });
         if (approved) {
@@ -228,7 +241,7 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
             `The call: ${detail}`
           );
         }
-        if (kind) deniedInJob.add(kind);
+        for (const kind of kinds) deniedInJob.add(kind);
         return "(Not approved: it didn't run. Leave it undone and don't try another way.)";
       });
       if (answer === "deferred") {
@@ -236,39 +249,53 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
         return `Error: Blocked by Play: the user hasn't answered whether to allow ${step}, so it didn't run. Don't retry it or try another way: carry on without it and say so in your reply. A later answer arrives as a message starting "Late answer to:".`;
       }
       deps.log?.(answer ? "risky step approved" : "risky step blocked", { step });
-      if (!answer && kind) deniedInJob.add(kind);
+      if (!answer) for (const kind of kinds) deniedInJob.add(kind);
       return answer
         ? null
         : `Error: Blocked by Play: the user didn't approve ${step}. Carry on without it and say so in your reply.`;
     }
-    if (job.broker.deniedClasses(job.jobId).includes(risk.cls)) {
-      deps.log?.("risky step auto-denied", { step: risk.step, cls: risk.cls, jobId: job.jobId });
-      return `Error: Blocked by Play: ${risk.step} (${risk.cls}) was already ${PLAY_DENIED_MESSAGE}.`;
-    }
-    const outcome = await job.broker.requestRisky(
-      {
-        objectiveId: job.objectiveId,
+    const steps = [risk, ...(risk.more ?? [])];
+    const denied = job.broker.deniedClasses(job.jobId);
+    const spent = steps.find((s) => denied.includes(s.cls));
+    if (spent) {
+      deps.log?.("risky step auto-denied", {
+        step: spent.step,
+        cls: spent.cls,
         jobId: job.jobId,
-        channelId: job.channelId,
-        sessionId: job.sessionId(),
-        project: deps.project,
-        riskClass: risk.cls,
-        summary: risk.step,
-        detail,
-        why: `The coder for ${path.basename(deps.project)} wants to run ${risk.step}.`,
-        consequence: CONSEQUENCE[risk.cls],
-        blocksDelivery: false,
-      },
-      signal,
-    );
-    deps.log?.("risky step answered", { step: risk.step, cls: risk.cls, outcome });
-    if (outcome === "approved") return null;
-    if (outcome === "cancelled")
-      return `Error: Blocked by Play: the job was stopped before ${risk.step} was answered.`;
-    deps.onDenied?.(risk);
-    job.onDenied?.(risk);
-    const how = outcome === "expired" ? "not answered in time, so it is " : "";
-    return `Error: Blocked by Play: ${risk.step} (${risk.cls}) was ${how}${PLAY_DENIED_MESSAGE}.`;
+      });
+      return `Error: Blocked by Play: ${spent.step} (${spent.cls}) was already ${PLAY_DENIED_MESSAGE}.`;
+    }
+    // One card per class, in turn: the call runs only once every one is approved.
+    for (const cls of new Set(steps.map((s) => s.cls))) {
+      const same = steps.filter((s) => s.cls === cls);
+      const step = [...new Set(same.map((s) => s.step))].join(" and ");
+      const outcome = await job.broker.requestRisky(
+        {
+          objectiveId: job.objectiveId,
+          jobId: job.jobId,
+          channelId: job.channelId,
+          sessionId: job.sessionId(),
+          project: deps.project,
+          riskClass: cls,
+          summary: step,
+          detail,
+          why: `The coder for ${path.basename(deps.project)} wants to run ${step}.`,
+          consequence: CONSEQUENCE[cls],
+          blocksDelivery: false,
+        },
+        signal,
+      );
+      deps.log?.("risky step answered", { step, cls, outcome });
+      if (outcome === "approved") continue;
+      if (outcome === "cancelled")
+        return `Error: Blocked by Play: the job was stopped before ${step} was answered.`;
+      const refused: PlayRisk = { cls, step };
+      deps.onDenied?.(refused);
+      job.onDenied?.(refused);
+      const how = outcome === "expired" ? "not answered in time, so it is " : "";
+      return `Error: Blocked by Play: ${step} (${cls}) was ${how}${PLAY_DENIED_MESSAGE}.`;
+    }
+    return null;
   };
 
   const guard = (
@@ -315,7 +342,7 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
           : undefined;
       if (stopped()) return refusal;
       if (job?.checkingOnly?.() && !record) return reviewRefusal;
-      const result = await tool.execute(args, context);
+      const result = await callsIn(cwd).run(tool.name, args, () => tool.execute(args, context));
       await record?.(result);
       return result;
     },
@@ -327,14 +354,14 @@ export function createPlayCoderGate(deps: PlayCoderGateDeps): PlayCoderGate {
         tool,
         (args) =>
           RISKY_TOOLS.has(tool.name)
-            ? playStepOf(tool.name, args, deps.cwd(), job?.worktree)
+            ? playStepOf(tool.name, args, deps.cwd(), job?.worktree, callsIn(deps.cwd()).check)
             : Promise.resolve(null),
         RISKY_TOOLS.has(tool.name),
       ),
     wrapMcpTool: (tool) =>
       guard(tool, (args) => Promise.resolve(classifyMcpCall(tool.name, args)), true),
     childEnv: job
-      ? { [PLAY_JOB_GATE_ENV]: "1" }
+      ? { [PLAY_JOB_GATE_ENV]: "1", ...PLAY_HELPER_ENV }
       : scope
         ? plainChildEnv(scope, deniedInJob)
         : undefined,
@@ -352,6 +379,7 @@ function plainChildEnv(
 ): Record<string, string> {
   const env: Record<string, string> = {
     [PLAY_JOB_GATE_ENV]: "1",
+    ...PLAY_HELPER_ENV,
     [PLAY_CHANNEL_ENV]: scope.channelId,
     [PLAY_PROJECT_ENV]: scope.project,
     [PLAY_AGENT_DIR_ENV]: scope.agentDir,

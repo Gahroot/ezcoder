@@ -157,6 +157,7 @@ import { createElicitationBridge } from "@prestyj/engine/internal/core/mcp/index
 import {
   askSoftDeadlineMs,
   createAskUserBridge,
+  ASK_USER_TIMEOUT_MS,
   deliverLateAnswer,
   type AskQuestion,
   type AskUserPrompt,
@@ -164,7 +165,6 @@ import {
 } from "@prestyj/engine/internal/core/ask-user.js";
 import { createUpdateProgressTool } from "@prestyj/engine/internal/tools/update-progress.js";
 import { createAskUserTool } from "@prestyj/engine/internal/tools/ask-user.js";
-import { ASK_USER_TIMEOUT_MS } from "@prestyj/engine/internal/core/ask-user.js";
 import { createUsageService } from "./app-sidecar/usage.js";
 import { daemonReadBody, daemonJson, json } from "./app-sidecar/http.js";
 import { runJsonModeIfRequested } from "./app-sidecar/json-mode.js";
@@ -269,7 +269,12 @@ import {
   readerTask,
   type ReaderRun,
 } from "./play-agent/project-reader.js";
-import { createPlayMail, type PlayHint, type PlayMailTarget } from "./app-sidecar/play-mail.js";
+import {
+  createPlayMail,
+  type PlayFollowUp,
+  type PlayHint,
+  type PlayMailTarget,
+} from "./app-sidecar/play-mail.js";
 import { createPlayWatchers } from "./play-agent/watchers.js";
 import { createPlayServiceRuntime } from "./play-service/runtime.js";
 import type { AgentTool } from "@prestyj/agent";
@@ -803,6 +808,7 @@ async function main(): Promise<void> {
         playObjective: playObjectiveHooks,
         playMemoryBlock,
         onPlayChange: announcePlayState,
+        onPlayFollowUp: (run) => void playMail.followUp(run),
         phone: () => phoneBridge,
         // The preview's own session isn't a project window: it gets no map.
         featureMaps: preview ? null : featureMaps,
@@ -2069,6 +2075,8 @@ async function createSession(
     playMemoryBlock: (channelId: string) => Promise<string | undefined>;
     /** A Play session's questions changed: the requests tray updates. */
     onPlayChange: () => void;
+    /** A Play coder ran again after its job ended: its captain hears how it went. */
+    onPlayFollowUp: (run: PlayFollowUp) => void;
   },
   opts: {
     id: string;
@@ -2145,6 +2153,8 @@ async function createSession(
   // True while a Play message (a coder's reply, a EZ watch notice) runs: such a turn can't set
   // a captain's rules, preferences or facts about the user.
   let mailTurn = false;
+  // What woke a Play coder after its job ended: its captain is owed a report on that run.
+  let followUpDue: PlayFollowUp["cause"] | null = null;
   // A captain's new conversation re-reads its memory, so the fresh copy goes in its prompt.
   let refreshCaptainTail: (() => void) | null = null;
   // A channel reopens in the conversation it last had, including one started fresh here.
@@ -2375,6 +2385,7 @@ async function createSession(
           taskRunAll ||
           scheduledRunActive ||
           (fixAll?.active() ?? false),
+        isPlaySession,
       ),
     onTimeout: (prompt) => {
       log("WARN", "app-sidecar", "ask_user deadline passed; agent proceeding", { id: prompt.id });
@@ -2390,7 +2401,8 @@ async function createSession(
       // A late "Start the goal now" starts the goal before EZ Goals hears it,
       // so the run it wakes into may already hand out work.
       void startGoalFrom({ action: "answer", answers: late.answers }, late.prompt.questions).then(
-        () =>
+        () => {
+          followUpDue = "answer";
           deliverLateAnswer(stepAsks?.late(late) ?? late, {
             queueMessage: (text) => session.queueMessage(text),
             isBusy: () => running || runClaim.active || autopilotActive,
@@ -2400,7 +2412,8 @@ async function createSession(
                 messages: session.listQueuedMessages(),
               }),
             startIdleRun: () => void runStrandedQueue(),
-          }),
+          });
+        },
       );
     },
   });
@@ -2689,14 +2702,17 @@ async function createSession(
         ...(playCoder
           ? (opts.playJobTools ?? [])
           : [
-              createUpdateProgressTool((update) => {
-                if (!running) return;
-                broadcast("work_update", {
-                  ...update,
-                  at: Date.now(),
-                  planDone: stepsDoneThrough(approvedPlanMarkers, approvedPlanTotal).length,
-                } satisfies WorkUpdate);
-              }),
+              createUpdateProgressTool(
+                (update) => {
+                  if (!running) return;
+                  broadcast("work_update", {
+                    ...update,
+                    at: Date.now(),
+                    planDone: stepsDoneThrough(approvedPlanMarkers, approvedPlanTotal).length,
+                  } satisfies WorkUpdate);
+                },
+                () => tldrApplies && deps.tldr(),
+              ),
             ]),
       ],
       // Built-in tools that need the user's own answer (fleet apply_config) ask here too.
@@ -3521,11 +3537,28 @@ async function createSession(
       : null;
   }
 
+  /** The captain only has the job's reply: tell it what a later run changed. */
+  function reportFollowUp(): void {
+    const cause = followUpDue;
+    if (!playCoder || !cause || running || autopilotActive || runClaim.active) return;
+    followUpDue = null;
+    deps.onPlayFollowUp({
+      cause,
+      channelId: playCoder.channel.id,
+      project: playCoder.project,
+      sessionPath: session.getState().sessionPath,
+      outcome: lastRunOutcome,
+      answer: lastAssistantText(session.getMessages()),
+    });
+  }
+
   // Open the Accept / Feedback / Reject box once nothing else will act on the
   // submitted plan. Called at every settle point (turn end, queue drain, task
   // run end). Without it, a plan Nolan didn't approve — handed back, review
   // failed, capped, cancelled, or skipped — sat pending with no way to act.
   function offerPendingPlan(): void {
+    // Every turn ends here once it has fully settled.
+    reportFollowUp();
     const plan = pendingPlanForHuman(offeredPlanGeneration);
     if (!plan) return;
     offeredPlanGeneration = planGeneration;
@@ -4323,6 +4356,7 @@ async function createSession(
         if (!runClaim.claim()) return;
         try {
           log("INFO", "app-sidecar", "starting a run for a background alert");
+          followUpDue ??= "alert";
           await runAgent("Background task update", async () => {
             await session.continueFromNotifications();
           });
@@ -4998,6 +5032,8 @@ async function createSession(
       // Messages the user typed meanwhile run as their own turns.
       await runStrandedQueue();
     } finally {
+      // The job's own reply carries whatever a late answer changed while it ran.
+      followUpDue = null;
       runClaim.release();
       offerPendingPlan();
     }

@@ -147,6 +147,10 @@ Today's date: <DATE>
         "description": "Keep cd/env across calls",
         "type": "boolean"
       },
+      "answer": {
+        "description": "On success, show the output to the user as your reply and finish",
+        "type": "boolean"
+      },
       "wake": {
         "description": "Notify on output match or silence",
         "type": "object",

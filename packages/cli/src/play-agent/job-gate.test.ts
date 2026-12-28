@@ -91,6 +91,36 @@ describe("Play coder gate, objective job", () => {
     expect(ran).toHaveLength(0);
   });
 
+  it("a call taking two kinds of risky step needs an approval for each", async () => {
+    const { broker, gate } = objectiveGate();
+    const ran: unknown[] = [];
+    const bash = gate.wrapTool(fakeTool("bash", ran));
+    const command = "npm install left-pad && git push";
+    const answer = async (decision: "approve" | "deny") => {
+      await vi.waitFor(() => expect(broker.list("pending")).not.toHaveLength(0));
+      const [req, ...others] = broker.list("pending");
+      expect(others).toEqual([]);
+      broker.answer(req!.approvalId, decision, "phone");
+      return req!.riskClass;
+    };
+
+    const refused = bash.execute({ command }, ctx);
+    const first = await answer("approve");
+    const second = await answer("deny");
+    expect([first, second].sort()).toEqual(["dependency", "push"]);
+    expect(await refused).toMatch(/denied by operator/);
+    expect(ran).toHaveLength(0);
+
+    const fresh = objectiveGate();
+    const run = fresh.gate.wrapTool(fakeTool("bash", ran)).execute({ command }, ctx);
+    for (let i = 0; i < 2; i++) {
+      await vi.waitFor(() => expect(fresh.broker.list("pending")).toHaveLength(1));
+      expect(ran).toHaveLength(0);
+      fresh.broker.answer(fresh.broker.list("pending")[0]!.approvalId, "approve", "phone");
+    }
+    expect(await run).toBe("ran");
+  });
+
   it("refuses protected paths, fleet/goals and agent CLIs; passes the child gate env", async () => {
     const { gate } = objectiveGate();
     const ran: unknown[] = [];
@@ -102,7 +132,7 @@ describe("Play coder gate, objective job", () => {
     expect(
       await gate.wrapTool(fakeTool("bash", ran)).execute({ command: "claude -p x" }, ctx),
     ).toMatch(/claude/);
-    expect(gate.childEnv).toEqual({ EZ_PLAY_JOB_GATE: "1" });
+    expect(gate.childEnv).toEqual({ EZ_PLAY_JOB_GATE: "1", EZ_PLAY_HELPER: "1" });
     expect(await read.execute({ file_path: "src/a.ts" }, ctx)).toBe("ran");
     // Non-risky tools keep their own timeout.
     expect(read.timeoutMs).toBeUndefined();

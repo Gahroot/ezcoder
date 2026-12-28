@@ -731,6 +731,12 @@ export async function classifyToolCall(
   const a = (args && typeof args === "object" ? args : {}) as Args;
   if (name === "bash")
     return typeof a.command === "string" ? classifyCommand(a.command, cwd, ctx) : null;
+  if (name === "live_preview") {
+    const steps = [a.run, a.rebuild].map((c) =>
+      typeof c === "string" ? classifyCommand(c, cwd, ctx) : null,
+    );
+    return combined(steps.filter((s) => s !== null));
+  }
   if (name === "write") {
     if (typeof a.file_path !== "string") return null;
     const file = path.resolve(cwd, a.file_path);

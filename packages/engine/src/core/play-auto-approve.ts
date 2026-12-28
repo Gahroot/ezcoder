@@ -83,19 +83,26 @@ export async function readPlayStepAllowance(
   return playStepAllowance(await channelOf(scope), scope.project, kind, deniedInJob);
 }
 
+/** Every one of a call's risky steps the switches don't allow. */
+export async function unallowedSteps<T extends PlayRisk & { kind?: PlayStepKind }>(
+  scope: PlayJobScope,
+  risk: T,
+  deniedInJob?: ReadonlySet<PlayStepKind>,
+): Promise<(T | PlayRisk)[]> {
+  const channel = await channelOf(scope);
+  const steps: (PlayRisk & { kind?: PlayStepKind })[] = [risk, ...(risk.more ?? [])];
+  return steps.filter(
+    (s) => !playStepAllowance(channel, scope.project, s.kind ?? playRiskKind(s), deniedInJob),
+  );
+}
+
 /** The first of a call's risky steps the switches don't allow, or null when they allow them all. */
 export async function firstUnallowedStep<T extends PlayRisk & { kind?: PlayStepKind }>(
   scope: PlayJobScope,
   risk: T,
   deniedInJob?: ReadonlySet<PlayStepKind>,
 ): Promise<T | PlayRisk | null> {
-  const channel = await channelOf(scope);
-  const steps: (PlayRisk & { kind?: PlayStepKind })[] = [risk, ...(risk.more ?? [])];
-  return (
-    steps.find(
-      (s) => !playStepAllowance(channel, scope.project, s.kind ?? playRiskKind(s), deniedInJob),
-    ) ?? null
-  );
+  return (await unallowedSteps(scope, risk, deniedInJob))[0] ?? null;
 }
 
 /** Whether the project's auto-approve switch is on right now (plan review skips the user). */
