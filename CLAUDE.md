@@ -216,11 +216,35 @@ Follow the [release runbook](.ezcoder/commands/release.md). Finish review before
 pushing the tag: once main CI passes on the exact commit, the release workflow
 builds macOS arm64, Windows x64 and Linux x64 and publishes after verification.
 
-### npm auth (Track A)
+### Publishing to npm from an agent shell (Track A)
 
-- npm granular access token must be set: `npm set //registry.npmjs.org/:_authToken=<token>`
+**Do not use `pnpm changeset publish`.** Without a real terminal it fails with
+`ERR_PNPM_OTP_NON_INTERACTIVE` and never shows the user the approval page. The user wants the
+npm publish page with the **"skip for the next 5 minutes"** checkbox: plain `npm publish`
+under `expect` opens it once, and the remaining packages then publish without asking.
+
+1. `npm whoami`. On 401, run `npm login --auth-type=web` in the background and `open` the URL it prints.
+2. `pnpm build`, then `pnpm pack --pack-destination <tmp>` in each package being published
+   (packing resolves `workspace:*`). Smoke-test the tarballs first (see above).
+3. In `<tmp>`, run this with `expect` **in the background**, listing only unpublished tarballs
+   in dependency order, and tell the user to tick the 5-minute box:
+
+```tcl
+set timeout 600
+foreach f {prestyj-ai-X.tgz prestyj-agent-X.tgz prestyj-core-X.tgz ... prestyj-cli-X.tgz} {
+  spawn npm publish ./$f --access public --auth-type=web
+  expect {
+    "Press ENTER" { send "\r"; exp_continue }
+    timeout { puts "PUBLISH_FAILED timeout $f"; exit 2 }
+    eof {}
+  }
+  if {[lindex [wait] 3] != 0} { puts "PUBLISH_FAILED $f"; exit 1 }
+}
+```
+
+4. `pnpm changeset tag`, then push the new `@prestyj/*` tags by name.
+
 - `access: public` is set in `.changeset/config.json` (and each package's `publishConfig`), required for scoped packages.
-- `workspace:*` references resolve to real versions at publish time because changesets publishes via pnpm.
 
 ### Verify a published npm release (Track A)
 

@@ -130,15 +130,15 @@ stop and say there's nothing to release.
    packages' `version` fields, internal deps, and changelogs, and consumes the
    changeset file.
 4. Rebuild with the new versions: `pnpm build`.
-5. **Commit the version bump BEFORE publishing** — `pnpm changeset publish`
-   creates git tags at `HEAD`, so the bump must already be committed or the tags
-   point at the wrong commit and you publish from a dirty tree. Stage the changed
+5. **Commit the version bump BEFORE publishing** — the package git tags are made at
+   `HEAD`, so the bump must already be committed. Stage the changed
    `package.json`/`CHANGELOG.md`/`.changeset` files and commit:
    `git commit -m "Version packages"` (changesets' convention).
-6. Publish to npm (topological order, pnpm under the hood): `pnpm changeset publish`.
-   - This also creates the per-package git tags at the commit from step 5.
-7. Push the version commit + the tags changesets just created:
-   `git push --follow-tags`.
+6. Publish exactly as `CLAUDE.md` → "Publishing to npm from an agent shell" says:
+   packed tarballs with `npm publish` under `expect`. **Never `pnpm changeset publish`**
+   from an agent shell: it can't show the user the approval page.
+7. Push the version commit, run `pnpm changeset tag`, and push the new `@prestyj/*`
+   tags by name.
 8. Verify: `npm view @prestyj/cli version` matches the new version.
 
 ---
